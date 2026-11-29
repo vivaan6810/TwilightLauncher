@@ -197,6 +197,7 @@ export interface WorldSave {
   created_at: string;
 }
 
+const editableExtensions = new Set(["toml", "json", "json5", "properties", "txt", "cfg", "conf", "yml", "yaml", "ini", "mcmeta"]);
 const previewSaveKey = "twilight_world_saves_v1";
 function previewSaves(): Array<WorldSave & { zip: string }> {
   return JSON.parse(localStorage.getItem(previewSaveKey) ?? "[]");
@@ -774,7 +775,7 @@ export const LauncherBridge = {
         modified_at: meta.modifiedAt,
         editable_config:
           !meta.isDir &&
-          ["toml", "json", "json5", "properties", "txt", "cfg", "conf", "yml", "yaml", "ini", "mcmeta"].includes(ext),
+          editableExtensions.has(ext),
         readable_log: !meta.isDir && ext === "log",
         is_archive: !meta.isDir && ext === "zip",
       });
@@ -957,8 +958,20 @@ export const LauncherBridge = {
       const isDir = path.endsWith("/");
       const relative = path.replace(/\/$/, "");
       if (relative.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Invalid archived path");
-      files[root + "/" + relative] = { isDir, size: bytes.length, modifiedAt, binary: isDir ? undefined : encodeBytes(bytes),
-        content: isDir ? undefined : new TextDecoder().decode(bytes) };
+      const entry: WebVfsEntry = { isDir, size: bytes.length, modifiedAt };
+      if (!isDir) {
+        const extension = /\.([^./]+)$/.exec(relative)?.[1].toLowerCase() ?? "";
+        if (editableExtensions.has(extension) || extension === "log") {
+          try {
+            entry.content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+          } catch {
+            entry.binary = encodeBytes(bytes);
+          }
+        } else {
+          entry.binary = encodeBytes(bytes);
+        }
+      }
+      files[root + "/" + relative] = entry;
     }
     saveWebVfs(vfs);
     return name;

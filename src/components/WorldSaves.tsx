@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop, LauncherBridge, type WorldSave } from "../lib/bridge";
 
-const button = "rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
+const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
 
 export function ProfileWorlds({ profile, running }: { profile: Profile; running: boolean }) {
   const [worlds, setWorlds] = useState<string[]>([]);
@@ -66,13 +66,13 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
       {isTauriDesktop() && <button className={button} onClick={() => void LauncherBridge.openWorldSavesFolder().catch(e => setMessage(String(e)))}>Open ZIP folder</button>}
     </header>
     {ready && !saves.length && <p className="rounded-2xl bg-surface p-5 text-sm text-muted">Save a world from its profile to see it here.</p>}
-    {!!saves.length && <label className="flex items-center gap-3 text-sm">Restore into
+    {!!saves.length && <label className="flex flex-wrap items-center gap-3 text-sm">Restore into
       <select className={button} value={target} onChange={e => setTarget(e.target.value)}>
         {!profiles.length && <option value="">Create a profile first</option>}
         {profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>}
     {saves.map(save => <article key={save.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
-      <div><h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
+      <div className="min-w-0 max-w-full space-y-1 break-words"><h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
         {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}</div>
       <button disabled={!target || busy} className={button} onClick={() => void restore(save.id)}>Restore as copy</button>
     </article>)}

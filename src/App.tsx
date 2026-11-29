@@ -432,11 +432,12 @@ export const App: React.FC = () => {
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.94 }}
+            role="status"
+            initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            transition={ELASTIC_SPRING}
-            className="fixed bottom-4 right-4 z-[110] px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium shadow-xl"
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="max-w-[calc(100%-2rem)] break-words fixed bottom-4 right-4 z-[110] px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium shadow-xl"
           >
             {toast}
           </motion.div>

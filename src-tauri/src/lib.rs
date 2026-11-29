@@ -658,7 +658,8 @@ fn explorer_upload_file(
     relative_dir: String,
     file_name: String,
     base64_bytes: String,
-) -> Result< Option<JarScanReport>, String> {
+) -> Result<Option<JarScanReport>, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw_b64)

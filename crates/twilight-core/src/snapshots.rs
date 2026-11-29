@@ -104,9 +104,10 @@ pub fn save(
 pub fn list(paths: &LauncherPaths) -> Result<Vec<WorldSave>> {
     let mut saves = Vec::new();
     for entry in fs::read_dir(directory(paths)?)? {
-        let entry = entry?;
+        let Ok(entry) = entry else { continue };
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("zip") || !entry.file_type()?.is_file()
+        if path.extension().and_then(|s| s.to_str()) != Some("zip")
+            || !entry.file_type().is_ok_and(|kind| kind.is_file())
         {
             continue;
         }
@@ -117,10 +118,16 @@ pub fn list(paths: &LauncherPaths) -> Result<Vec<WorldSave>> {
         else {
             continue;
         };
-        let archive = ZipArchive::new(File::open(&path)?)?;
-        let save: WorldSave = serde_json::from_slice(archive.comment())?;
-        ensure!(save.id == id, "Snapshot ID mismatch");
-        saves.push(save);
+        let read_metadata = || -> Result<WorldSave> {
+            let archive = ZipArchive::new(File::open(&path)?)?;
+            let save: WorldSave = serde_json::from_slice(archive.comment())?;
+            ensure!(save.id == id, "Snapshot ID mismatch");
+            Ok(save)
+        };
+        match read_metadata() {
+            Ok(save) => saves.push(save),
+            Err(error) => eprintln!("Skipping snapshot {}: {error}", path.display()),
+        }
     }
     saves.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(saves)
@@ -129,6 +136,7 @@ pub fn list(paths: &LauncherPaths) -> Result<Vec<WorldSave>> {
 pub fn restore(paths: &LauncherPaths, profile: &str, id: Uuid) -> Result<String> {
     let mut zip = ZipArchive::new(File::open(directory(paths)?.join(format!("{id}.zip")))?)?;
     let info: WorldSave = serde_json::from_slice(zip.comment())?;
+    ensure!(info.id == id, "Snapshot ID mismatch");
     let worlds = world_dir(paths, profile)?;
     let temp = tempfile::tempdir_in(&worlds)?;
     let safe_name: String = info
@@ -183,7 +191,15 @@ mod tests {
         assert!(archive.file_names().any(|n| n == "region/r.0.0.mca"));
         assert!(!archive.file_names().any(|n| n == "session.lock"));
         fs::remove_dir_all(paths.profile_dir("profile-a"))?;
-        assert_eq!(list(&paths)?[0].world, "Survival");
+        let dir = directory(&paths)?;
+        fs::write(dir.join(format!("{}.zip", Uuid::new_v4())), b"broken")?;
+        fs::copy(
+            dir.join(format!("{}.zip", info.id)),
+            dir.join(format!("{}.zip", Uuid::new_v4())),
+        )?;
+        let listed = list(&paths)?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, info.id);
         paths.ensure_profile_layout("profile-b")?;
         let first = restore(&paths, "profile-b", info.id)?;
         let second = restore(&paths, "profile-b", info.id)?;
