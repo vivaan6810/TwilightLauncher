@@ -109,3 +109,20 @@ The CI/CD workflow (`.github/workflows/build.yml`) runs **exclusively on `main`*
 ## License
 
 Licensed under the [Apache License, Version 2.0](./LICENSE).
+
+### Microsoft Java account sign-in
+
+Twilight uses Microsoft device-code sign-in. Register a public client for personal
+Microsoft accounts, enable public client flows, and obtain Minecraft Java API
+approval for the application's client ID. Set `TWILIGHT_MICROSOFT_CLIENT_ID`
+when building the desktop launcher or in its environment when running it.
+For example, on Linux:
+
+```sh
+TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher.AppImage
+```
+
+The launcher opens Microsoft's verification page and displays a short code.
+Sign in with the account that has Java Edition access. When its Minecraft
+session expires, sign in again from Settings. The client ID is public. A
+client secret is unnecessary for this flow.

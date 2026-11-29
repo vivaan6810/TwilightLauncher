@@ -499,32 +499,6 @@ export const LauncherBridge = {
     return s;
   },
 
-  async connectMicrosoftToken(mcAccessToken: string): Promise<LauncherStateSnapshot> {
-    if (isTauriDesktop()) {
-      return invoke("connect_microsoft_token_cmd", { mcAccessToken });
-    }
-    const s = getInitialWebState();
-    s.accounts.forEach((a) => (a.active = false));
-    s.accounts.push({
-      id: `msa-${Date.now()}`,
-      username: mcAccessToken.trim() || "PremiumPlayer",
-      uuid: crypto.randomUUID(),
-      account_type: "microsoft",
-      active: true,
-      skin_sha256: s.wardrobe.find((w) => w.kind === "skin")?.sha256 ?? null,
-      skin_variant: "slim",
-      custom_cape_sha256: null,
-      official_cape_id: "migrator-cape",
-      official_capes: [
-        { id: "migrator-cape", alias: "Migrator", url: "", state: "ACTIVE" },
-        { id: "vanilla-cape", alias: "Vanilla", url: "", state: "INACTIVE" },
-      ],
-      external_yggdrasil_url: null,
-    });
-    saveWebState(s);
-    return s;
-  },
-
   async setActiveAccount(accountId: string): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invoke("set_active_account", { accountId });
     const s = getInitialWebState();

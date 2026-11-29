@@ -1,3 +1,4 @@
+mod microsoft;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use base64::Engine;
@@ -15,6 +16,7 @@ pub struct AppContext {
     pub paths: LauncherPaths,
     pub http: reqwest::Client,
     pub state: Mutex<LauncherStateSnapshot>,
+    microsoft: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
     profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
     pub skin_sync_lock: tokio::sync::Mutex<()>,
@@ -82,10 +84,18 @@ fn open_world_saves_folder(ctx: State<'_, AppContext>) -> Result<(), String> {
     Ok(())
 }
 
+fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot {
+    for account in &mut snapshot.accounts {
+        account.access_token = None;
+        account.refresh_token = None;
+    }
+    snapshot
+}
+
 #[tauri::command]
 fn get_launcher_state(ctx: State<'_, AppContext>) -> Result<LauncherStateSnapshot, String> {
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -168,45 +178,7 @@ fn create_offline_account_cmd(
     }
     guard.accounts.push(acct);
     twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
-}
-
-#[tauri::command]
-async fn connect_microsoft_token_cmd(
-    ctx: State<'_, AppContext>,
-    mc_access_token: String,
-) -> Result<LauncherStateSnapshot, String> {
-    let (uuid, username, capes) =
-        twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &mc_access_token)
-            .await
-            .map_err(|e| e.to_string())?;
-
-    let active_cape = capes
-        .iter()
-        .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"))
-        .map(|c| c.id.clone());
-
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    for a in &mut guard.accounts {
-        a.active = false;
-    }
-    guard.accounts.push(twilight_core::models::Account {
-        id: uuid.clone(),
-        username,
-        uuid,
-        account_type: AccountType::Microsoft,
-        active: true,
-        access_token: Some(mc_access_token),
-        refresh_token: None,
-        skin_sha256: None,
-        skin_variant: SkinVariant::Classic,
-        custom_cape_sha256: None,
-        official_cape_id: active_cape,
-        official_capes: capes,
-        external_yggdrasil_url: None,
-    });
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -219,7 +191,7 @@ fn set_active_account(
         acct.active = acct.id == account_id;
     }
     twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -235,7 +207,7 @@ fn remove_account(
         }
     }
     twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -312,7 +284,7 @@ async fn import_and_equip_wardrobe_png(
     }
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 async fn sync_latest_premium_skin(
@@ -432,7 +404,7 @@ async fn equip_existing_wardrobe_item(
     }
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -478,7 +450,7 @@ async fn remove_wardrobe_item(
     if asset_path.exists() {
         let _ = std::fs::remove_file(asset_path);
     }
-    Ok(committed)
+    Ok(public_snapshot(committed))
 }
 
 #[tauri::command]
@@ -505,7 +477,7 @@ async fn select_official_cape_cmd(
     }
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -945,6 +917,7 @@ pub fn run() {
             paths,
             http,
             state: Mutex::new(initial_state),
+            microsoft: Mutex::new(None),
             profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),
@@ -962,7 +935,8 @@ pub fn run() {
             fetch_mc_versions,
             fetch_loader_versions,
             create_offline_account_cmd,
-            connect_microsoft_token_cmd,
+            microsoft::sign_in_microsoft,
+            microsoft::cancel_microsoft,
             set_active_account,
             remove_account,
             import_and_equip_wardrobe_png,

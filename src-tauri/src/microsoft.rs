@@ -1,0 +1,241 @@
+use std::time::Duration;
+
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{ipc::Channel, State};
+use tokio::time::{sleep, timeout};
+
+use crate::AppContext;
+use twilight_core::models::{Account, AccountType, LauncherStateSnapshot, SkinVariant};
+
+const DEVICE: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
+const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+
+#[derive(Deserialize)]
+struct Device {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    #[serde(default = "default_interval")]
+    interval: u64,
+}
+
+fn default_interval() -> u64 {
+    5
+}
+
+#[derive(Serialize)]
+pub struct Prompt {
+    code: String,
+    url: String,
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Sign-in response is missing {key}."))
+}
+
+fn client_id() -> Result<String, String> {
+    std::env::var("TWILIGHT_MICROSOFT_CLIENT_ID").ok()
+        .or_else(|| option_env!("TWILIGHT_MICROSOFT_CLIENT_ID").map(String::from))
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Microsoft sign-in is awaiting Twilight Launcher’s app registration. You can use Offline in the meantime.".into())
+}
+
+async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<Value, String> {
+    let response = http
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| format!("Could not reach {label}."))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "{label} rejected sign-in (HTTP {}).",
+            response.status().as_u16()
+        ));
+    }
+    response
+        .json()
+        .await
+        .map_err(|_| format!("Invalid {label} response."))
+}
+
+async fn minecraft_token(
+    http: &Client,
+    id: &str,
+    prompt: Channel<Prompt>,
+) -> Result<String, String> {
+    let device: Device = http
+        .post(DEVICE)
+        .form(&[("client_id", id), ("scope", "XboxLive.signin")])
+        .send()
+        .await
+        .map_err(|_| "Could not reach Microsoft.")?
+        .error_for_status()
+        .map_err(|_| "Microsoft rejected Twilight’s public client registration.")?
+        .json()
+        .await
+        .map_err(|_| "Invalid Microsoft device-code response.")?;
+    let url = reqwest::Url::parse(&device.verification_uri)
+        .map_err(|_| "Invalid verification address.")?;
+    if url.scheme() != "https"
+        || !matches!(
+            url.host_str(),
+            Some("microsoft.com" | "www.microsoft.com" | "login.microsoftonline.com")
+        )
+    {
+        return Err("Unrecognized Microsoft verification address.".into());
+    }
+    prompt
+        .send(Prompt {
+            code: device.user_code,
+            url: url.to_string(),
+        })
+        .map_err(|_| "Sign-in window closed.")?;
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    // The verification address remains visible if the desktop cannot open a browser.
+    if let Ok(mut child) = std::process::Command::new(opener).arg(url.as_str()).spawn() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    let poll = async {
+        let mut seconds = device.interval.max(1);
+        loop {
+            sleep(Duration::from_secs(seconds)).await;
+            let response = http
+                .post(TOKEN)
+                .form(&[
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                    ("client_id", id),
+                    ("device_code", device.device_code.as_str()),
+                ])
+                .send()
+                .await
+                .map_err(|_| "Microsoft sign-in was interrupted.")?;
+            let ok = response.status().is_success();
+            let body: Value = response
+                .json()
+                .await
+                .map_err(|_| "Invalid Microsoft token response.")?;
+            if ok {
+                return Ok(field(&body, "access_token")?.to_owned());
+            }
+            match body["error"].as_str() {
+                Some("authorization_pending") => (),
+                Some("slow_down") => seconds = seconds.saturating_add(5),
+                Some("authorization_declined" | "access_denied") => {
+                    return Err("Microsoft sign-in was declined.".to_string())
+                }
+                Some("expired_token") => return Err("Code expired. Start sign-in again.".into()),
+                _ => return Err("Microsoft could not complete sign-in. Try again.".into()),
+            }
+        }
+    };
+    let ms = timeout(Duration::from_secs(device.expires_in), poll)
+        .await
+        .map_err(|_| "Code expired. Start sign-in again.")??;
+    let xbox = exchange(http, "https://user.auth.xboxlive.com/user/authenticate",
+        json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"}), "Xbox Live").await?;
+    let xsts = exchange(http, "https://xsts.auth.xboxlive.com/xsts/authorize",
+        json!({"Properties":{"SandboxId":"RETAIL","UserTokens":[field(&xbox,"Token")?]},"RelyingParty":"rp://api.minecraftservices.com/","TokenType":"JWT"}), "Xbox authorization").await?;
+    let hash = field(&xsts["DisplayClaims"]["xui"][0], "uhs")?;
+    let mc = exchange(
+        http,
+        "https://api.minecraftservices.com/authentication/login_with_xbox",
+        json!({"identityToken": format!("XBL3.0 x={hash};{}", field(&xsts,"Token")?)}),
+        "Minecraft Services",
+    )
+    .await?;
+    Ok(field(&mc, "access_token")?.to_owned())
+}
+
+#[tauri::command]
+pub fn cancel_microsoft(ctx: State<'_, AppContext>, attempt: String) {
+    if let Ok(mut active) = ctx.microsoft.lock() {
+        if active.as_ref().is_some_and(|(id, _)| *id == attempt) {
+            active.take(); // Dropping the sender interrupts pending network requests and sleeps.
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn sign_in_microsoft(
+    ctx: State<'_, AppContext>,
+    attempt: String,
+    prompt: Channel<Prompt>,
+) -> Result<LauncherStateSnapshot, String> {
+    let id = client_id()?;
+    let (sender, cancelled) = tokio::sync::oneshot::channel();
+    *ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")? = Some((attempt.clone(), sender));
+    let fetch = async {
+        let token = minecraft_token(&ctx.http, &id, prompt).await?;
+        let (uuid, username, capes) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &token).await
+            .map_err(|_| "Could not load a Minecraft Java profile. Check Java Edition access on this Microsoft account.")?;
+        if uuid.is_empty() {
+            return Err("Missing Java profile ID.".to_string());
+        }
+        Ok((token, uuid, username, capes))
+    };
+    let result = tokio::select! {
+        _ = cancelled => return Err("Sign-in cancelled.".into()),
+        result = fetch => result,
+    };
+    let mut active = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
+    if !active.as_ref().is_some_and(|(id, _)| id == &attempt) {
+        return Err("Sign-in cancelled.".into());
+    }
+    active.take();
+    let (token, uuid, username, capes) = result?;
+    let mut state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?;
+    let mut next = state.clone();
+    for a in &mut next.accounts {
+        a.active = false;
+    }
+    let cape = capes
+        .iter()
+        .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"))
+        .map(|c| c.id.clone());
+    if let Some(a) = next
+        .accounts
+        .iter_mut()
+        .find(|a| a.account_type == AccountType::Microsoft && a.uuid == uuid)
+    {
+        a.username = username;
+        a.access_token = Some(token);
+        a.active = true;
+        a.official_capes = capes;
+        a.official_cape_id = cape;
+    } else {
+        next.accounts.push(Account {
+            id: uuid.clone(),
+            username,
+            uuid,
+            account_type: AccountType::Microsoft,
+            active: true,
+            access_token: Some(token),
+            refresh_token: None,
+            skin_sha256: None,
+            skin_variant: SkinVariant::Classic,
+            custom_cape_sha256: None,
+            official_cape_id: cape,
+            official_capes: capes,
+            external_yggdrasil_url: None,
+        });
+    }
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *state = next.clone();
+    Ok(crate::public_snapshot(next))
+}
