@@ -9,6 +9,7 @@ interface Props {
   skinUrl: string | null;
   capeUrl: string | null;
   variant: SkinVariant;
+  waveRequest: number;
   onDecodeError?: (msg: string) => void;
 }
 
@@ -24,6 +25,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   skinUrl,
   capeUrl,
   variant,
+  waveRequest,
   onDecodeError,
 }) => {
   const [unavailable, setUnavailable] = useState(false);
@@ -34,6 +36,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   const mountedRef = useRef(false);
   const skinGenRef = useRef(0);
   const capeGenRef = useRef(0);
+  const lastWave = useRef(0);
   const onDecodeErrorRef = useRef(onDecodeError);
 
   useEffect(() => {
@@ -61,7 +64,7 @@ export const SkinViewer3D: React.FC<Props> = ({
     viewer.controls.enableRotate = true;
     viewer.controls.enableZoom = true;
     viewer.controls.enablePan = false;
-    viewer.playerObject.rotation.y = 0.45;
+
 
     viewerRef.current = viewer;
 
@@ -87,6 +90,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   useEffect(() => {
     if (viewerRef.current) {
       viewerRef.current.animation = reducedMotion ? null : new IdleAnimation();
+      viewerRef.current.playerObject.rotation.y = 0.45;
     }
   }, [reducedMotion]);
 
@@ -102,7 +106,22 @@ export const SkinViewer3D: React.FC<Props> = ({
         if (!mountedRef.current || skinGenRef.current !== gen || !viewerRef.current) {
           return;
         }
-        return viewerRef.current.loadSkin(img, { model: resolvedModel });
+        const viewer = viewerRef.current;
+        viewer.loadSkin(img, { model: resolvedModel });
+        if (!waveRequest || lastWave.current === waveRequest) return;
+        lastWave.current = waveRequest;
+        if (!viewer.animation) return;
+        const idle = new IdleAnimation();
+        viewer.animation = idle;
+        viewer.playerObject.rotation.y = 0.45;
+        idle.addAnimation((player, t, id) => {
+          const ramp = Math.min(1, t / 0.28, Math.max(0, (1.55 - t) / 0.38));
+          const lift = ramp * ramp * (3 - 2 * ramp);
+          player.rotation.y = 0.45 * (1 - lift);
+          player.skin.rightArm.rotation.z -= lift * (2.55 + 0.25 * Math.sin(t * 15));
+          player.skin.rightArm.rotation.x = -0.22 * lift;
+          if (t >= 1.55) idle.removeAnimation(id);
+        });
       })
       .catch(() => {
         if (!mountedRef.current || skinGenRef.current !== gen || !viewerRef.current) {
@@ -113,7 +132,7 @@ export const SkinViewer3D: React.FC<Props> = ({
           onDecodeErrorRef.current?.("Invalid skin PNG; reverted preview to Steve");
         }
       });
-  }, [skinUrl, variant]);
+  }, [skinUrl, variant, waveRequest]);
 
   useEffect(() => {
     const gen = ++capeGenRef.current;

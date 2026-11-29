@@ -30,6 +30,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
   const capeInputRef = useRef<HTMLInputElement | null>(null);
   const wardrobeReqSeqRef = useRef(0);
 
+  const [wave, setWave] = useState<{ accountId: string; request: number } | null>(null);
+
   const activeAccount =
     state.accounts.find((a) => a.active) ?? state.accounts[0];
   const isMicrosoft = activeAccount?.account_type === "microsoft";
@@ -81,9 +83,13 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
     return null;
   }, [activeAccount, isMicrosoft, savedCapes]);
 
-  const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot) => {
+  const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot, equippedSkin = false) => {
     if (wardrobeReqSeqRef.current === reqId) {
       onStateChange(next);
+      if (equippedSkin && activeAccount) {
+        setPendingSkinSyncRetry(false);
+        setWave({ accountId: activeAccount.id, request: reqId });
+      }
     }
   };
 
@@ -143,10 +149,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
           kind,
           skinVariant
         );
-        if (kind === "skin" && wardrobeReqSeqRef.current === reqId) {
-          setPendingSkinSyncRetry(false);
-        }
-        applyIfCurrent(reqId, next);
+        applyIfCurrent(reqId, next, kind === "skin");
         onToast(`Added ${cleanName}`);
       } catch (err) {
         await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
@@ -167,10 +170,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
         "skin",
         skinVariant
       );
-      if (wardrobeReqSeqRef.current === reqId) {
-        setPendingSkinSyncRetry(false);
-      }
-      applyIfCurrent(reqId, next);
+      applyIfCurrent(reqId, next, true);
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err, true);
     }
@@ -186,10 +186,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
         "skin",
         variant
       );
-      if (wardrobeReqSeqRef.current === reqId) {
-        setPendingSkinSyncRetry(false);
-      }
-      applyIfCurrent(reqId, next);
+      applyIfCurrent(reqId, next, true);
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err, true);
     }
@@ -611,6 +608,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
         <SkinViewer3D
           skinUrl={activeSkinUrl}
           capeUrl={activeCapeUrl}
+          waveRequest={wave && wave.accountId === activeAccount?.id ? wave.request : 0}
           variant={skinVariant}
           onDecodeError={onToast}
         />
