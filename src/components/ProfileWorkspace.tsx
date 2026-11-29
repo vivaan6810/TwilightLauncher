@@ -37,6 +37,8 @@ import {
   type Profile,
   type ScreenshotItem,
 } from "../types/launcher";
+import { ProfileArtwork } from "./ProfileArtwork";
+import { ProfileWorlds } from "./WorldSaves";
 import { LiveLogs } from "./LiveLogs";
 import { ModrinthBrowser } from "./ModrinthBrowser";
 
@@ -48,6 +50,7 @@ interface Props {
   mcVersions: MinecraftVersionEntry[];
   onBack: () => void;
   onLaunch: (profile: Profile) => void;
+  running: boolean;
   onSaveProfile: (updated: Profile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   onProfilesChanged: (profiles: Profile[], created?: Profile) => void;
@@ -71,6 +74,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   mcVersions,
   onBack,
   onLaunch,
+  running,
   onSaveProfile,
   onDeleteProfile,
   onProfilesChanged,
@@ -296,6 +300,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <ArrowLeft className="w-4 h-4" />
             </motion.button>
             <div className="flex items-center gap-2.5 flex-wrap">
+              {profile.icon.startsWith("data:image/") && <img src={profile.icon} alt="" className="size-10 rounded-xl object-cover" />}
               <h1 className="text-lg font-bold tracking-tight">{profile.name}</h1>
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-elevated border border-border text-muted">
                 {profile.mc_version}
@@ -352,8 +357,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
         setTab("files");
       }} />}
       {/* GENERAL */}
-      {tab === "overview" && (
+      {tab === "overview" && <>
+        <ProfileWorlds profile={profile} running={running} />
         <div className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
+          <ProfileArtwork profile={profile} onSave={onSaveProfile} />
           <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-xs font-medium">Name</span>
             <input
@@ -497,7 +504,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             </button>
           </div>
         </div>
-      )}
+      </>}
 
       {/* MODRINTH */}
       {tab === "modrinth" && (

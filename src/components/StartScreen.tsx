@@ -147,12 +147,13 @@ export const StartScreen: React.FC<Props> = ({
               layout
               whileHover={{ y: -2 }}
               transition={ELASTIC_SPRING}
+              style={prof.banner_screenshot ? { backgroundImage: `linear-gradient(#101113b8, #101113df), url("${prof.banner_screenshot}")`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}
               onClick={() => onSelectProfile(prof, "overview")}
               className="cursor-pointer rounded-2xl bg-surface hover:bg-elevated p-4 flex flex-col justify-between gap-4 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-elevated border border-border flex items-center justify-center shrink-0">
-                  {prof.loader === "none" ? (
+                  {prof.icon.startsWith("data:image/") ? <img src={prof.icon} alt="" className="size-full rounded-xl object-cover" /> : prof.loader === "none" ? (
                     <Layers className="w-4 h-4 text-fg" />
                   ) : (
                     <Sparkles className="w-4 h-4 text-fg" />

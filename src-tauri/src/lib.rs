@@ -1,4 +1,5 @@
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -14,6 +15,7 @@ pub struct AppContext {
     pub paths: LauncherPaths,
     pub http: reqwest::Client,
     pub state: Mutex<LauncherStateSnapshot>,
+    profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
     pub skin_sync_lock: tokio::sync::Mutex<()>,
     pub skin_sync_seq: Mutex<std::collections::HashMap<String, u64>>,
@@ -24,6 +26,60 @@ pub struct IslandEventPayload {
     pub status: String,
     pub progress: f32,
     pub active: bool,
+}
+
+// A game launch and an archive operation must never write/read the same world concurrently.
+fn reserve_profile(ctx: &AppContext, id: &str) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let mut locks = ctx.profile_activity.lock().map_err(|e| e.to_string())?;
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = locks.get(id).and_then(Weak::upgrade).unwrap_or_default();
+    locks.insert(id.to_owned(), Arc::downgrade(&lock));
+    lock.try_lock_owned().map_err(|_| "Profile is in use. Close the game or wait for the save to finish.".into())
+}
+
+fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
+    ctx.state.lock().map_err(|e| e.to_string())?.profiles.iter()
+        .find(|p| p.id == id).cloned().ok_or_else(|| "Profile not found".to_string())
+}
+
+#[tauri::command]
+async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
+    let activity = reserve_profile(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let _activity = activity;
+        twilight_core::snapshots::save(&paths, &profile.id, &profile.name, &world)
+    })
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_world_saves(ctx: State<'_, AppContext>) -> Result<Vec<twilight_core::snapshots::WorldSave>, String> {
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || twilight_core::snapshots::list(&paths))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
+    let activity = reserve_profile(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let paths = ctx.paths.clone();
+    let id = id.parse().map_err(|_| "Invalid snapshot ID".to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let _activity = activity;
+        twilight_core::snapshots::restore(&paths, &profile.id, id)
+    })
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_world_saves_folder(ctx: State<'_, AppContext>) -> Result<(), String> {
+    let dir = twilight_core::snapshots::directory(&ctx.paths).map_err(|e| e.to_string())?;
+    let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -67,6 +123,7 @@ fn delete_profile(
     profile_id: String,
 ) -> Result<Vec<Profile>, String> {
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     guard.profiles.retain(|p| p.id != profile_id);
     let prof_dir = ctx.paths.profile_dir(&profile_id);
     if prof_dir.exists() {
@@ -775,6 +832,7 @@ async fn launch_profile_cmd(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<i32, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let prof = guard
@@ -886,12 +944,17 @@ pub fn run() {
             paths,
             http,
             state: Mutex::new(initial_state),
+            profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             get_launcher_state,
+            save_world,
+            list_world_saves,
+            restore_world_save,
+            open_world_saves_folder,
             update_launcher_settings,
             upsert_profile,
             delete_profile,

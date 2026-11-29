@@ -9,6 +9,7 @@ pub mod modrinth;
 pub mod mojang;
 pub mod paths;
 pub mod security;
+pub mod snapshots;
 pub mod yggdrasil_local;
 
 use anyhow::{Context, Result};

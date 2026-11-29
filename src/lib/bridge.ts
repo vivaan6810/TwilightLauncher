@@ -60,6 +60,7 @@ function makeMonotoneScreenshotSvgDataUrl(title: string, seed: number): string {
 interface WebVfsEntry {
   isDir: boolean;
   content?: string;
+  binary?: string;
   size: number;
   modifiedAt: string;
 }
@@ -188,6 +189,28 @@ function saveWebState(next: LauncherStateSnapshot) {
 // ============================================================================
 // UNIFIED LAUNCHER API (Native Rust Tauri IPC + Live Web Preview Fallback)
 // ============================================================================
+
+export interface WorldSave {
+  id: string;
+  world: string;
+  profile: string;
+  created_at: string;
+}
+
+const previewSaveKey = "twilight_world_saves_v1";
+function previewSaves(): Array<WorldSave & { zip: string }> {
+  return JSON.parse(localStorage.getItem(previewSaveKey) ?? "[]");
+}
+
+function encodeBytes(bytes: Uint8Array): string {
+  let value = "";
+  for (let i = 0; i < bytes.length; i += 8192) value += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(value);
+}
+
+function decodeBytes(value: string): Uint8Array {
+  return Uint8Array.from(atob(value), char => char.charCodeAt(0));
+}
 
 export const LauncherBridge = {
   async getState(): Promise<LauncherStateSnapshot> {
@@ -795,6 +818,7 @@ export const LauncherBridge = {
       isDir: false,
       size: Math.round(base64Bytes.length * 0.75),
       modifiedAt: new Date().toISOString(),
+      binary: full.startsWith("saves/") ? base64Bytes.split(",").pop() : undefined,
       content: base64Bytes.startsWith("data:text") ? atob(base64Bytes.split(",")[1] || "") : undefined,
     };
     saveWebVfs(vfs);
@@ -887,6 +911,61 @@ export const LauncherBridge = {
       content,
     };
     saveWebVfs(vfs);
+  },
+
+  async saveWorld(profile: Profile, world: string): Promise<WorldSave> {
+    if (isTauriDesktop()) return invoke("save_world", { profileId: profile.id, world });
+    const { zipSync } = await import("fflate");
+    const files = loadWebVfs([profile])[profile.id];
+    const folder = "saves/" + world;
+    if (!files?.[folder]?.isDir) throw new Error("World folder unavailable");
+    const contents: Record<string, Uint8Array> = Object.create(null);
+    for (const [path, entry] of Object.entries(files)) {
+      if (!path.startsWith(folder + "/")) continue;
+      const rel = path.slice(folder.length + 1);
+      if (rel === "session.lock") continue;
+      if (entry.isDir) contents[rel + "/"] = new Uint8Array();
+      else if (entry.binary !== undefined) contents[rel] = decodeBytes(entry.binary);
+      else if (entry.content !== undefined || !entry.size) contents[rel] = new TextEncoder().encode(entry.content ?? "");
+      else throw new Error("This preview world contains simulated files without downloadable contents.");
+    }
+    const info = { id: crypto.randomUUID(), world, profile: profile.name, created_at: new Date().toISOString() };
+    localStorage.setItem(previewSaveKey, JSON.stringify([{ ...info, zip: encodeBytes(zipSync(contents)) }, ...previewSaves()]));
+    return info;
+  },
+
+  async listWorldSaves(): Promise<WorldSave[]> {
+    if (isTauriDesktop()) return invoke("list_world_saves");
+    return previewSaves().map(({ id, world, profile, created_at }) => ({ id, world, profile, created_at }));
+  },
+
+  async restoreWorldSave(profileId: string, id: string): Promise<string> {
+    if (isTauriDesktop()) return invoke("restore_world_save", { profileId, id });
+    const save = previewSaves().find(s => s.id === id);
+    if (!save) throw new Error("Save unavailable");
+    const { unzipSync } = await import("fflate");
+    const state = getInitialWebState();
+    const vfs = loadWebVfs(state.profiles);
+    const files = vfs[profileId];
+    if (!files || !state.profiles.some(p => p.id === profileId)) throw new Error("Profile unavailable");
+    const name = save.world + " (restored " + crypto.randomUUID().slice(0, 8) + ")";
+    const root = "saves/" + name;
+    if (files[root]) throw new Error("Restore destination already exists");
+    const modifiedAt = new Date().toISOString();
+    files[root] = { isDir: true, size: 0, modifiedAt };
+    for (const [path, bytes] of Object.entries(unzipSync(decodeBytes(save.zip)))) {
+      const isDir = path.endsWith("/");
+      const relative = path.replace(/\/$/, "");
+      if (relative.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Invalid archived path");
+      files[root + "/" + relative] = { isDir, size: bytes.length, modifiedAt, binary: isDir ? undefined : encodeBytes(bytes),
+        content: isDir ? undefined : new TextDecoder().decode(bytes) };
+    }
+    saveWebVfs(vfs);
+    return name;
+  },
+
+  async openWorldSavesFolder(): Promise<void> {
+    await invoke("open_world_saves_folder");
   },
 
   async listProfileWorlds(profileId: string): Promise<string[]> {
