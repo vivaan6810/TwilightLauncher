@@ -1,3 +1,4 @@
+import { ProfileIcon } from "./ProfileIcon";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -300,7 +301,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <ArrowLeft className="w-4 h-4" />
             </motion.button>
             <div className="flex items-center gap-2.5 flex-wrap">
-              {profile.icon.startsWith("data:image/") && <img src={profile.icon} alt="" className="size-10 rounded-xl object-cover" />}
+              <ProfileIcon icon={profile.icon} />
               <h1 className="text-lg font-bold tracking-tight">{profile.name}</h1>
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-elevated border border-border text-muted">
                 {profile.mc_version}
