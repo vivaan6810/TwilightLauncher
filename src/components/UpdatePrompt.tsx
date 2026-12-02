@@ -9,7 +9,12 @@ export function UpdatePrompt() {
   const [done, setDone] = useState(false);
   useEffect(() => {
     let active = true;
-    if (isTauriDesktop()) invoke<string | null>("check_update").then(v => { if (active) setVersion(v); }).catch(() => {});
+    if (isTauriDesktop()) invoke<{version: string; previous_failure: boolean} | null>("check_update").then(update => {
+      if (active && update) {
+        setVersion(update.version);
+        if (update.previous_failure) setError("The previous update failed. Close other Twilight windows, then press Continue to retry.");
+      }
+    }).catch(() => {});
     return () => { active = false; };
   }, []);
   if (!version) return null;

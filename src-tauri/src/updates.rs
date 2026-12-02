@@ -1,7 +1,7 @@
 use crate::AppContext;
 use reqwest::Client;
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::PathBuf, time::Duration};
 use tauri::{
@@ -119,9 +119,20 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+#[derive(Serialize)]
+pub struct AvailableUpdate {
+    version: String,
+    previous_failure: bool,
+}
+
 #[tauri::command]
-pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<String>, String> {
-    Ok(latest(&ctx.http).await?.map(|(v, _, _)| v.to_string()))
+pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
+    Ok(latest(&ctx.http).await?.map(|(v, kind, _)| {
+        let version = v.to_string();
+        let previous_failure = kind == Package::Portable
+            && ctx.paths.root.join("updates").join(&version).join("portable-failed").is_file();
+        AvailableUpdate { version, previous_failure }
+    }))
 }
 
 #[tauri::command]
@@ -150,15 +161,29 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
         return Err("Unexpected release asset.".into());
     }
     let dir = ctx.paths.root.join("updates").join(available.to_string());
-    let dest = if kind == Package::Image {
-        image_path().ok_or("AppImage location unavailable.")?
-    } else {
-        std::fs::create_dir_all(&dir).map_err(err)?;
-        dir.join(&asset.name)
+    let mut download_dir = None;
+    let dest = match kind {
+        Package::Image => image_path().ok_or("AppImage location unavailable.")?,
+        Package::Portable => {
+            std::fs::create_dir_all(&dir).map_err(err)?;
+            std::env::current_exe().map_err(err)?
+        }
+        _ => {
+            std::fs::create_dir_all(&dir).map_err(err)?;
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("installer-");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(std::fs::Permissions::from_mode(0o700));
+            }
+            let private = builder.tempdir_in(&dir).map_err(err)?;
+            let dest = private.path().join(&asset.name);
+            download_dir = Some(private);
+            dest
+        }
     };
-    let mut temp =
-        tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing installation directory.")?)
-            .map_err(err)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing installation directory.")?).map_err(err)?;
     let mut response = ctx
         .http
         .get(&asset.browser_download_url)
@@ -187,8 +212,22 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
             .map_err(err)?;
     }
     temp.as_file().sync_all().map_err(err)?;
+    if kind == Package::Portable {
+        let staged = temp.into_temp_path();
+        let helper = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", include_str!("portable-update.ps1")])
+            .env("TWILIGHT_UPDATE_PID", std::process::id().to_string())
+            .env("TWILIGHT_UPDATE_FROM", &*staged)
+            .env("TWILIGHT_UPDATE_TO", &dest)
+            .env("TWILIGHT_UPDATE_DIGEST", expected)
+            .env("TWILIGHT_UPDATE_FAILURE", dir.join("portable-failed"))
+            .spawn().map_err(err)?;
+        drop(helper);
+        staged.keep().map_err(err)?;
+        return Ok(());
+    }
     temp.persist(&dest).map_err(err)?;
-    match kind {
+    let handoff = match kind {
         Package::Image => Ok(()),
         Package::Deb | Package::Rpm => tokio::process::Command::new("xdg-open")
             .arg(&dest)
@@ -208,29 +247,12 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
             .spawn()
             .map(|_| ())
             .map_err(err),
-        Package::Portable => {
-            // Windows locks a running executable. Stage next to it and replace on exit.
-            let exe = std::env::current_exe().map_err(err)?;
-            let mut staged =
-                tempfile::NamedTempFile::new_in(exe.parent().ok_or("Missing portable folder.")?)
-                    .map_err(err)?;
-            std::io::copy(
-                &mut std::fs::File::open(dest).map_err(err)?,
-                staged.as_file_mut(),
-            )
-            .map_err(err)?;
-            staged.as_file().sync_all().map_err(err)?;
-            let (_, from) = staged.keep().map_err(err)?;
-            let run=std::process::Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",
-                "Wait-Process -Id $env:TWILIGHT_UPDATE_PID -ErrorAction SilentlyContinue; [IO.File]::Replace($env:TWILIGHT_UPDATE_FROM,$env:TWILIGHT_UPDATE_TO,$null)"])
-                .env("TWILIGHT_UPDATE_PID",std::process::id().to_string()).env("TWILIGHT_UPDATE_FROM",&from).env("TWILIGHT_UPDATE_TO",exe).spawn();
-            if let Err(e) = run {
-                let _ = std::fs::remove_file(from);
-                return Err(err(e));
-            }
-            Ok(())
-        }
+        Package::Portable => unreachable!(),
+    };
+    if handoff.is_ok() {
+        if let Some(private) = download_dir { private.keep(); }
     }
+    handoff
 }
 
 #[cfg(test)]

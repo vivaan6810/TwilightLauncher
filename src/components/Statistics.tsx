@@ -4,7 +4,7 @@ import { isTauriDesktop } from "../lib/bridge";
 
 type Visit = { profile: string; kind: string; name: string; start: number; end: number };
 const categories = [
-  ["world", "Worlds", "var(--tw-accent)"], ["server", "Servers", "#938aa0"],
+  ["world", "Worlds", "rgb(var(--tw-accent-rgb))"], ["server", "Servers", "#938aa0"],
   ["realm", "Realms", "#b49d78"], ["other", "Menu / unidentified", "#687276"],
 ] as const;
 
@@ -82,7 +82,7 @@ export function Statistics() {
     </div>
     <div className="grid gap-5 md:grid-cols-[minmax(200px,1fr)_2fr]">
       <div className="space-y-4 rounded-2xl bg-surface p-5"><h2 className="font-semibold">All playtime</h2>
-        <div aria-hidden="true" className="mx-auto aspect-square w-32 rounded-full" style={{background:stats.total ? "conic-gradient("+arcs.join(",")+")" : "var(--tw-elevated)"}}/>
+        <div aria-hidden="true" className="mx-auto aspect-square w-32 rounded-full" style={{background:stats.total ? "conic-gradient("+arcs.join(",")+")" : "rgb(var(--tw-elevated-rgb))"}}/>
         {categories.map(([id,label,color])=><div key={id} className="flex items-center gap-2 text-sm"><i className="size-2 rounded-full" style={{background:color}}/>{label}<span className="ml-auto">{duration(stats.totals.get(id)??0)}</span></div>)}
       </div>
       <div className="rounded-2xl bg-surface p-5"><h2 className="mb-4 font-semibold">Places played</h2>
