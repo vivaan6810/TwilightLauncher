@@ -1,4 +1,6 @@
-use std::sync::Mutex;
+mod microsoft;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -14,6 +16,9 @@ pub struct AppContext {
     pub paths: LauncherPaths,
     pub http: reqwest::Client,
     pub state: Mutex<LauncherStateSnapshot>,
+    renewal: tokio::sync::Mutex<()>,
+    microsoft: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
+    profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
     pub skin_sync_lock: tokio::sync::Mutex<()>,
     pub skin_sync_seq: Mutex<std::collections::HashMap<String, u64>>,
@@ -26,10 +31,72 @@ pub struct IslandEventPayload {
     pub active: bool,
 }
 
+// A game launch and an archive operation must never write/read the same world concurrently.
+fn reserve_profile(ctx: &AppContext, id: &str) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let mut locks = ctx.profile_activity.lock().map_err(|e| e.to_string())?;
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = locks.get(id).and_then(Weak::upgrade).unwrap_or_default();
+    locks.insert(id.to_owned(), Arc::downgrade(&lock));
+    lock.try_lock_owned().map_err(|_| "Profile is in use. Close the game or wait for the save to finish.".into())
+}
+
+fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
+    ctx.state.lock().map_err(|e| e.to_string())?.profiles.iter()
+        .find(|p| p.id == id).cloned().ok_or_else(|| "Profile not found".to_string())
+}
+
+#[tauri::command]
+async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
+    let activity = reserve_profile(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let _activity = activity;
+        twilight_core::snapshots::save(&paths, &profile.id, &profile.name, &world)
+    })
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_world_saves(ctx: State<'_, AppContext>) -> Result<Vec<twilight_core::snapshots::WorldSave>, String> {
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || twilight_core::snapshots::list(&paths))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
+    let activity = reserve_profile(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let paths = ctx.paths.clone();
+    let id = id.parse().map_err(|_| "Invalid snapshot ID".to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let _activity = activity;
+        twilight_core::snapshots::restore(&paths, &profile.id, id)
+    })
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_world_saves_folder(ctx: State<'_, AppContext>) -> Result<(), String> {
+    let dir = twilight_core::snapshots::directory(&ctx.paths).map_err(|e| e.to_string())?;
+    let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot {
+    for account in &mut snapshot.accounts {
+        account.access_token = None;
+        account.refresh_token = None;
+    }
+    snapshot
+}
+
 #[tauri::command]
 fn get_launcher_state(ctx: State<'_, AppContext>) -> Result<LauncherStateSnapshot, String> {
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -66,13 +133,20 @@ fn delete_profile(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<Vec<Profile>, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    guard.profiles.retain(|p| p.id != profile_id);
-    let prof_dir = ctx.paths.profile_dir(&profile_id);
-    if prof_dir.exists() {
-        let _ = std::fs::remove_dir_all(prof_dir);
+    if !guard.profiles.iter().any(|profile| profile.id == profile_id) {
+        return Err("Profile not found".into());
     }
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
+    let prof_dir = ctx.paths.profile_dir(&profile_id).map_err(|e| e.to_string())?;
+    match std::fs::remove_dir_all(prof_dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    let mut next = guard.clone();
+    next.profiles.retain(|p| p.id != profile_id);
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next;
     Ok(guard.profiles.clone())
 }
 
@@ -111,45 +185,7 @@ fn create_offline_account_cmd(
     }
     guard.accounts.push(acct);
     twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
-}
-
-#[tauri::command]
-async fn connect_microsoft_token_cmd(
-    ctx: State<'_, AppContext>,
-    mc_access_token: String,
-) -> Result<LauncherStateSnapshot, String> {
-    let (uuid, username, capes) =
-        twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &mc_access_token)
-            .await
-            .map_err(|e| e.to_string())?;
-
-    let active_cape = capes
-        .iter()
-        .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"))
-        .map(|c| c.id.clone());
-
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    for a in &mut guard.accounts {
-        a.active = false;
-    }
-    guard.accounts.push(twilight_core::models::Account {
-        id: uuid.clone(),
-        username,
-        uuid,
-        account_type: AccountType::Microsoft,
-        active: true,
-        access_token: Some(mc_access_token),
-        refresh_token: None,
-        skin_sha256: None,
-        skin_variant: SkinVariant::Classic,
-        custom_cape_sha256: None,
-        official_cape_id: active_cape,
-        official_capes: capes,
-        external_yggdrasil_url: None,
-    });
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -162,7 +198,7 @@ fn set_active_account(
         acct.active = acct.id == account_id;
     }
     twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -178,7 +214,7 @@ fn remove_account(
         }
     }
     twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -255,7 +291,7 @@ async fn import_and_equip_wardrobe_png(
     }
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 async fn sync_latest_premium_skin(
@@ -264,6 +300,7 @@ async fn sync_latest_premium_skin(
     my_seq: u64,
 ) -> Result<(), String> {
     let _serial = ctx.skin_sync_lock.lock().await;
+    microsoft::current_account(ctx, account_id).await?;
 
     let upload_info = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -375,7 +412,7 @@ async fn equip_existing_wardrobe_item(
     }
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -421,7 +458,7 @@ async fn remove_wardrobe_item(
     if asset_path.exists() {
         let _ = std::fs::remove_file(asset_path);
     }
-    Ok(committed)
+    Ok(public_snapshot(committed))
 }
 
 #[tauri::command]
@@ -430,6 +467,7 @@ async fn select_official_cape_cmd(
     account_id: String,
     cape_id: Option<String>,
 ) -> Result<LauncherStateSnapshot, String> {
+    microsoft::current_account(&ctx, &account_id).await?;
     let token = {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let mut tok = None;
@@ -448,7 +486,7 @@ async fn select_official_cape_cmd(
     }
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(guard.clone())
+    Ok(public_snapshot(guard.clone()))
 }
 
 #[tauri::command]
@@ -482,6 +520,7 @@ async fn install_modrinth_to_profile_cmd(
     kind: ModrinthContentKind,
     datapack_target: Option<DatapackInstallTarget>,
 ) -> Result<Vec<String>, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let profile = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         guard
@@ -590,6 +629,7 @@ fn explorer_create_dir(
     profile_id: String,
     relative_dir: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::create_profile_subfolder(&ctx.paths, &profile_id, &relative_dir)
         .map_err(|e| e.to_string())
 }
@@ -601,7 +641,8 @@ fn explorer_upload_file(
     relative_dir: String,
     file_name: String,
     base64_bytes: String,
-) -> Result< Option<JarScanReport>, String> {
+) -> Result<Option<JarScanReport>, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw_b64)
@@ -637,6 +678,7 @@ fn explorer_extract_archive(
     profile_id: String,
     archive_relative_path: String,
 ) -> Result<usize, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::extract_archive_inside_profile(
         &ctx.paths,
         &profile_id,
@@ -653,6 +695,7 @@ fn explorer_rename_or_move(
     from_rel: String,
     to_rel: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::rename_or_move_profile_entry(&ctx.paths, &profile_id, &from_rel, &to_rel)
         .map_err(|e| e.to_string())
 }
@@ -663,6 +706,7 @@ fn explorer_delete_entry(
     profile_id: String,
     relative_path: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::delete_profile_entry(&ctx.paths, &profile_id, &relative_path)
         .map_err(|e| e.to_string())
 }
@@ -684,6 +728,7 @@ fn config_write_text(
     relative_path: String,
     content: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::write_profile_text_file(&ctx.paths, &profile_id, &relative_path, &content)
         .map_err(|e| e.to_string())
 }
@@ -775,6 +820,7 @@ async fn launch_profile_cmd(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<i32, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let prof = guard
@@ -792,6 +838,8 @@ async fn launch_profile_cmd(
             .ok_or_else(|| "No active account configured".to_string())?;
         (guard.settings.clone(), prof, acct)
     };
+
+    let account = microsoft::current_account(&ctx, &account.id).await?;
 
     // Execute user's configured WindowLaunchAction when game starts
     let app_for_prog = app.clone();
@@ -886,19 +934,27 @@ pub fn run() {
             paths,
             http,
             state: Mutex::new(initial_state),
+            microsoft: Mutex::new(None),
+            renewal: tokio::sync::Mutex::new(()),
+            profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             get_launcher_state,
+            save_world,
+            list_world_saves,
+            restore_world_save,
+            open_world_saves_folder,
             update_launcher_settings,
             upsert_profile,
             delete_profile,
             fetch_mc_versions,
             fetch_loader_versions,
             create_offline_account_cmd,
-            connect_microsoft_token_cmd,
+            microsoft::sign_in_microsoft,
+            microsoft::cancel_microsoft,
             set_active_account,
             remove_account,
             import_and_equip_wardrobe_png,

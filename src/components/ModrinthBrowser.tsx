@@ -362,13 +362,8 @@ export const ModrinthBrowser: React.FC<Props> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {hits.map((hit) => (
-            <motion.div
+            <div
               key={hit.project_id}
-              layout
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              whileHover={{ y: -2 }}
-              transition={ELASTIC_SPRING}
               className="p-4 rounded-2xl bg-surface hover:bg-elevated flex items-start justify-between gap-4"
             >
               <div className="flex items-start gap-3.5 min-w-0">
@@ -422,7 +417,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                 )}
                 <span>Install</span>
               </motion.button>
-            </motion.div>
+            </div>
           ))}
         </div>
       )}

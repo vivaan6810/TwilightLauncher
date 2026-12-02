@@ -1,7 +1,7 @@
-use std::path::{Path, PathBuf};
+use crate::models::ModLoaderKind;
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
-use crate::models::ModLoaderKind;
+use std::path::{Path, PathBuf};
 
 /// Enforces TwilightLauncher's strict storage isolation architecture:
 ///
@@ -116,16 +116,19 @@ impl LauncherPaths {
         self.root.join("instances")
     }
 
-    pub fn profile_dir(&self, profile_id: &str) -> PathBuf {
-        let safe_id: String = profile_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .collect();
-        self.instances_dir().join(safe_id)
+    pub fn profile_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        anyhow::ensure!(
+            !profile_id.is_empty()
+                && profile_id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            "Invalid profile ID"
+        );
+        Ok(self.instances_dir().join(profile_id))
     }
 
     pub fn ensure_profile_layout(&self, profile_id: &str) -> Result<PathBuf> {
-        let base = self.profile_dir(profile_id);
+        let base = self.profile_dir(profile_id)?;
         for sub in [
             "mods",
             "config",
@@ -186,5 +189,23 @@ impl LauncherPaths {
 
     pub fn root_path(&self) -> &Path {
         &self.root
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    #[test]
+    fn profile_paths_reject_empty_or_ambiguous_ids() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().into())?;
+        for invalid in ["", ".", "..", "a/b", "a b"] {
+            assert!(paths.profile_dir(invalid).is_err());
+        }
+        assert_eq!(
+            paths.profile_dir("a-b_9")?,
+            paths.instances_dir().join("a-b_9")
+        );
+        Ok(())
     }
 }

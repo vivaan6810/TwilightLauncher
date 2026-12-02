@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  Archive,
   Command,
   Compass,
   Home,
@@ -17,6 +18,7 @@ import {
   type MinecraftVersionEntry,
   type Profile,
 } from "./types/launcher";
+import { SavesView } from "./components/WorldSaves";
 import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
@@ -37,7 +39,7 @@ export const App: React.FC = () => {
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [screen, setScreen] = useState<
-    "home" | "profile" | "modrinth" | "accounts" | "settings"
+    "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves"
   >("home");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
@@ -206,6 +208,7 @@ export const App: React.FC = () => {
     { id: "modrinth" as const, label: "Modrinth", icon: Compass },
     { id: "accounts" as const, label: "Wardrobe", icon: User },
     { id: "settings" as const, label: "Settings", icon: SettingsIcon },
+    { id: "saves" as const, label: "Saves", icon: Archive },
   ];
 
   const isWardrobeScreen = screen === "accounts";
@@ -322,6 +325,7 @@ export const App: React.FC = () => {
               {screen === "profile" && selectedProfile && (
                 <ProfileWorkspace
                   key={selectedProfile.id}
+                  running={launchingProfiles.current.has(selectedProfile.id)}
                   profile={selectedProfile}
                   allProfiles={state.profiles}
                   logLines={profileLogs[selectedProfile.id] ?? []}
@@ -369,6 +373,7 @@ export const App: React.FC = () => {
                 />
               )}
 
+              {screen === "saves" && <SavesView profiles={state.profiles} />}
               {screen === "settings" && (
                 <SettingsView
                   settings={state.settings}
@@ -405,7 +410,7 @@ export const App: React.FC = () => {
         }}
         onNavigate={(target) =>
           setScreen(
-            target as "home" | "profile" | "modrinth" | "accounts" | "settings"
+            target as "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves"
           )
         }
         onSwitchAccount={async (id) => {
@@ -427,11 +432,12 @@ export const App: React.FC = () => {
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.94 }}
+            role="status"
+            initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            transition={ELASTIC_SPRING}
-            className="fixed bottom-4 right-4 z-[110] px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium shadow-xl"
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="max-w-[calc(100%-2rem)] break-words fixed bottom-4 right-4 z-[110] px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium shadow-xl"
           >
             {toast}
           </motion.div>

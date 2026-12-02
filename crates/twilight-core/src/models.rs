@@ -241,6 +241,7 @@ pub struct Account {
     pub active: bool,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
+    pub access_expires_at: Option<i64>,
     pub skin_sha256: Option<String>,
     pub skin_variant: SkinVariant,
     /// For Offline accounts via authlib-injector: SHA-256 of user-provided cape in Wardrobe

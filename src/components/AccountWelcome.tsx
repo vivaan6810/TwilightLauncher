@@ -1,5 +1,6 @@
+import { MicrosoftSignIn } from "./MicrosoftSignIn";
 import { useState } from "react";
-import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
+import { LauncherBridge } from "../lib/bridge";
 import type { LauncherStateSnapshot } from "../types/launcher";
 import { TitleBar } from "./TitleBar";
 
@@ -7,11 +8,10 @@ export function AccountWelcome({ onAccount, onSkip }: {
   onAccount: (state: LauncherStateSnapshot) => void;
   onSkip: () => void;
 }) {
-  const [method, setMethod] = useState<"offline" | "microsoft" | null>(null);
+  const [method, setMethod] = useState<"offline" | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const desktop = isTauriDesktop();
 
   return (
     <div className="launcher-shell flex h-screen w-screen flex-col overflow-hidden text-fg">
@@ -21,7 +21,7 @@ export function AccountWelcome({ onAccount, onSkip }: {
         <h1 className="launcher-heading text-3xl sm:text-4xl">Welcome to Twilight Launcher</h1>
         {method === null ? (
           <div className="flex flex-wrap justify-center gap-3">
-            <button type="button" className="rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-accent-fg" onClick={() => setMethod("microsoft")}>Microsoft</button>
+            <MicrosoftSignIn onAccount={onAccount} />
             <button type="button" className="rounded-xl bg-elevated px-6 py-3 text-sm font-semibold" onClick={() => setMethod("offline")}>Offline</button>
           </div>
         ) : (
@@ -32,9 +32,7 @@ export function AccountWelcome({ onAccount, onSkip }: {
             setBusy(true);
             setError("");
             try {
-              const state = method === "offline"
-                ? await LauncherBridge.createOfflineAccount(value, null)
-                : await LauncherBridge.connectMicrosoftToken(value);
+              const state = await LauncherBridge.createOfflineAccount(value, null);
               onAccount(state);
             } catch (err) {
               setError(String(err));
@@ -42,9 +40,7 @@ export function AccountWelcome({ onAccount, onSkip }: {
               setBusy(false);
             }
           }}>
-            <input autoFocus required disabled={busy} type={method === "microsoft" && desktop ? "password" : "text"}
-              aria-label={method === "offline" ? "Username" : desktop ? "Minecraft access token" : "Demo account name"}
-              placeholder={method === "offline" ? "Username" : desktop ? "Minecraft access token" : "Demo account name"}
+            <input autoFocus required disabled={busy} type="text" aria-label="Username" placeholder="Username"
               className="w-full rounded-xl bg-elevated px-4 py-3 text-sm"
               value={input} onChange={event => setInput(event.currentTarget.value)} />
             <div className="flex gap-3">
@@ -54,7 +50,7 @@ export function AccountWelcome({ onAccount, onSkip }: {
                 setError("");
               }}>Back</button>
               <button disabled={busy || !input.trim()} className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg disabled:opacity-50">
-                {busy ? "Saving…" : method === "offline" ? "Continue" : "Connect"}
+                {busy ? "Saving…" : "Continue"}
               </button>
             </div>
             {error && <p role="alert" className="break-all text-xs text-muted">{error}</p>}

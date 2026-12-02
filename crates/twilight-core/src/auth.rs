@@ -94,6 +94,7 @@ pub fn create_offline_account(username: &str) -> Account {
         active: true,
         access_token: Some("0".to_string()),
         refresh_token: None,
+        access_expires_at: None,
         skin_sha256: None,
         skin_variant: SkinVariant::Classic,
         custom_cape_sha256: None,

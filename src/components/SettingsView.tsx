@@ -1,3 +1,4 @@
+import { MicrosoftSignIn } from "./MicrosoftSignIn";
 import React, { useEffect, useState } from "react";
 import { AccentSettings } from "./AccentSettings";
 import { BackgroundSettings } from "./BackgroundSettings";
@@ -43,9 +44,7 @@ export const SettingsView: React.FC<Props> = ({
   const [javaMajors, setJavaMajors] = useState<number[]>([8, 17, 21, 25]);
   const [installingJavaMajors, setInstallingJavaMajors] = useState<number[]>([]);
   const [offlineName, setOfflineName] = useState("");
-  const [javaToken, setJavaToken] = useState("");
   const [addingOffline, setAddingOffline] = useState(false);
-  const [connectingJava, setConnectingJava] = useState(false);
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -79,23 +78,6 @@ export const SettingsView: React.FC<Props> = ({
       onToast(String(err));
     } finally {
       setAddingOffline(false);
-    }
-  };
-
-  const handleConnectJava = async () => {
-    if (connectingJava) return;
-    const clean = javaToken.trim();
-    if (!clean) return;
-    setConnectingJava(true);
-    try {
-      const next = await LauncherBridge.connectMicrosoftToken(clean);
-      onStateChange(next);
-      setJavaToken("");
-      onToast("Java account connected");
-    } catch (err) {
-      onToast(String(err));
-    } finally {
-      setConnectingJava(false);
     }
   };
 
@@ -209,27 +191,7 @@ export const SettingsView: React.FC<Props> = ({
           {/* Connect Java Account Row */}
           <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium">Java Account</span>
-            <div className="flex items-center gap-2">
-              <input
-                type="password"
-                value={javaToken}
-                disabled={connectingJava}
-                onChange={(e) => setJavaToken(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleConnectJava();
-                }}
-                placeholder="Minecraft access token"
-                className="w-44 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono text-fg focus:outline-none focus:border-fg disabled:opacity-50"
-              />
-              <button
-                type="button"
-                disabled={connectingJava}
-                onClick={() => void handleConnectJava()}
-                className="px-3 py-1.5 rounded-lg bg-fg text-bg text-xs font-semibold disabled:opacity-50"
-              >
-                Connect
-              </button>
-            </div>
+            <MicrosoftSignIn label="Sign in with Microsoft" onAccount={onStateChange} />
           </div>
         </div>
       </section>

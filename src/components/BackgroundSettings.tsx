@@ -1,28 +1,7 @@
 import { useEffect, useState } from "react";
 import type { LauncherSettings } from "../types/launcher";
 
-async function readBackground(file: File): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const scale = Math.min(1, 1920 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Image processing is unavailable.");
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const result = canvas.toDataURL("image/webp", 0.82);
-    if (!/^data:image\/(webp|png);base64,/.test(result) || result.length > 2_000_000) {
-      throw new Error("Choose a smaller background image.");
-    }
-    return result;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+import { readProfileImage } from "../lib/profileImage";
 
 export function BackgroundSettings({ settings, onSave }: {
   settings: LauncherSettings;
@@ -57,7 +36,7 @@ export function BackgroundSettings({ settings, onSave }: {
             onChange={event => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
-              if (file) void update(() => readBackground(file), blur);
+              if (file) void update(() => readProfileImage(file), blur);
             }}
           />
           {image && <button type="button" className="rounded-lg bg-elevated px-3 py-2 text-xs" disabled={busy}
