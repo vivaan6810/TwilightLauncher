@@ -127,12 +127,20 @@ pub struct AvailableUpdate {
 
 #[tauri::command]
 pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
-    Ok(latest(&ctx.http).await?.map(|(v, kind, _)| {
+    Ok(latest(&ctx.http).await?.and_then(|(v, kind, _)| {
         let version = v.to_string();
-        let previous_failure = kind == Package::Portable
-            && ctx.paths.root.join("updates").join(&version).join("portable-failed").is_file();
-        AvailableUpdate { version, previous_failure }
+        let dir = ctx.paths.root.join("updates").join(&version);
+        if kind == Package::Portable && portable_pending(&dir) {
+            return None;
+        }
+        let previous_failure = kind == Package::Portable && dir.join("portable-failed").is_file();
+        Some(AvailableUpdate { version, previous_failure })
     }))
+}
+
+// Windows denies a second open while the helper holds its exclusive handle.
+fn portable_pending(dir: &std::path::Path) -> bool {
+    matches!(std::fs::File::open(dir.join("portable.lock")), Err(e) if e.raw_os_error() == Some(32))
 }
 
 #[tauri::command]
@@ -214,15 +222,23 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
     temp.as_file().sync_all().map_err(err)?;
     if kind == Package::Portable {
         let staged = temp.into_temp_path();
-        let helper = std::process::Command::new("powershell.exe")
+        let mut helper = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", include_str!("portable-update.ps1")])
             .env("TWILIGHT_UPDATE_PID", std::process::id().to_string())
             .env("TWILIGHT_UPDATE_FROM", &*staged)
             .env("TWILIGHT_UPDATE_TO", &dest)
             .env("TWILIGHT_UPDATE_DIGEST", expected)
             .env("TWILIGHT_UPDATE_FAILURE", dir.join("portable-failed"))
+            .env("TWILIGHT_UPDATE_LOCK", dir.join("portable.lock"))
+            .stdout(std::process::Stdio::piped())
             .spawn().map_err(err)?;
-        drop(helper);
+        use std::io::BufRead;
+        let output = helper.stdout.take().ok_or("Missing helper output.")?;
+        let mut ready = String::new();
+        std::io::BufReader::new(output).read_line(&mut ready).map_err(err)?;
+        if ready.trim() != "ready" {
+            return Err("Another portable update is pending, or its helper could not start.".into());
+        }
         staged.keep().map_err(err)?;
         return Ok(());
     }
@@ -250,7 +266,7 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
         Package::Portable => unreachable!(),
     };
     if handoff.is_ok() {
-        if let Some(private) = download_dir { private.keep(); }
+        if let Some(private) = download_dir { let _ = private.keep(); }
     }
     handoff
 }
