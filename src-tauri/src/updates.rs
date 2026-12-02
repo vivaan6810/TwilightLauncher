@@ -130,7 +130,7 @@ pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<Available
     Ok(latest(&ctx.http).await?.and_then(|(v, kind, _)| {
         let version = v.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
-        if kind == Package::Portable && portable_pending(&dir) {
+        if kind == Package::Portable && portable_pending(&portable_lock(&ctx.paths.root)) {
             return None;
         }
         let previous_failure = kind == Package::Portable && dir.join("portable-failed").is_file();
@@ -139,8 +139,12 @@ pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<Available
 }
 
 // Windows denies a second open while the helper holds its exclusive handle.
-fn portable_pending(dir: &std::path::Path) -> bool {
-    matches!(std::fs::File::open(dir.join("portable.lock")), Err(e) if e.raw_os_error() == Some(32))
+fn portable_lock(root: &std::path::Path) -> PathBuf {
+    root.join("updates").join("portable.lock")
+}
+
+fn portable_pending(lock: &std::path::Path) -> bool {
+    matches!(std::fs::File::open(lock), Err(e) if e.raw_os_error() == Some(32))
 }
 
 #[tauri::command]
@@ -229,7 +233,7 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
             .env("TWILIGHT_UPDATE_TO", &dest)
             .env("TWILIGHT_UPDATE_DIGEST", expected)
             .env("TWILIGHT_UPDATE_FAILURE", dir.join("portable-failed"))
-            .env("TWILIGHT_UPDATE_LOCK", dir.join("portable.lock"))
+            .env("TWILIGHT_UPDATE_LOCK", portable_lock(&ctx.paths.root))
             .stdout(std::process::Stdio::piped())
             .spawn().map_err(err)?;
         use std::io::BufRead;
