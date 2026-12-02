@@ -1,0 +1,180 @@
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Visit {
+    pub profile: String,
+    pub kind: String,
+    pub name: String,
+    pub start: i64,
+    pub end: i64,
+}
+
+pub struct Session {
+    file: PathBuf,
+    visits: Vec<Visit>,
+}
+
+impl Session {
+    pub fn new(root: &Path, profile: &str, now: i64) -> Self {
+        Self {
+            file: root
+                .join("activity")
+                .join(format!("{}.json", uuid::Uuid::new_v4())),
+            visits: vec![Visit {
+                profile: profile.into(),
+                kind: "other".into(),
+                name: "Menu / unidentified".into(),
+                start: now,
+                end: now,
+            }],
+        }
+    }
+
+    pub fn observe(&mut self, line: &str, now: i64) {
+        // Only client/server log events can change destinations. Chat messages can contain identical text.
+        let Some((source, message)) = line.split_once("]: ") else {
+            return;
+        };
+        if ![
+            "Render thread/INFO",
+            "Client thread/INFO",
+            "Server thread/INFO",
+        ]
+        .iter()
+        .any(|s| source.contains(s))
+        {
+            return;
+        }
+        let last = self.visits.last_mut().unwrap();
+        let next = if let Some(name) = message
+            .strip_prefix("Connecting to a realm ")
+            .or_else(|| message.strip_prefix("Connecting to Realm "))
+        {
+            ("realm", name)
+        } else if message == "Connecting to a realm" {
+            ("realm", "Unidentified Realm")
+        } else if let Some(address) = message.strip_prefix("Connecting to ") {
+            if last.kind == "realm" {
+                return;
+            }
+            ("server", address)
+        } else if message.starts_with("Starting integrated minecraft server") {
+            ("world", "Unidentified world")
+        } else if let Some(name) = message
+            .strip_prefix("Preparing level \"")
+            .and_then(|s| s.strip_suffix('"'))
+        {
+            ("world", name)
+        } else if let Some(name) = message
+            .strip_prefix("Saving chunks for level 'ServerLevel[")
+            .and_then(|s| s.split_once("]"))
+            .map(|p| p.0)
+        {
+            if last.kind == "world" && last.name == "Unidentified world" {
+                last.name = name.chars().take(256).collect();
+            }
+            return;
+        } else if message == "Stopping server" {
+            // World name is commonly printed while saving, after this marker.
+            return;
+        } else if message.starts_with("Disconnected from")
+            || message.starts_with("Lost connection")
+            || message.starts_with("Stopping worker threads")
+            || message.contains("All dimensions are saved")
+        {
+            ("other", "Menu / unidentified")
+        } else {
+            return;
+        };
+        if next.1.is_empty() {
+            return;
+        }
+        if last.kind == "world" && last.name == "Unidentified world" && next.0 == "world" {
+            last.name = next.1.chars().take(256).collect();
+            return;
+        }
+        let name: String = next.1.chars().take(256).collect();
+        if last.kind == next.0 && last.name == name {
+            return;
+        }
+        let now = now.max(last.start);
+        last.end = now;
+        let profile = last.profile.clone();
+        self.visits.push(Visit {
+            profile,
+            kind: next.0.into(),
+            name,
+            start: now,
+            end: now,
+        });
+    }
+
+    pub fn checkpoint(&mut self, now: i64) -> Result<()> {
+        let last = self.visits.last_mut().unwrap();
+        last.end = now.max(last.start);
+        let dir = self.file.parent().unwrap();
+        fs::create_dir_all(dir)?;
+        let file = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(file.as_file(), &self.visits)?;
+        file.persist(&self.file)?;
+        Ok(())
+    }
+}
+
+pub fn history(root: &Path) -> Result<Vec<Visit>> {
+    let entries = match fs::read_dir(root.join("activity")) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.into()),
+    };
+    let mut all = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(file) = fs::File::open(path) {
+            if let Ok(visits) = serde_json::from_reader::<_, Vec<Visit>>(file) {
+                all.extend(visits);
+            }
+        }
+    }
+    Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tracks_destinations_and_replaces_checkpoints() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut s = Session::new(dir.path(), "Profile", 1);
+        for (time, message) in [
+            (3, "Starting integrated minecraft server version X"),
+            (8, "Saving chunks for level 'ServerLevel[Home]'/x"),
+            (12, "All dimensions are saved"),
+            (20, "Connecting to mc.example, 25565"),
+            (24, "[CHAT] Connecting to fake"),
+            (30, "Disconnected from Server"),
+            (34, "Connecting to Realm Friends"),
+        ] {
+            s.observe(&format!("[12:00:00] [Render thread/INFO]: {message}"), time);
+        }
+        s.checkpoint(36)?;
+        s.checkpoint(40)?;
+        let records = history(dir.path())?;
+        assert_eq!(records.iter().map(|v| v.end - v.start).sum::<i64>(), 39);
+        for (name, secs) in [("Home", 9), ("mc.example, 25565", 10), ("Friends", 6)] {
+            assert!(records
+                .iter()
+                .any(|v| v.name == name && v.end - v.start == secs));
+        }
+        Ok(())
+    }
+}

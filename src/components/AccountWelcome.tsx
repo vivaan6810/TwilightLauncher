@@ -18,7 +18,7 @@ export function AccountWelcome({ onAccount, onSkip }: {
       <TitleBar />
       <div className="grid flex-1 min-h-0 place-items-center overflow-auto px-5">
         <section className="flex w-full max-w-lg flex-col items-center gap-7 text-center">
-        <h1 className="launcher-heading text-3xl sm:text-4xl">Welcome to Twilight Launcher</h1>
+        <h1 className="launcher-heading text-3xl sm:text-4xl">Welcome to <span className="boot-word">Twilight</span> <span className="boot-word">Launcher</span></h1>
         {method === null ? (
           <div className="flex flex-wrap justify-center gap-3">
             <MicrosoftSignIn onAccount={onAccount} />

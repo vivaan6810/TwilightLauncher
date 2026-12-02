@@ -229,7 +229,6 @@ where
         }
     }
 
-    on_progress("Launching Minecraft...".to_string(), 1.0);
 
     let mut cmd = Command::new(&program);
     cmd.args(&final_args)
@@ -253,14 +252,30 @@ where
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let status = drain_pipes_with_exit(
-        stdout,
-        stderr,
-        child.wait(),
-        POST_EXIT_PIPE_DRAIN_TIMEOUT,
-        &on_log_line,
-    )
-    .await;
+    on_progress("Launching Minecraft...".to_string(), 1.0);
+    let started = std::time::Instant::now();
+    let wall_start = chrono::Utc::now().timestamp();
+    let now = || wall_start + started.elapsed().as_secs() as i64;
+    let activity = std::sync::Mutex::new(crate::activity::Session::new(paths.root_path(), &profile.id, now()));
+    let track_log = |line: String| {
+        activity.lock().unwrap().observe(&line, now());
+        on_log_line(line);
+    };
+    let wait = drain_pipes_with_exit(stdout, stderr, child.wait(), POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
+    tokio::pin!(wait);
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let status = loop {
+        tokio::select! {
+            result = &mut wait => break result,
+            _ = timer.tick() => if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
+                eprintln!("Could not save playtime: {error}");
+            },
+        }
+    };
+    if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
+        eprintln!("Could not save final playtime: {error}");
+    }
     Ok(status?.code().unwrap_or(-1))
 }
 

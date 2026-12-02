@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Archive,
+  ChartColumn,
   Command,
   Compass,
   Home,
@@ -23,15 +24,15 @@ import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { StartScreen } from "./components/StartScreen";
-import { ProfileWorkspace } from "./components/ProfileWorkspace";
-import { ModrinthBrowser } from "./components/ModrinthBrowser";
-import { SettingsView } from "./components/SettingsView";
+const ProfileWorkspace = React.lazy(() => import("./components/ProfileWorkspace").then(m => ({default:m.ProfileWorkspace})));
+const ModrinthBrowser = React.lazy(() => import("./components/ModrinthBrowser").then(m => ({default:m.ModrinthBrowser})));
+const SettingsView = React.lazy(() => import("./components/SettingsView").then(m => ({default:m.SettingsView})));
 
+const Statistics = React.lazy(() => import("./components/Statistics").then(m=>({default:m.Statistics})));
 const WardrobeView = React.lazy(() => import("./components/WardrobeView"));
 
 export const App: React.FC = () => {
   const [skippedAccounts, setSkippedAccounts] = useState(false);
-  const [startupElapsed, setStartupElapsed] = useState(false);
   const [state, setState] = useState<LauncherStateSnapshot | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const [loadingState, setLoadingState] = useState(false);
@@ -39,7 +40,7 @@ export const App: React.FC = () => {
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [screen, setScreen] = useState<
-    "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves"
+    "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
   >("home");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
@@ -90,8 +91,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     void loadLauncherState();
     void loadMcVersions();
-    const startupTimer = window.setTimeout(() => setStartupElapsed(true), 420);
-    return () => window.clearTimeout(startupTimer);
   }, []);
 
   useEffect(() => {
@@ -167,7 +166,7 @@ export const App: React.FC = () => {
     }
   };
 
-  if (!state || !startupElapsed) {
+  if (!state) {
     return (
       <div className="launcher-shell h-screen w-screen flex flex-col text-fg overflow-hidden">
         <TitleBar />
@@ -208,6 +207,7 @@ export const App: React.FC = () => {
     { id: "modrinth" as const, label: "Modrinth", icon: Compass },
     { id: "accounts" as const, label: "Wardrobe", icon: User },
     { id: "settings" as const, label: "Settings", icon: SettingsIcon },
+    { id: "statistics" as const, label: "Statistics", icon: ChartColumn },
     { id: "saves" as const, label: "Saves", icon: Archive },
   ];
 
@@ -295,7 +295,7 @@ export const App: React.FC = () => {
               />
             </Suspense>
           ) : (
-            <div className="max-w-5xl mx-auto">
+            <Suspense fallback={<span role="status">Loading…</span>}><div className="max-w-5xl mx-auto">
               {screen === "home" && (
                 <StartScreen
                   profiles={state.profiles}
@@ -373,6 +373,7 @@ export const App: React.FC = () => {
                 />
               )}
 
+              {screen === "statistics" && <Statistics />}
               {screen === "saves" && <SavesView profiles={state.profiles} />}
               {screen === "settings" && (
                 <SettingsView
@@ -391,7 +392,7 @@ export const App: React.FC = () => {
                   onToast={showToast}
                 />
               )}
-            </div>
+            </div></Suspense>
           )}
         </main>
       </div>
@@ -410,7 +411,7 @@ export const App: React.FC = () => {
         }}
         onNavigate={(target) =>
           setScreen(
-            target as "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves"
+            target as "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
           )
         }
         onSwitchAccount={async (id) => {
