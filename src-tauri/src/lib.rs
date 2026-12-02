@@ -1,3 +1,4 @@
+mod updates;
 mod microsoft;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -17,6 +18,7 @@ pub struct AppContext {
     pub http: reqwest::Client,
     pub state: Mutex<LauncherStateSnapshot>,
     renewal: tokio::sync::Mutex<()>,
+    updating: tokio::sync::Mutex<()>,
     microsoft: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
     profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
@@ -91,6 +93,12 @@ fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot
         account.refresh_token = None;
     }
     snapshot
+}
+
+#[tauri::command]
+async fn play_history(ctx: State<'_, AppContext>) -> Result<Vec<twilight_core::activity::Visit>, String> {
+    let root = ctx.paths.root.clone();
+    tokio::task::spawn_blocking(move || twilight_core::activity::history(&root)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())
 }
 
 #[tauri::command]
@@ -925,7 +933,7 @@ pub fn run() {
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
     let initial_state = twilight_core::load_or_init_state(&paths).expect("Failed loading TwilightLauncher state");
     let http = reqwest::Client::builder()
-        .user_agent("TwilightLauncher/1.0.1 (github.com/vivo6810/minecraftlauncher)")
+        .user_agent(concat!("TwilightLauncher/", env!("CARGO_PKG_VERSION"), " (github.com/vivo6810/minecraftlauncher)"))
         .build()
         .expect("Failed building HTTP client");
 
@@ -934,6 +942,7 @@ pub fn run() {
             paths,
             http,
             state: Mutex::new(initial_state),
+            updating: Default::default(),
             microsoft: Mutex::new(None),
             renewal: tokio::sync::Mutex::new(()),
             profile_activity: Mutex::new(HashMap::new()),
@@ -943,6 +952,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_launcher_state,
+            play_history,
+            updates::check_update,
+            updates::install_update,
             save_world,
             list_world_saves,
             restore_world_save,
