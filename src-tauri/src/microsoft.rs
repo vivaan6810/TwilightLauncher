@@ -50,6 +50,7 @@ fn client_id() -> Result<String, String> {
 async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<Value, String> {
     let response = http
         .post(url)
+        .timeout(Duration::from_secs(30))
         .json(&body)
         .send()
         .await
@@ -66,14 +67,17 @@ async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<
         .map_err(|_| format!("Invalid {label} response."))
 }
 
-async fn minecraft_token(
+async fn microsoft_tokens(
     http: &Client,
     id: &str,
     prompt: Channel<Prompt>,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     let device: Device = http
         .post(DEVICE)
-        .form(&[("client_id", id), ("scope", "XboxLive.signin")])
+        .form(&[
+            ("client_id", id),
+            ("scope", "XboxLive.signin offline_access"),
+        ])
         .send()
         .await
         .map_err(|_| "Could not reach Microsoft.")?
@@ -131,7 +135,7 @@ async fn minecraft_token(
                 .await
                 .map_err(|_| "Invalid Microsoft token response.")?;
             if ok {
-                return Ok(field(&body, "access_token")?.to_owned());
+                return Ok(body);
             }
             match body["error"].as_str() {
                 Some("authorization_pending") => (),
@@ -144,9 +148,12 @@ async fn minecraft_token(
             }
         }
     };
-    let ms = timeout(Duration::from_secs(device.expires_in), poll)
+    timeout(Duration::from_secs(device.expires_in), poll)
         .await
-        .map_err(|_| "Code expired. Start sign-in again.")??;
+        .map_err(|_| "Code expired. Start sign-in again.")?
+}
+
+async fn minecraft_session(http: &Client, ms: &str) -> Result<(String, i64), String> {
     let xbox = exchange(http, "https://user.auth.xboxlive.com/user/authenticate",
         json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"}), "Xbox Live").await?;
     let xsts = exchange(http, "https://xsts.auth.xboxlive.com/xsts/authorize",
@@ -159,7 +166,14 @@ async fn minecraft_token(
         "Minecraft Services",
     )
     .await?;
-    Ok(field(&mc, "access_token")?.to_owned())
+    let lifetime = mc["expires_in"]
+        .as_i64()
+        .filter(|v| *v > 0)
+        .ok_or("Missing Minecraft session lifetime.")?;
+    Ok((
+        field(&mc, "access_token")?.to_owned(),
+        chrono::Utc::now().timestamp().saturating_add(lifetime),
+    ))
 }
 
 #[tauri::command]
@@ -181,13 +195,15 @@ pub async fn sign_in_microsoft(
     let (sender, cancelled) = tokio::sync::oneshot::channel();
     *ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")? = Some((attempt.clone(), sender));
     let fetch = async {
-        let token = minecraft_token(&ctx.http, &id, prompt).await?;
+        let ms = microsoft_tokens(&ctx.http, &id, prompt).await?;
+        let refresh = field(&ms, "refresh_token")?.to_owned();
+        let (token, expires) = minecraft_session(&ctx.http, field(&ms, "access_token")?).await?;
         let (uuid, username, capes) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &token).await
             .map_err(|_| "Could not load a Minecraft Java profile. Check Java Edition access on this Microsoft account.")?;
         if uuid.is_empty() {
             return Err("Missing Java profile ID.".to_string());
         }
-        Ok((token, uuid, username, capes))
+        Ok((token, refresh, expires, uuid, username, capes))
     };
     let result = tokio::select! {
         _ = cancelled => return Err("Sign-in cancelled.".into()),
@@ -198,7 +214,7 @@ pub async fn sign_in_microsoft(
         return Err("Sign-in cancelled.".into());
     }
     active.take();
-    let (token, uuid, username, capes) = result?;
+    let (token, refresh, expires, uuid, username, capes) = result?;
     let mut state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?;
     let mut next = state.clone();
     for a in &mut next.accounts {
@@ -215,6 +231,8 @@ pub async fn sign_in_microsoft(
     {
         a.username = username;
         a.access_token = Some(token);
+        a.refresh_token = Some(refresh);
+        a.access_expires_at = Some(expires);
         a.active = true;
         a.official_capes = capes;
         a.official_cape_id = cape;
@@ -226,7 +244,8 @@ pub async fn sign_in_microsoft(
             account_type: AccountType::Microsoft,
             active: true,
             access_token: Some(token),
-            refresh_token: None,
+            refresh_token: Some(refresh),
+            access_expires_at: Some(expires),
             skin_sha256: None,
             skin_variant: SkinVariant::Classic,
             custom_cape_sha256: None,
@@ -238,4 +257,91 @@ pub async fn sign_in_microsoft(
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *state = next.clone();
     Ok(crate::public_snapshot(next))
+}
+
+fn update_session(
+    ctx: &AppContext,
+    previous: &Account,
+    change: impl FnOnce(&mut Account),
+) -> Result<Account, String> {
+    let mut state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?;
+    let mut next = state.clone();
+    let account = next
+        .accounts
+        .iter_mut()
+        .find(|a| a.id == previous.id)
+        .ok_or("Account removed.")?;
+    if account.refresh_token != previous.refresh_token
+        || account.access_token != previous.access_token
+    {
+        return Err("Account changed during renewal. Try again.".into());
+    }
+    change(account);
+    let updated = account.clone();
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *state = next;
+    Ok(updated)
+}
+
+pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, String> {
+    let _guard = ctx.renewal.lock().await;
+    let mut account = ctx
+        .state
+        .lock()
+        .map_err(|_| "Accounts unavailable.")?
+        .accounts
+        .iter()
+        .find(|a| a.id == id)
+        .cloned()
+        .ok_or("Account unavailable.")?;
+    if account.account_type == AccountType::Offline
+        || (account.access_token.is_some()
+            && account
+                .access_expires_at
+                .is_none_or(|expiry| expiry > chrono::Utc::now().timestamp() + 120))
+    {
+        return Ok(account);
+    }
+    let reconnect = "Microsoft session expired. Sign in again in Settings.";
+    let refresh = account.refresh_token.as_deref().ok_or(reconnect)?;
+    let response = ctx
+        .http
+        .post(TOKEN)
+        .timeout(Duration::from_secs(30))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", client_id()?.as_str()),
+            ("refresh_token", refresh),
+        ])
+        .send()
+        .await
+        .map_err(|_| "Could not reach Microsoft to renew the session.")?;
+    let ok = response.status().is_success();
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|_| "Invalid Microsoft renewal response.")?;
+    if !ok {
+        if body["error"] == "invalid_grant" {
+            update_session(ctx, &account, |a| {
+                a.refresh_token = None;
+                a.access_token = None;
+            })?;
+            return Err(reconnect.into());
+        }
+        return Err("Microsoft could not renew the session. Try again.".into());
+    }
+    if let Some(rotated) = body["refresh_token"]
+        .as_str()
+        .filter(|v| !v.is_empty() && *v != refresh)
+    {
+        account = update_session(ctx, &account, |a| {
+            a.refresh_token = Some(rotated.to_owned())
+        })?;
+    }
+    let (token, expiry) = minecraft_session(&ctx.http, field(&body, "access_token")?).await?;
+    update_session(ctx, &account, |a| {
+        a.access_token = Some(token);
+        a.access_expires_at = Some(expiry);
+    })
 }

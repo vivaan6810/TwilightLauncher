@@ -16,6 +16,7 @@ pub struct AppContext {
     pub paths: LauncherPaths,
     pub http: reqwest::Client,
     pub state: Mutex<LauncherStateSnapshot>,
+    renewal: tokio::sync::Mutex<()>,
     microsoft: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
     profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
@@ -293,6 +294,7 @@ async fn sync_latest_premium_skin(
     my_seq: u64,
 ) -> Result<(), String> {
     let _serial = ctx.skin_sync_lock.lock().await;
+    microsoft::current_account(ctx, account_id).await?;
 
     let upload_info = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -459,6 +461,7 @@ async fn select_official_cape_cmd(
     account_id: String,
     cape_id: Option<String>,
 ) -> Result<LauncherStateSnapshot, String> {
+    microsoft::current_account(&ctx, &account_id).await?;
     let token = {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let mut tok = None;
@@ -824,6 +827,8 @@ async fn launch_profile_cmd(
         (guard.settings.clone(), prof, acct)
     };
 
+    let account = microsoft::current_account(&ctx, &account.id).await?;
+
     // Execute user's configured WindowLaunchAction when game starts
     let app_for_prog = app.clone();
     let window_action = settings.window_launch_action;
@@ -918,6 +923,7 @@ pub fn run() {
             http,
             state: Mutex::new(initial_state),
             microsoft: Mutex::new(None),
+            renewal: tokio::sync::Mutex::new(()),
             profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),

@@ -123,6 +123,6 @@ TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher.AppImage
 ```
 
 The launcher opens Microsoft's verification page and displays a short code.
-Sign in with the account that has Java Edition access. When its Minecraft
-session expires, sign in again from Settings. The client ID is public. A
+Sign in with the account that has Java Edition access. Twilight renews the session before launching or syncing wardrobe changes.
+Accounts added before renewal support need one new sign-in to enable it. The client ID is public. A
 client secret is unnecessary for this flow.
