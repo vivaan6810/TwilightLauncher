@@ -133,14 +133,20 @@ fn delete_profile(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<Vec<Profile>, String> {
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
-    guard.profiles.retain(|p| p.id != profile_id);
-    let prof_dir = ctx.paths.profile_dir(&profile_id);
-    if prof_dir.exists() {
-        let _ = std::fs::remove_dir_all(prof_dir);
+    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+    if !guard.profiles.iter().any(|profile| profile.id == profile_id) {
+        return Err("Profile not found".into());
     }
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
+    let prof_dir = ctx.paths.profile_dir(&profile_id).map_err(|e| e.to_string())?;
+    match std::fs::remove_dir_all(prof_dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
+    let mut next = guard.clone();
+    next.profiles.retain(|p| p.id != profile_id);
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next;
     Ok(guard.profiles.clone())
 }
 
@@ -514,6 +520,7 @@ async fn install_modrinth_to_profile_cmd(
     kind: ModrinthContentKind,
     datapack_target: Option<DatapackInstallTarget>,
 ) -> Result<Vec<String>, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let profile = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         guard
@@ -622,6 +629,7 @@ fn explorer_create_dir(
     profile_id: String,
     relative_dir: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::create_profile_subfolder(&ctx.paths, &profile_id, &relative_dir)
         .map_err(|e| e.to_string())
 }
@@ -670,6 +678,7 @@ fn explorer_extract_archive(
     profile_id: String,
     archive_relative_path: String,
 ) -> Result<usize, String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::extract_archive_inside_profile(
         &ctx.paths,
         &profile_id,
@@ -686,6 +695,7 @@ fn explorer_rename_or_move(
     from_rel: String,
     to_rel: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::rename_or_move_profile_entry(&ctx.paths, &profile_id, &from_rel, &to_rel)
         .map_err(|e| e.to_string())
 }
@@ -696,6 +706,7 @@ fn explorer_delete_entry(
     profile_id: String,
     relative_path: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::delete_profile_entry(&ctx.paths, &profile_id, &relative_path)
         .map_err(|e| e.to_string())
 }
@@ -717,6 +728,7 @@ fn config_write_text(
     relative_path: String,
     content: String,
 ) -> Result<(), String> {
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::write_profile_text_file(&ctx.paths, &profile_id, &relative_path, &content)
         .map_err(|e| e.to_string())
 }

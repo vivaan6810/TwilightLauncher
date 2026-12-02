@@ -359,7 +359,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
       }} />}
       {/* GENERAL */}
       {tab === "overview" && <>
-        <ProfileWorlds profile={profile} running={running} />
+        <ProfileWorlds key={profile.id} profile={profile} running={running} />
         <div className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
           <ProfileArtwork profile={profile} onSave={onSaveProfile} />
           <div className="px-4 py-3 flex items-center justify-between gap-3">

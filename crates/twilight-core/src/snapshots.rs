@@ -190,7 +190,7 @@ mod tests {
         )?)?;
         assert!(archive.file_names().any(|n| n == "region/r.0.0.mca"));
         assert!(!archive.file_names().any(|n| n == "session.lock"));
-        fs::remove_dir_all(paths.profile_dir("profile-a"))?;
+        fs::remove_dir_all(paths.profile_dir("profile-a")?)?;
         let dir = directory(&paths)?;
         fs::write(dir.join(format!("{}.zip", Uuid::new_v4())), b"broken")?;
         fs::copy(
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(
             fs::read(
                 paths
-                    .profile_dir("profile-b")
+                    .profile_dir("profile-b")?
                     .join("saves")
                     .join(first)
                     .join("level.dat")
