@@ -9,13 +9,21 @@ export function UpdatePrompt() {
   const [done, setDone] = useState(false);
   useEffect(() => {
     let active = true;
-    if (isTauriDesktop()) invoke<{version: string; previous_failure: boolean} | null>("check_update").then(update => {
-      if (active && update) {
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const update = await invoke<{version: string; previous_failure: boolean; pending: boolean} | null>("check_update");
+        if (!active || !update) return;
+        if (update.pending) {
+          timer = setTimeout(check, 3000);
+          return;
+        }
         setVersion(update.version);
         if (update.previous_failure) setError("The previous update failed. Close other Twilight windows, then press Continue to retry.");
-      }
-    }).catch(() => {});
-    return () => { active = false; };
+      } catch { /* Offline launches can continue normally. */ }
+    }
+    if (isTauriDesktop()) void check();
+    return () => { active = false; clearTimeout(timer); };
   }, []);
   if (!version) return null;
   return <dialog open aria-modal="true" aria-labelledby="update-title" ref={el=>{ if (el && !el.matches(":modal")) { el.close(); el.showModal(); } }} onCancel={e=>{e.preventDefault(); if (!busy) setVersion(null);}}

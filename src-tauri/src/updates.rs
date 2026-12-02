@@ -123,18 +123,19 @@ fn err(e: impl std::fmt::Display) -> String {
 pub struct AvailableUpdate {
     version: String,
     previous_failure: bool,
+    pending: bool,
 }
 
 #[tauri::command]
 pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
-    Ok(latest(&ctx.http).await?.and_then(|(v, kind, _)| {
+    if installed() == Some(Package::Portable) && portable_pending(&portable_lock(&ctx.paths.root)) {
+        return Ok(Some(AvailableUpdate { version: String::new(), previous_failure: false, pending: true }));
+    }
+    Ok(latest(&ctx.http).await?.map(|(v, kind, _)| {
         let version = v.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
-        if kind == Package::Portable && portable_pending(&portable_lock(&ctx.paths.root)) {
-            return None;
-        }
         let previous_failure = kind == Package::Portable && dir.join("portable-failed").is_file();
-        Some(AvailableUpdate { version, previous_failure })
+        AvailableUpdate { version, previous_failure, pending: false }
     }))
 }
 
