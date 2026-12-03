@@ -386,7 +386,9 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
             .map_err(|e| e.to_string())?;
         a.skin_sha256 = Some(item.sha256.clone());
         a.skin_variant = variant;
-        if !next.wardrobe.iter().any(|w| w.sha256 == item.sha256 && w.kind == item.kind) {
+        if let Some(existing) = next.wardrobe.iter_mut().find(|w| w.sha256 == item.sha256 && w.kind == item.kind) {
+            existing.variant = variant;
+        } else {
             next.wardrobe.insert(0, item);
         }
     }

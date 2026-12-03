@@ -18,9 +18,10 @@ interface Props {
   state: LauncherStateSnapshot;
   onStateChange: (next: LauncherStateSnapshot) => void;
   onToast: (msg: string) => void;
+  onRefresh: (accountId: string, next: LauncherStateSnapshot) => void;
 }
 
-export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast }) => {
+export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, onRefresh }) => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [renderLeftContent, setRenderLeftContent] = useState(true);
   const [pendingSkinSyncRetry, setPendingSkinSyncRetry] = useState(false);
@@ -42,15 +43,15 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
   }, [activeAccount?.id]);
 
   const [loadingAppearance, setLoadingAppearance] = useState(false);
-  const callbacks = useRef({onStateChange, onToast});
-  callbacks.current = {onStateChange, onToast};
+  const callbacks = useRef({onRefresh, onToast});
+  callbacks.current = {onRefresh, onToast};
   useEffect(() => {
     if (!activeAccount || !isMicrosoft || !isTauriDesktop()) return;
     let current = true;
     const seq = wardrobeReqSeqRef.current;
     setLoadingAppearance(true);
     invoke<LauncherStateSnapshot>("refresh_wardrobe", {accountId: activeAccount.id})
-      .then(next => { if (current && seq === wardrobeReqSeqRef.current) callbacks.current.onStateChange(next); })
+      .then(next => { if (current && seq === wardrobeReqSeqRef.current) callbacks.current.onRefresh(activeAccount.id, next); })
       .catch(error => { if (current) callbacks.current.onToast(String(error)); })
       .finally(() => { if (current) setLoadingAppearance(false); });
     return () => { current = false; };
@@ -616,7 +617,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
             label="Skin arm model"
             items={[{ value: "classic", label: "Wide" }, { value: "slim", label: "Slim" }]}
             value={skinVariant}
-            disabled={!activeAccount || retryingSkinSync}
+            disabled={!activeAccount || retryingSkinSync || (isMicrosoft && (loadingAppearance || !activeSkinUrl))}
             onChange={(variant) => void handleSwitchVariant(variant)}
           />
         </div>
