@@ -41,24 +41,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Microsoft registration for release builds
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          CLIENT_ID: ${{ vars.TWILIGHT_MICROSOFT_CLIENT_ID }}
-        run: |
-          if [[ ! "$CLIENT_ID" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
-            echo "::error::Set the public TWILIGHT_MICROSOFT_CLIENT_ID repository variable to an authorized Microsoft application ID, then rerun this build."
-            exit 1
-          fi
-
-          # Exercise the same public-client flow as the desktop app without logging or polling a code.
-          curl --fail --silent --show-error --max-time 20 --retry 2 \
-            --data-urlencode "client_id=$CLIENT_ID" \
-            --data-urlencode "scope=XboxLive.signin offline_access" \
-            https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode |
-            jq -e '(.device_code | type == "string" and length > 0)' >/dev/null
-
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:

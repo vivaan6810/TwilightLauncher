@@ -43,6 +43,8 @@ export const SettingsView: React.FC<Props> = ({
   const [javas, setJavas] = useState<JavaRuntimeInfo[]>([]);
   const [javaMajors, setJavaMajors] = useState<number[]>([8, 17, 21, 25]);
   const [installingJavaMajors, setInstallingJavaMajors] = useState<number[]>([]);
+  const [clientId, setClientId] = useState(settings.microsoft_client_id ?? "");
+  const [savingId, setSavingId] = useState(false);
   const [offlineName, setOfflineName] = useState("");
   const [addingOffline, setAddingOffline] = useState(false);
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
@@ -188,6 +190,22 @@ export const SettingsView: React.FC<Props> = ({
             </div>
           </div>
 
+          <details className="px-5 py-2 text-xs">
+            <summary className="cursor-pointer text-muted">Microsoft application ID</summary>
+            <form className="mt-2 flex gap-2" onSubmit={async event => {
+              event.preventDefault();
+              setSavingId(true);
+              try {
+                await onSaveSettings({...settings, microsoft_client_id: clientId.trim() || null});
+              } catch (error) { onToast(String(error)); }
+              finally { setSavingId(false); }
+            }}>
+              <input aria-label="Public Microsoft application ID" placeholder="Use launcher default" value={clientId}
+                onChange={e => setClientId(e.target.value.trim())} pattern="[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"
+                className="min-w-0 flex-1 rounded-lg bg-elevated px-3 py-2" />
+              <button disabled={savingId || clientId === (settings.microsoft_client_id ?? "")}>Save</button>
+            </form>
+          </details>
           {/* Connect Java Account Row */}
           <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium">Java Account</span>

@@ -63,6 +63,7 @@ impl Default for TwilightShieldConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LauncherSettings {
+    pub microsoft_client_id: Option<String>,
     /// Configurable window action when Minecraft starts. Defaults to Minimize.
     pub window_launch_action: WindowLaunchAction,
     /// Automatically pass --fullscreen to Minecraft on launch. Defaults to false (OFF).
@@ -89,6 +90,7 @@ pub struct LauncherSettings {
 impl Default for LauncherSettings {
     fn default() -> Self {
         Self {
+            microsoft_client_id: None,
             window_launch_action: WindowLaunchAction::Minimize,
             auto_fullscreen: false,
             restore_on_game_close: true,
@@ -241,6 +243,8 @@ pub struct Account {
     pub active: bool,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
+    #[serde(default)]
+    pub microsoft_token_client_id: Option<String>,
     pub access_expires_at: Option<i64>,
     pub skin_sha256: Option<String>,
     #[serde(default)]

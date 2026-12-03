@@ -40,11 +40,14 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("Sign-in response is missing {key}."))
 }
 
-fn client_id() -> Result<String, String> {
-    std::env::var("TWILIGHT_MICROSOFT_CLIENT_ID").ok()
-        .or_else(|| option_env!("TWILIGHT_MICROSOFT_CLIENT_ID").map(String::from))
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| "Microsoft sign-in is awaiting Twilight Launcher’s app registration. You can use Offline in the meantime.".into())
+fn client_id(ctx: &AppContext) -> Result<String, String> {
+    let configured = ctx.state.lock().map_err(|_| "Settings unavailable.")?.settings.microsoft_client_id.clone();
+    [configured, std::env::var("TWILIGHT_MICROSOFT_CLIENT_ID").ok(),
+        option_env!("TWILIGHT_MICROSOFT_CLIENT_ID").map(String::from)]
+        .into_iter().flatten().find_map(|s| {
+            let id = s.trim();
+            (!id.is_empty()).then(|| id.to_owned())
+        }).ok_or_else(|| "Add a Microsoft application ID in Settings → Accounts, then sign in again.".into())
 }
 
 async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<Value, String> {
@@ -191,7 +194,7 @@ pub async fn sign_in_microsoft(
     attempt: String,
     prompt: Channel<Prompt>,
 ) -> Result<LauncherStateSnapshot, String> {
-    let id = client_id()?;
+    let id = client_id(&ctx)?;
     let (sender, cancelled) = tokio::sync::oneshot::channel();
     *ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")? = Some((attempt.clone(), sender));
     let fetch = async {
@@ -232,6 +235,7 @@ pub async fn sign_in_microsoft(
         a.username = username;
         a.access_token = Some(token);
         a.refresh_token = Some(refresh);
+        a.microsoft_token_client_id = Some(id.clone());
         a.access_expires_at = Some(expires);
         a.active = true;
         a.official_capes = capes;
@@ -245,6 +249,7 @@ pub async fn sign_in_microsoft(
             active: true,
             access_token: Some(token),
             refresh_token: Some(refresh),
+            microsoft_token_client_id: Some(id),
             access_expires_at: Some(expires),
             skin_sha256: None,
             pending_skin_upload: false,
@@ -305,13 +310,17 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
     }
     let reconnect = "Microsoft session expired. Sign in again in Settings.";
     let refresh = account.refresh_token.as_deref().ok_or(reconnect)?;
+    let registration = match &account.microsoft_token_client_id {
+        Some(id) => id.clone(),
+        None => client_id(ctx)?,
+    };
     let response = ctx
         .http
         .post(TOKEN)
         .timeout(Duration::from_secs(30))
         .form(&[
             ("grant_type", "refresh_token"),
-            ("client_id", client_id()?.as_str()),
+            ("client_id", registration.as_str()),
             ("refresh_token", refresh),
         ])
         .send()
@@ -343,6 +352,7 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
     let (token, expiry) = minecraft_session(&ctx.http, field(&body, "access_token")?).await?;
     update_session(ctx, &account, |a| {
         a.access_token = Some(token);
+        a.microsoft_token_client_id = Some(registration);
         a.access_expires_at = Some(expiry);
     })
 }

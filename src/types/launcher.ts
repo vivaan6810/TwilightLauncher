@@ -36,6 +36,7 @@ export interface TwilightShieldConfig {
 }
 
 export interface LauncherSettings {
+  microsoft_client_id?: string | null;
   window_launch_action: WindowLaunchAction;
   auto_fullscreen: boolean;
   restore_on_game_close: boolean;
