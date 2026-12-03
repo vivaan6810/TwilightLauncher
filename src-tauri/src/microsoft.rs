@@ -40,8 +40,7 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("Sign-in response is missing {key}."))
 }
 
-fn client_id(ctx: &AppContext) -> Result<String, String> {
-    let configured = ctx.state.lock().map_err(|_| "Settings unavailable.")?.settings.microsoft_client_id.clone();
+fn client_id(configured: Option<String>) -> Result<String, String> {
     [configured, std::env::var("TWILIGHT_MICROSOFT_CLIENT_ID").ok(),
         option_env!("TWILIGHT_MICROSOFT_CLIENT_ID").map(String::from)]
         .into_iter().flatten().find_map(|s| {
@@ -194,7 +193,7 @@ pub async fn sign_in_microsoft(
     attempt: String,
     prompt: Channel<Prompt>,
 ) -> Result<LauncherStateSnapshot, String> {
-    let id = client_id(&ctx)?;
+    let id = client_id(ctx.state.lock().map_err(|_| "Settings unavailable.")?.settings.microsoft_client_id.clone())?;
     let (sender, cancelled) = tokio::sync::oneshot::channel();
     *ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")? = Some((attempt.clone(), sender));
     let fetch = async {
@@ -312,7 +311,7 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
     let refresh = account.refresh_token.as_deref().ok_or(reconnect)?;
     let registration = match &account.microsoft_token_client_id {
         Some(id) => id.clone(),
-        None => client_id(ctx)?,
+        None => client_id(None).map_err(|_| reconnect)?,
     };
     let response = ctx
         .http
@@ -332,7 +331,7 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
         .await
         .map_err(|_| "Invalid Microsoft renewal response.")?;
     if !ok {
-        if body["error"] == "invalid_grant" {
+        if body["error"] == "invalid_grant" && account.microsoft_token_client_id.is_some() {
             update_session(ctx, &account, |a| {
                 a.refresh_token = None;
                 a.access_token = None;
@@ -341,18 +340,16 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
         }
         return Err("Microsoft could not renew the session. Try again.".into());
     }
-    if let Some(rotated) = body["refresh_token"]
-        .as_str()
-        .filter(|v| !v.is_empty() && *v != refresh)
-    {
+    let rotated = body["refresh_token"].as_str().filter(|v| !v.is_empty() && *v != refresh);
+    if rotated.is_some() || account.microsoft_token_client_id.is_none() {
         account = update_session(ctx, &account, |a| {
-            a.refresh_token = Some(rotated.to_owned())
+            a.microsoft_token_client_id = Some(registration);
+            if let Some(value) = rotated { a.refresh_token = Some(value.to_owned()); }
         })?;
     }
     let (token, expiry) = minecraft_session(&ctx.http, field(&body, "access_token")?).await?;
     update_session(ctx, &account, |a| {
         a.access_token = Some(token);
-        a.microsoft_token_client_id = Some(registration);
         a.access_expires_at = Some(expiry);
     })
 }

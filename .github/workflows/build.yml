@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      repair_release:
+        description: Rebuild assets of an existing release from its exact tagged source
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -122,7 +127,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.repair_release && startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
     needs: build-desktop
@@ -140,11 +145,16 @@ jobs:
       - name: Publish a new version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPAIR_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.repair_release }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           VERSION="$(jq -r '.version' src-tauri/tauri.conf.json)"
           TAG="v${VERSION}"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+            echo "::error::Tag and embedded app version differ."
+            exit 1
+          fi
           cd release-assets
           files=(*)
           if [ "${#files[@]}" -eq 0 ]; then
@@ -157,6 +167,15 @@ jobs:
           # Upload to a draft so interrupted uploads can resume before the version goes live.
           if info=$(gh release view "${TAG}" --json isDraft,targetCommitish); then
             if [[ $(jq -r '.isDraft' <<<"$info") != true ]]; then
+              if [[ "$REPAIR_RELEASE" == true ]]; then
+                git fetch --no-tags origin "refs/tags/${TAG}"
+                [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$GITHUB_SHA" ]] || {
+                  echo "::error::A release repair must use the exact tagged source."
+                  exit 1
+                }
+                gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
+                exit 0
+              fi
               echo "::error::Release ${TAG} already exists. Bump the version for a different build."
               exit 1
             fi
