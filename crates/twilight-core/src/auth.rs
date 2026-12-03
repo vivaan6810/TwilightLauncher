@@ -229,7 +229,7 @@ pub async fn select_official_mojang_cape(
 pub async fn fetch_mojang_premium_profile(
     client: &reqwest::Client,
     mc_access_token: &str,
-) -> Result<(String, String, Vec<OfficialMojangCape>)> {
+) -> Result<(String, String, Vec<OfficialMojangCape>, Option<(String, SkinVariant)>)> {
     let val: serde_json::Value = client
         .get("https://api.minecraftservices.com/minecraft/profile")
         .bearer_auth(mc_access_token)
@@ -252,5 +252,14 @@ pub async fn fetch_mojang_premium_profile(
             });
         }
     }
-    Ok((uuid, name, capes))
+    let skin = val["skins"].as_array().and_then(|skins| skins.iter().find(|s| {
+        s["state"].as_str().is_some_and(|state| state.eq_ignore_ascii_case("ACTIVE"))
+    })).and_then(|s| {
+        let url = s["url"].as_str()?;
+        let variant = if s["variant"].as_str().is_some_and(|v| v.eq_ignore_ascii_case("SLIM")) {
+            SkinVariant::Slim
+        } else { SkinVariant::Classic };
+        Some((url.to_owned(), variant))
+    });
+    Ok((uuid, name, capes, skin))
 }

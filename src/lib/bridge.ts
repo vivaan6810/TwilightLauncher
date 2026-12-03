@@ -1,5 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   CrashDiagnosis,
   DatapackInstallTarget,
@@ -1126,14 +1125,9 @@ export const LauncherBridge = {
 
   async launchProfile(profileId: string, onLog: (line: string) => void): Promise<number> {
     if (isTauriDesktop()) {
-      const unlisten = await listen<{ profile_id: string; line: string }>("twilight://game-log", ({ payload }) => {
-        if (payload.profile_id === profileId) onLog(payload.line);
-      });
-      try {
-        return await invoke("launch_profile_cmd", { profileId });
-      } finally {
-        unlisten();
-      }
+      const output = new Channel<string>();
+      output.onmessage = onLog;
+      return invoke<number>("launch_profile_cmd", { profileId, output });
     }
 
     const demo = [

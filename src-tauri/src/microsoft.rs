@@ -198,7 +198,7 @@ pub async fn sign_in_microsoft(
         let ms = microsoft_tokens(&ctx.http, &id, prompt).await?;
         let refresh = field(&ms, "refresh_token")?.to_owned();
         let (token, expires) = minecraft_session(&ctx.http, field(&ms, "access_token")?).await?;
-        let (uuid, username, capes) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &token).await
+        let (uuid, username, capes, _) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &token).await
             .map_err(|_| "Could not load a Minecraft Java profile. Check Java Edition access on this Microsoft account.")?;
         if uuid.is_empty() {
             return Err("Missing Java profile ID.".to_string());
@@ -344,4 +344,53 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
         a.access_token = Some(token);
         a.access_expires_at = Some(expiry);
     })
+}
+
+#[tauri::command]
+pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) -> Result<LauncherStateSnapshot, String> {
+    use twilight_core::models::WardrobeAssetKind;
+    let account = current_account(&ctx, &account_id).await?;
+    if account.account_type != AccountType::Microsoft { return Err("Select a Microsoft account.".into()); }
+    let token = account.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
+    let (uuid, _, capes, skin) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, token)
+        .await.map_err(|_| "Could not refresh the Minecraft wardrobe.")?;
+    if uuid != account.uuid { return Err("The Minecraft profile changed. Reconnect your account.".into()); }
+    let mut texture = None;
+    if let Some((url, variant)) = skin {
+        let mut url = reqwest::Url::parse(&url).map_err(|_| "Invalid Minecraft texture URL.")?;
+        if url.host_str() != Some("textures.minecraft.net") || !url.path().starts_with("/texture/") {
+            return Err("Unexpected Minecraft texture address.".into());
+        }
+        url.set_scheme("https").map_err(|_| "Invalid texture address.")?;
+        let mut response = ctx.http.get(url).timeout(Duration::from_secs(15)).send().await
+            .and_then(|r| r.error_for_status()).map_err(|_| "Could not download the Minecraft skin.")?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "Incomplete Minecraft skin.")? {
+            if bytes.len() + chunk.len() > 1024 * 1024 { return Err("Minecraft skin is too large.".into()); }
+            bytes.extend_from_slice(&chunk);
+        }
+        texture = Some((bytes, variant));
+    }
+    let _fs = ctx.wardrobe_fs_lock.lock().await;
+    let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
+    let mut next = state.clone();
+    let a = next.accounts.iter_mut().find(|a| a.id == account_id && a.active).ok_or("Account changed.")?;
+    if a.skin_sha256 != account.skin_sha256 || a.skin_variant != account.skin_variant || a.official_cape_id != account.official_cape_id {
+        return Ok(crate::public_snapshot(next));
+    }
+    a.official_cape_id = capes.iter().find(|c| c.state.eq_ignore_ascii_case("ACTIVE")).map(|c| c.id.clone());
+    a.official_capes = capes;
+    a.skin_sha256 = None;
+    if let Some((bytes, variant)) = texture {
+        let item = twilight_core::auth::import_png_to_wardrobe(&ctx.paths, &bytes, &account.username, WardrobeAssetKind::Skin, variant)
+            .map_err(|e| e.to_string())?;
+        a.skin_sha256 = Some(item.sha256.clone());
+        a.skin_variant = variant;
+        if !next.wardrobe.iter().any(|w| w.sha256 == item.sha256 && w.kind == item.kind) {
+            next.wardrobe.insert(0, item);
+        }
+    }
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *state = next.clone();
+    Ok(crate::public_snapshot(next))
 }

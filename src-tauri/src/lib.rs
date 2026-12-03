@@ -827,6 +827,7 @@ async fn launch_profile_cmd(
     app: AppHandle,
     ctx: State<'_, AppContext>,
     profile_id: String,
+    output: tauri::ipc::Channel<String>,
 ) -> Result<i32, String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
@@ -847,14 +848,15 @@ async fn launch_profile_cmd(
         (guard.settings.clone(), prof, acct)
     };
 
+    let _ = output.send("Checking account session…".into());
     let account = microsoft::current_account(&ctx, &account.id).await?;
 
     // Execute user's configured WindowLaunchAction when game starts
     let app_for_prog = app.clone();
     let window_action = settings.window_launch_action;
 
-    let app_for_logs = app.clone();
-    let log_profile_id = profile_id.clone();
+    let progress_output = output.clone();
+    let mut last_percent = None;
     let exit_code = twilight_core::launch::prepare_and_spawn_minecraft(
         &ctx.http,
         &ctx.paths,
@@ -862,6 +864,11 @@ async fn launch_profile_cmd(
         &mut profile,
         &account,
         move |status, progress| {
+            let percent = (progress * 100.0) as u32;
+            if last_percent != Some(percent) || !status.starts_with("Verifying ") {
+                let _ = progress_output.send(format!("[{percent}%] {status}"));
+                last_percent = Some(percent);
+            }
             let _ = app_for_prog.emit(
                 "twilight://island",
                 IslandEventPayload {
@@ -888,10 +895,7 @@ async fn launch_profile_cmd(
             }
         },
         move |line| {
-            let _ = app_for_logs.emit(
-                "twilight://game-log",
-                serde_json::json!({ "profile_id": &log_profile_id, "line": line }),
-            );
+            let _ = output.send(line);
         },
     )
     .await
@@ -966,6 +970,7 @@ pub fn run() {
             fetch_loader_versions,
             create_offline_account_cmd,
             microsoft::sign_in_microsoft,
+            microsoft::refresh_wardrobe,
             microsoft::cancel_microsoft,
             set_active_account,
             remove_account,

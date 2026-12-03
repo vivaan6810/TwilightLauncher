@@ -3,6 +3,8 @@ name: Build & Release TwilightLauncher
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -10,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -22,7 +24,6 @@ env:
 jobs:
   build-desktop:
     name: Build (${{ matrix.label }})
-    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: true
       matrix:
@@ -89,6 +90,7 @@ jobs:
 
       - name: Build Tauri native bundles
         env:
+          TWILIGHT_MICROSOFT_CLIENT_ID: ${{ vars.TWILIGHT_MICROSOFT_CLIENT_ID }}
           NO_STRIP: "true"
         run: npx tauri build
 
@@ -121,6 +123,8 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     needs: build-desktop
     runs-on: ubuntu-22.04
     steps:
@@ -133,7 +137,7 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Create or update GitHub Release and upload assets
+      - name: Publish a new version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -151,13 +155,12 @@ jobs:
           sha256sum -- "${files[@]}" > SHA256SUMS.txt
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
-            gh release edit "${TAG}" --title "TwilightLauncher ${TAG}" --draft=false --latest
-          else
-            gh release create "${TAG}" \
+            echo "::error::Release ${TAG} already exists. Bump the launcher version to publish new binaries."
+            exit 1
+          fi
+          gh release create "${TAG}" \
               --target "${GITHUB_SHA}" \
               --title "TwilightLauncher ${TAG}" \
               --generate-notes \
               --latest \
               -- "${files[@]}" SHA256SUMS.txt
-          fi

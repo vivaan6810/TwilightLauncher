@@ -3,7 +3,7 @@ import { Minus, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriDesktop } from "../lib/bridge";
 
-export const TitleBar: React.FC = () => {
+export const TitleBar: React.FC<React.PropsWithChildren> = ({children}) => {
   const handleDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !isTauriDesktop()) return;
     const target = e.target as HTMLElement;
@@ -42,6 +42,7 @@ export const TitleBar: React.FC = () => {
         Twilight Launcher
       </span>
 
+      <div className="ml-auto">{children}</div>
       {isTauriDesktop() && <div className="flex items-center gap-0.5">
         <button
           type="button"
