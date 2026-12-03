@@ -351,12 +351,13 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
 pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) -> Result<LauncherStateSnapshot, String> {
     use twilight_core::models::WardrobeAssetKind;
     let _serial = ctx.skin_sync_lock.lock().await;
-    if !ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
-        .any(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft) {
-        return Err("Select an active Microsoft account.".into());
+    // This background read must not rotate credentials after an account switch.
+    let account = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
+        .find(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft)
+        .cloned().ok_or("Select an active Microsoft account.")?;
+    if account.access_expires_at.is_some_and(|expires| expires <= chrono::Utc::now().timestamp()) {
+        return Err("Reconnect your Microsoft account to refresh its wardrobe.".into());
     }
-    let account = current_account(&ctx, &account_id).await?;
-    if account.account_type != AccountType::Microsoft { return Err("Select a Microsoft account.".into()); }
     let token = account.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
     let (uuid, _, capes, skin) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, token)
         .await.map_err(|_| "Could not refresh the Minecraft wardrobe.")?;

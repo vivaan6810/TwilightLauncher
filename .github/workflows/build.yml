@@ -52,6 +52,13 @@ jobs:
             exit 1
           fi
 
+          # Exercise the same public-client flow as the desktop app without logging or polling a code.
+          curl --fail --silent --show-error --max-time 20 --retry 2 \
+            --data-urlencode "client_id=$CLIENT_ID" \
+            --data-urlencode "scope=XboxLive.signin offline_access" \
+            https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode |
+            jq -e '(.device_code | type == "string" and length > 0)' >/dev/null
+
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:

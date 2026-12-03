@@ -274,9 +274,9 @@ async fn import_and_equip_wardrobe_png(
                 WardrobeAssetKind::Skin => {
                     acct.skin_sha256 = Some(item.sha256.clone());
                     acct.skin_variant = variant;
-                    if acct.account_type == AccountType::Microsoft && acct.access_token.is_some() {
+                    if acct.account_type == AccountType::Microsoft {
                         acct.pending_skin_upload = true;
-                    needs_sync = true;
+                        needs_sync = acct.access_token.is_some();
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -395,11 +395,9 @@ async fn equip_existing_wardrobe_item(
                         acct.pending_skin_upload = false;
                         None
                     } else {
-                        if acct.account_type == AccountType::Microsoft
-                            && acct.access_token.is_some()
-                        {
+                        if acct.account_type == AccountType::Microsoft {
                             acct.pending_skin_upload = true;
-                    needs_sync = true;
+                            needs_sync = acct.access_token.is_some();
                         }
                         Some(sha256)
                     };
