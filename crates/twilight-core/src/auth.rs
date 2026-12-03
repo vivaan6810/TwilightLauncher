@@ -96,6 +96,7 @@ pub fn create_offline_account(username: &str) -> Account {
         refresh_token: None,
         access_expires_at: None,
         skin_sha256: None,
+        pending_skin_upload: false,
         skin_variant: SkinVariant::Classic,
         custom_cape_sha256: None,
         official_cape_id: None,
@@ -185,6 +186,7 @@ pub async fn upload_skin_to_mojang_premium(
 
     client
         .post("https://api.minecraftservices.com/minecraft/profile/skins")
+        .timeout(std::time::Duration::from_secs(30))
         .bearer_auth(mc_access_token)
         .multipart(form)
         .send()
@@ -205,6 +207,7 @@ pub async fn select_official_mojang_cape(
         Some(id) => {
             client
                 .put("https://api.minecraftservices.com/minecraft/profile/capes/active")
+                .timeout(std::time::Duration::from_secs(30))
                 .bearer_auth(mc_access_token)
                 .json(&serde_json::json!({ "capeId": id }))
                 .send()
@@ -215,6 +218,7 @@ pub async fn select_official_mojang_cape(
         None => {
             client
                 .delete("https://api.minecraftservices.com/minecraft/profile/capes/active")
+                .timeout(std::time::Duration::from_secs(30))
                 .bearer_auth(mc_access_token)
                 .send()
                 .await?
@@ -232,6 +236,7 @@ pub async fn fetch_mojang_premium_profile(
 ) -> Result<(String, String, Vec<OfficialMojangCape>, Option<(String, SkinVariant)>)> {
     let val: serde_json::Value = client
         .get("https://api.minecraftservices.com/minecraft/profile")
+        .timeout(std::time::Duration::from_secs(30))
         .bearer_auth(mc_access_token)
         .send()
         .await?

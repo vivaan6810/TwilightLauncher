@@ -275,7 +275,8 @@ async fn import_and_equip_wardrobe_png(
                     acct.skin_sha256 = Some(item.sha256.clone());
                     acct.skin_variant = variant;
                     if acct.account_type == AccountType::Microsoft && acct.access_token.is_some() {
-                        needs_sync = true;
+                        acct.pending_skin_upload = true;
+                    needs_sync = true;
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -353,6 +354,13 @@ async fn sync_latest_premium_skin(
                 "Skin selected locally, but Mojang sync failed (select again to retry): {err}"
             )
         })?;
+        let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+        let mut next = state.clone();
+        if let Some(a) = next.accounts.iter_mut().find(|a| a.id == account_id) {
+            a.pending_skin_upload = false;
+            twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+            *state = next;
+        }
     }
     Ok(())
 }
@@ -384,12 +392,14 @@ async fn equip_existing_wardrobe_item(
                         skin.variant = variant;
                     }
                     acct.skin_sha256 = if sha256.is_empty() {
+                        acct.pending_skin_upload = false;
                         None
                     } else {
                         if acct.account_type == AccountType::Microsoft
                             && acct.access_token.is_some()
                         {
-                            needs_sync = true;
+                            acct.pending_skin_upload = true;
+                    needs_sync = true;
                         }
                         Some(sha256)
                     };
@@ -451,6 +461,7 @@ async fn remove_wardrobe_item(
                 WardrobeAssetKind::Skin => {
                     if acct.skin_sha256.as_deref() == Some(sha256.as_str()) {
                         acct.skin_sha256 = None;
+                        acct.pending_skin_upload = false;
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -478,26 +489,17 @@ async fn select_official_cape_cmd(
     cape_id: Option<String>,
 ) -> Result<LauncherStateSnapshot, String> {
     let _serial = ctx.skin_sync_lock.lock().await;
-    microsoft::current_account(&ctx, &account_id).await?;
-    let token = {
-        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        let mut tok = None;
-        if let Some(acct) = guard.accounts.iter_mut().find(|a| a.id == account_id) {
-            acct.official_cape_id = cape_id.clone();
-            tok = acct.access_token.clone();
-        }
-        twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-        tok
-    };
-
-    if let Some(tok) = token {
-        twilight_core::auth::select_official_mojang_cape(&ctx.http, &tok, cape_id.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-
-    let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
+    let account = microsoft::current_account(&ctx, &account_id).await?;
+    let token = account.access_token.as_deref().ok_or("Microsoft session unavailable.")?;
+    twilight_core::auth::select_official_mojang_cape(&ctx.http, token, cape_id.as_deref())
+        .await.map_err(|e| e.to_string())?;
+    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+    let mut next = guard.clone();
+    let acct = next.accounts.iter_mut().find(|a| a.id == account_id).ok_or("Account removed.")?;
+    acct.official_cape_id = cape_id;
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next.clone();
+    Ok(public_snapshot(next))
 }
 
 #[tauri::command]

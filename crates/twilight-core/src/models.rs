@@ -243,6 +243,8 @@ pub struct Account {
     pub refresh_token: Option<String>,
     pub access_expires_at: Option<i64>,
     pub skin_sha256: Option<String>,
+    #[serde(default)]
+    pub pending_skin_upload: bool,
     pub skin_variant: SkinVariant,
     /// For Offline accounts via authlib-injector: SHA-256 of user-provided cape in Wardrobe
     pub custom_cape_sha256: Option<String>,

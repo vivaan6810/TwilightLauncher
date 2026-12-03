@@ -247,6 +247,7 @@ pub async fn sign_in_microsoft(
             refresh_token: Some(refresh),
             access_expires_at: Some(expires),
             skin_sha256: None,
+            pending_skin_upload: false,
             skin_variant: SkinVariant::Classic,
             custom_cape_sha256: None,
             official_cape_id: cape,
@@ -350,6 +351,10 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
 pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) -> Result<LauncherStateSnapshot, String> {
     use twilight_core::models::WardrobeAssetKind;
     let _serial = ctx.skin_sync_lock.lock().await;
+    if !ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
+        .any(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft) {
+        return Err("Select an active Microsoft account.".into());
+    }
     let account = current_account(&ctx, &account_id).await?;
     if account.account_type != AccountType::Microsoft { return Err("Select a Microsoft account.".into()); }
     let token = account.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
@@ -357,7 +362,7 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
         .await.map_err(|_| "Could not refresh the Minecraft wardrobe.")?;
     if uuid != account.uuid { return Err("The Minecraft profile changed. Reconnect your account.".into()); }
     let mut texture = None;
-    if let Some((url, variant)) = skin {
+    if let Some((url, variant)) = skin.filter(|_| !account.pending_skin_upload) {
         let mut url = reqwest::Url::parse(&url).map_err(|_| "Invalid Minecraft texture URL.")?;
         if url.host_str() != Some("textures.minecraft.net") || !url.path().starts_with("/texture/") {
             return Err("Unexpected Minecraft texture address.".into());
@@ -381,7 +386,7 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     }
     a.official_cape_id = capes.iter().find(|c| c.state.eq_ignore_ascii_case("ACTIVE")).map(|c| c.id.clone());
     a.official_capes = capes;
-    a.skin_sha256 = None;
+    if !a.pending_skin_upload { a.skin_sha256 = None; }
     if let Some((bytes, variant)) = texture {
         let item = twilight_core::auth::import_png_to_wardrobe(&ctx.paths, &bytes, &account.username, WardrobeAssetKind::Skin, variant)
             .map_err(|e| e.to_string())?;

@@ -92,6 +92,7 @@ export interface Account {
   account_type: AccountType;
   active: boolean;
   access_token?: string | null;
+  pending_skin_upload?: boolean;
   skin_sha256: string | null;
   skin_variant: SkinVariant;
   custom_cape_sha256: string | null;

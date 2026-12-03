@@ -601,7 +601,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         </button>
 
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-xl p-1.5">
-          {isMicrosoft && pendingSkinSyncRetry && (
+          {isMicrosoft && (pendingSkinSyncRetry || activeAccount?.pending_skin_upload) && (
             <button
               type="button"
               disabled={retryingSkinSync || !activeAccount}

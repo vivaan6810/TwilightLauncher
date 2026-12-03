@@ -186,4 +186,10 @@ jobs:
               --title "TwilightLauncher ${TAG}" --generate-notes
           fi
           gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
+          asset_list=$(gh release view "${TAG}" --json assets --jq '.assets[].name')
+          while IFS= read -r asset; do
+            if [[ ! -f "$asset" ]]; then
+              gh release delete-asset "${TAG}" "$asset" --yes
+            fi
+          done <<<"$asset_list"
           gh release edit "${TAG}" --draft=false --latest
