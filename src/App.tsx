@@ -144,6 +144,12 @@ export const App: React.FC = () => {
     };
 
     try {
+      if (state.settings.shield.jar_scanner && state.settings.shield.block_high_risk_jars) {
+        appendLog("Scanning installed mods…");
+        const reports = await LauncherBridge.scanProfileMods(profile.id);
+        const blocked = reports.find(report => !report.safe);
+        if (blocked) throw new Error(`Twilight Shield blocked ${blocked.file_name}. Open Shield to inspect the finding.`);
+      }
       const desktop = isTauriDesktop();
       showToast(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog);

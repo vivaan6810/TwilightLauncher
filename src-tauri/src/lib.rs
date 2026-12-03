@@ -234,6 +234,7 @@ async fn import_and_equip_wardrobe_png(
     kind: WardrobeAssetKind,
     variant: SkinVariant,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _serial = ctx.skin_sync_lock.lock().await;
     let clean_b64 = base64_png
         .split(',')
         .last()
@@ -307,7 +308,6 @@ async fn sync_latest_premium_skin(
     account_id: &str,
     my_seq: u64,
 ) -> Result<(), String> {
-    let _serial = ctx.skin_sync_lock.lock().await;
     microsoft::current_account(ctx, account_id).await?;
 
     let upload_info = {
@@ -365,6 +365,7 @@ async fn equip_existing_wardrobe_item(
     kind: WardrobeAssetKind,
     variant: SkinVariant,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _serial = ctx.skin_sync_lock.lock().await;
     if !sha256.is_empty() && !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid wardrobe asset hash".to_string());
     }
@@ -429,6 +430,7 @@ async fn remove_wardrobe_item(
     sha256: String,
     kind: WardrobeAssetKind,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _serial = ctx.skin_sync_lock.lock().await;
     if sha256.is_empty() || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid wardrobe asset hash".to_string());
     }
@@ -475,6 +477,7 @@ async fn select_official_cape_cmd(
     account_id: String,
     cape_id: Option<String>,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _serial = ctx.skin_sync_lock.lock().await;
     microsoft::current_account(&ctx, &account_id).await?;
     let token = {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;

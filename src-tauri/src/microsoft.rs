@@ -349,6 +349,7 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
 #[tauri::command]
 pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) -> Result<LauncherStateSnapshot, String> {
     use twilight_core::models::WardrobeAssetKind;
+    let _serial = ctx.skin_sync_lock.lock().await;
     let account = current_account(&ctx, &account_id).await?;
     if account.account_type != AccountType::Microsoft { return Err("Select a Microsoft account.".into()); }
     let token = account.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
