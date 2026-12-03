@@ -203,4 +203,12 @@ jobs:
               gh release delete-asset "${TAG}" "$asset" --yes
             fi
           done <<<"$asset_list"
-          gh release edit "${TAG}" --draft=false --latest
+          # Build completion order can differ from version order. This check runs under the publisher lock.
+          latest_tag=$(gh api graphql -F owner="$GITHUB_REPOSITORY_OWNER" -F name="${GITHUB_REPOSITORY#*/}" \
+            -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){latestRelease{tagName}}}' \
+            --jq '.data.repository.latestRelease.tagName // ""')
+          promote=true
+          if [[ -n "$latest_tag" ]] && dpkg --compare-versions "$VERSION" lt "${latest_tag#v}"; then
+            promote=false
+          fi
+          gh release edit "${TAG}" --draft=false --latest="$promote"
