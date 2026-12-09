@@ -403,7 +403,7 @@ pub async fn import_archive(
     let mut expanded = 0u64;
     // Extract overrides/ and client-overrides/ directly into the standalone profile folder
     for i in 0..zip_arch.len() {
-        let mut entry = zip_arch.by_index(i)?;
+        let entry = zip_arch.by_index(i)?;
         let entry_name = entry.name().to_string();
         let rel = entry_name
             .strip_prefix("overrides/")

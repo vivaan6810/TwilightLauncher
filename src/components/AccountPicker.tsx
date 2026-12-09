@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, User } from "lucide-react";
-import { LauncherBridge } from "../lib/bridge";
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import type { Account, LauncherStateSnapshot } from "../types/launcher";
 import { SkinHead } from "./SkinHead";
@@ -16,6 +17,19 @@ export function AccountPicker({ state, onChange }: {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const active = state.accounts.find(a => a.active);
+  const [portraits, setPortraits] = useState<Record<string, string>>({});
+  const activeId = active?.id;
+  const needsPortrait = active?.account_type === "microsoft" && !active.skin_sha256;
+  useEffect(() => {
+    if (!activeId || !needsPortrait || !isTauriDesktop()) return;
+    let current = true;
+    void invoke<LauncherStateSnapshot>("refresh_wardrobe", { accountId: activeId }).then(updated => {
+      const account = updated.accounts.find(a => a.id === activeId);
+      const skin = updated.wardrobe.find(w => w.kind === "skin" && w.sha256 === account?.skin_sha256);
+      if (current && skin) setPortraits(previous => ({...previous, [activeId]:skin.preview_data_url}));
+    }).catch(() => { /* An unavailable skin does not prevent switching accounts. */ });
+    return () => { current = false; };
+  }, [activeId, needsPortrait]);
   useEffect(() => {
     if (!open) return;
     const dismiss = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
@@ -27,6 +41,7 @@ export function AccountPicker({ state, onChange }: {
 
   function avatar(account?: Account) {
     const skin = state.wardrobe.find(w => w.kind === "skin" && w.sha256 === account?.skin_sha256)?.preview_data_url
+      ?? (account && portraits[account.id])
       ?? (account?.account_type === "offline" ? getDefaultSteveSkinDataUrl() : undefined);
     return skin ? <span className="grid size-7 shrink-0 place-content-center overflow-hidden [&>div]:scale-75"><SkinHead skinUrl={skin}/></span> : <User size={20}/>;
   }

@@ -99,6 +99,13 @@ jobs:
           NO_STRIP: "true"
         run: npx tauri build
 
+      - name: Exercise the built account picker and profile library
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/launcher-ui"
+          "$RUNNER_TEMP/launcher-ui/bin/pip" install playwright==1.56.0
+          "$RUNNER_TEMP/launcher-ui/bin/python" tests/library_smoke.py
+
       - name: Stage Linux AppImage, DEB & RPM bundles
         if: matrix.platform == 'ubuntu-22.04'
         run: |
