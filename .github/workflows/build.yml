@@ -53,10 +53,10 @@ jobs:
           cache: npm
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> target"
           cache-all-crates: true
@@ -85,6 +85,19 @@ jobs:
             librsvg2-dev \
             patchelf \
             rpm
+
+      - name: Resolve patched archive libraries
+        run: |
+          cargo update --package zip --precise 9.0.5
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'ubuntu-22.04'
+        with:
+          name: resolved-archive-lockfiles
+          path: |
+            Cargo.lock
+            package-lock.json
 
       - name: Run twilight-core unit tests
         if: matrix.platform == 'ubuntu-22.04'
