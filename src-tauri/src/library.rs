@@ -21,9 +21,9 @@ pub(crate) fn register(ctx: &AppContext, profile: Profile) -> Result<Profile, St
 #[tauri::command]
 pub async fn import_pack(ctx: State<'_, AppContext>, request: Request<'_>) -> Result<Profile, String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("Select a .mrpack archive.".into()) };
-    if bytes.len() > 512 << 20 { return Err("Archive exceeds the 512 MiB import limit.".into()); }
+    if bytes.len() as u64 > library::MAX_LOCAL_PACK_BYTES { return Err("Archive exceeds the 512 MiB import limit.".into()); }
     let ram = ctx.state.lock().map_err(|e| e.to_string())?.settings.default_memory_mb;
-    let profile = twilight_core::modrinth::import_archive(&ctx.http, &ctx.paths, bytes, None, None, ram)
+    let profile = twilight_core::modrinth::import_archive(&ctx.http, &ctx.paths, bytes.clone(), None, None, ram)
         .await.map_err(|e| e.to_string())?;
     register(&ctx, profile)
 }

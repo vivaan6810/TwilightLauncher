@@ -371,28 +371,100 @@ pub async fn install_modpack_as_new_profile(
         .bytes()
         .await?;
 
-    import_archive(client, paths, &archive_bytes, Some(project_id), custom_profile_name, default_ram_mb).await
+    import_archive(client, paths, archive_bytes, Some(project_id), custom_profile_name, default_ram_mb).await
 }
 
 pub async fn import_archive(
-    client: &reqwest::Client, paths: &LauncherPaths, archive_bytes: &[u8],
+    client: &reqwest::Client, paths: &LauncherPaths, archive_bytes: impl AsRef<[u8]> + Send + 'static,
     project_id: Option<&str>, custom_profile_name: Option<String>, default_ram_mb: u32,
 ) -> Result<Profile> {
+    let worker_paths = paths.clone();
+    let (stage, stage_id, index) = tokio::task::spawn_blocking(move || {
+        unpack_archive(&worker_paths, archive_bytes.as_ref())
+    }).await.context("Archive extraction worker failed")??;
+    let profile_id = uuid::Uuid::new_v4().to_string();
+
+    let mc_version = index
+        .dependencies
+        .get("minecraft")
+        .cloned()
+        .unwrap_or_else(|| "1.21.4".to_string());
+
+    let (loader, loader_version) = if let Some(v) = index.dependencies.get("fabric-loader") {
+        (ModLoaderKind::Fabric, v.clone())
+    } else if let Some(v) = index.dependencies.get("quilt-loader") {
+        (ModLoaderKind::Quilt, v.clone())
+    } else if let Some(v) = index.dependencies.get("neoforge") {
+        (ModLoaderKind::Neoforge, v.clone())
+    } else if let Some(v) = index.dependencies.get("forge") {
+        (ModLoaderKind::Forge, v.clone())
+    } else {
+        (ModLoaderKind::None, "latest".to_string())
+    };
+
+    let mut tasks = Vec::new();
+    for item in index.files {
+        if item.env.as_ref().and_then(|env| env.get("client")).is_some_and(|v| v == "unsupported") { continue; }
+        anyhow::ensure!(safe_pack_path(&item.path), "Invalid pack file path");
+        let Ok(dest) = paths.resolve_inside_profile(&stage_id, &item.path) else {
+            continue;
+        };
+        {
+            let url = item.downloads.iter().find(|url| reqwest::Url::parse(url).is_ok_and(|u|
+                u.scheme() == "https" && matches!(u.host_str(), Some("cdn.modrinth.com" | "github.com" | "gitlab.com" | "raw.githubusercontent.com" | "cdn-raw.modrinth.com"))))
+                .context("Pack file has no supported download URL")?;
+            anyhow::ensure!(item.hashes.sha1.as_ref().is_some_and(|h| h.len() == 40 && h.bytes().all(|c| c.is_ascii_hexdigit())), "Missing pack file SHA-1");
+            tasks.push(DownloadTask {
+                url: url.clone(),
+                destination: dest,
+                expected_sha1: item.hashes.sha1,
+                label: item.path,
+            });
+        }
+    }
+    download_verified_batch(client, tasks, 16, |_, _, _| {}).await?;
+
+    std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
+    Ok(Profile {
+        id: profile_id,
+        name: custom_profile_name.unwrap_or(index.name),
+        icon: "layers".to_string(),
+        banner_screenshot: None,
+        mc_version,
+        loader,
+        loader_version,
+        auto_update_loader: false,
+        allocated_ram_mb: default_ram_mb,
+        fullscreen_override: None,
+        custom_jvm_args: Vec::new(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        last_played: None,
+        total_playtime_secs: 0,
+        linked_modpack_id: project_id.map(str::to_owned),
+    })
+}
+
+fn safe_pack_path(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\\', ':']) && name.split('/').all(|s| !matches!(s, "" | "." | ".."))
+}
+
+
+fn unpack_archive(paths: &LauncherPaths, archive_bytes: &[u8]) -> Result<(tempfile::TempDir, String, MrpackIndex)> {
     let stage = tempfile::Builder::new().prefix("import-").tempdir_in(paths.instances_dir())?;
     let stage_id = stage.path().file_name().and_then(|s| s.to_str()).context("Invalid staging folder")?.to_owned();
-    let profile_id = uuid::Uuid::new_v4().to_string();
     paths.ensure_profile_layout(&stage_id)?;
 
     let cursor = std::io::Cursor::new(archive_bytes);
     let mut zip_arch = zip::ZipArchive::new(cursor)?;
 
     let index: MrpackIndex = {
-        let mut idx_file = zip_arch
+        let idx_file = zip_arch
             .by_name("modrinth.index.json")
             .context(".mrpack is missing modrinth.index.json")?;
         let mut raw = String::new();
         anyhow::ensure!(idx_file.size() <= 16 << 20, "Pack index too large");
-        idx_file.read_to_string(&mut raw)?;
+        idx_file.take((16 << 20) + 1).read_to_string(&mut raw)?;
+        anyhow::ensure!(raw.len() <= 16 << 20, "Pack index too large");
         serde_json::from_str(&raw)?
     };
 
@@ -431,66 +503,5 @@ pub async fn import_archive(
         }
     }
 
-    let mc_version = index
-        .dependencies
-        .get("minecraft")
-        .cloned()
-        .unwrap_or_else(|| "1.21.4".to_string());
-
-    let (loader, loader_version) = if let Some(v) = index.dependencies.get("fabric-loader") {
-        (ModLoaderKind::Fabric, v.clone())
-    } else if let Some(v) = index.dependencies.get("quilt-loader") {
-        (ModLoaderKind::Quilt, v.clone())
-    } else if let Some(v) = index.dependencies.get("neoforge") {
-        (ModLoaderKind::Neoforge, v.clone())
-    } else if let Some(v) = index.dependencies.get("forge") {
-        (ModLoaderKind::Forge, v.clone())
-    } else {
-        (ModLoaderKind::None, "latest".to_string())
-    };
-
-    let mut tasks = Vec::new();
-    for item in index.files {
-        if item.env.as_ref().and_then(|env| env.get("client")).is_some_and(|v| v == "unsupported") { continue; }
-        anyhow::ensure!(safe_pack_path(&item.path), "Invalid pack file path");
-        let Ok(dest) = paths.resolve_inside_profile(&stage_id, &item.path) else {
-            continue;
-        };
-        {
-            let url = item.downloads.iter().find(|url| reqwest::Url::parse(url).is_ok_and(|u|
-                u.scheme() == "https" && matches!(u.host_str(), Some("cdn.modrinth.com" | "github.com" | "raw.githubusercontent.com" | "cdn-raw.modrinth.com"))))
-                .context("Pack file has no supported download URL")?;
-            anyhow::ensure!(item.hashes.sha1.as_ref().is_some_and(|h| h.len() == 40 && h.bytes().all(|c| c.is_ascii_hexdigit())), "Missing pack file SHA-1");
-            tasks.push(DownloadTask {
-                url: url.clone(),
-                destination: dest,
-                expected_sha1: item.hashes.sha1,
-                label: item.path,
-            });
-        }
-    }
-    download_verified_batch(client, tasks, 16, |_, _, _| {}).await?;
-
-    std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
-    Ok(Profile {
-        id: profile_id,
-        name: custom_profile_name.unwrap_or(index.name),
-        icon: "layers".to_string(),
-        banner_screenshot: None,
-        mc_version,
-        loader,
-        loader_version,
-        auto_update_loader: false,
-        allocated_ram_mb: default_ram_mb,
-        fullscreen_override: None,
-        custom_jvm_args: Vec::new(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        last_played: None,
-        total_playtime_secs: 0,
-        linked_modpack_id: project_id.map(str::to_owned),
-    })
-}
-
-fn safe_pack_path(name: &str) -> bool {
-    !name.is_empty() && !name.contains(['\\', ':']) && name.split('/').all(|s| !matches!(s, "" | "." | ".."))
+    Ok((stage, stage_id, index))
 }

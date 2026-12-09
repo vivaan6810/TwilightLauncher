@@ -65,11 +65,10 @@ async fn microsoft_tokens(http: &Client, id: &str) -> Result<Value, String> {
         ("state", &state), ("code_challenge_method", "S256"), ("code_challenge", &challenge),
     ]);
     let opener = if cfg!(windows) { "rundll32.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let mut command = std::process::Command::new(opener);
+    let mut command = tokio::process::Command::new(opener);
     if cfg!(windows) { command.arg("url.dll,FileProtocolHandler"); }
     let mut child = command.arg(url.as_str()).spawn().map_err(|_| "Could not open your web browser.")?;
-    std::thread::spawn(move || { let _ = child.wait(); });
-    let code = timeout(Duration::from_secs(300), async {
+    let callback = timeout(Duration::from_secs(300), async {
         loop {
             let (mut stream, _) = listener.accept().await.map_err(|_| "Callback unavailable.")?;
             let mut line = String::new();
@@ -85,7 +84,18 @@ async fn microsoft_tokens(http: &Client, id: &str) -> Result<Value, String> {
             let _ = timeout(Duration::from_secs(2), stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Twilight Launcher.")).await;
             return params.get("code").filter(|v| !v.is_empty()).cloned().ok_or("Microsoft sign-in was cancelled or declined.");
         }
-    }).await.map_err(|_| "Sign-in expired. Try again.")??;
+    });
+    tokio::pin!(callback);
+    let response = tokio::select! {
+        result = &mut callback => result,
+        outcome = child.wait() => {
+            if !outcome.is_ok_and(|status| status.success()) {
+                return Err("Could not open the sign-in page. Set a default browser and try again.".into());
+            }
+            callback.await
+        }
+    };
+    let code = response.map_err(|_| "Sign-in expired. Try again.")??;
     http.post(TOKEN).timeout(Duration::from_secs(30)).form(&[
         ("grant_type", "authorization_code"), ("client_id", id), ("code", &code),
         ("redirect_uri", &redirect), ("code_verifier", &verifier),
@@ -249,7 +259,10 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
     let refresh = account.refresh_token.as_deref().ok_or(reconnect)?;
     let registration = match &account.microsoft_token_client_id {
         Some(id) => id.clone(),
-        None => client_id(None).map_err(|_| reconnect)?,
+        None => {
+            let configured = ctx.state.lock().map_err(|_| "Settings unavailable.")?.settings.microsoft_client_id.clone();
+            client_id(configured).map_err(|_| reconnect)?
+        }
     };
     let response = ctx
         .http

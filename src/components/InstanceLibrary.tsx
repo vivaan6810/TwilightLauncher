@@ -60,7 +60,13 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
   function organize(change: Shelf) {
     const next = { ...shelves };
     for (const p of selected) next[p.id] = { ...next[p.id], ...change };
-    try { localStorage.setItem(key, JSON.stringify(next)); setShelves(next); setSelection([]); setExporting(false); }
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+      setShelves(next);
+      if (filter.startsWith("group:") && !profiles.some(p => next[p.id]?.group === filter.slice(6))) setFilter("all");
+      setSelection([]);
+      setExporting(false);
+    }
     catch { setMessage("Could not save library organization."); }
   }
   async function run(action: () => Promise<string>) {

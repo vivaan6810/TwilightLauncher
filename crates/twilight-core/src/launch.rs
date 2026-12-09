@@ -79,6 +79,14 @@ where
     )
     .await?;
 
+    if let Some(world) = world {
+        anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
+        anyhow::ensure!(vanilla_detail.arguments.get("game").and_then(|a| a.as_array()).is_some_and(|args|
+            args.iter().any(|arg| arg.get("value").is_some_and(|v| v.as_str() == Some("--quickPlaySingleplayer") ||
+                v.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some("--quickPlaySingleplayer")))))),
+            "This Minecraft version does not support direct world launch. Launch the profile and choose Singleplayer.");
+    }
+
     // 5. Ensure Automatic Portable Java Runtime matching Mojang's `javaVersion.majorVersion` (8 / 17 / 21 / 25+),
     // falling back to `required_java_major_for_mc` if an older metadata runtime (e.g. Java 16 on macOS/aarch64 for 1.17.1) is unavailable
     let fallback_java = required_java_major_for_mc(&profile.mc_version);
@@ -206,11 +214,6 @@ where
     ];
 
     if let Some(world) = world {
-        anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
-        anyhow::ensure!(vanilla_detail.arguments.get("game").and_then(|a| a.as_array()).is_some_and(|args|
-            args.iter().any(|arg| arg.get("value").is_some_and(|v| v.as_str() == Some("--quickPlaySingleplayer") ||
-                v.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some("--quickPlaySingleplayer")))))),
-            "This Minecraft version does not support direct world launch. Launch the profile and choose Singleplayer.");
         game_args.extend(["--quickPlaySingleplayer".to_owned(), world.to_owned()]);
     }
     let enable_fullscreen = profile

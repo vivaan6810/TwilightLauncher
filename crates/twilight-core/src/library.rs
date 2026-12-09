@@ -5,6 +5,7 @@ use std::{fs, io, path::Path};
 use walkdir::WalkDir;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
+pub const MAX_LOCAL_PACK_BYTES: u64 = 512 << 20;
 pub const PACK_FOLDERS: &[&str] = &["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 fn checked_root(paths: &LauncherPaths, id: &str) -> Result<std::path::PathBuf> {
     let root = paths.instances_dir().canonicalize()?.join(id);
@@ -67,6 +68,7 @@ pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) ->
         }
     }
     archive.finish()?;
+    ensure!(tmp.as_file().metadata()?.len() <= MAX_LOCAL_PACK_BYTES, "Archive exceeds 512 MiB. Select fewer folders and export again.");
     tmp.as_file().sync_all()?;
     let name: String = profile.name.chars().filter(|c| c.is_ascii_alphanumeric() || " -_".contains(*c)).take(48).collect();
     let dest = dir.join(format!("{}-{}.mrpack", name.trim(), uuid::Uuid::new_v4().simple()));
@@ -101,7 +103,7 @@ mod tests {
         assert!(copy_dir.join("saves/World/level.dat").is_file());
         let pack = export(&paths, &profile, vec!["config".into()]).unwrap();
         let bytes = fs::read(pack).unwrap();
-        let imported = crate::modrinth::import_archive(&reqwest::Client::new(), &paths, &bytes, None, None, 4096).await.unwrap();
+        let imported = crate::modrinth::import_archive(&reqwest::Client::new(), &paths, bytes, None, None, 4096).await.unwrap();
         let imported_dir = paths.profile_dir(&imported.id).unwrap();
         assert_eq!(fs::read(imported_dir.join("config/options.txt")).unwrap(), b"example");
         assert!(!imported_dir.join("saves/World").exists());
