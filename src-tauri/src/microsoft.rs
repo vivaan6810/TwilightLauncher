@@ -97,7 +97,7 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
     ]).send().await.map_err(|_| "Could not reach Microsoft.")?.error_for_status()
       .map_err(|_| "Microsoft rejected the sign-in. Check the desktop client registration.")?
       .json().await.map_err(|_| "Invalid Microsoft token response.")?;
-    Ok((tokens, session, redirect))
+    Ok((tokens, session, redirect.clone()))
 }
 
 async fn minecraft_session(http: &Client, ms: &str) -> Result<(String, i64), String> {
