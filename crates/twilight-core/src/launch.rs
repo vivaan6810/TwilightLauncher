@@ -34,6 +34,7 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     settings: &LauncherSettings,
     profile: &mut Profile,
     account: &Account,
+    world: Option<&str>,
     mut on_progress: F,
     on_log_line: L,
 ) -> Result<i32>
@@ -204,6 +205,14 @@ where
         },
     ];
 
+    if let Some(world) = world {
+        anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
+        anyhow::ensure!(vanilla_detail.arguments.get("game").and_then(|a| a.as_array()).is_some_and(|args|
+            args.iter().any(|arg| arg.get("value").is_some_and(|v| v.as_str() == Some("--quickPlaySingleplayer") ||
+                v.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some("--quickPlaySingleplayer")))))),
+            "This Minecraft version does not support direct world launch. Launch the profile and choose Singleplayer.");
+        game_args.extend(["--quickPlaySingleplayer".to_owned(), world.to_owned()]);
+    }
     let enable_fullscreen = profile
         .fullscreen_override
         .unwrap_or(settings.auto_fullscreen);

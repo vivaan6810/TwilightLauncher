@@ -1,3 +1,4 @@
+import { InstanceLibrary } from "./InstanceLibrary";
 import { ProfileIcon } from "./ProfileIcon";
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -23,7 +24,8 @@ interface Props {
   versionsError?: string | null;
   loadingVersions?: boolean;
   onRetryVersions?: () => void;
-  onLaunchProfile: (profile: Profile) => void;
+  onLibraryChange: () => Promise<void>;
+  onLaunchProfile: (profile: Profile, world?: string) => void;
   onSelectProfile: (profile: Profile, initialTab?: string) => void;
   onOpenUniversalModrinth: () => void;
   onCreateProfile: (p: Profile) => Promise<void>;
@@ -44,6 +46,7 @@ export const StartScreen: React.FC<Props> = ({
   loadingVersions,
   onRetryVersions,
   onLaunchProfile,
+  onLibraryChange,
   onSelectProfile,
   onOpenUniversalModrinth,
   onCreateProfile,
@@ -134,13 +137,8 @@ export const StartScreen: React.FC<Props> = ({
         </div>
       </div>
 
-      {profiles.length === 0 ? (
-        <div className="rounded-2xl bg-surface py-20 px-6 flex flex-col items-center justify-center gap-4 text-center">
-          <span className="text-sm font-medium text-muted">No profiles yet</span>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {profiles.map((prof) => (
+      <InstanceLibrary profiles={profiles} refresh={onLibraryChange} play={onLaunchProfile}>
+        {prof => (
             <motion.div
               key={prof.id}
               layout
@@ -213,9 +211,8 @@ export const StartScreen: React.FC<Props> = ({
                 </motion.button>
               </div>
             </motion.div>
-          ))}
-        </div>
-      )}
+          )}
+      </InstanceLibrary>
 
       {typeof document !== "undefined" &&
         createPortal(

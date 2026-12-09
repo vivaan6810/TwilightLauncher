@@ -54,6 +54,9 @@ pub struct ModrinthDependency {
 
 #[derive(Debug, Deserialize)]
 struct MrpackIndex {
+    #[serde(rename = "formatVersion")]
+    format_version: u32,
+    game: String,
     name: String,
     dependencies: std::collections::HashMap<String, String>,
     files: Vec<MrpackFile>,
@@ -61,6 +64,7 @@ struct MrpackIndex {
 
 #[derive(Debug, Deserialize)]
 struct MrpackFile {
+    env: Option<std::collections::HashMap<String, String>>,
     path: String,
     hashes: ModrinthHashes,
     downloads: Vec<String>,
@@ -367,8 +371,17 @@ pub async fn install_modpack_as_new_profile(
         .bytes()
         .await?;
 
+    import_archive(client, paths, &archive_bytes, Some(project_id), custom_profile_name, default_ram_mb).await
+}
+
+pub async fn import_archive(
+    client: &reqwest::Client, paths: &LauncherPaths, archive_bytes: &[u8],
+    project_id: Option<&str>, custom_profile_name: Option<String>, default_ram_mb: u32,
+) -> Result<Profile> {
+    let stage = tempfile::Builder::new().prefix("import-").tempdir_in(paths.instances_dir())?;
+    let stage_id = stage.path().file_name().and_then(|s| s.to_str()).context("Invalid staging folder")?.to_owned();
     let profile_id = uuid::Uuid::new_v4().to_string();
-    paths.ensure_profile_layout(&profile_id)?;
+    paths.ensure_profile_layout(&stage_id)?;
 
     let cursor = std::io::Cursor::new(archive_bytes);
     let mut zip_arch = zip::ZipArchive::new(cursor)?;
@@ -378,10 +391,16 @@ pub async fn install_modpack_as_new_profile(
             .by_name("modrinth.index.json")
             .context(".mrpack is missing modrinth.index.json")?;
         let mut raw = String::new();
+        anyhow::ensure!(idx_file.size() <= 16 << 20, "Pack index too large");
         idx_file.read_to_string(&mut raw)?;
         serde_json::from_str(&raw)?
     };
 
+    anyhow::ensure!(index.format_version == 1 && index.game == "minecraft", "Unsupported modpack format");
+    anyhow::ensure!(index.dependencies.contains_key("minecraft") && index.dependencies.values().all(|v|
+        !v.is_empty() && !v.starts_with('.') && v.bytes().all(|c| c.is_ascii_alphanumeric() || b".-+_".contains(&c))), "Invalid game or loader version");
+    anyhow::ensure!(zip_arch.len() <= 100_000, "Too many archive entries");
+    let mut expanded = 0u64;
     // Extract overrides/ and client-overrides/ directly into the standalone profile folder
     for i in 0..zip_arch.len() {
         let mut entry = zip_arch.by_index(i)?;
@@ -393,9 +412,12 @@ pub async fn install_modpack_as_new_profile(
             if clean_rel.is_empty() {
                 continue;
             }
-            let Ok(out_path) = paths.resolve_inside_profile(&profile_id, clean_rel) else {
+            anyhow::ensure!(safe_pack_path(clean_rel.trim_end_matches('/')), "Invalid override path");
+            let Ok(out_path) = paths.resolve_inside_profile(&stage_id, clean_rel) else {
                 continue;
             };
+            expanded = expanded.saturating_add(entry.size());
+            anyhow::ensure!(expanded <= 8u64 << 30, "Archive exceeds the unpacked size limit");
             if entry.is_dir() {
                 std::fs::create_dir_all(&out_path)?;
             } else {
@@ -403,7 +425,8 @@ pub async fn install_modpack_as_new_profile(
                     std::fs::create_dir_all(p)?;
                 }
                 let mut out_file = std::fs::File::create(&out_path)?;
-                std::io::copy(&mut entry, &mut out_file)?;
+                let size = entry.size();
+                anyhow::ensure!(std::io::copy(&mut entry.take(size + 1), &mut out_file)? == size, "Invalid archive entry size");
             }
         }
     }
@@ -428,10 +451,16 @@ pub async fn install_modpack_as_new_profile(
 
     let mut tasks = Vec::new();
     for item in index.files {
-        let Ok(dest) = paths.resolve_inside_profile(&profile_id, &item.path) else {
+        if item.env.as_ref().and_then(|env| env.get("client")).is_some_and(|v| v == "unsupported") { continue; }
+        anyhow::ensure!(safe_pack_path(&item.path), "Invalid pack file path");
+        let Ok(dest) = paths.resolve_inside_profile(&stage_id, &item.path) else {
             continue;
         };
-        if let Some(url) = item.downloads.first() {
+        {
+            let url = item.downloads.iter().find(|url| reqwest::Url::parse(url).is_ok_and(|u|
+                u.scheme() == "https" && matches!(u.host_str(), Some("cdn.modrinth.com" | "github.com" | "raw.githubusercontent.com" | "cdn-raw.modrinth.com"))))
+                .context("Pack file has no supported download URL")?;
+            anyhow::ensure!(item.hashes.sha1.as_ref().is_some_and(|h| h.len() == 40 && h.bytes().all(|c| c.is_ascii_hexdigit())), "Missing pack file SHA-1");
             tasks.push(DownloadTask {
                 url: url.clone(),
                 destination: dest,
@@ -442,6 +471,7 @@ pub async fn install_modpack_as_new_profile(
     }
     download_verified_batch(client, tasks, 16, |_, _, _| {}).await?;
 
+    std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
     Ok(Profile {
         id: profile_id,
         name: custom_profile_name.unwrap_or(index.name),
@@ -457,6 +487,10 @@ pub async fn install_modpack_as_new_profile(
         created_at: chrono::Utc::now().to_rfc3339(),
         last_played: None,
         total_playtime_secs: 0,
-        linked_modpack_id: Some(project_id.to_string()),
+        linked_modpack_id: project_id.map(str::to_owned),
     })
+}
+
+fn safe_pack_path(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\\', ':']) && name.split('/').all(|s| !matches!(s, "" | "." | ".."))
 }

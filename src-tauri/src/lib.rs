@@ -1,3 +1,4 @@
+mod library;
 mod updates;
 mod microsoft;
 use std::collections::HashMap;
@@ -606,11 +607,7 @@ async fn install_modpack_new_profile_cmd(
     .map_err(|e| e.to_string())?;
 
     if let Some(icon) = icon.filter(|v| v.len() <= 2_000_000 && v.starts_with("data:image/")) { new_profile.icon = icon; }
-    {
-        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        guard.profiles.push(new_profile.clone());
-        twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    }
+    let new_profile = library::register(&ctx, new_profile)?;
 
     let _ = app.emit(
         "twilight://island",
@@ -833,6 +830,7 @@ async fn launch_profile_cmd(
     ctx: State<'_, AppContext>,
     profile_id: String,
     output: tauri::ipc::Channel<String>,
+    world: Option<String>,
 ) -> Result<i32, String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
@@ -868,6 +866,7 @@ async fn launch_profile_cmd(
         &settings,
         &mut profile,
         &account,
+        world.as_deref(),
         move |status, progress| {
             let percent = (progress * 100.0) as u32;
             if last_percent != Some(percent) || !status.starts_with("Verifying ") {
@@ -960,6 +959,10 @@ pub fn run() {
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
+            library::recent_worlds,
+            library::duplicate_profile,
+            library::import_pack,
+            library::export_pack,
             get_launcher_state,
             play_history,
             updates::check_update,

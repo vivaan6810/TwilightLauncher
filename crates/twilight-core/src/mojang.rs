@@ -40,6 +40,8 @@ pub struct MinecraftVersionEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionDetail {
+    #[serde(default)]
+    pub arguments: serde_json::Value,
     pub id: String,
     #[serde(rename = "mainClass")]
     pub main_class: String,

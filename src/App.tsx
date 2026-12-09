@@ -125,7 +125,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleLaunch = async (profile: Profile) => {
+  const handleLaunch = async (profile: Profile, world?: string) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
     if (!state.accounts.length) {
       setSkippedAccounts(false);
@@ -153,7 +153,7 @@ export const App: React.FC = () => {
       }
       const desktop = isTauriDesktop();
       showToast(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`);
-      const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog);
+      const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, world);
       appendLog(`Exited with code ${exitCode}.`);
       if (desktop) {
         const latest = await LauncherBridge.getState();
@@ -319,7 +319,8 @@ export const App: React.FC = () => {
                   versionsError={versionsError}
                   loadingVersions={loadingVersions}
                   onRetryVersions={() => void loadMcVersions()}
-                  onLaunchProfile={(p) => void handleLaunch(p)}
+                  onLibraryChange={async () => { const latest = await LauncherBridge.getState(); setState(prev => prev && {...prev, profiles: latest.profiles}); }}
+                  onLaunchProfile={(p, world) => void handleLaunch(p, world)}
                   onSelectProfile={(p, initialTab = "overview") => {
                     setSelectedProfileId(p.id);
                     setProfileInitialTab(initialTab);
