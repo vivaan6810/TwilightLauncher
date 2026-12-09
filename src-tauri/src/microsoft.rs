@@ -1,36 +1,17 @@
 use std::time::Duration;
 
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
+use base64::Engine;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use serde_json::{json, Value};
-use tauri::{ipc::Channel, State};
-use tokio::time::{sleep, timeout};
+use tauri::State;
+use tokio::time::timeout;
 
 use crate::AppContext;
 use twilight_core::models::{Account, AccountType, LauncherStateSnapshot, SkinVariant};
 
-const DEVICE: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
 const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
-
-#[derive(Deserialize)]
-struct Device {
-    device_code: String,
-    user_code: String,
-    verification_uri: String,
-    expires_in: u64,
-    #[serde(default = "default_interval")]
-    interval: u64,
-}
-
-fn default_interval() -> u64 {
-    5
-}
-
-#[derive(Serialize)]
-pub struct Prompt {
-    code: String,
-    url: String,
-}
 
 fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value
@@ -69,90 +50,48 @@ async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<
         .map_err(|_| format!("Invalid {label} response."))
 }
 
-async fn microsoft_tokens(
-    http: &Client,
-    id: &str,
-    prompt: Channel<Prompt>,
-) -> Result<Value, String> {
-    let device: Device = http
-        .post(DEVICE)
-        .form(&[
-            ("client_id", id),
-            ("scope", "XboxLive.signin offline_access"),
-        ])
-        .send()
-        .await
-        .map_err(|_| "Could not reach Microsoft.")?
-        .error_for_status()
-        .map_err(|_| "Microsoft rejected Twilight’s public client registration.")?
-        .json()
-        .await
-        .map_err(|_| "Invalid Microsoft device-code response.")?;
-    let url = reqwest::Url::parse(&device.verification_uri)
-        .map_err(|_| "Invalid verification address.")?;
-    if url.scheme() != "https"
-        || !matches!(
-            url.host_str(),
-            Some("microsoft.com" | "www.microsoft.com" | "login.microsoftonline.com")
-        )
-    {
-        return Err("Unrecognized Microsoft verification address.".into());
-    }
-    prompt
-        .send(Prompt {
-            code: device.user_code,
-            url: url.to_string(),
-        })
-        .map_err(|_| "Sign-in window closed.")?;
-    let opener = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    // The verification address remains visible if the desktop cannot open a browser.
-    if let Ok(mut child) = std::process::Command::new(opener).arg(url.as_str()).spawn() {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
-    let poll = async {
-        let mut seconds = device.interval.max(1);
+async fn microsoft_tokens(http: &Client, id: &str) -> Result<Value, String> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await
+        .map_err(|_| "Unable to open the local sign-in callback.")?;
+    let port = listener.local_addr().map_err(|_| "Callback unavailable.")?.port();
+    let redirect = format!("http://localhost:{port}/");
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let mut url = reqwest::Url::parse("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize").unwrap();
+    url.query_pairs_mut().extend_pairs([
+        ("client_id", id), ("response_type", "code"), ("redirect_uri", redirect.as_str()),
+        ("scope", "XboxLive.signin offline_access"), ("prompt", "select_account"),
+        ("state", &state), ("code_challenge_method", "S256"), ("code_challenge", &challenge),
+    ]);
+    let opener = if cfg!(windows) { "rundll32.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let mut command = std::process::Command::new(opener);
+    if cfg!(windows) { command.arg("url.dll,FileProtocolHandler"); }
+    let mut child = command.arg(url.as_str()).spawn().map_err(|_| "Could not open your web browser.")?;
+    std::thread::spawn(move || { let _ = child.wait(); });
+    let code = timeout(Duration::from_secs(300), async {
         loop {
-            sleep(Duration::from_secs(seconds)).await;
-            let response = http
-                .post(TOKEN)
-                .form(&[
-                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                    ("client_id", id),
-                    ("device_code", device.device_code.as_str()),
-                ])
-                .send()
-                .await
-                .map_err(|_| "Microsoft sign-in was interrupted.")?;
-            let ok = response.status().is_success();
-            let body: Value = response
-                .json()
-                .await
-                .map_err(|_| "Invalid Microsoft token response.")?;
-            if ok {
-                return Ok(body);
-            }
-            match body["error"].as_str() {
-                Some("authorization_pending") => (),
-                Some("slow_down") => seconds = seconds.saturating_add(5),
-                Some("authorization_declined" | "access_denied") => {
-                    return Err("Microsoft sign-in was declined.".to_string())
-                }
-                Some("expired_token") => return Err("Code expired. Start sign-in again.".into()),
-                _ => return Err("Microsoft could not complete sign-in. Try again.".into()),
-            }
+            let (mut stream, _) = listener.accept().await.map_err(|_| "Callback unavailable.")?;
+            let mut line = String::new();
+            let mut reader = BufReader::new((&mut stream).take(8192));
+            if !matches!(timeout(Duration::from_secs(2), reader.read_line(&mut line)).await, Ok(Ok(1..))) { continue; }
+            let mut parts = line.split_whitespace();
+            if parts.next() != Some("GET") { continue; }
+            let Some(target) = parts.next().and_then(|p| p.strip_prefix("/?")) else { continue };
+            let mut callback = reqwest::Url::parse(&redirect).unwrap();
+            callback.set_query(Some(target));
+            let params: std::collections::HashMap<_,_> = callback.query_pairs().into_owned().collect();
+            if params.get("state") != Some(&state) { continue; }
+            let _ = timeout(Duration::from_secs(2), stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Twilight Launcher.")).await;
+            return params.get("code").filter(|v| !v.is_empty()).cloned().ok_or("Microsoft sign-in was cancelled or declined.");
         }
-    };
-    timeout(Duration::from_secs(device.expires_in), poll)
-        .await
-        .map_err(|_| "Code expired. Start sign-in again.")?
+    }).await.map_err(|_| "Sign-in expired. Try again.")??;
+    http.post(TOKEN).timeout(Duration::from_secs(30)).form(&[
+        ("grant_type", "authorization_code"), ("client_id", id), ("code", &code),
+        ("redirect_uri", &redirect), ("code_verifier", &verifier),
+    ]).send().await.map_err(|_| "Could not reach Microsoft.")?.error_for_status()
+      .map_err(|_| "Microsoft rejected the sign-in. Check the desktop client registration.")?
+      .json().await.map_err(|_| "Invalid Microsoft token response.".into())
 }
 
 async fn minecraft_session(http: &Client, ms: &str) -> Result<(String, i64), String> {
@@ -191,13 +130,12 @@ pub fn cancel_microsoft(ctx: State<'_, AppContext>, attempt: String) {
 pub async fn sign_in_microsoft(
     ctx: State<'_, AppContext>,
     attempt: String,
-    prompt: Channel<Prompt>,
 ) -> Result<LauncherStateSnapshot, String> {
     let id = client_id(ctx.state.lock().map_err(|_| "Settings unavailable.")?.settings.microsoft_client_id.clone())?;
     let (sender, cancelled) = tokio::sync::oneshot::channel();
     *ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")? = Some((attempt.clone(), sender));
     let fetch = async {
-        let ms = microsoft_tokens(&ctx.http, &id, prompt).await?;
+        let ms = microsoft_tokens(&ctx.http, &id).await?;
         let refresh = field(&ms, "refresh_token")?.to_owned();
         let (token, expires) = minecraft_session(&ctx.http, field(&ms, "access_token")?).await?;
         let (uuid, username, capes, _) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &token).await

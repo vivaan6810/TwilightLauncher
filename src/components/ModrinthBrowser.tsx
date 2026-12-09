@@ -191,7 +191,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
       try {
         const created = await LauncherBridge.installModpackNewProfile(
           pendingItem.project_id,
-          newModpackName.trim() || pendingItem.title
+          newModpackName.trim() || pendingItem.title, pendingItem.icon_url
         );
         const state = await LauncherBridge.getState();
         onProfilesChanged(state.profiles, created);

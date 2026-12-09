@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop } from "../lib/bridge";
 import type { LauncherStateSnapshot } from "../types/launcher";
-
-interface Prompt {
-  code: string;
-  url: string;
-}
 
 export function MicrosoftSignIn({ onAccount, label = "Microsoft" }: {
   onAccount: (state: LauncherStateSnapshot) => void;
@@ -14,7 +9,6 @@ export function MicrosoftSignIn({ onAccount, label = "Microsoft" }: {
 }) {
   const attempt = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [error, setError] = useState("");
 
   function cancel() {
@@ -33,12 +27,9 @@ export function MicrosoftSignIn({ onAccount, label = "Microsoft" }: {
     const id = crypto.randomUUID();
     attempt.current = id;
     setError("");
-    setPrompt(null);
     setBusy(true);
-    const channel = new Channel<Prompt>();
-    channel.onmessage = message => { if (attempt.current === id) setPrompt(message); };
     try {
-      const state = await invoke<LauncherStateSnapshot>("sign_in_microsoft", { attempt: id, prompt: channel });
+      const state = await invoke<LauncherStateSnapshot>("sign_in_microsoft", { attempt: id });
       if (attempt.current === id) onAccount(state);
     } catch (err) {
       if (attempt.current === id) setError(String(err));
@@ -46,7 +37,6 @@ export function MicrosoftSignIn({ onAccount, label = "Microsoft" }: {
       if (attempt.current === id) {
         attempt.current = null;
         setBusy(false);
-        setPrompt(null);
       }
     }
   }
@@ -54,13 +44,10 @@ export function MicrosoftSignIn({ onAccount, label = "Microsoft" }: {
   return <div className="flex flex-col items-center gap-2">
     {busy ? <>
       <div role="status" className="space-y-2 text-center text-sm">
-        {prompt ? <>
-          <p>Enter this code at <span className="select-all">{prompt.url}</span></p>
-          <strong className="select-all font-mono text-xl tracking-widest">{prompt.code}</strong>
-        </> : <p>Contacting Microsoft…</p>}
+        Complete Minecraft sign-in in your browser.
       </div>
       <button type="button" className="rounded-xl px-4 py-2 text-xs text-muted" onClick={() => {
-        cancel(); setBusy(false); setPrompt(null);
+        cancel(); setBusy(false);
       }}>Cancel</button>
     </> : <button type="button" onClick={() => void start()} className="rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-accent-fg">{label}</button>}
     {error && <p role="alert" className="max-w-xs text-sm text-muted">{error}</p>}

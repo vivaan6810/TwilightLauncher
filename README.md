@@ -112,8 +112,8 @@ Licensed under the [Apache License, Version 2.0](./LICENSE).
 
 ### Microsoft Java account sign-in
 
-Twilight uses Microsoft device-code sign-in. Register a public client for personal
-Microsoft accounts, enable public client flows, and obtain Minecraft Java API
+Twilight uses Microsoft browser sign-in with PKCE. Register a public client for personal
+Microsoft accounts, register http://localhost as a Mobile and desktop redirect URI, and obtain Minecraft Java API
 approval for the application's client ID. Set `TWILIGHT_MICROSOFT_CLIENT_ID`
 when building the desktop launcher or in its environment when running it.
 For example, on Linux:

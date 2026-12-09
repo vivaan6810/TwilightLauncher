@@ -1,3 +1,4 @@
+import { readProfileImage } from "./profileImage";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   CrashDiagnosis,
@@ -702,15 +703,22 @@ export const LauncherBridge = {
     return [fileName];
   },
 
-  async installModpackNewProfile(projectId: string, customName: string): Promise<Profile> {
+  async installModpackNewProfile(projectId: string, customName: string, iconUrl?: string | null): Promise<Profile> {
+    let icon = "layers";
+    if (iconUrl?.startsWith("https://cdn.modrinth.com/")) {
+      try {
+        const response = await fetch(iconUrl, { signal: AbortSignal.timeout(5000) });
+        if (response.ok) icon = await readProfileImage(new File([await response.blob()], "pack-icon"), 128);
+      } catch { /* Artwork is optional when the CDN is unavailable. */ }
+    }
     if (isTauriDesktop()) {
-      return invoke("install_modpack_new_profile_cmd", { projectId, customName });
+      return invoke("install_modpack_new_profile_cmd", { projectId, customName, icon });
     }
     const s = getInitialWebState();
     const created: Profile = {
       id: `modpack-${Date.now()}`,
       name: customName,
-      icon: "layers",
+      icon,
       banner_screenshot: null,
       mc_version: "1.21.4",
       loader: "fabric",

@@ -579,6 +579,7 @@ async fn install_modpack_new_profile_cmd(
     ctx: State<'_, AppContext>,
     project_id: String,
     custom_name: Option<String>,
+    icon: Option<String>,
 ) -> Result<Profile, String> {
     let default_ram = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -594,7 +595,7 @@ async fn install_modpack_new_profile_cmd(
         },
     );
 
-    let new_profile = twilight_core::modrinth::install_modpack_as_new_profile(
+    let mut new_profile = twilight_core::modrinth::install_modpack_as_new_profile(
         &ctx.http,
         &ctx.paths,
         &project_id,
@@ -604,6 +605,7 @@ async fn install_modpack_new_profile_cmd(
     .await
     .map_err(|e| e.to_string())?;
 
+    if let Some(icon) = icon.filter(|v| v.len() <= 2_000_000 && v.starts_with("data:image/")) { new_profile.icon = icon; }
     {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         guard.profiles.push(new_profile.clone());

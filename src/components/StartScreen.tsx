@@ -153,7 +153,8 @@ export const StartScreen: React.FC<Props> = ({
               <div className="flex items-center gap-3 min-w-0">
                 <ProfileIcon icon={prof.icon} />
                 <div className="min-w-0">
-                  <h3 className="text-sm font-semibold truncate">{prof.name}</h3>
+                  <div className="flex items-baseline gap-2"><h3 className="truncate text-sm font-semibold">{prof.name}</h3>
+                    {!prof.last_played && <span className="shrink-0 text-xs text-accent">New Instance</span>}</div>
                   <div className="text-[11px] font-mono text-muted">
                     {prof.mc_version} •{" "}
                     {prof.loader === "none" ? "Vanilla" : prof.loader}

@@ -1,3 +1,4 @@
+import { AccountPicker } from "./components/AccountPicker";
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { ToastStack } from "./components/ToastStack";
 import "./components/ToastStack";
@@ -224,7 +225,7 @@ export const App: React.FC = () => {
         </div>
       )}
       {/* Custom Frameless TitleBar (Replaces Native OS Titlebar) */}
-      <TitleBar><button aria-label="Notifications" aria-expanded={noticesOpen} onClick={() => setNoticesOpen(v => !v)} className="flex items-center gap-1 rounded-lg px-2 py-1 text-muted hover:bg-elevated"><Bell size={15}/>{notifications.length > 0 && <small>{notifications.length}</small>}</button></TitleBar>
+      <TitleBar><button aria-label="Notifications" aria-expanded={noticesOpen} onClick={() => setNoticesOpen(v => !v)} className="flex items-center gap-1 rounded-lg px-2 py-1 text-muted hover:bg-elevated"><Bell size={15}/>{notifications.length > 0 && <small>{notifications.length}</small>}</button><AccountPicker state={state} onChange={setState}/></TitleBar>
       {noticesOpen && <section aria-label="Notification history" className="absolute right-2 top-10 z-50 max-h-[65vh] w-80 max-w-[95vw] overflow-auto rounded-2xl bg-surface p-4 shadow-2xl">
         <div className="flex justify-between"><strong>Notifications</strong><button aria-label="Close notifications" onClick={() => setNoticesOpen(false)}><X size={16}/></button></div>
         {notifications.length ? notifications.map(n => <div key={n.id} className="mt-3 rounded-xl bg-elevated p-3 text-xs break-words"><time className="block text-muted">{n.time}</time>{n.text}</div>) : <p className="mt-3 text-sm text-muted">No notifications yet.</p>}
