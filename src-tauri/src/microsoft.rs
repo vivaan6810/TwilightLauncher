@@ -13,7 +13,7 @@ use twilight_core::models::{Account, AccountType, LauncherStateSnapshot, SkinVar
 
 const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 
-fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(crate) fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -30,7 +30,7 @@ fn client_id(configured: Option<String>) -> Result<String, String> {
         }).ok_or_else(|| "Add a Microsoft application ID in Settings → Accounts, then sign in again.".into())
 }
 
-async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<Value, String> {
+pub(crate) async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<Value, String> {
     let response = http
         .post(url)
         .timeout(Duration::from_secs(30))
@@ -50,7 +50,7 @@ async fn exchange(http: &Client, url: &str, body: Value, label: &str) -> Result<
         .map_err(|_| format!("Invalid {label} response."))
 }
 
-async fn microsoft_tokens(http: &Client, id: &str) -> Result<Value, String> {
+async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::sisu::Device) -> Result<(Value, String, String), String> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await
         .map_err(|_| "Unable to open the local sign-in callback.")?;
     let port = listener.local_addr().map_err(|_| "Callback unavailable.")?.port();
@@ -58,12 +58,7 @@ async fn microsoft_tokens(http: &Client, id: &str) -> Result<Value, String> {
     let state = uuid::Uuid::new_v4().simple().to_string();
     let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let mut url = reqwest::Url::parse("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize").unwrap();
-    url.query_pairs_mut().extend_pairs([
-        ("client_id", id), ("response_type", "code"), ("redirect_uri", redirect.as_str()),
-        ("scope", "XboxLive.signin offline_access"), ("prompt", "select_account"),
-        ("state", &state), ("code_challenge_method", "S256"), ("code_challenge", &challenge),
-    ]);
+    let (url, session) = device.begin(http, id, title, &redirect, &state, &challenge).await?;
     let opener = if cfg!(windows) { "rundll32.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let mut command = tokio::process::Command::new(opener);
     if cfg!(windows) { command.arg("url.dll,FileProtocolHandler"); }
@@ -96,12 +91,13 @@ async fn microsoft_tokens(http: &Client, id: &str) -> Result<Value, String> {
         }
     };
     let code = response.map_err(|_| "Sign-in expired. Try again.")??;
-    http.post(TOKEN).timeout(Duration::from_secs(30)).form(&[
+    let tokens = http.post(crate::sisu::TOKEN).timeout(Duration::from_secs(30)).form(&[
         ("grant_type", "authorization_code"), ("client_id", id), ("code", &code),
-        ("redirect_uri", &redirect), ("code_verifier", &verifier),
+        ("redirect_uri", &redirect), ("code_verifier", &verifier), ("scope", crate::sisu::SCOPE),
     ]).send().await.map_err(|_| "Could not reach Microsoft.")?.error_for_status()
       .map_err(|_| "Microsoft rejected the sign-in. Check the desktop client registration.")?
-      .json().await.map_err(|_| "Invalid Microsoft token response.".into())
+      .json().await.map_err(|_| "Invalid Microsoft token response.")?;
+    Ok((tokens, session, redirect))
 }
 
 async fn minecraft_session(http: &Client, ms: &str) -> Result<(String, i64), String> {
@@ -117,6 +113,10 @@ async fn minecraft_session(http: &Client, ms: &str) -> Result<(String, i64), Str
         "Minecraft Services",
     )
     .await?;
+    session_lifetime(&mc)
+}
+
+pub(crate) fn session_lifetime(mc: &Value) -> Result<(String,i64),String> {
     let lifetime = mc["expires_in"]
         .as_i64()
         .filter(|v| *v > 0)
@@ -145,15 +145,20 @@ pub async fn sign_in_microsoft(
     let (sender, cancelled) = tokio::sync::oneshot::channel();
     *ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")? = Some((attempt.clone(), sender));
     let fetch = async {
-        let ms = microsoft_tokens(&ctx.http, &id).await?;
+        let title = std::env::var("TWILIGHT_XBOX_TITLE_ID").ok()
+            .or_else(|| option_env!("TWILIGHT_XBOX_TITLE_ID").map(str::to_owned))
+            .and_then(|id| id.trim().parse::<u32>().ok()).filter(|id| *id != 0)
+            .ok_or("Configure Twilight's decimal Xbox title ID to use Minecraft sign-in.")?;
+        let device = crate::sisu::Device::new(&ctx.http).await?;
+        let (ms, session, redirect) = microsoft_tokens(&ctx.http, &id, title, &device).await?;
         let refresh = field(&ms, "refresh_token")?.to_owned();
-        let (token, expires) = minecraft_session(&ctx.http, field(&ms, "access_token")?).await?;
+        let (token, expires) = device.minecraft(&ctx.http, &id, field(&ms, "access_token")?, Some(&session)).await?;
         let (uuid, username, capes, _) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, &token).await
             .map_err(|_| "Could not load a Minecraft Java profile. Check Java Edition access on this Microsoft account.")?;
         if uuid.is_empty() {
             return Err("Missing Java profile ID.".to_string());
         }
-        Ok((token, refresh, expires, uuid, username, capes))
+        Ok((token, refresh, expires, uuid, username, capes, redirect))
     };
     let result = tokio::select! {
         _ = cancelled => return Err("Sign-in cancelled.".into()),
@@ -164,7 +169,7 @@ pub async fn sign_in_microsoft(
         return Err("Sign-in cancelled.".into());
     }
     active.take();
-    let (token, refresh, expires, uuid, username, capes) = result?;
+    let (token, refresh, expires, uuid, username, capes, redirect) = result?;
     let mut state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?;
     let mut next = state.clone();
     for a in &mut next.accounts {
@@ -183,6 +188,7 @@ pub async fn sign_in_microsoft(
         a.access_token = Some(token);
         a.refresh_token = Some(refresh);
         a.microsoft_token_client_id = Some(id.clone());
+        a.sisu_redirect_uri = Some(redirect);
         a.access_expires_at = Some(expires);
         a.active = true;
         a.official_capes = capes;
@@ -197,6 +203,7 @@ pub async fn sign_in_microsoft(
             access_token: Some(token),
             refresh_token: Some(refresh),
             microsoft_token_client_id: Some(id),
+            sisu_redirect_uri: Some(redirect),
             access_expires_at: Some(expires),
             skin_sha256: None,
             pending_skin_upload: false,
@@ -264,15 +271,12 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
             client_id(configured).map_err(|_| reconnect)?
         }
     };
-    let response = ctx
-        .http
-        .post(TOKEN)
-        .timeout(Duration::from_secs(30))
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", registration.as_str()),
-            ("refresh_token", refresh),
-        ])
+    let mut form = vec![("grant_type","refresh_token"), ("client_id",registration.as_str()), ("refresh_token",refresh)];
+    let endpoint = if let Some(redirect) = account.sisu_redirect_uri.as_deref() {
+        form.extend([("scope",crate::sisu::SCOPE), ("redirect_uri",redirect)]);
+        crate::sisu::TOKEN
+    } else { TOKEN };
+    let response = ctx.http.post(endpoint).timeout(Duration::from_secs(30)).form(&form)
         .send()
         .await
         .map_err(|_| "Could not reach Microsoft to renew the session.")?;
@@ -294,11 +298,14 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
     let rotated = body["refresh_token"].as_str().filter(|v| !v.is_empty() && *v != refresh);
     if rotated.is_some() || account.microsoft_token_client_id.is_none() {
         account = update_session(ctx, &account, |a| {
-            a.microsoft_token_client_id = Some(registration);
+            a.microsoft_token_client_id = Some(registration.clone());
             if let Some(value) = rotated { a.refresh_token = Some(value.to_owned()); }
         })?;
     }
-    let (token, expiry) = minecraft_session(&ctx.http, field(&body, "access_token")?).await?;
+    let ms = field(&body,"access_token")?;
+    let (token, expiry) = if account.sisu_redirect_uri.is_some() {
+        crate::sisu::Device::new(&ctx.http).await?.minecraft(&ctx.http,&registration,ms,None).await?
+    } else { minecraft_session(&ctx.http, ms).await? };
     update_session(ctx, &account, |a| {
         a.access_token = Some(token);
         a.access_expires_at = Some(expiry);

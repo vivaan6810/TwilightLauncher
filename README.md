@@ -112,7 +112,7 @@ Licensed under the [Apache License, Version 2.0](./LICENSE).
 
 ### Microsoft Java account sign-in
 
-Twilight uses Microsoft browser sign-in with PKCE. Register a public client for personal
+Twilight starts Minecraft sign-in through Xbox SISU and opens the returned Microsoft page in the default browser with PKCE. Configure the decimal Xbox title ID for the same registration in `TWILIGHT_XBOX_TITLE_ID` at build time or runtime. Register a public client for personal
 Microsoft accounts, register http://localhost as a Mobile and desktop redirect URI, and obtain Minecraft Java API
 approval for the application's client ID. Set `TWILIGHT_MICROSOFT_CLIENT_ID`
 when building the desktop launcher or in its environment when running it.

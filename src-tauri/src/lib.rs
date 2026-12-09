@@ -1,6 +1,7 @@
 mod library;
 mod updates;
 mod microsoft;
+mod sisu;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use base64::Engine;

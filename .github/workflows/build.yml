@@ -95,6 +95,7 @@ jobs:
 
       - name: Build Tauri native bundles
         env:
+          TWILIGHT_XBOX_TITLE_ID: ${{ vars.TWILIGHT_XBOX_TITLE_ID }}
           TWILIGHT_MICROSOFT_CLIENT_ID: ${{ vars.TWILIGHT_MICROSOFT_CLIENT_ID }}
           NO_STRIP: "true"
         run: npx tauri build

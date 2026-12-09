@@ -245,6 +245,8 @@ pub struct Account {
     pub refresh_token: Option<String>,
     #[serde(default)]
     pub microsoft_token_client_id: Option<String>,
+    #[serde(default)]
+    pub sisu_redirect_uri: Option<String>,
     pub access_expires_at: Option<i64>,
     pub skin_sha256: Option<String>,
     #[serde(default)]
