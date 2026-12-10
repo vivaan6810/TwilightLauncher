@@ -1,3 +1,4 @@
+mod failure_logs;
 mod library;
 mod updates;
 mod microsoft;
@@ -22,6 +23,7 @@ pub struct AppContext {
     renewal: tokio::sync::Mutex<()>,
     updating: tokio::sync::Mutex<()>,
     microsoft: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
+    active_games: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
     pub skin_sync_lock: tokio::sync::Mutex<()>,
@@ -146,6 +148,7 @@ fn upsert_profile(
     ctx: State<'_, AppContext>,
     profile: Profile,
 ) -> Result<Vec<Profile>, String> {
+    let _activity = reserve_profile(&ctx, &profile.id)?;
     ctx.paths
         .ensure_profile_layout(&profile.id)
         .map_err(|e| e.to_string())?;
@@ -176,6 +179,9 @@ fn delete_profile(
     }
     let mut next = guard.clone();
     next.profiles.retain(|p| p.id != profile_id);
+    for profile in &mut next.profiles {
+        if profile.settings_source.as_ref() == Some(&profile_id) { profile.settings_source = None; }
+    }
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *guard = next;
     Ok(guard.profiles.clone())
@@ -852,13 +858,22 @@ async fn share_crash_log_cmd(
 }
 
 #[tauri::command]
+fn stop_profile(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
+    if let Some(stop) = ctx.active_games.lock().map_err(|e| e.to_string())?.remove(&profile_id) {
+        let _ = stop.send(());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn launch_profile_cmd(
     app: AppHandle,
     ctx: State<'_, AppContext>,
     profile_id: String,
     output: tauri::ipc::Channel<String>,
+    started: tauri::ipc::Channel<bool>,
     world: Option<String>,
-) -> Result<i32, String> {
+) -> Result<Option<i32>, String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -878,6 +893,12 @@ async fn launch_profile_cmd(
         (guard.settings.clone(), prof, acct)
     };
 
+    if let Some(source) = &profile.settings_source {
+        let _source_lock = reserve_profile(&ctx, source)?;
+        snapshot_profile(&ctx, source)?;
+        twilight_core::library::sync_options(&ctx.paths, source, &profile.id)
+            .map_err(|e| format!("Settings sync failed: {e}"))?;
+    }
     let _ = output.send("Checking account session…".into());
     let account = microsoft::current_account(&ctx, &account.id).await?;
 
@@ -887,6 +908,8 @@ async fn launch_profile_cmd(
 
     let progress_output = output.clone();
     let mut last_percent = None;
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    ctx.active_games.lock().map_err(|e| e.to_string())?.insert(profile_id.clone(), stop_tx);
     let exit_code = twilight_core::launch::prepare_and_spawn_minecraft(
         &ctx.http,
         &ctx.paths,
@@ -894,6 +917,7 @@ async fn launch_profile_cmd(
         &mut profile,
         &account,
         world.as_deref(),
+        stop_rx,
         move |status, progress| {
             let percent = (progress * 100.0) as u32;
             if last_percent != Some(percent) || !status.starts_with("Verifying ") {
@@ -909,6 +933,7 @@ async fn launch_profile_cmd(
                 },
             );
             if progress >= 1.0 {
+                let _ = started.send(true);
                 if let Some(win) = app_for_prog.get_webview_window("main") {
                     match window_action {
                         WindowLaunchAction::Minimize => {
@@ -918,7 +943,7 @@ async fn launch_profile_cmd(
                             let _ = win.hide();
                         }
                         WindowLaunchAction::Close => {
-                            let _ = win.close();
+                            let _ = win.hide();
                         }
                         WindowLaunchAction::KeepOpen => {}
                     }
@@ -929,16 +954,22 @@ async fn launch_profile_cmd(
             let _ = output.send(line);
         },
     )
-    .await
-    .map_err(|e| e.to_string())?;
-
-    // Restore window when Minecraft exits if configured
-    if settings.restore_on_game_close {
+    .await;
+    ctx.active_games.lock().map_err(|e| e.to_string())?.remove(&profile_id);
+    if !matches!(&exit_code, Ok(Some(0))) || settings.restore_on_game_close {
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.show();
             let _ = win.unminimize();
             let _ = win.set_focus();
         }
+    }
+
+    let exit_code = exit_code.map_err(|e| {
+        let _ = app.emit("twilight://island", IslandEventPayload { status: "Launch failed".into(), progress: 0.0, active: false });
+        format!("{e:#}")
+    })?;
+    if exit_code == Some(0) && window_action == WindowLaunchAction::Close && !settings.restore_on_game_close {
+        if let Some(window) = app.get_webview_window("main") { let _ = window.close(); }
     }
 
     // Persist updated loader_version & last_played timestamp
@@ -954,7 +985,7 @@ async fn launch_profile_cmd(
     let _ = app.emit(
         "twilight://island",
         IslandEventPayload {
-            status: format!("Minecraft exited (code {exit_code})"),
+            status: exit_code.map_or_else(|| "Minecraft stopped".into(), |code| format!("Minecraft exited (code {code})")),
             progress: 1.0,
             active: false,
         },
@@ -980,13 +1011,18 @@ pub fn run() {
             updating: Default::default(),
             microsoft: Mutex::new(None),
             renewal: tokio::sync::Mutex::new(()),
+            active_games: Mutex::new(HashMap::new()),
             profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
+            failure_logs::save_failure_log,
+            failure_logs::open_failure_log,
             library::recent_worlds,
+            library::linked_versions,
+            library::switch_version,
             library::duplicate_profile,
             library::import_pack,
             library::export_pack,
@@ -1032,6 +1068,7 @@ pub fn run() {
             install_portable_java_cmd,
             diagnose_crash_cmd,
             share_crash_log_cmd,
+            stop_profile,
             launch_profile_cmd,
         ])
         .run(tauri::generate_context!())

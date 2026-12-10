@@ -21,6 +21,30 @@ pub struct BuiltLaunchPlan {
     pub resolved_loader_version: Option<String>,
 }
 
+#[cfg(target_os = "linux")]
+fn find_wrapper(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn ignores_missing_and_non_executable_wrappers() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let command = dir.path().join("gamemoderun");
+    let path = dir.path().as_os_str();
+    assert!(find_wrapper("gamemoderun", path).is_none());
+    std::fs::write(&command, b"#!/bin/sh").unwrap();
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(find_wrapper("gamemoderun", path).is_none());
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(find_wrapper("gamemoderun", path), Some(command));
+}
+
 /// Prepares and spawns Minecraft with:
 /// - Auto-updated Mod Loader (if `profile.auto_update_loader` is enabled)
 /// - Automatic Portable Java Runtime (`shared/java/temurin-*`)
@@ -35,9 +59,10 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     profile: &mut Profile,
     account: &Account,
     world: Option<&str>,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
     mut on_progress: F,
     on_log_line: L,
-) -> Result<i32>
+) -> Result<Option<i32>>
 where
     F: FnMut(String, f32) + Send,
     L: Fn(String) + Send + Sync + 'static,
@@ -233,17 +258,20 @@ where
     let mut program = java_rt.executable_path.clone();
     let mut final_args = combined_args;
 
-    if cfg!(target_os = "linux") {
-        if settings.linux_gaming.mangohud {
-            final_args.insert(0, program);
-            program = "mangohud".to_string();
-        }
-        if settings.linux_gaming.feral_gamemode {
-            final_args.insert(0, program);
-            program = "gamemoderun".to_string();
+    #[cfg(target_os = "linux")]
+    for (enabled, wrapper) in [
+        (settings.linux_gaming.mangohud, "mangohud"),
+        (settings.linux_gaming.feral_gamemode, "gamemoderun"),
+    ] {
+        if enabled {
+            if let Some(path) = std::env::var_os("PATH").and_then(|path| find_wrapper(wrapper, &path)) {
+                final_args.insert(0, program);
+                program = path.to_string_lossy().into_owned();
+            } else {
+                on_log_line(format!("Skipping optional {wrapper}: executable unavailable on PATH."));
+            }
         }
     }
-
 
     let mut cmd = Command::new(&program);
     cmd.args(&final_args)
@@ -263,7 +291,7 @@ where
 
     let mut child = cmd
         .spawn()
-        .with_context(|| format!("Failed spawning game command `{program}`"))?;
+        .map_err(|err| anyhow::anyhow!("Failed spawning game command `{program}`: {err}"))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -276,7 +304,17 @@ where
         activity.lock().unwrap().observe(&line, now());
         on_log_line(line);
     };
-    let wait = drain_pipes_with_exit(stdout, stderr, child.wait(), POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
+    let wait_game = async {
+        tokio::select! {
+            biased;
+            result = child.wait() => result.map(Some),
+            Ok(()) = &mut stop => {
+                child.kill().await?;
+                Ok(None)
+            }
+        }
+    };
+    let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
     tokio::pin!(wait);
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -291,7 +329,7 @@ where
     if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
         eprintln!("Could not save final playtime: {error}");
     }
-    Ok(status?.code().unwrap_or(-1))
+    Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
 }
 
 const MAX_LOG_LINE_BYTES: usize = 8192;

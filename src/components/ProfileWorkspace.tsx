@@ -16,6 +16,7 @@ import {
   FolderPlus,
   Image as ImageIcon,
   Play,
+  Square,
   RefreshCw,
   Save,
   Shield,
@@ -25,7 +26,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { LauncherBridge } from "../lib/bridge";
+import { InstanceTools } from "./InstanceTools";
+import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
   BOUNCE_SPRING,
   ELASTIC_SPRING,
@@ -52,6 +54,8 @@ interface Props {
   onBack: () => void;
   onLaunch: (profile: Profile) => void;
   running: boolean;
+  phase?: "preparing" | "running" | "stopping";
+  onStop: () => void;
   onSaveProfile: (updated: Profile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   onProfilesChanged: (profiles: Profile[], created?: Profile) => void;
@@ -75,7 +79,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   mcVersions,
   onBack,
   onLaunch,
-  running,
+  running, phase, onStop,
   onSaveProfile,
   onDeleteProfile,
   onProfilesChanged,
@@ -316,10 +320,12 @@ export const ProfileWorkspace: React.FC<Props> = ({
             type="button"
             whileHover={{ scale: 1.04 }}
             whileTap={{ scale: 0.93 }}
-            onClick={() => onLaunch(profile)}
+            disabled={phase === "preparing" || phase === "stopping"}
+            onClick={() => phase === "running" ? onStop() : onLaunch(profile)}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-accent-fg text-xs font-semibold"
           >
-            <Play className="w-3.5 h-3.5 fill-current" /> Play
+            {phase === "running" || phase === "stopping" ? <Square size={14} fill="currentColor"/> : <Play size={14} fill="currentColor"/>}
+            {phase === "preparing" ? "Preparing…" : phase === "stopping" ? "Stopping…" : phase === "running" ? "Stop" : "Play"}
           </motion.button>
         </div>
 
@@ -507,6 +513,9 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </div>
       </>}
 
+      {tab === "overview" && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
+        running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>}
+
       {/* MODRINTH */}
       {tab === "modrinth" && (
         <ModrinthBrowser
@@ -525,6 +534,12 @@ export const ProfileWorkspace: React.FC<Props> = ({
               editingPath ? "lg:col-span-6" : "lg:col-span-12"
             } p-4 rounded-2xl bg-surface border border-border space-y-3`}
           >
+            <div className="flex flex-wrap gap-2">
+              {[["config", "Mod configs"], ["crash-reports", "Crash reports"]].map(([dir, label]) =>
+                <button key={dir} className="rounded-lg bg-elevated px-3 py-1.5 text-xs" onClick={() => {
+                  setCurrentDir(dir); setEditingPath(null);
+                }}>{label}</button>)}
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-1.5 text-xs font-mono">
                 <button

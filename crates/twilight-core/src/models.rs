@@ -164,6 +164,8 @@ pub struct Profile {
     pub last_played: Option<String>,
     pub total_playtime_secs: u64,
     pub linked_modpack_id: Option<String>,
+    pub linked_version_id: Option<String>,
+    pub settings_source: Option<String>,
 }
 
 impl Default for Profile {
@@ -184,6 +186,8 @@ impl Default for Profile {
             last_played: None,
             total_playtime_secs: 0,
             linked_modpack_id: None,
+            linked_version_id: None,
+            settings_source: None,
         }
     }
 }

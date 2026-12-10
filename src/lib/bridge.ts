@@ -1133,11 +1133,13 @@ export const LauncherBridge = {
     };
   },
 
-  async launchProfile(profileId: string, onLog: (line: string) => void, world?: string): Promise<number> {
+  async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string): Promise<number | null> {
     if (isTauriDesktop()) {
       const output = new Channel<string>();
       output.onmessage = onLog;
-      return invoke<number>("launch_profile_cmd", { profileId, output, world });
+      const started = new Channel<boolean>();
+      started.onmessage = onStarted;
+      return invoke<number | null>("launch_profile_cmd", { profileId, output, started, world });
     }
 
     const demo = [

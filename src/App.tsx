@@ -1,3 +1,5 @@
+import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
+import { invoke } from "@tauri-apps/api/core";
 import { AccountPicker } from "./components/AccountPicker";
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { ToastStack } from "./components/ToastStack";
@@ -54,6 +56,8 @@ export const App: React.FC = () => {
   const [noticesOpen, setNoticesOpen] = useState(false);
   const [launchSequence, setLaunchSequence] = useState(0);
   const [profileLogs, setProfileLogs] = useState<Record<string, string[]>>({});
+  const [failures, setFailures] = useState<LaunchFailure[]>([]);
+  const [phases, setPhases] = useState<Record<string, "preparing" | "running" | "stopping">>({});
   const launchingProfiles = useRef(new Set<string>());
   const latestSettings = useRef(state?.settings);
   latestSettings.current = state?.settings;
@@ -133,20 +137,33 @@ export const App: React.FC = () => {
       return;
     }
     launchingProfiles.current.add(profile.id);
+    setPhases(previous => ({ ...previous, [profile.id]: "preparing" }));
     setSelectedProfileId(profile.id);
     setProfileInitialTab("logs");
     setLaunchSequence(n => n + 1);
     setScreen("profile");
     setProfileLogs(previous => ({ ...previous, [profile.id]: [`Preparing ${profile.name}…`] }));
+    const tail: string[] = [`Preparing ${profile.name}…`];
     const appendLog = (line: string) => {
+      tail.push(line.slice(0, 2048));
+      if (tail.length > 400) tail.shift();
       setProfileLogs(previous => ({
         ...previous,
         [profile.id]: [...(previous[profile.id] ?? []).slice(-1499), line.slice(0, 8192)],
       }));
     };
 
+    const report = async (title: string, detail: string) => {
+      const failure: LaunchFailure = { title, profile: profile.name, detail };
+      try {
+        failure.logId = await invoke<string>("save_failure_log", {
+          content: [new Date().toISOString(), profile.name, ...tail, detail].join("\n")
+        });
+      } catch (err) { failure.logError = "Could not save the local log: " + String(err); }
+      setFailures(previous => [...previous, failure]);
+    };
     try {
-      if (state.settings.shield.jar_scanner && state.settings.shield.block_high_risk_jars) {
+      if (!isTauriDesktop() && state.settings.shield.jar_scanner && state.settings.shield.block_high_risk_jars) {
         appendLog("Scanning installed mods…");
         const reports = await LauncherBridge.scanProfileMods(profile.id);
         const blocked = reports.find(report => !report.safe);
@@ -154,18 +171,26 @@ export const App: React.FC = () => {
       }
       const desktop = isTauriDesktop();
       showToast(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`);
-      const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, world);
-      appendLog(`Exited with code ${exitCode}.`);
+      const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
+        if (launchingProfiles.current.has(profile.id)) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
+      }, world);
+      appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
-        const latest = await LauncherBridge.getState();
-        setState((previous) => previous && { ...previous, profiles: latest.profiles });
-        showToast(`${profile.name} exited (code ${exitCode})`);
+        if (exitCode === null) showToast(`${profile.name} stopped`);
+        else if (exitCode !== 0) await report("Minecraft crashed", `The game exited unexpectedly (code ${exitCode}).`);
+        else showToast(`${profile.name} exited`);
+        try {
+          const latest = await LauncherBridge.getState();
+          setState(previous => previous && { ...previous, profiles: latest.profiles });
+        } catch (err) { showToast("Could not refresh profiles: " + String(err)); }
       }
     } catch (err) {
       appendLog(`Launch failed: ${err}`);
-      showToast(String(err));
+      if (isTauriDesktop()) await report("Minecraft failed to launch", String(err));
+      else showToast(String(err));
     } finally {
       launchingProfiles.current.delete(profile.id);
+      setPhases(previous => { const next = { ...previous }; delete next[profile.id]; return next; });
     }
   };
 
@@ -343,7 +368,17 @@ export const App: React.FC = () => {
               {screen === "profile" && selectedProfile && (
                 <ProfileWorkspace
                   key={selectedProfile.id + ":" + launchSequence}
-                  running={launchingProfiles.current.has(selectedProfile.id)}
+                  running={!!phases[selectedProfile.id]}
+                  phase={phases[selectedProfile.id]}
+                  onStop={async () => {
+                    const id = selectedProfile.id;
+                    setPhases(previous => ({ ...previous, [id]: "stopping" }));
+                    try { await invoke("stop_profile", { profileId: id }); }
+                    catch (err) {
+                      if (launchingProfiles.current.has(id)) setPhases(previous => ({ ...previous, [id]: "running" }));
+                      showToast(String(err));
+                    }
+                  }}
                   profile={selectedProfile}
                   allProfiles={state.profiles}
                   logLines={profileLogs[selectedProfile.id] ?? []}
@@ -415,6 +450,8 @@ export const App: React.FC = () => {
         </main>
       </div>
 
+      {failures[0] && <CrashDialog key={failures[0].logId ?? failures[0].detail}
+        failure={failures[0]} dismiss={() => setFailures(previous => previous.slice(1))}/>}
       {/* Command Palette */}
       <CommandPalette
         open={paletteOpen}

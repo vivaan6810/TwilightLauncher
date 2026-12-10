@@ -67,6 +67,8 @@ export interface Profile {
   last_played: string | null;
   total_playtime_secs: number;
   linked_modpack_id: string | null;
+  linked_version_id?: string | null;
+  settings_source?: string | null;
 }
 
 export interface WardrobeItem {

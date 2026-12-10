@@ -42,14 +42,15 @@ pub fn list_profile_directory(
             .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
             .unwrap_or_default();
 
+        let report = rel.starts_with("crash-reports/") && ext == "txt";
         nodes.push(FileNode {
             name,
             relative_path: rel,
             is_dir: meta.is_dir(),
             size_bytes: if meta.is_dir() { 0 } else { meta.len() },
             modified_at,
-            editable_config: !meta.is_dir() && EDITABLE_EXTENSIONS.contains(&ext.as_str()),
-            readable_log: !meta.is_dir() && ext == "log",
+            editable_config: !report && !meta.is_dir() && EDITABLE_EXTENSIONS.contains(&ext.as_str()),
+            readable_log: !meta.is_dir() && (report || ext == "log"),
             is_archive: !meta.is_dir() && ext == "zip",
         });
     }
@@ -225,6 +226,8 @@ pub fn read_profile_text_file(
     relative_path: &str,
 ) -> Result<String> {
     let target = paths.resolve_inside_profile(profile_id, relative_path)?;
+    let root = paths.instances_dir().canonicalize()?.join(profile_id);
+    anyhow::ensure!(target.canonicalize()? == target && target.starts_with(root), "Linked file unavailable");
     let meta = std::fs::metadata(&target)?;
     anyhow::ensure!(
         meta.len() <= 4 * 1024 * 1024,
@@ -253,11 +256,16 @@ pub fn write_profile_text_file(
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    anyhow::ensure!(ext != "log", "Log files are read-only");
-    if let Some(p) = target.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    std::fs::write(target, content)?;
+    let root = paths.instances_dir().canonicalize()?.join(profile_id);
+    anyhow::ensure!(target.canonicalize()? == target && target.starts_with(&root), "Linked file unavailable");
+    anyhow::ensure!(EDITABLE_EXTENSIONS.contains(&ext.as_str()) && !target.starts_with(root.join("crash-reports")), "File is read-only");
+    anyhow::ensure!(content.len() <= 4 * 1024 * 1024, "File exceeds the editor size limit");
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(target.parent().context("Missing parent")?)?;
+    tmp.as_file().set_permissions(std::fs::metadata(&target)?.permissions())?;
+    tmp.write_all(content.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(target)?;
     Ok(())
 }
 
