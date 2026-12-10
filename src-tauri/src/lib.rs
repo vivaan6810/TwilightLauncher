@@ -1,3 +1,4 @@
+mod horizon;
 mod failure_logs;
 mod library;
 mod updates;
@@ -577,6 +578,7 @@ async fn install_modrinth_to_profile_cmd(
             .ok_or_else(|| "Target profile not found".to_string())?
     };
 
+    if profile.horizon { return Err("Use Add content in the Rust Edition profile".into()); }
     let _ = app.emit(
         "twilight://island",
         IslandEventPayload {
@@ -889,8 +891,7 @@ async fn launch_profile_cmd(
             .iter()
             .find(|a| a.active)
             .or_else(|| guard.accounts.first())
-            .cloned()
-            .ok_or_else(|| "No active account configured".to_string())?;
+            .cloned();
         (guard.settings.clone(), prof, acct)
     };
 
@@ -902,7 +903,10 @@ async fn launch_profile_cmd(
         drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
-    let account = microsoft::current_account(&ctx, &account.id).await?;
+    let account = if profile.horizon { None } else {
+        let account = account.ok_or("No active account configured")?;
+        Some(microsoft::current_account(&ctx, &account.id).await?)
+    };
 
     // Execute user's configured WindowLaunchAction when game starts
     let app_for_prog = app.clone();
@@ -917,7 +921,7 @@ async fn launch_profile_cmd(
         &ctx.paths,
         &settings,
         &mut profile,
-        &account,
+        account.as_ref(),
         world.as_deref(),
         stop_rx,
         move |status, progress| {
@@ -1021,6 +1025,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             failure_logs::save_failure_log,
             failure_logs::open_failure_log,
+            horizon::horizon_action,
             library::recent_worlds,
             library::linked_versions,
             library::switch_version,

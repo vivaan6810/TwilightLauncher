@@ -25,7 +25,7 @@ export function CrashDialog({ failure, dismiss }: { failure: LaunchFailure; dism
     <p className="pr-8 text-xs text-muted">{failure.profile}</p>
     <h2 id="failure-title" className="my-2 text-lg font-semibold">{failure.title}</h2>
     <p id="failure-detail" className="max-h-36 overflow-auto break-words text-sm">{failure.detail}</p>
-    <button disabled={!failure.logId} onClick={() => void invoke("open_failure_log", { id: failure.logId }).catch(e => setError(String(e)))}
+    <button disabled={!failure.logId} onClick={() => { setError(""); void invoke("open_failure_log", { id: failure.logId }).catch(e => setError(String(e))); }}
       className="mt-5 inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg disabled:opacity-50">
       <FileText size={16}/> Open log file
     </button>

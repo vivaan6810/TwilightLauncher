@@ -56,6 +56,7 @@ pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
 
 pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) -> Result<String> {
     let root = checked_root(paths, &profile.id)?;
+    ensure!(!profile.horizon, "Rust Edition profiles cannot be exported as Java modpacks");
     let dir = paths.root.join("exports");
     fs::create_dir_all(&dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
@@ -188,6 +189,7 @@ pub fn sync_options(paths: &LauncherPaths, source: &str, target: &str) -> Result
     }
     for (key, value) in shared { writeln!(tmp, "{key}:{value}")?; }
     tmp.as_file().sync_all()?;
+    ensure!(tmp.as_file().metadata()?.len() <= 1 << 20, "Merged options exceed 1 MiB");
     tmp.persist(output)?;
     Ok(())
 }

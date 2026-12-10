@@ -31,12 +31,13 @@ interface Props {
   onCreateProfile: (p: Profile) => Promise<void>;
 }
 
-const LOADERS: { id: ModLoaderKind; label: string }[] = [
+const LOADERS: { id: ModLoaderKind | "horizon"; label: string }[] = [
   { id: "none", label: "None" },
   { id: "fabric", label: "Fabric" },
   { id: "quilt", label: "Quilt" },
   { id: "neoforge", label: "NeoForge" },
   { id: "forge", label: "Forge" },
+  { id: "horizon", label: "Rust Edition" },
 ];
 
 export const StartScreen: React.FC<Props> = ({
@@ -60,7 +61,7 @@ export const StartScreen: React.FC<Props> = ({
   const [createError, setCreateError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [newVersion, setNewVersion] = useState(releaseVersions[0]?.id ?? "");
-  const [newLoader, setNewLoader] = useState<ModLoaderKind>("none");
+  const [newLoader, setNewLoader] = useState<ModLoaderKind | "horizon">("none");
 
   useEffect(() => {
     if (
@@ -72,7 +73,7 @@ export const StartScreen: React.FC<Props> = ({
   }, [releaseVersions, newVersion]);
 
   const canCreate =
-    Boolean(newVersion) && releaseVersions.some((v) => v.id === newVersion);
+    newLoader === "horizon" || Boolean(newVersion) && releaseVersions.some((v) => v.id === newVersion);
 
   const submitNewProfile = async () => {
     if (!canCreate || submitting) return;
@@ -80,11 +81,12 @@ export const StartScreen: React.FC<Props> = ({
     setCreateError(null);
     const created: Profile = {
       id: `prof-${Date.now()}`,
-      name: newName.trim() || `Minecraft ${newVersion}`,
+      name: newName.trim() || (newLoader === "horizon" ? "Horizon Rust Edition" : `Minecraft ${newVersion}`),
       icon: "cube",
       banner_screenshot: null,
-      mc_version: newVersion,
-      loader: newLoader,
+      mc_version: newLoader === "horizon" ? "Horizon" : newVersion,
+      horizon: newLoader === "horizon",
+      loader: newLoader === "horizon" ? "none" : newLoader,
       loader_version: "latest",
       auto_update_loader: true,
       allocated_ram_mb: 4096,
@@ -151,11 +153,11 @@ export const StartScreen: React.FC<Props> = ({
               <div className="flex items-center gap-3 min-w-0">
                 <ProfileIcon icon={prof.icon} />
                 <div className="min-w-0">
-                  <div className="flex items-baseline gap-2"><h3 className="truncate text-sm font-semibold"><button type="button" onClick={event => { event.stopPropagation(); onSelectProfile(prof, "overview"); }}>{prof.name}</button></h3>
+                  <div className="flex items-baseline gap-2"><h3 className="min-w-0 text-sm font-semibold"><button className="block max-w-full truncate" type="button" onClick={event => { event.stopPropagation(); onSelectProfile(prof, "overview"); }}>{prof.name}</button></h3>
                     {!prof.last_played && <span className="shrink-0 text-xs text-accent">New Instance</span>}</div>
                   <div className="text-[11px] font-mono text-muted">
                     {prof.mc_version} •{" "}
-                    {prof.loader === "none" ? "Vanilla" : prof.loader}
+                    {prof.horizon ? "Rust Edition" : prof.loader === "none" ? "Vanilla" : prof.loader}
                   </div>
                 </div>
               </div>
@@ -186,7 +188,7 @@ export const StartScreen: React.FC<Props> = ({
                   </button>
                   <button
                     type="button"
-                    aria-label="Modrinth"
+                    aria-label={prof.horizon ? "Horizon content" : "Modrinth"}
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectProfile(prof, "modrinth");
@@ -257,7 +259,7 @@ export const StartScreen: React.FC<Props> = ({
                       />
                     </div>
 
-                    <div className="space-y-1">
+                    {newLoader !== "horizon" && <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <label className="text-xs text-muted">Version</label>
                         {(versionsError || releaseVersions.length === 0) &&
@@ -289,11 +291,11 @@ export const StartScreen: React.FC<Props> = ({
                           </option>
                         ))}
                       </select>
-                    </div>
+                    </div>}
 
                     <div className="space-y-1">
                       <label className="text-xs text-muted">Loader</label>
-                      <div className="grid grid-cols-5 gap-1.5">
+                      <div className="grid grid-cols-3 gap-1.5">
                         {LOADERS.map((ldr) => (
                           <button
                             key={ldr.id}

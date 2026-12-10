@@ -271,3 +271,4 @@ mod tests {
 }
 
 pub mod library;
+pub mod horizon;

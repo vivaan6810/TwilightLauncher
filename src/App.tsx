@@ -132,7 +132,7 @@ export const App: React.FC = () => {
 
   const handleLaunch = async (profile: Profile, world?: string) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
-    if (!state.accounts.length) {
+    if (!state.accounts.length && !profile.horizon) {
       setSkippedAccounts(false);
       return;
     }

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -57,7 +57,7 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     paths: &LauncherPaths,
     settings: &LauncherSettings,
     profile: &mut Profile,
-    account: &Account,
+    account: Option<&Account>,
     world: Option<&str>,
     stop: tokio::sync::oneshot::Receiver<()>,
     mut on_progress: F,
@@ -72,6 +72,9 @@ where
     if let Some(world) = world {
         anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
     }
+
+    if profile.horizon { return crate::horizon::play(paths, profile, world, stop, on_progress, on_log_line).await; }
+    let account = account.context("No active Minecraft account")?;
 
     // 1. Pre-launch Rust .jar malware constant-pool scan
     if settings.shield.jar_scanner {
@@ -325,7 +328,7 @@ where
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
 }
 
-async fn wait_for_game(
+pub(crate) async fn wait_for_game(
     child: &mut tokio::process::Child,
     mut stop: tokio::sync::oneshot::Receiver<()>,
 ) -> std::io::Result<Option<std::process::ExitStatus>> {
@@ -344,7 +347,7 @@ async fn wait_for_game(
                 #[cfg(windows)]
                 let mut request = {
                     let mut cmd = Command::new("taskkill.exe");
-                    cmd.args(["/PID", &pid.to_string()]);
+                    cmd.args(["/T", "/PID", &pid.to_string()]);
                     cmd.creation_flags(0x08000000);
                     cmd
                 };
@@ -381,7 +384,7 @@ async fn stop_reaps_only_the_selected_child_and_preserves_real_exit_codes() -> R
 const MAX_LOG_LINE_BYTES: usize = 8192;
 const POST_EXIT_PIPE_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-async fn drain_pipes_with_exit<Out, Err, WaitFut, T>(
+pub(crate) async fn drain_pipes_with_exit<Out, Err, WaitFut, T>(
     stdout: Option<Out>,
     stderr: Option<Err>,
     wait_fut: WaitFut,

@@ -23,11 +23,12 @@ pub fn save_failure_log(ctx: State<'_, AppContext>, content: String) -> Result<S
 }
 
 #[tauri::command]
-pub fn open_failure_log(ctx: State<'_, AppContext>, id: String) -> Result<(), String> {
+pub async fn open_failure_log(ctx: State<'_, AppContext>, id: String) -> Result<(), String> {
     let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
     let path = directory(&ctx)?.join(format!("{id}.txt"));
     if !path.is_file() || path.canonicalize().map_err(|e| e.to_string())? != path { return Err("Launch log unavailable".into()); }
     let opener = if cfg!(windows) { "notepad.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(path).spawn().map_err(|e| format!("Could not open log: {e}"))?;
+    let status = tokio::process::Command::new(opener).arg(path).status().await.map_err(|e| format!("Could not open log: {e}"))?;
+    if !status.success() { return Err(format!("Log viewer exited with {status}")); }
     Ok(())
 }

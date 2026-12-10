@@ -475,6 +475,8 @@ pub async fn import_archive(
         created_at: chrono::Utc::now().to_rfc3339(),
         last_played: None,
         total_playtime_secs: 0,
+        horizon: false,
+        horizon_native: false,
         linked_modpack_id: project_id.map(str::to_owned),
         linked_version_id: None,
         settings_source: None,

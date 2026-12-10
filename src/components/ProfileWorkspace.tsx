@@ -26,6 +26,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { HorizonPanel } from "./HorizonPanel";
 import { InstanceTools } from "./InstanceTools";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
@@ -311,7 +312,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 {profile.mc_version}
               </span>
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-elevated border border-border text-muted capitalize">
-                {profile.loader === "none" ? "Vanilla" : profile.loader}
+                {profile.horizon ? "Rust Edition" : profile.loader === "none" ? "Vanilla" : profile.loader}
               </span>
             </div>
           </div>
@@ -351,7 +352,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                   />
                 )}
                 <Icon className="w-3.5 h-3.5 relative z-10" />
-                <span className="relative z-10">{t.label}</span>
+                <span className="relative z-10">{profile.horizon && t.id === "modrinth" ? "Add content" : t.label}</span>
               </button>
             );
           })}
@@ -366,7 +367,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
       {/* GENERAL */}
       {tab === "overview" && <>
         <ProfileWorlds key={profile.id} profile={profile} running={running} />
-        <div className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
+        <fieldset disabled={running} className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
           <ProfileArtwork profile={profile} onSave={onSaveProfile} />
           <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-xs font-medium">Name</span>
@@ -383,7 +384,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             />
           </div>
 
-          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          {!profile.horizon && <><div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="text-xs font-medium">Version</span>
               <label className="flex items-center gap-1.5 text-[11px] text-muted cursor-pointer">
@@ -501,6 +502,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             />
           </div>
 
+          </>}
           <div className="px-4 py-3 flex items-center justify-end">
             <button
               type="button"
@@ -510,14 +512,15 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <Trash2 className="w-3.5 h-3.5" /> Delete Profile
             </button>
           </div>
-        </div>
+        </fieldset>
       </>}
 
-      {tab === "overview" && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
+      {profile.horizon && (tab === "overview" || tab === "modrinth") && <HorizonPanel profile={profile} content={tab === "modrinth"} running={running} save={onSaveProfile}/>}
+      {tab === "overview" && !profile.horizon && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
         running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>}
 
       {/* MODRINTH */}
-      {tab === "modrinth" && (
+      {tab === "modrinth" && !profile.horizon && (
         <ModrinthBrowser
           scopedProfile={profile}
           profiles={allProfiles}

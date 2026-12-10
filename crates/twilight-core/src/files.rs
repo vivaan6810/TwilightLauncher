@@ -42,14 +42,15 @@ pub fn list_profile_directory(
             .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
             .unwrap_or_default();
 
-        let report = rel.starts_with("crash-reports/") && ext == "txt";
+        let rel_is_report_folder = rel.starts_with("crash-reports/");
+        let report = rel_is_report_folder && ext == "txt";
         nodes.push(FileNode {
             name,
             relative_path: rel,
             is_dir: meta.is_dir(),
             size_bytes: if meta.is_dir() { 0 } else { meta.len() },
             modified_at,
-            editable_config: !report && !meta.is_dir() && EDITABLE_EXTENSIONS.contains(&ext.as_str()),
+            editable_config: !rel_is_report_folder && !meta.is_dir() && EDITABLE_EXTENSIONS.contains(&ext.as_str()),
             readable_log: !meta.is_dir() && (report || ext == "log"),
             is_archive: !meta.is_dir() && ext == "zip",
         });

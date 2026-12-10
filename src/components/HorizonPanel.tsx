@@ -1,0 +1,80 @@
+import { useEffect, useState } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Profile } from "../types/launcher";
+import { isTauriDesktop } from "../lib/bridge";
+
+type Hit = { id: string; title: string; summary: string; author: string; about?: string[] };
+type Release = { tag: string; available_here: boolean };
+const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-sm disabled:opacity-50";
+
+export function HorizonPanel({ profile, content, running, save }: {
+  profile: Profile; content: boolean; running: boolean; save: (p: Profile) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState("mod");
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [versions, setVersions] = useState<Release[]>([]);
+  const [version, setVersion] = useState("latest");
+  const [searchSerial, setSearchSerial] = useState(0);
+  const desktop = isTauriDesktop();
+
+  function request<T>(action: string, value = "", category = "", log = setMessage) {
+    const output = new Channel<string>();
+    output.onmessage = log;
+    return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, output });
+  }
+  async function run(label: string, work: () => Promise<unknown>, success: string) {
+    setBusy(label); setMessage(label);
+    try { await work(); setMessage(success); }
+    catch (err) { setMessage(String(err)); }
+    finally { setBusy(""); }
+  }
+  useEffect(() => {
+    if (!content || !desktop || running) return;
+    let active = true;
+    setHits([]); setMessage("Loading Horizon catalogue…");
+    request<Hit[]>("search", query, kind, () => {}).then(rows => {
+      if (active) { setHits(rows); setMessage(rows.length ? "" : "No matching content."); }
+    }).catch(err => { if (active) setMessage(String(err)); });
+    return () => { active = false; };
+  }, [content, profile.id, kind, searchSerial, desktop, running]); // Search submits the current text.
+  if (!desktop) return <p>Horizon profiles run in the desktop launcher.</p>;
+  return <fieldset disabled={running || !!busy} className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+    <h2 className="font-semibold">{content ? "Horizon content" : "Rust Edition setup"}</h2>
+    {content ? <>
+      <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); setSearchSerial(n => n + 1); }}>
+        <input className={control} aria-label="Search Horizon" placeholder="Search Horizon content" value={query} onChange={e => setQuery(e.target.value)}/>
+        <select className={control} aria-label="Content type" value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="mod">Mods</option><option value="resource">Resource packs</option><option value="shader">Shaders</option>
+        </select>
+        <button className={control}>Search</button>
+      </form>
+      <div className="grid gap-3 sm:grid-cols-2">{hits.map(hit => <article key={hit.id} className="space-y-2 rounded-xl bg-elevated p-4">
+        <h3 className="font-semibold">{hit.title}</h3><p className="text-xs text-muted">{hit.author}</p>
+        <p className="text-sm">{hit.summary}</p>
+        {hit.about?.map((line,i) => <p key={i} className="text-xs text-muted">{line}</p>)}
+        <button className={control} onClick={() => void run("Installing " + hit.title, () => request("install", hit.id), "Installed " + hit.title)}>Install</button>
+      </article>)}</div>
+    </> : <>
+      <p className="text-sm text-muted">Install the Horizon helper, then sign in with a Microsoft account that owns Minecraft Java Edition. The sign-in code appears below.</p>
+      <div className="flex flex-wrap gap-2">
+        <button className={control} onClick={() => void run("Downloading verified helper…", () => request("helper"), "Horizon helper ready.")}>Install or update helper</button>
+        <button className={control} onClick={() => void run("Starting sign-in…", () => request("sign_in"), "Horizon sign-in complete.")}>Sign in to Horizon</button>
+        <button className={control} onClick={() => void run("Checking releases…", async () => setVersions((await request<Release[]>("versions")).filter(v => v.available_here)), "Release list updated.")}>Refresh releases</button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <select aria-label="Horizon release" className={control} value={version} onChange={e => setVersion(e.target.value)}>
+          <option value="latest">Latest compatible release</option>{versions.map(v => <option value={v.tag} key={v.tag}>{v.tag}</option>)}
+        </select>
+        <button className={control} onClick={() => void run("Installing and preparing Horizon…", () => request("prepare", version), "Rust Edition is ready to play.")}>Download and prepare</button>
+      </div>
+      <label className="block text-sm"><input type="checkbox" checked={!!profile.horizon_native} onChange={e => {
+        const enabled = e.target.checked;
+        void run("Saving…", () => save({ ...profile, horizon_native: enabled }), "Native mod setting saved.");
+      }}/> Allow native mods to build and run with my account’s permissions</label>
+    </>}
+    {message && <p role="status" className="select-text whitespace-pre-wrap break-words text-sm">{message}</p>}
+  </fieldset>;
+}

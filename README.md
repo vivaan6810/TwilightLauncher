@@ -6,6 +6,14 @@
 
 ---
 
+## Horizon Rust Edition
+
+Choose **New Profile → Rust Edition** to create a separate Horizon game folder. Open **General → Rust Edition setup** to install the official Horizon command-line helper, sign in with a Microsoft account that owns Minecraft Java Edition, and download and prepare the game. **Refresh releases** lists the upstream builds available for your platform. Select a build to install it for that profile.
+
+**Add content** searches the live Horizon catalogue for mods, resource packs and shaders. Horizon verifies packages during installation. Native mods require the profile’s native-code permission. Play builds installed native packages against the selected game SDK before starting the client. Game output appears under Live Logs.
+
+Twilight downloads and checks the helper archive against GitHub’s SHA-256 release digest on x86-64 Linux and x64 or ARM64 Windows. For an existing installation, set `TWILIGHT_HORIZON_CLI` to the absolute executable path. Each profile keeps worlds in its instance folder and Horizon downloads and account state in `horizon-runtime/<profile-id>`. Horizon’s signed releases, ownership checks, resource preparation and native builds run through its published CLI. [Upstream launcher and platform requirements](https://github.com/horizon-rust/horizon/tree/main/launcher)
+
 ## Highlights
 
 - **Ultra-Lightweight Footprint:** Native **Rust (`twilight-core`) + Tauri v2** desktop architecture (~80–120 MB RAM) with concurrent async SHA-1 asset & library verification.

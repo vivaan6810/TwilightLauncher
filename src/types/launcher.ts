@@ -66,6 +66,8 @@ export interface Profile {
   created_at: string;
   last_played: string | null;
   total_playtime_secs: number;
+  horizon?: boolean;
+  horizon_native?: boolean;
   linked_modpack_id: string | null;
   linked_version_id?: string | null;
   settings_source?: string | null;
