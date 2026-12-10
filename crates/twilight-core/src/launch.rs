@@ -34,6 +34,7 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     settings: &LauncherSettings,
     profile: &mut Profile,
     account: &Account,
+    world: Option<&str>,
     mut on_progress: F,
     on_log_line: L,
 ) -> Result<i32>
@@ -42,6 +43,10 @@ where
     L: Fn(String) + Send + Sync + 'static,
 {
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
+
+    if let Some(world) = world {
+        anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
+    }
 
     // 1. Pre-launch Rust .jar malware constant-pool scan
     if settings.shield.jar_scanner {
@@ -77,6 +82,13 @@ where
         },
     )
     .await?;
+
+    if world.is_some() {
+        anyhow::ensure!(vanilla_detail.arguments.get("game").and_then(|a| a.as_array()).is_some_and(|args|
+            args.iter().any(|arg| arg.get("value").is_some_and(|v| v.as_str() == Some("--quickPlaySingleplayer") ||
+                v.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some("--quickPlaySingleplayer")))))),
+            "This Minecraft version does not support direct world launch. Launch the profile and choose Singleplayer.");
+    }
 
     // 5. Ensure Automatic Portable Java Runtime matching Mojang's `javaVersion.majorVersion` (8 / 17 / 21 / 25+),
     // falling back to `required_java_major_for_mc` if an older metadata runtime (e.g. Java 16 on macOS/aarch64 for 1.17.1) is unavailable
@@ -204,6 +216,9 @@ where
         },
     ];
 
+    if let Some(world) = world {
+        game_args.push(format!("--quickPlaySingleplayer={world}"));
+    }
     let enable_fullscreen = profile
         .fullscreen_override
         .unwrap_or(settings.auto_fullscreen);

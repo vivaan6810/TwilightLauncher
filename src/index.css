@@ -142,3 +142,29 @@
     radial-gradient(circle closest-side, #808080, transparent),
     conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
 }
+
+.launcher-toasts {
+  position: fixed;
+  top: 2.75rem;
+  right: 1rem;
+  width: min(21rem, calc(100vw - 2rem));
+  display: grid;
+  gap: .5rem;
+  z-index: 110;
+  pointer-events: none;
+}
+.launcher-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .75rem 1rem;
+  border-radius: .875rem;
+  background: var(--tw-elevated);
+  color: var(--tw-fg);
+  box-shadow: 0 4px 20px rgb(0 0 0 / .25);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.launcher-toast button { padding: .25rem; font-size: 1.125rem; line-height: 1; }

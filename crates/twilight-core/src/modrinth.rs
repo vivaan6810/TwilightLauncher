@@ -54,6 +54,9 @@ pub struct ModrinthDependency {
 
 #[derive(Debug, Deserialize)]
 struct MrpackIndex {
+    #[serde(rename = "formatVersion")]
+    format_version: u32,
+    game: String,
     name: String,
     dependencies: std::collections::HashMap<String, String>,
     files: Vec<MrpackFile>,
@@ -61,6 +64,7 @@ struct MrpackIndex {
 
 #[derive(Debug, Deserialize)]
 struct MrpackFile {
+    env: Option<std::collections::HashMap<String, String>>,
     path: String,
     hashes: ModrinthHashes,
     downloads: Vec<String>,
@@ -359,54 +363,44 @@ pub async fn install_modpack_as_new_profile(
         .or_else(|| latest.files.first())
         .context("No .mrpack archive found in Modrinth release")?;
 
-    let archive_bytes = client
-        .get(&mrpack_file.url)
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
-
-    let profile_id = uuid::Uuid::new_v4().to_string();
-    paths.ensure_profile_layout(&profile_id)?;
-
-    let cursor = std::io::Cursor::new(archive_bytes);
-    let mut zip_arch = zip::ZipArchive::new(cursor)?;
-
-    let index: MrpackIndex = {
-        let mut idx_file = zip_arch
-            .by_name("modrinth.index.json")
-            .context(".mrpack is missing modrinth.index.json")?;
-        let mut raw = String::new();
-        idx_file.read_to_string(&mut raw)?;
-        serde_json::from_str(&raw)?
-    };
-
-    // Extract overrides/ and client-overrides/ directly into the standalone profile folder
-    for i in 0..zip_arch.len() {
-        let mut entry = zip_arch.by_index(i)?;
-        let entry_name = entry.name().to_string();
-        let rel = entry_name
-            .strip_prefix("overrides/")
-            .or_else(|| entry_name.strip_prefix("client-overrides/"));
-        if let Some(clean_rel) = rel {
-            if clean_rel.is_empty() {
-                continue;
-            }
-            let Ok(out_path) = paths.resolve_inside_profile(&profile_id, clean_rel) else {
-                continue;
-            };
-            if entry.is_dir() {
-                std::fs::create_dir_all(&out_path)?;
-            } else {
-                if let Some(p) = out_path.parent() {
-                    std::fs::create_dir_all(p)?;
-                }
-                let mut out_file = std::fs::File::create(&out_path)?;
-                std::io::copy(&mut entry, &mut out_file)?;
-            }
-        }
+    let pack_http = pack_client()?;
+    let url = reqwest::Url::parse(&mrpack_file.url)?;
+    anyhow::ensure!(supported_pack_url(&url), "Unsupported pack download URL");
+    let mut response = pack_http.get(url).send().await?.error_for_status()?;
+    let mut archive_bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(archive_bytes.len() as u64 + chunk.len() as u64 <= crate::library::MAX_LOCAL_PACK_BYTES, "Pack exceeds 512 MiB");
+        archive_bytes.extend_from_slice(&chunk);
     }
+
+    import_archive(client, paths, archive_bytes, Some(project_id), custom_profile_name, default_ram_mb).await
+}
+
+fn supported_pack_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.port_or_known_default() == Some(443) &&
+        matches!(url.host_str(), Some("cdn.modrinth.com" | "cdn-raw.modrinth.com" | "github.com" |
+        "release-assets.githubusercontent.com" | "objects.githubusercontent.com" | "raw.githubusercontent.com" | "gitlab.com"))
+}
+
+fn pack_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder().user_agent("TwilightLauncher")
+        .timeout(std::time::Duration::from_secs(300))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if supported_pack_url(attempt.url()) && attempt.previous().len() < 10 { attempt.follow() }
+            else { attempt.error("Unsupported pack redirect") }
+        })).build()?)
+}
+
+pub async fn import_archive(
+    _client: &reqwest::Client, paths: &LauncherPaths, archive_bytes: impl AsRef<[u8]> + Send + 'static,
+    project_id: Option<&str>, custom_profile_name: Option<String>, default_ram_mb: u32,
+) -> Result<Profile> {
+    let worker_paths = paths.clone();
+    let (stage, stage_id, index, archive_bytes) = tokio::task::spawn_blocking(move || {
+        let (stage, stage_id, index) = read_index(&worker_paths, archive_bytes.as_ref())?;
+        Ok::<_, anyhow::Error>((stage, stage_id, index, archive_bytes))
+    }).await.context("Archive extraction worker failed")??;
+    let profile_id = uuid::Uuid::new_v4().to_string();
 
     let mc_version = index
         .dependencies
@@ -427,11 +421,17 @@ pub async fn install_modpack_as_new_profile(
     };
 
     let mut tasks = Vec::new();
+    let mut destinations = HashSet::new();
+    anyhow::ensure!(index.files.len() <= crate::library::MAX_PACK_ENTRIES, "Too many indexed files");
     for item in index.files {
-        let Ok(dest) = paths.resolve_inside_profile(&profile_id, &item.path) else {
-            continue;
-        };
-        if let Some(url) = item.downloads.first() {
+        if item.env.as_ref().and_then(|env| env.get("client")).is_some_and(|v| v == "unsupported") { continue; }
+        anyhow::ensure!(safe_pack_path(&item.path), "Invalid pack file path");
+        anyhow::ensure!(destinations.insert(item.path.to_lowercase()), "Duplicate pack file path: {}", item.path);
+        let dest = paths.resolve_inside_profile(&stage_id, &item.path)?;
+        {
+            let url = item.downloads.iter().find(|url| reqwest::Url::parse(url).is_ok_and(|u| supported_pack_url(&u)))
+                .context("Pack file has no supported download URL")?;
+            anyhow::ensure!(item.hashes.sha1.as_ref().is_some_and(|h| h.len() == 40 && h.bytes().all(|c| c.is_ascii_hexdigit())), "Missing pack file SHA-1");
             tasks.push(DownloadTask {
                 url: url.clone(),
                 destination: dest,
@@ -440,8 +440,15 @@ pub async fn install_modpack_as_new_profile(
             });
         }
     }
-    download_verified_batch(client, tasks, 16, |_, _, _| {}).await?;
+    let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_EXPANDED_BYTES);
+    crate::mojang::download_batch(&pack_client()?, tasks, 16, Some(&budget), |_, _, _| {}).await?;
+    let worker_paths = paths.clone();
+    let stage = tokio::task::spawn_blocking(move || {
+        extract_overrides(&worker_paths, &stage_id, archive_bytes.as_ref(), budget.into_inner())?;
+        Ok::<_, anyhow::Error>(stage)
+    }).await.context("Override extraction worker failed")??;
 
+    std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
     Ok(Profile {
         id: profile_id,
         name: custom_profile_name.unwrap_or(index.name),
@@ -457,6 +464,71 @@ pub async fn install_modpack_as_new_profile(
         created_at: chrono::Utc::now().to_rfc3339(),
         last_played: None,
         total_playtime_secs: 0,
-        linked_modpack_id: Some(project_id.to_string()),
+        linked_modpack_id: project_id.map(str::to_owned),
     })
+}
+
+fn safe_pack_path(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\\', ':']) && name.split('/').all(|s| !matches!(s, "" | "." | ".."))
+}
+
+
+fn read_index(paths: &LauncherPaths, archive_bytes: &[u8]) -> Result<(tempfile::TempDir, String, MrpackIndex)> {
+    let stage = tempfile::Builder::new().prefix("import-").tempdir_in(paths.instances_dir())?;
+    let stage_id = stage.path().file_name().and_then(|s| s.to_str()).context("Invalid staging folder")?.to_owned();
+    paths.ensure_profile_layout(&stage_id)?;
+
+    anyhow::ensure!(archive_bytes.len() as u64 <= crate::library::MAX_LOCAL_PACK_BYTES, "Pack exceeds 512 MiB");
+    let cursor = std::io::Cursor::new(archive_bytes);
+    let mut zip_arch = zip::ZipArchive::new(cursor)?;
+
+    let index: MrpackIndex = {
+        let idx_file = zip_arch
+            .by_name("modrinth.index.json")
+            .context(".mrpack is missing modrinth.index.json")?;
+        let mut raw = String::new();
+        anyhow::ensure!(idx_file.size() <= 16 << 20, "Pack index too large");
+        idx_file.take((16 << 20) + 1).read_to_string(&mut raw)?;
+        anyhow::ensure!(raw.len() <= 16 << 20, "Pack index too large");
+        serde_json::from_str(&raw)?
+    };
+
+    anyhow::ensure!(index.format_version == 1 && index.game == "minecraft", "Unsupported modpack format");
+    anyhow::ensure!(index.dependencies.contains_key("minecraft") && index.dependencies.values().all(|v|
+        !v.is_empty() && !v.starts_with('.') && v.bytes().all(|c| c.is_ascii_alphanumeric() || b".-+_".contains(&c))), "Invalid game or loader version");
+    anyhow::ensure!(zip_arch.len() <= crate::library::MAX_PACK_ENTRIES, "Too many archive entries");
+    Ok((stage, stage_id, index))
+}
+
+fn extract_overrides(paths: &LauncherPaths, stage_id: &str, bytes: &[u8], remaining: u64) -> Result<()> {
+    let mut zip_arch = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let mut expanded = 0u64;
+    for prefix in ["overrides/", "client-overrides/"] {
+        for i in 0..zip_arch.len() {
+            let entry = zip_arch.by_index(i)?;
+            let entry_name = entry.name()?.into_owned();
+            let Some(clean_rel) = entry_name.strip_prefix(prefix) else { continue };
+            if clean_rel.is_empty() {
+                continue;
+            }
+            anyhow::ensure!(safe_pack_path(clean_rel.trim_end_matches('/')), "Invalid override path");
+            let Ok(out_path) = paths.resolve_inside_profile(&stage_id, clean_rel) else {
+                continue;
+            };
+            expanded = expanded.saturating_add(entry.size());
+            anyhow::ensure!(expanded <= remaining, "Archive exceeds the unpacked size limit");
+            if entry.is_dir() {
+                std::fs::create_dir_all(&out_path)?;
+            } else {
+                if let Some(p) = out_path.parent() {
+                    std::fs::create_dir_all(p)?;
+                }
+                let mut out_file = std::fs::File::create(&out_path)?;
+                let size = entry.size();
+                anyhow::ensure!(std::io::copy(&mut entry.take(size + 1), &mut out_file)? == size, "Invalid archive entry size");
+            }
+        }
+    }
+
+    Ok(())
 }

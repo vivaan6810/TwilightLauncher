@@ -188,8 +188,9 @@ mod tests {
         let archive = ZipArchive::new(File::open(
             directory(&paths)?.join(format!("{}.zip", info.id)),
         )?)?;
-        assert!(archive.file_names().any(|n| n == "region/r.0.0.mca"));
-        assert!(!archive.file_names().any(|n| n == "session.lock"));
+        let names = archive.file_names().collect::<Result<Vec<_>, _>>()?;
+        assert!(names.iter().any(|n| n == "region/r.0.0.mca"));
+        assert!(!names.iter().any(|n| n == "session.lock"));
         fs::remove_dir_all(paths.profile_dir("profile-a")?)?;
         let dir = directory(&paths)?;
         fs::write(dir.join(format!("{}.zip", Uuid::new_v4())), b"broken")?;

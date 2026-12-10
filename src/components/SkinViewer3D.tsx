@@ -10,6 +10,7 @@ interface Props {
   capeUrl: string | null;
   variant: SkinVariant;
   waveRequest: number;
+  allowSteveFallback?: boolean;
   onDecodeError?: (msg: string) => void;
 }
 
@@ -26,6 +27,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   capeUrl,
   variant,
   waveRequest,
+  allowSteveFallback = true,
   onDecodeError,
 }) => {
   const [unavailable, setUnavailable] = useState(false);
@@ -107,6 +109,7 @@ export const SkinViewer3D: React.FC<Props> = ({
           return;
         }
         const viewer = viewerRef.current;
+        viewer.playerObject.skin.visible = true;
         viewer.loadSkin(img, { model: resolvedModel });
         if (!waveRequest || lastWave.current === waveRequest) return;
         lastWave.current = waveRequest;
@@ -128,12 +131,17 @@ export const SkinViewer3D: React.FC<Props> = ({
         if (!mountedRef.current || skinGenRef.current !== gen || !viewerRef.current) {
           return;
         }
+        if (!allowSteveFallback) {
+          viewerRef.current.playerObject.skin.visible = false;
+          onDecodeErrorRef.current?.("Could not display the Minecraft skin.");
+          return;
+        }
         void viewerRef.current.loadSkin(fallbackSteve, { model: resolvedModel });
         if (skinUrl) {
           onDecodeErrorRef.current?.("Invalid skin PNG; reverted preview to Steve");
         }
       });
-  }, [skinUrl, variant, waveRequest]);
+  }, [skinUrl, variant, waveRequest, allowSteveFallback]);
 
   useEffect(() => {
     const gen = ++capeGenRef.current;

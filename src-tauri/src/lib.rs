@@ -1,5 +1,7 @@
+mod library;
 mod updates;
 mod microsoft;
+mod sisu;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use base64::Engine;
@@ -107,15 +109,36 @@ fn get_launcher_state(ctx: State<'_, AppContext>) -> Result<LauncherStateSnapsho
     Ok(public_snapshot(guard.clone()))
 }
 
+fn merge_settings(current: &mut serde_json::Value, previous: &serde_json::Value, requested: serde_json::Value) {
+    if previous == &requested { return; }
+    match (current, previous, requested) {
+        (serde_json::Value::Object(current), serde_json::Value::Object(previous), serde_json::Value::Object(requested)) => {
+            for (key, value) in requested {
+                let old = previous.get(&key).unwrap_or(&serde_json::Value::Null);
+                merge_settings(current.entry(key).or_insert(serde_json::Value::Null), old, value);
+            }
+        }
+        (current, _, requested) => *current = requested,
+    }
+}
+
 #[tauri::command]
 fn update_launcher_settings(
     ctx: State<'_, AppContext>,
     settings: LauncherSettings,
+    previous: Option<LauncherSettings>,
 ) -> Result<LauncherSettings, String> {
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    guard.settings = settings.clone();
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(settings)
+    let mut next = guard.clone();
+    next.settings = if let Some(previous) = previous {
+        let encode = |s: &LauncherSettings| serde_json::to_value(s).map_err(|e| e.to_string());
+        let mut current = encode(&next.settings)?;
+        merge_settings(&mut current, &encode(&previous)?, encode(&settings)?);
+        serde_json::from_value(current).map_err(|e| e.to_string())?
+    } else { settings };
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next;
+    Ok(guard.settings.clone())
 }
 
 #[tauri::command]
@@ -201,12 +224,17 @@ fn set_active_account(
     ctx: State<'_, AppContext>,
     account_id: String,
 ) -> Result<LauncherStateSnapshot, String> {
+    let mut attempt = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    for acct in &mut guard.accounts {
+    if !guard.accounts.iter().any(|a| a.id == account_id) { return Err("Account removed.".into()); }
+    let mut next = guard.clone();
+    for acct in &mut next.accounts {
         acct.active = acct.id == account_id;
     }
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next.clone();
+    attempt.take();
+    Ok(public_snapshot(next))
 }
 
 #[tauri::command]
@@ -234,6 +262,7 @@ async fn import_and_equip_wardrobe_png(
     kind: WardrobeAssetKind,
     variant: SkinVariant,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _serial = ctx.skin_sync_lock.lock().await;
     let clean_b64 = base64_png
         .split(',')
         .last()
@@ -273,8 +302,9 @@ async fn import_and_equip_wardrobe_png(
                 WardrobeAssetKind::Skin => {
                     acct.skin_sha256 = Some(item.sha256.clone());
                     acct.skin_variant = variant;
-                    if acct.account_type == AccountType::Microsoft && acct.access_token.is_some() {
-                        needs_sync = true;
+                    if acct.account_type == AccountType::Microsoft {
+                        acct.pending_skin_upload = true;
+                        needs_sync = acct.access_token.is_some();
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -307,7 +337,6 @@ async fn sync_latest_premium_skin(
     account_id: &str,
     my_seq: u64,
 ) -> Result<(), String> {
-    let _serial = ctx.skin_sync_lock.lock().await;
     microsoft::current_account(ctx, account_id).await?;
 
     let upload_info = {
@@ -353,6 +382,13 @@ async fn sync_latest_premium_skin(
                 "Skin selected locally, but Mojang sync failed (select again to retry): {err}"
             )
         })?;
+        let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+        let mut next = state.clone();
+        if let Some(a) = next.accounts.iter_mut().find(|a| a.id == account_id) {
+            a.pending_skin_upload = false;
+            twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+            *state = next;
+        }
     }
     Ok(())
 }
@@ -365,6 +401,7 @@ async fn equip_existing_wardrobe_item(
     kind: WardrobeAssetKind,
     variant: SkinVariant,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _serial = ctx.skin_sync_lock.lock().await;
     if !sha256.is_empty() && !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid wardrobe asset hash".to_string());
     }
@@ -383,12 +420,12 @@ async fn equip_existing_wardrobe_item(
                         skin.variant = variant;
                     }
                     acct.skin_sha256 = if sha256.is_empty() {
+                        acct.pending_skin_upload = false;
                         None
                     } else {
-                        if acct.account_type == AccountType::Microsoft
-                            && acct.access_token.is_some()
-                        {
-                            needs_sync = true;
+                        if acct.account_type == AccountType::Microsoft {
+                            acct.pending_skin_upload = true;
+                            needs_sync = acct.access_token.is_some();
                         }
                         Some(sha256)
                     };
@@ -429,6 +466,7 @@ async fn remove_wardrobe_item(
     sha256: String,
     kind: WardrobeAssetKind,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _serial = ctx.skin_sync_lock.lock().await;
     if sha256.is_empty() || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid wardrobe asset hash".to_string());
     }
@@ -449,6 +487,7 @@ async fn remove_wardrobe_item(
                 WardrobeAssetKind::Skin => {
                     if acct.skin_sha256.as_deref() == Some(sha256.as_str()) {
                         acct.skin_sha256 = None;
+                        acct.pending_skin_upload = false;
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -475,26 +514,18 @@ async fn select_official_cape_cmd(
     account_id: String,
     cape_id: Option<String>,
 ) -> Result<LauncherStateSnapshot, String> {
-    microsoft::current_account(&ctx, &account_id).await?;
-    let token = {
-        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        let mut tok = None;
-        if let Some(acct) = guard.accounts.iter_mut().find(|a| a.id == account_id) {
-            acct.official_cape_id = cape_id.clone();
-            tok = acct.access_token.clone();
-        }
-        twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-        tok
-    };
-
-    if let Some(tok) = token {
-        twilight_core::auth::select_official_mojang_cape(&ctx.http, &tok, cape_id.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-
-    let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
+    let _serial = ctx.skin_sync_lock.lock().await;
+    let account = microsoft::current_account(&ctx, &account_id).await?;
+    let token = account.access_token.as_deref().ok_or("Microsoft session unavailable.")?;
+    twilight_core::auth::select_official_mojang_cape(&ctx.http, token, cape_id.as_deref())
+        .await.map_err(|e| e.to_string())?;
+    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+    let mut next = guard.clone();
+    let acct = next.accounts.iter_mut().find(|a| a.id == account_id).ok_or("Account removed.")?;
+    acct.official_cape_id = cape_id;
+    *guard = next.clone();
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| format!("Cape updated on Minecraft. Could not save the local selection: {e}"))?;
+    Ok(public_snapshot(next))
 }
 
 #[tauri::command]
@@ -576,6 +607,7 @@ async fn install_modpack_new_profile_cmd(
     ctx: State<'_, AppContext>,
     project_id: String,
     custom_name: Option<String>,
+    icon: Option<String>,
 ) -> Result<Profile, String> {
     let default_ram = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -591,7 +623,7 @@ async fn install_modpack_new_profile_cmd(
         },
     );
 
-    let new_profile = twilight_core::modrinth::install_modpack_as_new_profile(
+    let mut new_profile = twilight_core::modrinth::install_modpack_as_new_profile(
         &ctx.http,
         &ctx.paths,
         &project_id,
@@ -601,11 +633,8 @@ async fn install_modpack_new_profile_cmd(
     .await
     .map_err(|e| e.to_string())?;
 
-    {
-        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        guard.profiles.push(new_profile.clone());
-        twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    }
+    if let Some(icon) = icon.filter(|v| v.len() <= 2_000_000 && v.starts_with("data:image/")) { new_profile.icon = icon; }
+    let new_profile = library::register(&ctx, new_profile)?;
 
     let _ = app.emit(
         "twilight://island",
@@ -827,6 +856,8 @@ async fn launch_profile_cmd(
     app: AppHandle,
     ctx: State<'_, AppContext>,
     profile_id: String,
+    output: tauri::ipc::Channel<String>,
+    world: Option<String>,
 ) -> Result<i32, String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
@@ -847,21 +878,28 @@ async fn launch_profile_cmd(
         (guard.settings.clone(), prof, acct)
     };
 
+    let _ = output.send("Checking account session…".into());
     let account = microsoft::current_account(&ctx, &account.id).await?;
 
     // Execute user's configured WindowLaunchAction when game starts
     let app_for_prog = app.clone();
     let window_action = settings.window_launch_action;
 
-    let app_for_logs = app.clone();
-    let log_profile_id = profile_id.clone();
+    let progress_output = output.clone();
+    let mut last_percent = None;
     let exit_code = twilight_core::launch::prepare_and_spawn_minecraft(
         &ctx.http,
         &ctx.paths,
         &settings,
         &mut profile,
         &account,
+        world.as_deref(),
         move |status, progress| {
+            let percent = (progress * 100.0) as u32;
+            if last_percent != Some(percent) || !status.starts_with("Verifying ") {
+                let _ = progress_output.send(format!("[{percent}%] {status}"));
+                last_percent = Some(percent);
+            }
             let _ = app_for_prog.emit(
                 "twilight://island",
                 IslandEventPayload {
@@ -888,10 +926,7 @@ async fn launch_profile_cmd(
             }
         },
         move |line| {
-            let _ = app_for_logs.emit(
-                "twilight://game-log",
-                serde_json::json!({ "profile_id": &log_profile_id, "line": line }),
-            );
+            let _ = output.send(line);
         },
     )
     .await
@@ -951,6 +986,10 @@ pub fn run() {
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
+            library::recent_worlds,
+            library::duplicate_profile,
+            library::import_pack,
+            library::export_pack,
             get_launcher_state,
             play_history,
             updates::check_update,
@@ -966,6 +1005,7 @@ pub fn run() {
             fetch_loader_versions,
             create_offline_account_cmd,
             microsoft::sign_in_microsoft,
+            microsoft::refresh_wardrobe,
             microsoft::cancel_microsoft,
             set_active_account,
             remove_account,

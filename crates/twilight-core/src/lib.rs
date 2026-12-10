@@ -267,3 +267,5 @@ mod tests {
         assert!(files::read_profile_text_file(&paths, "prof-logs", "corrupt.cfg").is_err());
     }
 }
+
+pub mod library;

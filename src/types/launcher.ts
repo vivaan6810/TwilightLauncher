@@ -36,6 +36,7 @@ export interface TwilightShieldConfig {
 }
 
 export interface LauncherSettings {
+  microsoft_client_id?: string | null;
   window_launch_action: WindowLaunchAction;
   auto_fullscreen: boolean;
   restore_on_game_close: boolean;
@@ -92,6 +93,7 @@ export interface Account {
   account_type: AccountType;
   active: boolean;
   access_token?: string | null;
+  pending_skin_upload?: boolean;
   skin_sha256: string | null;
   skin_variant: SkinVariant;
   custom_cape_sha256: string | null;

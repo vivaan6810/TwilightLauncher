@@ -1,7 +1,10 @@
+import { AccountPicker } from "./components/AccountPicker";
 import React, { Suspense, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { ToastStack } from "./components/ToastStack";
+import "./components/ToastStack";
+import { motion } from "framer-motion";
 import {
-  Archive,
+  Archive, Bell, X,
   ChartColumn,
   Command,
   Compass,
@@ -45,14 +48,15 @@ export const App: React.FC = () => {
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const toastStack = useRef<ToastStack>(null);
+  const [notifications, setNotifications] = useState<{id: number; text: string; time: string}[]>([]);
+  const noticeId = useRef(0);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [launchSequence, setLaunchSequence] = useState(0);
   const [profileLogs, setProfileLogs] = useState<Record<string, string[]>>({});
   const launchingProfiles = useRef(new Set<string>());
   const latestSettings = useRef(state?.settings);
   latestSettings.current = state?.settings;
-  const toastTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
-
   const accent = state?.settings.accent_color;
   useEffect(() => {
     const rgb = accentRgb(accent);
@@ -105,14 +109,15 @@ export const App: React.FC = () => {
   }, []);
 
   const showToast = (msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
+    const entry = {id: ++noticeId.current, text: msg, time: new Date().toLocaleTimeString()};
+    setNotifications(prev => [entry, ...prev].slice(0, 100));
+    toastStack.current?.push(msg);
   };
 
   const handleSaveSettings = async (nextSettings: LauncherSettings, reportInSettings = false) => {
     try {
-      const saved = await LauncherBridge.updateSettings(nextSettings);
+      if (!state) return;
+      const saved = await LauncherBridge.updateSettings(nextSettings, state.settings);
       document.documentElement.setAttribute("data-theme", saved.theme);
       setState((prev) => (prev ? { ...prev, settings: saved } : prev));
     } catch (err) {
@@ -121,14 +126,18 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleLaunch = async (profile: Profile) => {
+  const handleLaunch = async (profile: Profile, world?: string) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
     if (!state.accounts.length) {
       setSkippedAccounts(false);
       return;
     }
     launchingProfiles.current.add(profile.id);
-    setProfileLogs(previous => ({ ...previous, [profile.id]: [] }));
+    setSelectedProfileId(profile.id);
+    setProfileInitialTab("logs");
+    setLaunchSequence(n => n + 1);
+    setScreen("profile");
+    setProfileLogs(previous => ({ ...previous, [profile.id]: [`Preparing ${profile.name}…`] }));
     const appendLog = (line: string) => {
       setProfileLogs(previous => ({
         ...previous,
@@ -138,20 +147,14 @@ export const App: React.FC = () => {
 
     try {
       if (state.settings.shield.jar_scanner && state.settings.shield.block_high_risk_jars) {
+        appendLog("Scanning installed mods…");
         const reports = await LauncherBridge.scanProfileMods(profile.id);
-        const bad = reports.find((report) => !report.safe);
-        if (bad) {
-          showToast(`Blocked flagged mod: ${bad.file_name}`);
-          setSelectedProfileId(profile.id);
-          setProfileInitialTab("shield");
-          setScreen("profile");
-          return;
-        }
+        const blocked = reports.find(report => !report.safe);
+        if (blocked) throw new Error(`Twilight Shield blocked ${blocked.file_name}. Open Shield to inspect the finding.`);
       }
-
       const desktop = isTauriDesktop();
       showToast(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`);
-      const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog);
+      const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, world);
       appendLog(`Exited with code ${exitCode}.`);
       if (desktop) {
         const latest = await LauncherBridge.getState();
@@ -223,7 +226,11 @@ export const App: React.FC = () => {
         </div>
       )}
       {/* Custom Frameless TitleBar (Replaces Native OS Titlebar) */}
-      <TitleBar />
+      <TitleBar><button aria-label="Notifications" aria-expanded={noticesOpen} onClick={() => setNoticesOpen(v => !v)} className="flex items-center gap-1 rounded-lg px-2 py-1 text-muted hover:bg-elevated"><Bell size={15}/>{notifications.length > 0 && <small>{notifications.length}</small>}</button><AccountPicker state={state} onChange={setState}/></TitleBar>
+      {noticesOpen && <section aria-label="Notification history" className="absolute right-2 top-10 z-50 max-h-[65vh] w-80 max-w-[95vw] overflow-auto rounded-2xl bg-surface p-4 shadow-2xl">
+        <div className="flex justify-between"><strong>Notifications</strong><button aria-label="Close notifications" onClick={() => setNoticesOpen(false)}><X size={16}/></button></div>
+        {notifications.length ? notifications.map(n => <div key={n.id} className="mt-3 rounded-xl bg-elevated p-3 text-xs break-words"><time className="block text-muted">{n.time}</time>{n.text}</div>) : <p className="mt-3 text-sm text-muted">No notifications yet.</p>}
+      </section>}
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Navigation Dock */}
@@ -291,6 +298,16 @@ export const App: React.FC = () => {
               <WardrobeView
                 state={state}
                 onStateChange={setState}
+                onRefresh={(id, next) => setState(prev => {
+                  const refreshed = next.accounts.find(a => a.id === id);
+                  if (!prev || !refreshed || !prev.accounts.some(a => a.id === id && a.active)) return prev;
+                  const item = next.wardrobe.find(w => w.kind === "skin" && w.sha256 === refreshed.skin_sha256);
+                  const wardrobe = item ? [item, ...prev.wardrobe.filter(w => w.kind !== item.kind || w.sha256 !== item.sha256)] : prev.wardrobe;
+                  return {...prev, wardrobe, accounts: prev.accounts.map(a => a.id === id ? {
+                    ...a, skin_sha256: refreshed.skin_sha256, skin_variant: refreshed.skin_variant,
+                    official_capes: refreshed.official_capes, official_cape_id: refreshed.official_cape_id,
+                  } : a)};
+                })}
                 onToast={showToast}
               />
             </Suspense>
@@ -303,7 +320,8 @@ export const App: React.FC = () => {
                   versionsError={versionsError}
                   loadingVersions={loadingVersions}
                   onRetryVersions={() => void loadMcVersions()}
-                  onLaunchProfile={(p) => void handleLaunch(p)}
+                  onLibraryChange={async () => { const latest = await LauncherBridge.getState(); setState(prev => prev && {...prev, profiles: latest.profiles}); }}
+                  onLaunchProfile={(p, world) => void handleLaunch(p, world)}
                   onSelectProfile={(p, initialTab = "overview") => {
                     setSelectedProfileId(p.id);
                     setProfileInitialTab(initialTab);
@@ -324,7 +342,7 @@ export const App: React.FC = () => {
 
               {screen === "profile" && selectedProfile && (
                 <ProfileWorkspace
-                  key={selectedProfile.id}
+                  key={selectedProfile.id + ":" + launchSequence}
                   running={launchingProfiles.current.has(selectedProfile.id)}
                   profile={selectedProfile}
                   allProfiles={state.profiles}
@@ -429,21 +447,7 @@ export const App: React.FC = () => {
         }
       />
 
-      {/* Minimal Bottom Toast */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            role="status"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
-            className="max-w-[calc(100%-2rem)] break-words fixed bottom-4 right-4 z-[110] px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium shadow-xl"
-          >
-            {toast}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {React.createElement("twilight-toasts", { ref: toastStack, className: "launcher-toasts" })}
     </div>
   );
 };

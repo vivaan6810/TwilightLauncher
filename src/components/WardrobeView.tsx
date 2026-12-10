@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { LauncherBridge } from "../lib/bridge";
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import {
   ELASTIC_SPRING,
@@ -17,9 +18,10 @@ interface Props {
   state: LauncherStateSnapshot;
   onStateChange: (next: LauncherStateSnapshot) => void;
   onToast: (msg: string) => void;
+  onRefresh: (accountId: string, next: LauncherStateSnapshot) => void;
 }
 
-export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast }) => {
+export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, onRefresh }) => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [renderLeftContent, setRenderLeftContent] = useState(true);
   const [pendingSkinSyncRetry, setPendingSkinSyncRetry] = useState(false);
@@ -40,6 +42,20 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
     setPendingSkinSyncRetry(false);
   }, [activeAccount?.id]);
 
+  const [loadingAppearance, setLoadingAppearance] = useState(false);
+  const callbacks = useRef({onRefresh, onToast});
+  callbacks.current = {onRefresh, onToast};
+  useEffect(() => {
+    if (!activeAccount || !isMicrosoft || !isTauriDesktop()) return;
+    let current = true;
+    const seq = wardrobeReqSeqRef.current;
+    setLoadingAppearance(true);
+    invoke<LauncherStateSnapshot>("refresh_wardrobe", {accountId: activeAccount.id})
+      .then(next => { if (current && seq === wardrobeReqSeqRef.current) callbacks.current.onRefresh(activeAccount.id, next); })
+      .catch(error => { if (current) callbacks.current.onToast(String(error)); })
+      .finally(() => { if (current) setLoadingAppearance(false); });
+    return () => { current = false; };
+  }, [activeAccount?.id, isMicrosoft]);
   const skinVariant = activeAccount?.skin_variant ?? "classic";
 
   const steveDataUrl = useMemo(() => getDefaultSteveSkinDataUrl(), []);
@@ -278,7 +294,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
   }, [leftCollapsed]);
 
   const steveSelected =
-    !activeAccount?.skin_sha256 || activeSkinUrl === steveDataUrl;
+    (!isMicrosoft && !activeAccount?.skin_sha256) || activeSkinUrl === steveDataUrl;
 
   return (
     <div className="wardrobe-frame relative flex overflow-hidden">
@@ -339,7 +355,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
               <div className="flex-1 min-h-0 overflow-y-auto p-3">
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                   {/* Default Steve Card */}
-                  <button
+                  {(!isMicrosoft || steveSelected) && <button
                     type="button"
                     onClick={() => void handleEquipDefaultSteve()}
                     aria-pressed={steveSelected}
@@ -354,7 +370,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
                     <span className="text-[11px] font-medium truncate w-full text-center">
                       Steve
                     </span>
-                  </button>
+                  </button>}
 
                   {/* Saved Skins */}
                   {savedSkins.map((skin) => {
@@ -507,6 +523,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
                           <span className="text-[11px] font-medium truncate w-full text-center">
                             {cape.alias}
                           </span>
+                          {selected && <span className="text-[10px] font-semibold text-green-500">Equipped</span>}
                         </button>
                       );
                     })}
@@ -584,7 +601,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
         </button>
 
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-xl p-1.5">
-          {isMicrosoft && pendingSkinSyncRetry && (
+          {isMicrosoft && (pendingSkinSyncRetry || activeAccount?.pending_skin_upload) && (
             <button
               type="button"
               disabled={retryingSkinSync || !activeAccount}
@@ -600,18 +617,19 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast })
             label="Skin arm model"
             items={[{ value: "classic", label: "Wide" }, { value: "slim", label: "Slim" }]}
             value={skinVariant}
-            disabled={!activeAccount || retryingSkinSync}
+            disabled={!activeAccount || retryingSkinSync || (isMicrosoft && (loadingAppearance || !activeSkinUrl))}
             onChange={(variant) => void handleSwitchVariant(variant)}
           />
         </div>
 
-        <SkinViewer3D
+        {isMicrosoft && !activeSkinUrl ? <div role="status" className="m-auto text-sm text-muted">{loadingAppearance ? "Loading Minecraft skin…" : "Minecraft skin unavailable"}</div> : <SkinViewer3D
           skinUrl={activeSkinUrl}
           capeUrl={activeCapeUrl}
           waveRequest={wave && wave.accountId === activeAccount?.id ? wave.request : 0}
           variant={skinVariant}
           onDecodeError={onToast}
-        />
+          allowSteveFallback={!isMicrosoft}
+        />}
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { readProfileImage } from "./profileImage";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   CrashDiagnosis,
   DatapackInstallTarget,
@@ -219,12 +219,14 @@ export const LauncherBridge = {
     return getInitialWebState();
   },
 
-  async updateSettings(settings: LauncherSettings): Promise<LauncherSettings> {
-    if (isTauriDesktop()) return invoke("update_launcher_settings", { settings });
+  async updateSettings(settings: LauncherSettings, previous: LauncherSettings): Promise<LauncherSettings> {
+    if (isTauriDesktop()) return invoke("update_launcher_settings", { settings, previous });
     const s = getInitialWebState();
-    s.settings = settings;
+    const changes = Object.entries(settings).filter(([key, value]) =>
+      JSON.stringify(value) !== JSON.stringify(previous[key as keyof LauncherSettings]));
+    s.settings = { ...s.settings, ...Object.fromEntries(changes) };
     saveWebState(s);
-    return settings;
+    return s.settings;
   },
 
   async upsertProfile(profile: Profile): Promise<Profile[]> {
@@ -703,15 +705,22 @@ export const LauncherBridge = {
     return [fileName];
   },
 
-  async installModpackNewProfile(projectId: string, customName: string): Promise<Profile> {
+  async installModpackNewProfile(projectId: string, customName: string, iconUrl?: string | null): Promise<Profile> {
+    let icon = "layers";
+    if (iconUrl?.startsWith("https://cdn.modrinth.com/")) {
+      try {
+        const response = await fetch(iconUrl, { signal: AbortSignal.timeout(5000) });
+        if (response.ok) icon = await readProfileImage(new File([await response.blob()], "pack-icon"), 128);
+      } catch { /* Artwork is optional when the CDN is unavailable. */ }
+    }
     if (isTauriDesktop()) {
-      return invoke("install_modpack_new_profile_cmd", { projectId, customName });
+      return invoke("install_modpack_new_profile_cmd", { projectId, customName, icon });
     }
     const s = getInitialWebState();
     const created: Profile = {
       id: `modpack-${Date.now()}`,
       name: customName,
-      icon: "layers",
+      icon,
       banner_screenshot: null,
       mc_version: "1.21.4",
       loader: "fabric",
@@ -1124,16 +1133,11 @@ export const LauncherBridge = {
     };
   },
 
-  async launchProfile(profileId: string, onLog: (line: string) => void): Promise<number> {
+  async launchProfile(profileId: string, onLog: (line: string) => void, world?: string): Promise<number> {
     if (isTauriDesktop()) {
-      const unlisten = await listen<{ profile_id: string; line: string }>("twilight://game-log", ({ payload }) => {
-        if (payload.profile_id === profileId) onLog(payload.line);
-      });
-      try {
-        return await invoke("launch_profile_cmd", { profileId });
-      } finally {
-        unlisten();
-      }
+      const output = new Channel<string>();
+      output.onmessage = onLog;
+      return invoke<number>("launch_profile_cmd", { profileId, output, world });
     }
 
     const demo = [

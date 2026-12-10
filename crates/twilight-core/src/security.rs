@@ -253,7 +253,7 @@ pub fn scan_jar_file(jar_path: &Path) -> Result<JarScanReport> {
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let entry_name = entry.name().to_string();
+        let entry_name = entry.name()?.into_owned();
         if !entry_name.ends_with(".class") {
             continue;
         }

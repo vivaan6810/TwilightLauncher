@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["vivo6810"]
@@ -21,7 +21,7 @@ sha1 = "0.10"
 sha2 = "0.10"
 hex = "0.4"
 uuid = { version = "1.10", features = ["v4", "v3", "serde"] }
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 flate2 = "1.0"
 tar = "0.4"
 base64 = "0.22"
@@ -30,3 +30,12 @@ chrono = { version = "0.4", features = ["serde"] }
 directories = "5.0"
 futures-util = "0.3"
 walkdir = "2.5"
+
+# GTK 3 requires the 0.18 ABI. Pin the two-line VariantStrIter backport
+# (gtk-rs/gtk-rs-core#2009) and keep its shared FFI types on the same source.
+[patch.crates-io]
+glib = { git = "https://github.com/gtk-rs/gtk-rs-core", rev = "ea720152f28e293ef4362ee844ee5cc499f32d2a" }
+glib-sys = { git = "https://github.com/gtk-rs/gtk-rs-core", rev = "ea720152f28e293ef4362ee844ee5cc499f32d2a" }
+gobject-sys = { git = "https://github.com/gtk-rs/gtk-rs-core", rev = "ea720152f28e293ef4362ee844ee5cc499f32d2a" }
+gio-sys = { git = "https://github.com/gtk-rs/gtk-rs-core", rev = "ea720152f28e293ef4362ee844ee5cc499f32d2a" }
+glib-macros = { git = "https://github.com/gtk-rs/gtk-rs-core", rev = "ea720152f28e293ef4362ee844ee5cc499f32d2a" }
