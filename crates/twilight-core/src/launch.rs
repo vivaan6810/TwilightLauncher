@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -59,7 +59,7 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     profile: &mut Profile,
     account: &Account,
     world: Option<&str>,
-    mut stop: tokio::sync::oneshot::Receiver<()>,
+    stop: tokio::sync::oneshot::Receiver<()>,
     mut on_progress: F,
     on_log_line: L,
 ) -> Result<Option<i32>>
@@ -274,6 +274,8 @@ where
     }
 
     let mut cmd = Command::new(&program);
+    #[cfg(unix)]
+    cmd.process_group(0);
     cmd.args(&final_args)
         .current_dir(&profile_dir)
         .stdout(std::process::Stdio::piped())
@@ -304,16 +306,7 @@ where
         activity.lock().unwrap().observe(&line, now());
         on_log_line(line);
     };
-    let wait_game = async {
-        tokio::select! {
-            biased;
-            result = child.wait() => result.map(Some),
-            Ok(()) = &mut stop => {
-                child.kill().await?;
-                Ok(None)
-            }
-        }
-    };
+    let wait_game = wait_for_game(&mut child, stop);
     let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
     tokio::pin!(wait);
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
@@ -330,6 +323,59 @@ where
         eprintln!("Could not save final playtime: {error}");
     }
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
+}
+
+async fn wait_for_game(
+    child: &mut tokio::process::Child,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    tokio::select! {
+        biased;
+        result = child.wait() => result.map(Some),
+        Ok(()) = &mut stop => {
+            if let Some(pid) = child.id() {
+                // Give the JVM time to run its shutdown hooks before forcing exit.
+                #[cfg(unix)]
+                let mut request = {
+                    let mut cmd = Command::new("/bin/kill");
+                    cmd.args(["-TERM", "--", &format!("-{pid}")]);
+                    cmd
+                };
+                #[cfg(windows)]
+                let mut request = {
+                    let mut cmd = Command::new("taskkill.exe");
+                    cmd.args(["/PID", &pid.to_string()]);
+                    cmd.creation_flags(0x08000000);
+                    cmd
+                };
+                request.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+                let grace = async {
+                    if request.status().await?.success() { child.wait().await?; }
+                    Ok::<_, std::io::Error>(())
+                };
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(15), grace).await;
+            }
+            if child.try_wait()?.is_none() { child.kill().await?; }
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn stop_reaps_only_the_selected_child_and_preserves_real_exit_codes() -> Result<()> {
+    let mut selected = Command::new("sleep").arg("60").process_group(0).kill_on_drop(true).spawn()?;
+    let mut other = Command::new("sleep").arg("60").process_group(0).kill_on_drop(true).spawn()?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tx.send(()).unwrap();
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5), wait_for_game(&mut selected, rx)).await??.is_none());
+    assert!(selected.try_wait()?.is_some());
+    assert!(other.try_wait()?.is_none());
+    other.kill().await?;
+    let mut crashed = Command::new("sh").args(["-c", "exit 7"]).spawn()?;
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    assert_eq!(wait_for_game(&mut crashed, rx).await?.and_then(|s| s.code()), Some(7));
+    Ok(())
 }
 
 const MAX_LOG_LINE_BYTES: usize = 8192;

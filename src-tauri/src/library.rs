@@ -5,6 +5,7 @@ use twilight_core::{library, models::Profile};
 pub(crate) fn register(ctx: &AppContext, profile: Profile) -> Result<Profile, String> {
     let result = (|| {
         let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+        library::validate_settings_source(&profile, &state.profiles).map_err(|e| e.to_string())?;
         let mut next = state.clone();
         next.profiles.push(profile.clone());
         twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;

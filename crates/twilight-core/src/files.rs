@@ -257,12 +257,30 @@ pub fn write_profile_text_file(
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     let root = paths.instances_dir().canonicalize()?.join(profile_id);
-    anyhow::ensure!(target.canonicalize()? == target && target.starts_with(&root), "Linked file unavailable");
+    let parent = target.parent().context("Missing parent")?;
+    let relative = parent.strip_prefix(&root).context("Linked file unavailable")?;
+    anyhow::ensure!(root.canonicalize()? == root, "Linked profile unavailable");
     anyhow::ensure!(EDITABLE_EXTENSIONS.contains(&ext.as_str()) && !target.starts_with(root.join("crash-reports")), "File is read-only");
     anyhow::ensure!(content.len() <= 4 * 1024 * 1024, "File exceeds the editor size limit");
+    let mut dir = root.clone();
+    for part in relative.components() {
+        dir.push(part);
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            result => result?,
+        }
+        anyhow::ensure!(dir.canonicalize()? == dir && dir.is_dir(), "Linked directory unavailable");
+    }
     use std::io::Write;
-    let mut tmp = tempfile::NamedTempFile::new_in(target.parent().context("Missing parent")?)?;
-    tmp.as_file().set_permissions(std::fs::metadata(&target)?.permissions())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    match target.symlink_metadata() {
+        Ok(meta) => {
+            anyhow::ensure!(meta.is_file() && target.canonicalize()? == target, "Linked file unavailable");
+            tmp.as_file().set_permissions(meta.permissions())?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
     tmp.write_all(content.as_bytes())?;
     tmp.as_file().sync_all()?;
     tmp.persist(target)?;

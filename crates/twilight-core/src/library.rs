@@ -138,6 +138,17 @@ mod tests {
     }
 }
 
+pub fn validate_settings_source(profile: &Profile, profiles: &[Profile]) -> Result<()> {
+    let mut seen = std::collections::HashSet::from([profile.id.as_str()]);
+    let mut source = profile.settings_source.as_deref();
+    while let Some(id) = source {
+        ensure!(seen.insert(id), "Settings sources cannot form a cycle");
+        source = profiles.iter().find(|p| p.id == id)
+            .context("Settings source no longer exists")?.settings_source.as_deref();
+    }
+    Ok(())
+}
+
 // Minecraft uses the version field to migrate settings. Keep that marker and
 // installation-specific values local to the receiving instance.
 fn shared_option(key: &str) -> bool {
@@ -213,6 +224,19 @@ pub fn transfer_worlds(paths: &LauncherPaths, source: &Profile, target: &Profile
 #[cfg(test)]
 mod instance_tool_tests {
     use super::*;
+
+    #[test]
+    fn validates_settings_sources_against_the_current_library() {
+        let mut first = Profile::default();
+        let mut second = Profile::default();
+        first.settings_source = Some(second.id.clone());
+        assert!(validate_settings_source(&first, &[second.clone()]).is_ok());
+        assert!(validate_settings_source(&first, &[]).is_err());
+        second.settings_source = Some(first.id.clone());
+        assert!(validate_settings_source(&first, &[second]).is_err());
+        first.settings_source = Some(first.id.clone());
+        assert!(validate_settings_source(&first, &[]).is_err());
+    }
 
     #[test]
     fn sync_merges_bindings_and_pack_order_and_keeps_local_values() -> Result<()> {

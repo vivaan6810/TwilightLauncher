@@ -58,7 +58,7 @@ export const App: React.FC = () => {
   const [profileLogs, setProfileLogs] = useState<Record<string, string[]>>({});
   const [failures, setFailures] = useState<LaunchFailure[]>([]);
   const [phases, setPhases] = useState<Record<string, "preparing" | "running" | "stopping">>({});
-  const launchingProfiles = useRef(new Set<string>());
+  const launchingProfiles = useRef(new Map<string, symbol>());
   const latestSettings = useRef(state?.settings);
   latestSettings.current = state?.settings;
   const accent = state?.settings.accent_color;
@@ -136,7 +136,8 @@ export const App: React.FC = () => {
       setSkippedAccounts(false);
       return;
     }
-    launchingProfiles.current.add(profile.id);
+    const session = Symbol(profile.id);
+    launchingProfiles.current.set(profile.id, session);
     setPhases(previous => ({ ...previous, [profile.id]: "preparing" }));
     setSelectedProfileId(profile.id);
     setProfileInitialTab("logs");
@@ -145,6 +146,7 @@ export const App: React.FC = () => {
     setProfileLogs(previous => ({ ...previous, [profile.id]: [`Preparing ${profile.name}…`] }));
     const tail: string[] = [`Preparing ${profile.name}…`];
     const appendLog = (line: string) => {
+      if (launchingProfiles.current.get(profile.id) !== session) return;
       tail.push(line.slice(0, 2048));
       if (tail.length > 400) tail.shift();
       setProfileLogs(previous => ({
@@ -172,7 +174,7 @@ export const App: React.FC = () => {
       const desktop = isTauriDesktop();
       showToast(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
-        if (launchingProfiles.current.has(profile.id)) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
+        if (launchingProfiles.current.get(profile.id) === session) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
       }, world);
       appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
@@ -372,10 +374,11 @@ export const App: React.FC = () => {
                   phase={phases[selectedProfile.id]}
                   onStop={async () => {
                     const id = selectedProfile.id;
+                    const session = launchingProfiles.current.get(id);
                     setPhases(previous => ({ ...previous, [id]: "stopping" }));
                     try { await invoke("stop_profile", { profileId: id }); }
                     catch (err) {
-                      if (launchingProfiles.current.has(id)) setPhases(previous => ({ ...previous, [id]: "running" }));
+                      if (session && launchingProfiles.current.get(id) === session) setPhases(previous => ({ ...previous, [id]: "running" }));
                       showToast(String(err));
                     }
                   }}

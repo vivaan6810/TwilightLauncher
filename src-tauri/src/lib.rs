@@ -149,16 +149,17 @@ fn upsert_profile(
     profile: Profile,
 ) -> Result<Vec<Profile>, String> {
     let _activity = reserve_profile(&ctx, &profile.id)?;
-    ctx.paths
-        .ensure_profile_layout(&profile.id)
-        .map_err(|e| e.to_string())?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    if let Some(existing) = guard.profiles.iter_mut().find(|p| p.id == profile.id) {
+    twilight_core::library::validate_settings_source(&profile, &guard.profiles).map_err(|e| e.to_string())?;
+    ctx.paths.ensure_profile_layout(&profile.id).map_err(|e| e.to_string())?;
+    let mut next = guard.clone();
+    if let Some(existing) = next.profiles.iter_mut().find(|p| p.id == profile.id) {
         *existing = profile;
     } else {
-        guard.profiles.push(profile);
+        next.profiles.push(profile);
     }
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next;
     Ok(guard.profiles.clone())
 }
 
@@ -894,10 +895,11 @@ async fn launch_profile_cmd(
     };
 
     if let Some(source) = &profile.settings_source {
-        let _source_lock = reserve_profile(&ctx, source)?;
+        let source_lock = reserve_profile(&ctx, source)?;
         snapshot_profile(&ctx, source)?;
         twilight_core::library::sync_options(&ctx.paths, source, &profile.id)
             .map_err(|e| format!("Settings sync failed: {e}"))?;
+        drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
     let account = microsoft::current_account(&ctx, &account.id).await?;
@@ -920,10 +922,9 @@ async fn launch_profile_cmd(
         stop_rx,
         move |status, progress| {
             let percent = (progress * 100.0) as u32;
-            if last_percent != Some(percent) || !status.starts_with("Verifying ") {
-                let _ = progress_output.send(format!("[{percent}%] {status}"));
-                last_percent = Some(percent);
-            }
+            if last_percent == Some(percent) && status.starts_with("Verifying ") { return; }
+            let _ = progress_output.send(format!("[{percent}%] {status}"));
+            last_percent = Some(percent);
             let _ = app_for_prog.emit(
                 "twilight://island",
                 IslandEventPayload {
