@@ -2,9 +2,12 @@ use crate::{reserve_profile, snapshot_profile, AppContext};
 use tauri::{ipc::{InvokeBody, Request}, State};
 use twilight_core::{library, models::Profile};
 
-pub(crate) fn register(ctx: &AppContext, profile: Profile) -> Result<Profile, String> {
+pub(crate) fn register(ctx: &AppContext, mut profile: Profile) -> Result<Profile, String> {
     let result = (|| {
         let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+        if profile.settings_source.as_ref().is_some_and(|id| !state.profiles.iter().any(|p| &p.id == id)) {
+            profile.settings_source = None;
+        }
         library::validate_settings_source(&profile, &state.profiles).map_err(|e| e.to_string())?;
         let mut next = state.clone();
         next.profiles.push(profile.clone());

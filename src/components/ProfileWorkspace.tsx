@@ -241,6 +241,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
     }
   };
 
+  const saveGeneral = (updated: Profile) => onSaveProfile(updated).catch(err => onToast(String(err)));
+
   const commitNameDraft = () => {
     const trimmed = nameDraft.trim();
     if (!trimmed) {
@@ -400,7 +402,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             <select
               value={profile.mc_version}
               onChange={(e) =>
-                void onSaveProfile({ ...profile, mc_version: e.target.value })
+                void saveGeneral({ ...profile, mc_version: e.target.value })
               }
               className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono text-fg focus:outline-none"
             >
@@ -421,7 +423,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                     key={ldr}
                     type="button"
                     onClick={() =>
-                      void onSaveProfile({
+                      void saveGeneral({
                         ...profile,
                         loader: ldr,
                         loader_version: "latest",
@@ -447,7 +449,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 <select
                   value={profile.loader_version}
                   onChange={(e) =>
-                    void onSaveProfile({
+                    void saveGeneral({
                       ...profile,
                       loader_version: e.target.value,
                       auto_update_loader:
@@ -471,7 +473,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                   type="checkbox"
                   checked={profile.auto_update_loader}
                   onChange={(e) =>
-                    void onSaveProfile({
+                    void saveGeneral({
                       ...profile,
                       auto_update_loader: e.target.checked,
                     })
@@ -493,7 +495,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               step={512}
               value={profile.allocated_ram_mb}
               onChange={(e) =>
-                void onSaveProfile({
+                void saveGeneral({
                   ...profile,
                   allocated_ram_mb: Number(e.target.value),
                 })

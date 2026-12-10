@@ -120,7 +120,8 @@ pub async fn install_helper(http: &reqwest::Client, paths: &LauncherPaths) -> Re
         let cap = 512 << 20;
         let n = if asset.ends_with(".zip") {
             let mut zip = zip::ZipArchive::new(input)?;
-            std::io::copy(&mut zip.by_name(name)?.take(cap + 1), &mut tmp)?
+            let entry = zip.by_name(name)?;
+            std::io::copy(&mut entry.take(cap + 1), &mut tmp)?
         } else {
             let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(input));
             let mut count = 0;
@@ -142,4 +143,47 @@ pub async fn install_helper(http: &reqwest::Client, paths: &LauncherPaths) -> Re
         tmp.persist(dest.join(name))?;
         Ok(())
     }).await?
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn fresh_profile_prepares_and_builds_before_play_and_reuses_ready_release() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().into())?;
+        let profile = Profile { horizon: true, horizon_native: true, ..Profile::default() };
+        let game = paths.ensure_profile_layout(&profile.id)?;
+        let helpers = paths.tools_dir().join("horizon");
+        std::fs::create_dir_all(&helpers)?;
+        let helper = helpers.join("horizon-launcher");
+        std::fs::write(&helper, r#"#!/bin/sh
+set -eu
+mkdir -p "$HORIZON_LAUNCHER_HOME"
+echo "$*" >> "$HORIZON_HOME/trace"
+case "$1 $2" in
+  "--json versions") if test -e "$HORIZON_LAUNCHER_HOME/installed"; then echo '{"installed":["build-1"]}'; else echo '{"installed":[]}'; fi ;;
+  "--json install") touch "$HORIZON_LAUNCHER_HOME/installed"; echo '{"installed":"build-1","prepared":false}' ;;
+  "prepare --version"|"native-build --instance") exit 0 ;;
+  "play --instance") echo "game running"; exit 0 ;;
+  *) exit 12 ;;
+esac
+"#)?;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::create_dir(game.join("horizon-native-mods"))?;
+        std::fs::write(game.join("horizon-native-mods/coordinates.hmod"), [])?;
+        for _ in 0..2 {
+            let (_sender, stop) = tokio::sync::oneshot::channel();
+            assert_eq!(play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?, Some(0));
+        }
+        let trace = std::fs::read_to_string(game.join("trace"))?;
+        assert_eq!(trace.lines().collect::<Vec<_>>(), [
+            "--json versions --installed", "--json install latest", "prepare --version build-1 --download",
+            "native-build --instance horizon --trust-native-code", "play --instance horizon",
+            "--json versions --installed", "native-build --instance horizon --trust-native-code", "play --instance horizon",
+        ]);
+        Ok(())
+    }
 }
