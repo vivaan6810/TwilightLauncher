@@ -54,6 +54,7 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await
         .map_err(|_| "Unable to open the local sign-in callback.")?;
     let port = listener.local_addr().map_err(|_| "Callback unavailable.")?.port();
+    let ipv6 = tokio::net::TcpListener::bind(("::1", port)).await.ok();
     let redirect = format!("http://localhost:{port}/");
     let state = uuid::Uuid::new_v4().simple().to_string();
     let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
@@ -65,7 +66,10 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
     let mut child = command.arg(url.as_str()).spawn().map_err(|_| "Could not open your web browser.")?;
     let callback = timeout(Duration::from_secs(300), async {
         loop {
-            let (mut stream, _) = listener.accept().await.map_err(|_| "Callback unavailable.")?;
+            let (mut stream, _) = match &ipv6 {
+                Some(v6) => tokio::select! { v4 = listener.accept() => v4, v6 = v6.accept() => v6 },
+                None => listener.accept().await,
+            }.map_err(|_| "Callback unavailable.")?;
             let mut line = String::new();
             let mut reader = BufReader::new((&mut stream).take(8192));
             if !matches!(timeout(Duration::from_secs(2), reader.read_line(&mut line)).await, Ok(Ok(1..))) { continue; }

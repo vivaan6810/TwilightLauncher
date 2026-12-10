@@ -219,12 +219,14 @@ export const LauncherBridge = {
     return getInitialWebState();
   },
 
-  async updateSettings(settings: LauncherSettings): Promise<LauncherSettings> {
-    if (isTauriDesktop()) return invoke("update_launcher_settings", { settings });
+  async updateSettings(settings: LauncherSettings, previous: LauncherSettings): Promise<LauncherSettings> {
+    if (isTauriDesktop()) return invoke("update_launcher_settings", { settings, previous });
     const s = getInitialWebState();
-    s.settings = settings;
+    const changes = Object.entries(settings).filter(([key, value]) =>
+      JSON.stringify(value) !== JSON.stringify(previous[key as keyof LauncherSettings]));
+    s.settings = { ...s.settings, ...Object.fromEntries(changes) };
     saveWebState(s);
-    return settings;
+    return s.settings;
   },
 
   async upsertProfile(profile: Profile): Promise<Profile[]> {

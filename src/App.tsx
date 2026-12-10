@@ -116,7 +116,8 @@ export const App: React.FC = () => {
 
   const handleSaveSettings = async (nextSettings: LauncherSettings, reportInSettings = false) => {
     try {
-      const saved = await LauncherBridge.updateSettings(nextSettings);
+      if (!state) return;
+      const saved = await LauncherBridge.updateSettings(nextSettings, state.settings);
       document.documentElement.setAttribute("data-theme", saved.theme);
       setState((prev) => (prev ? { ...prev, settings: saved } : prev));
     } catch (err) {

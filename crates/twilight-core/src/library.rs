@@ -2,10 +2,29 @@ use crate::models::{ModLoaderKind, Profile};
 use crate::paths::LauncherPaths;
 use anyhow::{ensure, Context, Result};
 use std::{fs, io, path::Path};
+use std::io::{Read, Seek, SeekFrom, Write};
 use walkdir::WalkDir;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 pub const MAX_LOCAL_PACK_BYTES: u64 = 512 << 20;
+pub const MAX_PACK_ENTRIES: usize = 100_000;
+pub const MAX_EXPANDED_BYTES: u64 = 8 << 30;
+
+struct ArchiveOutput<'a>(&'a mut fs::File);
+
+impl Write for ArchiveOutput<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let remaining = MAX_LOCAL_PACK_BYTES.saturating_sub(self.0.stream_position()?);
+        if bytes.len() as u64 > remaining {
+            return Err(io::Error::other("Archive exceeds 512 MiB. Select fewer folders."));
+        }
+        self.0.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> { self.0.flush() }
+}
+impl Seek for ArchiveOutput<'_> {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> { self.0.seek(position) }
+}
 pub const PACK_FOLDERS: &[&str] = &["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 fn checked_root(paths: &LauncherPaths, id: &str) -> Result<std::path::PathBuf> {
     let root = paths.instances_dir().canonicalize()?.join(id);
@@ -40,7 +59,7 @@ pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) ->
     let dir = paths.root.join("exports");
     fs::create_dir_all(&dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-    let mut archive = ZipWriter::new(tmp.as_file_mut());
+    let mut archive = ZipWriter::new(ArchiveOutput(tmp.as_file_mut()));
     let mut deps = serde_json::json!({"minecraft":profile.mc_version});
     let loader = match profile.loader {
         ModLoaderKind::None => None, ModLoaderKind::Fabric => Some("fabric-loader"),
@@ -53,6 +72,8 @@ pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) ->
     }
     archive.start_file("modrinth.index.json", SimpleFileOptions::default())?;
     serde_json::to_writer(&mut archive, &serde_json::json!({"formatVersion":1,"game":"minecraft","versionId":"1.0.0","name":profile.name,"files":[],"dependencies":deps}))?;
+    let mut entries = 1;
+    let mut remaining = MAX_EXPANDED_BYTES;
     for folder in folders.into_iter().collect::<std::collections::BTreeSet<_>>() {
         ensure!(PACK_FOLDERS.contains(&folder.as_str()), "Unknown export folder");
         let path = root.join(folder);
@@ -63,8 +84,14 @@ pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) ->
             if item.file_type().is_dir() { continue; }
             ensure!(item.file_type().is_file(), "Cannot export linked or special files");
             let relative = item.path().strip_prefix(&root)?.to_str().context("Unsupported filename")?.replace(std::path::MAIN_SEPARATOR, "/");
+            entries += 1;
+            ensure!(entries <= MAX_PACK_ENTRIES, "Too many archive entries");
+            let size = item.metadata()?.len();
+            ensure!(size <= remaining, "Selected files exceed the unpacked size limit");
             archive.start_file(format!("overrides/{relative}"), SimpleFileOptions::default().large_file(item.metadata()?.len() >= u32::MAX as u64))?;
-            io::copy(&mut fs::File::open(item.path())?, &mut archive)?;
+            let copied = io::copy(&mut fs::File::open(item.path())?.take(size + 1), &mut archive)?;
+            ensure!(copied == size, "File size changed during export");
+            remaining -= copied;
         }
     }
     archive.finish()?;
@@ -100,7 +127,7 @@ mod tests {
         let copy_dir = paths.profile_dir(&copy.id).unwrap();
         fs::write(copy_dir.join("config/options.txt"), b"changed").unwrap();
         assert_eq!(fs::read(dir.join("config/options.txt")).unwrap(), b"example");
-        assert!(copy_dir.join("saves/World/level.dat").is_file());
+        assert_eq!(fs::read(copy_dir.join("saves/World/level.dat")).unwrap(), b"world");
         let pack = export(&paths, &profile, vec!["config".into()]).unwrap();
         let bytes = fs::read(pack).unwrap();
         let imported = crate::modrinth::import_archive(&reqwest::Client::new(), &paths, bytes, None, None, 4096).await.unwrap();

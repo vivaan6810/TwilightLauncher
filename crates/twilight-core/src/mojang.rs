@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Semaphore;
+
 
 use crate::paths::LauncherPaths;
 
@@ -183,35 +183,32 @@ pub async fn download_verified_batch<F>(
 where
     F: FnMut(usize, usize, String) + Send,
 {
+    download_batch(client, tasks, concurrency, None, &mut on_progress).await
+}
+
+pub(crate) async fn download_batch<F>(
+    client: &reqwest::Client, tasks: Vec<DownloadTask>, concurrency: usize,
+    budget: Option<&AtomicU64>, mut on_progress: F,
+) -> Result<()> where F: FnMut(usize, usize, String) + Send {
     let total = tasks.len();
-    if total == 0 {
-        return Ok(());
-    }
-
-    let sem = Arc::new(Semaphore::new(concurrency.max(1)));
-    let mut handles = futures_util::stream::FuturesUnordered::new();
-
-    for task in tasks {
-        let sem_clone = Arc::clone(&sem);
-        let client_clone = client.clone();
-        handles.push(tokio::spawn(async move {
-            let _permit = sem_clone.acquire_owned().await?;
-            download_single_verified(&client_clone, &task).await?;
-            Ok::<String, anyhow::Error>(task.label)
-        }));
-    }
-
-    let mut completed = 0usize;
-    while let Some(joined) = handles.next().await {
-        let label = joined.context("Download worker panicked")??;
+    let mut jobs = futures_util::stream::iter(tasks).map(|task| async move {
+        download_with_budget(client, &task, budget).await?;
+        Ok::<_, anyhow::Error>(task.label)
+    }).buffer_unordered(concurrency.max(1));
+    let mut completed = 0;
+    while let Some(result) = jobs.next().await {
+        let label = result?;
         completed += 1;
         on_progress(completed, total, label);
     }
-
     Ok(())
 }
 
 async fn download_single_verified(client: &reqwest::Client, task: &DownloadTask) -> Result<()> {
+    download_with_budget(client, task, None).await
+}
+
+async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, budget: Option<&AtomicU64>) -> Result<()> {
     if task.destination.exists() {
         if let Some(expected) = &task.expected_sha1 {
             if let Ok(actual) = compute_file_sha1(&task.destination) {
@@ -228,11 +225,9 @@ async fn download_single_verified(client: &reqwest::Client, task: &DownloadTask)
         tokio::fs::create_dir_all(parent).await?;
     }
 
-    let tmp_name = format!(".twilight-{}.part", uuid::Uuid::new_v4().simple());
-    let tmp_path = match task.destination.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.join(&tmp_name),
-        _ => PathBuf::from(&tmp_name),
-    };
+    let parent = task.destination.parent().unwrap_or(std::path::Path::new("."));
+    let temp = tempfile::NamedTempFile::new_in(parent)?;
+    let (output, tmp_path) = temp.into_parts();
 
     let write_and_verify = async {
         let resp = client
@@ -243,11 +238,18 @@ async fn download_single_verified(client: &reqwest::Client, task: &DownloadTask)
             .error_for_status()?;
 
         let mut stream = resp.bytes_stream();
-        let mut file = tokio::fs::File::create(&tmp_path).await?;
+        let mut file = tokio::fs::File::from_std(output);
+        let mut written = 0u64;
         let mut hasher = Sha1::new();
 
         while let Some(chunk) = stream.next().await {
             let data = chunk?;
+            if let Some(remaining) = budget {
+                written += data.len() as u64;
+                anyhow::ensure!(written <= crate::library::MAX_LOCAL_PACK_BYTES, "Pack file exceeds 512 MiB");
+                remaining.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(data.len() as u64))
+                    .map_err(|_| anyhow::anyhow!("Pack downloads exceed the unpacked size limit"))?;
+            }
             hasher.update(&data);
             file.write_all(&data).await?;
         }

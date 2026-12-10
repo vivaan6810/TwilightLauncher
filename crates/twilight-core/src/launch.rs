@@ -44,6 +44,10 @@ where
 {
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
 
+    if let Some(world) = world {
+        anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
+    }
+
     // 1. Pre-launch Rust .jar malware constant-pool scan
     if settings.shield.jar_scanner {
         on_progress("Scanning mod JARs with Twilight Shield...".to_string(), 0.05);
@@ -79,8 +83,7 @@ where
     )
     .await?;
 
-    if let Some(world) = world {
-        anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
+    if world.is_some() {
         anyhow::ensure!(vanilla_detail.arguments.get("game").and_then(|a| a.as_array()).is_some_and(|args|
             args.iter().any(|arg| arg.get("value").is_some_and(|v| v.as_str() == Some("--quickPlaySingleplayer") ||
                 v.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some("--quickPlaySingleplayer")))))),
@@ -214,7 +217,7 @@ where
     ];
 
     if let Some(world) = world {
-        game_args.extend(["--quickPlaySingleplayer".to_owned(), world.to_owned()]);
+        game_args.push(format!("--quickPlaySingleplayer={world}"));
     }
     let enable_fullscreen = profile
         .fullscreen_override

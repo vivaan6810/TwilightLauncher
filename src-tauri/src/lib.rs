@@ -109,15 +109,36 @@ fn get_launcher_state(ctx: State<'_, AppContext>) -> Result<LauncherStateSnapsho
     Ok(public_snapshot(guard.clone()))
 }
 
+fn merge_settings(current: &mut serde_json::Value, previous: &serde_json::Value, requested: serde_json::Value) {
+    if previous == &requested { return; }
+    match (current, previous, requested) {
+        (serde_json::Value::Object(current), serde_json::Value::Object(previous), serde_json::Value::Object(requested)) => {
+            for (key, value) in requested {
+                let old = previous.get(&key).unwrap_or(&serde_json::Value::Null);
+                merge_settings(current.entry(key).or_insert(serde_json::Value::Null), old, value);
+            }
+        }
+        (current, _, requested) => *current = requested,
+    }
+}
+
 #[tauri::command]
 fn update_launcher_settings(
     ctx: State<'_, AppContext>,
     settings: LauncherSettings,
+    previous: Option<LauncherSettings>,
 ) -> Result<LauncherSettings, String> {
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    guard.settings = settings.clone();
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(settings)
+    let mut next = guard.clone();
+    next.settings = if let Some(previous) = previous {
+        let encode = |s: &LauncherSettings| serde_json::to_value(s).map_err(|e| e.to_string());
+        let mut current = encode(&next.settings)?;
+        merge_settings(&mut current, &encode(&previous)?, encode(&settings)?);
+        serde_json::from_value(current).map_err(|e| e.to_string())?
+    } else { settings };
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next;
+    Ok(guard.settings.clone())
 }
 
 #[tauri::command]
@@ -203,12 +224,17 @@ fn set_active_account(
     ctx: State<'_, AppContext>,
     account_id: String,
 ) -> Result<LauncherStateSnapshot, String> {
+    let mut attempt = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    for acct in &mut guard.accounts {
+    if !guard.accounts.iter().any(|a| a.id == account_id) { return Err("Account removed.".into()); }
+    let mut next = guard.clone();
+    for acct in &mut next.accounts {
         acct.active = acct.id == account_id;
     }
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next.clone();
+    attempt.take();
+    Ok(public_snapshot(next))
 }
 
 #[tauri::command]
@@ -497,8 +523,8 @@ async fn select_official_cape_cmd(
     let mut next = guard.clone();
     let acct = next.accounts.iter_mut().find(|a| a.id == account_id).ok_or("Account removed.")?;
     acct.official_cape_id = cape_id;
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *guard = next.clone();
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| format!("Cape updated on Minecraft. Could not save the local selection: {e}"))?;
     Ok(public_snapshot(next))
 }
 

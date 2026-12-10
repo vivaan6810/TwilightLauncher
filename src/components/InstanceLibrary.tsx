@@ -57,15 +57,24 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
     if (profile && !shelves[profile.id]?.hidden) recent.push({ profile, world: item.name, time: item.modified * 1000 });
   }
   recent.sort((a,b) => b.time - a.time);
-  function organize(change: Shelf) {
-    const next = { ...shelves };
-    for (const p of selected) next[p.id] = { ...next[p.id], ...change };
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) setShelves(loadShelves());
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  async function organize(change: Shelf) {
     try {
-      localStorage.setItem(key, JSON.stringify(next));
-      setShelves(next);
-      if (filter.startsWith("group:") && !profiles.some(p => next[p.id]?.group === filter.slice(6))) setFilter("all");
-      setSelection([]);
-      setExporting(false);
+      await navigator.locks.request(key, () => {
+        const next = loadShelves();
+        for (const p of selected) next[p.id] = { ...next[p.id], ...change };
+        localStorage.setItem(key, JSON.stringify(next));
+        setShelves(next);
+        if (filter.startsWith("group:") && !profiles.some(p => next[p.id]?.group === filter.slice(6))) setFilter("all");
+        setSelection([]);
+        setExporting(false);
+      });
     }
     catch { setMessage("Could not save library organization."); }
   }

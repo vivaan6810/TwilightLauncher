@@ -86,22 +86,9 @@ jobs:
             patchelf \
             rpm
 
-      - name: Resolve patched archive libraries
-        run: |
-          cargo update --package zip --precise 9.0.5
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'ubuntu-22.04'
-        with:
-          name: resolved-archive-lockfiles
-          path: |
-            Cargo.lock
-            package-lock.json
-
       - name: Run twilight-core unit tests
         if: matrix.platform == 'ubuntu-22.04'
-        run: cargo test -p twilight-core
+        run: cargo test --locked -p twilight-core
 
       - name: Install frontend dependencies
         run: npm ci --prefer-offline --no-audit --no-fund

@@ -22,20 +22,7 @@ pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot
     let state_path = paths.state_file();
     if state_path.exists() {
         let raw = std::fs::read_to_string(&state_path)?;
-        let migrated = serde_json::from_str::<serde_json::Value>(&raw).and_then(|mut state| {
-            if let Some(accounts) = state.get_mut("accounts").and_then(|v| v.as_array_mut()) {
-                for account in accounts {
-                    if account.get("pending_skin_upload").is_none()
-                        && account["account_type"] == "microsoft"
-                        && account["skin_sha256"].as_str().is_some_and(|hash| !hash.is_empty())
-                    {
-                        account["pending_skin_upload"] = true.into();
-                    }
-                }
-            }
-            serde_json::from_value::<LauncherStateSnapshot>(state)
-        });
-        match migrated {
+        match serde_json::from_str::<LauncherStateSnapshot>(&raw) {
             Ok(parsed) => return Ok(parsed),
             Err(_) => {
                 let backup = paths
