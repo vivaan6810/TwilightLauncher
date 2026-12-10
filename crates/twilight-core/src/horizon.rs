@@ -120,8 +120,9 @@ pub async fn install_helper(http: &reqwest::Client, paths: &LauncherPaths) -> Re
         let cap = 512 << 20;
         let n = if asset.ends_with(".zip") {
             let mut zip = zip::ZipArchive::new(input)?;
-            let entry = zip.by_name(name)?;
-            std::io::copy(&mut entry.take(cap + 1), &mut tmp)?
+            let mut entry = zip.by_name(name)?.take(cap + 1);
+            let copied = std::io::copy(&mut entry, &mut tmp)?;
+            copied
         } else {
             let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(input));
             let mut count = 0;
