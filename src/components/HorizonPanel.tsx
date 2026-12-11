@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop } from "../lib/bridge";
@@ -12,6 +12,8 @@ export function HorizonPanel({ profile, content, running, save }: {
 }) {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [logLines, setLogLines] = useState<string[]>([]);
+  const searchQueue = useRef(Promise.resolve());
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("mod");
   const [hits, setHits] = useState<Hit[]>([]);
@@ -20,12 +22,13 @@ export function HorizonPanel({ profile, content, running, save }: {
   const [searchSerial, setSearchSerial] = useState(0);
   const desktop = isTauriDesktop();
 
-  function request<T>(action: string, value = "", category = "", log = setMessage) {
+  function request<T>(action: string, value = "", category = "") {
     const output = new Channel<string>();
-    output.onmessage = log;
+    output.onmessage = line => setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
     return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, output });
   }
   async function run(label: string, work: () => Promise<unknown>, success: string) {
+    setLogLines([]);
     setBusy(label); setMessage(label);
     try { await work(); setMessage(success); }
     catch (err) { setMessage(String(err)); }
@@ -35,9 +38,19 @@ export function HorizonPanel({ profile, content, running, save }: {
     if (!content || !desktop || running) return;
     let active = true;
     setHits([]); setMessage("Loading Horizon catalogue…");
-    request<Hit[]>("search", query, kind, () => {}).then(rows => {
-      if (active) { setHits(rows); setMessage(rows.length ? "" : "No matching content."); }
-    }).catch(err => { if (active) setMessage(String(err)); });
+    // The helper reserves the profile until the previous search returns.
+    searchQueue.current = searchQueue.current.then(async () => {
+      if (!active) return;
+      try {
+        const rows = await request<Hit[]>("search", query, kind);
+        if (active) {
+          setHits(rows);
+          setMessage(rows.length ? "" : "No matching content.");
+        }
+      } catch (err) {
+        if (active) setMessage(String(err));
+      }
+    });
     return () => { active = false; };
   }, [content, profile.id, kind, searchSerial, desktop, running]); // Search submits the current text.
   if (!desktop) return <p>Horizon profiles run in the desktop launcher.</p>;
@@ -75,6 +88,7 @@ export function HorizonPanel({ profile, content, running, save }: {
         void run("Saving…", () => save({ ...profile, horizon_native: enabled }), "Native mod setting saved.");
       }}/> Allow native mods to build and run with my account’s permissions</label>
     </>}
+    {logLines.length > 0 && <pre aria-label="Horizon task output" className="max-h-56 overflow-auto select-text whitespace-pre-wrap break-words text-xs">{logLines.join("\n")}</pre>}
     {message && <p role="status" className="select-text whitespace-pre-wrap break-words text-sm">{message}</p>}
   </fieldset>;
 }

@@ -59,6 +59,7 @@ export const App: React.FC = () => {
   const [failures, setFailures] = useState<LaunchFailure[]>([]);
   const [phases, setPhases] = useState<Record<string, "preparing" | "running" | "stopping">>({});
   const launchingProfiles = useRef(new Map<string, symbol>());
+  const profileSaveQueue = useRef(Promise.resolve());
   const latestSettings = useRef(state?.settings);
   latestSettings.current = state?.settings;
   const accent = state?.settings.accent_color;
@@ -389,11 +390,19 @@ export const App: React.FC = () => {
                   mcVersions={mcVersions}
                   onBack={() => setScreen("home")}
                   onLaunch={(p) => void handleLaunch(p)}
-                  onSaveProfile={async (updated) => {
-                    const nextList = await LauncherBridge.upsertProfile(updated);
-                    setState((prev) =>
-                      prev ? { ...prev, profiles: nextList } : prev
-                    );
+                  onSaveProfile={(updated) => {
+                    // A second control may still be rendering the profile from before a pending save.
+                    const changes = Object.entries(updated).filter(([key, value]) =>
+                      JSON.stringify(value) !== JSON.stringify(selectedProfile[key as keyof Profile]));
+                    const save = profileSaveQueue.current.then(async () => {
+                      const latest = await LauncherBridge.getState();
+                      const current = latest.profiles.find(p => p.id === updated.id);
+                      if (!current) throw new Error("Profile no longer exists");
+                      const profiles = await LauncherBridge.upsertProfile({ ...current, ...Object.fromEntries(changes) });
+                      setState(prev => prev && { ...prev, profiles });
+                    });
+                    profileSaveQueue.current = save.catch(() => {});
+                    return save;
                   }}
                   onDeleteProfile={async (id) => {
                     const nextList = await LauncherBridge.deleteProfile(id);
