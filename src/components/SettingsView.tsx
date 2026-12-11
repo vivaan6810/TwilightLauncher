@@ -1,3 +1,5 @@
+import { TwilightSignIn } from "./TwilightSignIn";
+import { invoke } from "@tauri-apps/api/core";
 import { MicrosoftSignIn } from "./MicrosoftSignIn";
 import React, { useEffect, useState } from "react";
 import { AccentSettings } from "./AccentSettings";
@@ -5,7 +7,7 @@ import { BackgroundSettings } from "./BackgroundSettings";
 import { RubberSegment } from "./RubberSegment";
 import { SquishSwitch } from "./SquishSwitch";
 import { Check, Download, Plus, Trash2 } from "lucide-react";
-import { LauncherBridge } from "../lib/bridge";
+import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
   type Account,
   type JavaRuntimeInfo,
@@ -40,6 +42,13 @@ export const SettingsView: React.FC<Props> = ({
   onStateChange,
   onToast,
 }) => {
+  const [platform, setPlatform] = useState<string | null>(() => isTauriDesktop() ? null : /Linux/i.test(navigator.platform) ? "linux" : null);
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let active = true;
+    void invoke<string>("launcher_platform").then(value => { if (active) setPlatform(value); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [javas, setJavas] = useState<JavaRuntimeInfo[]>([]);
   const [javaMajors, setJavaMajors] = useState<number[]>([8, 17, 21, 25]);
   const [installingJavaMajors, setInstallingJavaMajors] = useState<number[]>([]);
@@ -104,6 +113,7 @@ export const SettingsView: React.FC<Props> = ({
       onStateChange(next);
     } catch (err) {
       onToast(String(err));
+      try { onStateChange(await LauncherBridge.getState()); } catch { /* Retain the last known state. */ }
     } finally {
       setBusyAccountId(null);
     }
@@ -191,7 +201,7 @@ export const SettingsView: React.FC<Props> = ({
           </div>
 
           <details className="px-5 py-2 text-xs">
-            <summary className="cursor-pointer text-muted">Microsoft application ID</summary>
+            <summary className="cursor-pointer text-muted">Use a separate Java client registration</summary>
             <form className="mt-2 flex gap-2" onSubmit={async event => {
               event.preventDefault();
               setSavingId(true);
@@ -205,11 +215,11 @@ export const SettingsView: React.FC<Props> = ({
                 className="min-w-0 flex-1 rounded-lg bg-elevated px-3 py-2" />
               <button disabled={savingId || clientId === (settings.microsoft_client_id ?? "")}>Save</button>
             </form>
+            <div className="mt-2"><MicrosoftSignIn label="Sign in for Java only" onAccount={onStateChange} /></div>
           </details>
-          {/* Connect Java Account Row */}
           <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-medium">Java Account</span>
-            <MicrosoftSignIn label="Sign in with Microsoft" onAccount={onStateChange} />
+            <span className="text-xs font-medium">Minecraft account · Java and Rust Edition</span>
+            <TwilightSignIn onAccount={onStateChange} />
           </div>
         </div>
       </section>
@@ -262,38 +272,6 @@ export const SettingsView: React.FC<Props> = ({
               }
               />
             </div>
-        </div>
-      </section>
-
-      {/* SECURITY (Vertical Line Format) */}
-      <section className="space-y-2">
-        <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
-          Security
-        </h3>
-        <div className="rounded-2xl bg-surface divide-y divide-border/40">
-          {(
-            [
-              { key: "token_vault", label: "Session Token Vault" },
-              { key: "jar_scanner", label: "Mod Bytecode Scanner" },
-              { key: "block_high_risk_jars", label: "Block Flagged Mods" },
-            ] as const
-          ).map((item) => (
-            <div
-              key={item.key}
-              className="px-5 py-3.5 flex items-center justify-between gap-3"
-            >
-              <span className="text-xs font-medium">{item.label}</span>
-              <SquishSwitch label={item.label}
-                checked={settings.shield[item.key]}
-                onChange={(checked) =>
-                  void onSaveSettings({
-                    ...settings,
-                    shield: { ...settings.shield, [item.key]: checked },
-                  })
-                }
-              />
-            </div>
-          ))}
         </div>
       </section>
 
@@ -355,8 +333,7 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* LINUX (Vertical Line Format) */}
-      <section className="space-y-2">
+      {platform === "linux" && <section className="space-y-2">
         <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
           Linux
         </h3>
@@ -390,7 +367,7 @@ export const SettingsView: React.FC<Props> = ({
             </div>
           ))}
         </div>
-      </section>
+      </section>}
     </div>
   );
 };

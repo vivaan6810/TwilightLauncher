@@ -29,12 +29,6 @@ export interface LinuxGamingConfig {
   mangohud: boolean;
 }
 
-export interface TwilightShieldConfig {
-  token_vault: boolean;
-  jar_scanner: boolean;
-  block_high_risk_jars: boolean;
-}
-
 export interface LauncherSettings {
   microsoft_client_id?: string | null;
   window_launch_action: WindowLaunchAction;
@@ -48,7 +42,6 @@ export interface LauncherSettings {
   concurrent_downloads: number;
   global_jvm_args: string[];
   linux_gaming: LinuxGamingConfig;
-  shield: TwilightShieldConfig;
 }
 
 export interface Profile {
@@ -187,24 +180,6 @@ export interface CrashDiagnosis {
   suggested_fix: string;
   fix_action_code: string | null;
   sanitized_log_excerpt: string;
-}
-
-export type ThreatSeverity = "low" | "medium" | "high" | "critical";
-
-export interface JarThreatFinding {
-  class_path: string;
-  severity: ThreatSeverity;
-  category: string;
-  matched_indicator: string;
-  description: string;
-}
-
-export interface JarScanReport {
-  file_name: string;
-  classes_scanned: number;
-  scan_duration_ms: number;
-  safe: boolean;
-  findings: JarThreatFinding[];
 }
 
 export interface IslandActivity {

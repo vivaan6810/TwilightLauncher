@@ -2,26 +2,23 @@
 
 > **Ultra-lightweight, strict monotone Minecraft: Java Edition launcher built from scratch with Rust, Tauri v2, and React.**
 
-[![Build & Release TwilightLauncher](https://github.com/vivo6810/minecraftlauncher/actions/workflows/build.yml/badge.svg)](https://github.com/vivo6810/minecraftlauncher/actions/workflows/build.yml)
+[![Build & Release TwilightLauncher](https://github.com/vivaan6810/TwilightLauncher/actions/workflows/build.yml/badge.svg)](https://github.com/vivaan6810/TwilightLauncher/actions/workflows/build.yml)
 
 ---
 
 ## Horizon Rust Edition
 
-Choose **New Profile → Rust Edition** to create a separate Horizon game folder. Open **General → Rust Edition setup** to install the official Horizon command-line helper, sign in with a Microsoft account that owns Minecraft Java Edition, and download and prepare the game. **Refresh releases** lists the upstream builds available for your platform. Select a build to install it for that profile.
+Choose **Sign in with Microsoft** in Twilight’s account picker or Accounts settings. The official Horizon helper verifies ownership and supplies the account session for Java and Rust Edition. Sign in through Twilight again if you previously used an individual Rust profile sign-in.
 
-**Add content** searches the live Horizon catalogue for mods, resource packs and shaders. Horizon verifies packages during installation. Native mods require the profile’s native-code permission. Play builds installed native packages against the selected game SDK before starting the client. Game output appears under Live Logs.
+From **Profiles → New Profile → Rust Edition**, open the profile gear to select and prepare a release. **Content** shows installed content and **Add content** opens the catalogue. Native mods require explicit permission. Game output appears under Live Logs.
 
-Twilight downloads and checks the helper archive against GitHub’s SHA-256 release digest on x86-64 Linux and x64 or ARM64 Windows. For an existing installation, set `TWILIGHT_HORIZON_CLI` to the absolute executable path. Each profile keeps worlds in its instance folder and Horizon downloads and account state in `horizon-runtime/<profile-id>`. Horizon’s signed releases, ownership checks, resource preparation and native builds run through its published CLI. [Upstream launcher and platform requirements](https://github.com/horizon-rust/horizon/tree/main/launcher)
+Twilight verifies the helper archive against GitHub’s SHA-256 release digest. Profiles keep separate game directories and prepared releases. The Horizon helper shares its account and release cache across profiles. [Horizon requirements](https://github.com/horizon-rust/horizon/tree/main/launcher)
 
 ## Highlights
 
 - **Ultra-Lightweight Footprint:** Native **Rust (`twilight-core`) + Tauri v2** desktop architecture (~80–120 MB RAM) with concurrent async SHA-1 asset & library verification.
 - **Monotone UI & Spring Physics:** Frameless custom window (`decorations: false`), obsidian/paper monotone chrome while preserving full original colors on all mods, skins, capes, and screenshots, plus a **`Ctrl + K` Command Palette**.
 - **Window & Launch Controls:** User-configurable on-launch window behavior (**defaults to Minimize on Launch**, with options for *Keep Open*, *Minimize to System Tray*, and *Close Launcher*) + **Auto-Enable Fullscreen** toggle (**OFF** by default).
-- **Twilight Shield:**
-  1. **Native Session Token Vault:** Never passes real Microsoft `accessToken` strings into JVM memory or CLI arguments—brokers `/session/minecraft/join` over `127.0.0.1` in Rust.
-  2. **Fast Rust `.jar` Threat Scanner:** Inspects `.class` Constant Pool UTF-8 entries in milliseconds before launch and on file import to flag Discord/Telegram exfiltration webhooks, credential theft paths, and shell execution.
 - **Multi-Account + Skins, Capes & Persistent Wardrobe:**
   - **Java Premium (Microsoft OAuth):** Upload user-provided `.png` skins (`Classic` / `Slim`) and switch official Mojang Capes.
   - **Offline Mode (`authlib-injector`):** Built-in zero-config **localhost Yggdrasil skin & cape server** in Rust (plus optional external Yggdrasil URL) so user-provided `.png` skins and custom `.png` capes render in-game offline.
@@ -129,7 +126,7 @@ when building the desktop launcher or in its environment when running it.
 For example, on Linux:
 
 ```sh
-TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher_1.1.4_amd64-Slim.AppImage
+TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher_1.1.6_amd64-Slim.AppImage
 ```
 
 The launcher opens Microsoft's account chooser in the default browser and receives the result on a temporary loopback port.

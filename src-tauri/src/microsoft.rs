@@ -190,7 +190,8 @@ pub async fn sign_in_microsoft(
     if let Some(a) = next
         .accounts
         .iter_mut()
-        .find(|a| a.account_type == AccountType::Microsoft && a.uuid == uuid)
+        .find(|a| a.account_type == AccountType::Microsoft && a.uuid == uuid
+            && !a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
     {
         a.username = username;
         a.access_token = Some(token);
@@ -262,6 +263,12 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
         .find(|a| a.id == id)
         .cloned()
         .ok_or("Account unavailable.")?;
+    if account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
+        twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await.map_err(|error| error.to_string())?;
+        account.access_token = Some(twilight_core::horizon::java_access_token(&ctx.paths, &account.uuid)
+            .await.map_err(|error| error.to_string())?);
+        return Ok(account);
+    }
     if account.account_type == AccountType::Offline
         || (account.access_token.is_some()
             && account
@@ -328,10 +335,13 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     let account = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
         .find(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft)
         .cloned().ok_or("Select an active Microsoft account.")?;
-    if account.access_expires_at.is_some_and(|expires| expires <= chrono::Utc::now().timestamp()) {
+    let linked = account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+    let linked_account = if linked { Some(current_account(&ctx, &account_id).await?) } else { None };
+    let session = linked_account.as_ref().unwrap_or(&account);
+    if session.access_expires_at.is_some_and(|expires| expires <= chrono::Utc::now().timestamp()) {
         return Err("Reconnect your Microsoft account to refresh its wardrobe.".into());
     }
-    let token = account.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
+    let token = session.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
     let (uuid, _, capes, skin) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, token)
         .await.map_err(|_| "Could not refresh the Minecraft wardrobe.")?;
     if uuid != account.uuid { return Err("The Minecraft profile changed. Reconnect your account.".into()); }

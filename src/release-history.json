@@ -1,4 +1,20 @@
 {
+  "1.1.6": {
+    "added": [
+      "A startup reveal brings the title bar, sidebar and main view in from the window edges.",
+      "Home shows recent worlds, servers and profiles with launch shortcuts and cached icons.",
+      "One Horizon-backed Microsoft sign-in works with Java and Rust Edition.",
+      "New wardrobe skins receive numbered names, and saved skins can be renamed.",
+      "Statistics records Rust Edition playtime and recognizes server addresses from both editions."
+    ],
+    "changed": [
+      "The full profile library has its own page. The Content tab lists installed packs and mods, and profile settings now includes configuration and backups.",
+      "Java profile settings display detected, suggested and maximum RAM in GB.",
+      "Linux gaming controls appear only on Linux.",
+      "The updater uses the renamed TwilightLauncher repository and verifies release checksums."
+    ],
+    "removed": ["Removed the Twilight Shield tab, mod scanner and security toggles."]
+  },
   "1.1.5": {
     "added": [
       "Browse the Added, Changed and Removed notes for every public release from the launcher sidebar.",

@@ -139,7 +139,7 @@ export const StartScreen: React.FC<Props> = ({
         </div>
       </div>
 
-      <InstanceLibrary profiles={profiles} refresh={onLibraryChange} play={onLaunchProfile}>
+      <InstanceLibrary profiles={profiles} refresh={onLibraryChange}>
         {prof => (
             <motion.div
               key={prof.id}

@@ -41,27 +41,6 @@ pub struct LinuxGamingConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct TwilightShieldConfig {
-    /// Never pass real Microsoft session tokens to the JVM; broker joins via 127.0.0.1
-    pub token_vault: bool,
-    /// Scan .jar constant pools in Rust before launch & when importing files
-    pub jar_scanner: bool,
-    /// Block launch automatically when High/Critical malware signatures are detected
-    pub block_high_risk_jars: bool,
-}
-
-impl Default for TwilightShieldConfig {
-    fn default() -> Self {
-        Self {
-            token_vault: true,
-            jar_scanner: true,
-            block_high_risk_jars: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
 pub struct LauncherSettings {
     pub microsoft_client_id: Option<String>,
     /// Configurable window action when Minecraft starts. Defaults to Minimize.
@@ -83,8 +62,6 @@ pub struct LauncherSettings {
     pub global_jvm_args: Vec<String>,
     /// Linux-specific gaming performance & GPU toggles.
     pub linux_gaming: LinuxGamingConfig,
-    /// Twilight Shield settings for the Token Vault and Rust JAR scanner.
-    pub shield: TwilightShieldConfig,
 }
 
 impl Default for LauncherSettings {
@@ -109,7 +86,6 @@ impl Default for LauncherSettings {
                 "-XX:G1HeapRegionSize=32M".to_string(),
             ],
             linux_gaming: LinuxGamingConfig::default(),
-            shield: TwilightShieldConfig::default(),
         }
     }
 }
@@ -342,33 +318,6 @@ pub struct CrashDiagnosis {
     pub suggested_fix: String,
     pub fix_action_code: Option<String>,
     pub sanitized_log_excerpt: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThreatSeverity {
-    Low,
-    Medium,
-    High,
-    Critical,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JarThreatFinding {
-    pub class_path: String,
-    pub severity: ThreatSeverity,
-    pub category: String,
-    pub matched_indicator: String,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JarScanReport {
-    pub file_name: String,
-    pub classes_scanned: usize,
-    pub scan_duration_ms: u64,
-    pub safe: bool,
-    pub findings: Vec<JarThreatFinding>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

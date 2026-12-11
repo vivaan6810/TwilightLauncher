@@ -59,11 +59,12 @@ export const CommandPalette: React.FC<Props> = ({
     const items: CommandItem[] = [
       {
         id: "nav-home",
-        label: "Profiles",
-        hint: "Start",
+        label: "Home",
+        hint: "Recent worlds and servers",
         icon: <Home className="w-4 h-4" />,
         run: () => onNavigate("home"),
       },
+      { id: "nav-profiles", label: "Profiles", hint: "Full library", icon: <Home className="w-4 h-4" />, run: () => onNavigate("profiles") },
       {
         id: "nav-modrinth",
         label: "Modrinth",

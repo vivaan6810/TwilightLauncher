@@ -1,0 +1,81 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Globe, Play, Server } from "lucide-react";
+import { isTauriDesktop } from "../lib/bridge";
+import type { Profile } from "../types/launcher";
+import { ProfileIcon } from "./ProfileIcon";
+import { loadShelves } from "./InstanceLibrary";
+
+type Destination = { profile: string; kind: "world" | "server"; name: string; target: string; icon?: string | null };
+
+export function HomeScreen({ profiles, playing, play, openProfiles }: {
+  profiles: Profile[];
+  playing: boolean;
+  play: (profile: Profile, world?: string, server?: string) => void;
+  openProfiles: () => void;
+}) {
+  const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [error, setError] = useState("");
+  const shelves = loadShelves();
+  const visible = profiles.filter(profile => !shelves[profile.id]?.hidden);
+  const byId = new Map(visible.map(profile => [profile.id, profile]));
+  const recent = visible.filter(profile => profile.last_played)
+    .sort((a, b) => Date.parse(b.last_played!) - Date.parse(a.last_played!)).slice(0, 6);
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const items = await invoke<Destination[]>("recent_destinations", { visibleProfileIds: visible.map(profile => profile.id) });
+        if (active) { setDestinations(items); setError(""); }
+      } catch (cause) { if (active) setError(String(cause)); }
+      if (active && playing) timer = setTimeout(refresh, 15000);
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [profiles, playing, visible.map(profile => profile.id).join("\0")]);
+  const places = destinations.filter(item => byId.has(item.profile)).slice(0, 8);
+
+  return <div className="space-y-8">
+    <section aria-labelledby="jump-back" className="space-y-3">
+      <h1 id="jump-back" className="launcher-heading text-3xl">Jump back in</h1>
+      {error && <p role="alert" className="text-sm text-muted">{error}</p>}
+      {!places.length && !error && <p className="text-sm text-muted">Your recent worlds and servers will appear here.</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {places.map(item => {
+          const profile = byId.get(item.profile)!;
+          const Icon = item.kind === "world" ? Globe : Server;
+          return <button type="button" key={JSON.stringify([item.profile, item.kind, item.target])}
+            className="flex min-w-0 items-center gap-3 rounded-xl border border-border bg-surface p-3 text-left hover:bg-elevated"
+            onClick={() => item.kind === "world" ? play(profile, item.target) : play(profile, undefined, item.target)}>
+            {item.icon ? <img src={item.icon} alt="" className="size-10 shrink-0 rounded-lg object-cover" />
+              : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><Icon size={18} /></span>}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold">{item.name}</span>
+              <span className="block truncate text-xs text-muted">{item.kind === "world" ? "World" : "Server"} · {profile.name}</span>
+            </span>
+            <Play size={14} aria-hidden="true" />
+          </button>;
+        })}
+      </div>
+    </section>
+    <section aria-labelledby="recent-profiles" className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="recent-profiles" className="launcher-heading text-2xl">Recent profiles</h2>
+        <button type="button" onClick={openProfiles} className="rounded-lg bg-elevated px-3 py-2 text-xs">All profiles</button>
+      </div>
+      {!recent.length && <p className="text-sm text-muted">Profiles you play will appear here.</p>}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {recent.map(profile => <article key={profile.id} className="rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center gap-2">
+            <ProfileIcon icon={profile.icon} />
+            <h3 className="truncate text-sm font-semibold">{profile.name}</h3>
+          </div>
+          <button type="button" aria-label={`Play ${profile.name}`} onClick={() => play(profile)}
+            className="mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-fg">Play</button>
+        </article>)}
+      </div>
+    </section>
+  </div>;
+}

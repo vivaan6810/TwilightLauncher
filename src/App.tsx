@@ -11,7 +11,7 @@ import {
   ChartColumn,
   Command,
   Compass,
-  Home,
+  Home, Layers,
   Settings as SettingsIcon,
   User,
 } from "lucide-react";
@@ -29,6 +29,7 @@ import { SavesView } from "./components/WorldSaves";
 import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
+import { HomeScreen } from "./components/HomeScreen";
 import { StartScreen } from "./components/StartScreen";
 const ProfileWorkspace = React.lazy(() => import("./components/ProfileWorkspace").then(m => ({default:m.ProfileWorkspace})));
 const ModrinthBrowser = React.lazy(() => import("./components/ModrinthBrowser").then(m => ({default:m.ModrinthBrowser})));
@@ -46,7 +47,7 @@ export const App: React.FC = () => {
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [screen, setScreen] = useState<
-    "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
+    "home" | "profiles" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
   >("home");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
@@ -133,8 +134,13 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleLaunch = async (profile: Profile, world?: string) => {
+  const handleLaunch = async (profile: Profile, world?: string, server?: string) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
+    if (profile.horizon && !state.accounts.some(account => account.id.startsWith("horizon:"))) {
+      setScreen("settings");
+      showToast("Sign in with Microsoft to play Rust Edition.");
+      return;
+    }
     if (!state.accounts.length && !profile.horizon) {
       setSkippedAccounts(false);
       return;
@@ -168,17 +174,11 @@ export const App: React.FC = () => {
       setFailures(previous => [...previous, failure]);
     };
     try {
-      if (!isTauriDesktop() && state.settings.shield.jar_scanner && state.settings.shield.block_high_risk_jars) {
-        appendLog("Scanning installed mods…");
-        const reports = await LauncherBridge.scanProfileMods(profile.id);
-        const blocked = reports.find(report => !report.safe);
-        if (blocked) throw new Error(`Twilight Shield blocked ${blocked.file_name}. Open Shield to inspect the finding.`);
-      }
       const desktop = isTauriDesktop();
       showToast(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
         if (launchingProfiles.current.get(profile.id) === session) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
-      }, world);
+      }, world, server);
       appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
         if (exitCode === null) showToast(`${profile.name} stopped`);
@@ -236,7 +236,8 @@ export const App: React.FC = () => {
     state.profiles.find((p) => p.id === selectedProfileId) ?? state.profiles[0];
 
   const navItems = [
-    { id: "home" as const, label: "Profiles", icon: Home },
+    { id: "home" as const, label: "Home", icon: Home },
+    { id: "profiles" as const, label: "Profiles", icon: Layers },
     { id: "modrinth" as const, label: "Modrinth", icon: Compass },
     { id: "accounts" as const, label: "Wardrobe", icon: User },
     { id: "settings" as const, label: "Settings", icon: SettingsIcon },
@@ -247,7 +248,7 @@ export const App: React.FC = () => {
   const isWardrobeScreen = screen === "accounts";
 
   return (
-    <div className="launcher-shell relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
+    <div className="launcher-shell launcher-reveal relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
       {state.settings.background_image && (
         <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" aria-hidden="true">
           <img src={state.settings.background_image} alt="" className="h-full w-full object-cover"
@@ -269,7 +270,7 @@ export const App: React.FC = () => {
             {navItems.map((item) => {
               const Icon = item.icon;
               const active =
-                screen === item.id || (item.id === "home" && screen === "profile");
+                screen === item.id || (item.id === "profiles" && screen === "profile");
               return (
                 <button
                   key={item.id}
@@ -314,6 +315,7 @@ export const App: React.FC = () => {
         </aside>
 
         {/* Main Content Area */}
+        <div className="launcher-reveal-content flex min-w-0 flex-1 overflow-hidden">
         <main
           key={screen}
           className={
@@ -348,7 +350,10 @@ export const App: React.FC = () => {
             </Suspense>
           ) : (
             <Suspense fallback={<span role="status">Loading…</span>}><div className="max-w-5xl mx-auto">
-              {screen === "home" && (
+              {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
+                play={(profile, world, server) => void handleLaunch(profile, world, server)}
+                openProfiles={() => setScreen("profiles")} />}
+              {screen === "profiles" && (
                 <StartScreen
                   profiles={state.profiles}
                   mcVersions={mcVersions}
@@ -392,10 +397,11 @@ export const App: React.FC = () => {
                   }}
                   profile={selectedProfile}
                   allProfiles={state.profiles}
+                  accountSignal={state.accounts.map(account => `${account.id}:${account.active}`).join("|")}
                   logLines={profileLogs[selectedProfile.id] ?? []}
                   initialTab={profileInitialTab}
                   mcVersions={mcVersions}
-                  onBack={() => setScreen("home")}
+                  onBack={() => setScreen("profiles")}
                   onLaunch={(p) => void handleLaunch(p)}
                   onSaveProfile={(updated) => {
                     // A second control may still be rendering the profile from before a pending save.
@@ -417,7 +423,7 @@ export const App: React.FC = () => {
                       prev ? { ...prev, profiles: nextList } : prev
                     );
                     setSelectedProfileId(nextList[0]?.id ?? null);
-                    setScreen("home");
+                    setScreen("profiles");
                   }}
                   onProfilesChanged={(profiles, created) => {
                     setState((prev) => (prev ? { ...prev, profiles } : prev));
@@ -467,6 +473,7 @@ export const App: React.FC = () => {
             </div></Suspense>
           )}
         </main>
+        </div>
       </div>
 
       {changelogOpen && <Changelog onClose={() => setChangelogOpen(false)} />}
@@ -486,7 +493,7 @@ export const App: React.FC = () => {
         }}
         onNavigate={(target) =>
           setScreen(
-            target as "home" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
+            target as "home" | "profiles" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
           )
         }
         onSwitchAccount={async (id) => {

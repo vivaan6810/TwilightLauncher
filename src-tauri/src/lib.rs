@@ -11,11 +11,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use twilight_core::models::{
-    AccountType, CrashDiagnosis, DatapackInstallTarget, FileNode, JarScanReport, JavaRuntimeInfo,
+    AccountType, CrashDiagnosis, DatapackInstallTarget, FileNode, JavaRuntimeInfo,
     LauncherSettings, LauncherStateSnapshot, ModLoaderKind, ModrinthContentKind,
     Profile, ScreenshotItem, SkinVariant, WardrobeAssetKind, WardrobeItem, WindowLaunchAction,
 };
 use twilight_core::paths::LauncherPaths;
+
+#[tauri::command]
+fn launcher_platform() -> &'static str { std::env::consts::OS }
 
 #[tauri::command]
 async fn system_memory_mb() -> Option<u64> {
@@ -133,7 +136,15 @@ fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot
 #[tauri::command]
 async fn play_history(ctx: State<'_, AppContext>) -> Result<Vec<twilight_core::activity::Visit>, String> {
     let root = ctx.paths.root.clone();
-    tokio::task::spawn_blocking(move || twilight_core::activity::history(&root)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())
+    tokio::task::spawn_blocking(move || {
+        let mut visits = twilight_core::activity::history(&root).map_err(|error| error.to_string())?;
+        for visit in visits.iter_mut().filter(|visit| visit.kind == "server") {
+            if let Some(address) = twilight_core::recent::logged_address(&visit.name) {
+                visit.name = address;
+            }
+        }
+        Ok(visits)
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -275,20 +286,95 @@ fn set_active_account(
     Ok(public_snapshot(next))
 }
 
+fn pending_horizon_sign_out(paths: &LauncherPaths) -> std::path::PathBuf {
+    paths.root.join("horizon-account").join("pending-sign-out")
+}
+
+fn write_pending_horizon_sign_out(paths: &LauncherPaths, uuid: &str) -> Result<(), String> {
+    let uuid = uuid::Uuid::parse_str(uuid).map_err(|_| "Invalid linked account ID")?.simple().to_string();
+    let path = pending_horizon_sign_out(paths);
+    let directory = path.parent().ok_or("Invalid Horizon account directory")?;
+    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let mut pending = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(pending.as_file_mut(), uuid.as_bytes()).map_err(|e| e.to_string())?;
+    pending.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+fn clear_pending_horizon_sign_out(paths: &LauncherPaths) {
+    let _ = std::fs::remove_file(pending_horizon_sign_out(paths));
+}
+
+async fn reconcile_pending_horizon_sign_out(app: AppHandle) {
+    let ctx = app.state::<AppContext>();
+    let path = pending_horizon_sign_out(&ctx.paths);
+    let Ok(uuid) = std::fs::read_to_string(&path) else { return };
+    let Ok(uuid) = uuid::Uuid::parse_str(uuid.trim()) else { return };
+    let uuid = uuid.simple().to_string();
+    let _skin_sync = ctx.skin_sync_lock.lock().await;
+    let _renewal = ctx.renewal.lock().await;
+    if twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await.is_err()
+        || twilight_core::horizon::sign_out(&ctx.paths, &uuid).await.is_err() { return; }
+    let Ok(mut state) = ctx.state.lock() else { return };
+    let mut next = state.clone();
+    let id = format!("{}{uuid}", twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+    next.accounts.retain(|account| account.id != id);
+    if !next.accounts.iter().any(|account| account.active) {
+        if let Some(first) = next.accounts.first_mut() { first.active = true; }
+    }
+    if twilight_core::save_state(&ctx.paths, &next).is_ok() {
+        *state = next;
+        clear_pending_horizon_sign_out(&ctx.paths);
+    }
+}
+
 #[tauri::command]
-fn remove_account(
+async fn remove_account(
     ctx: State<'_, AppContext>,
     account_id: String,
 ) -> Result<LauncherStateSnapshot, String> {
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    guard.accounts.retain(|a| a.id != account_id);
-    if !guard.accounts.iter().any(|a| a.active) {
-        if let Some(first) = guard.accounts.first_mut() {
-            first.active = true;
+    let _skin_sync = ctx.skin_sync_lock.lock().await;
+    let _renewal = ctx.renewal.lock().await;
+    let linked_uuid = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+    let (removed, removed_index, next) = {
+        let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+        let removed_index = state.accounts.iter().position(|account| account.id == account_id)
+            .ok_or("Account removed.")?;
+        let removed = state.accounts[removed_index].clone();
+        if let Some(uuid) = linked_uuid { write_pending_horizon_sign_out(&ctx.paths, uuid)?; }
+        let mut next = state.clone();
+        next.accounts.retain(|account| account.id != account_id);
+        if !next.accounts.iter().any(|account| account.active) {
+            if let Some(first) = next.accounts.first_mut() {
+                first.active = true;
+            }
         }
+        if let Err(error) = twilight_core::save_state(&ctx.paths, &next) {
+            if linked_uuid.is_some() { clear_pending_horizon_sign_out(&ctx.paths); }
+            return Err(error.to_string());
+        }
+        *state = next.clone();
+        (removed, removed_index, next)
+    };
+    if let Some(uuid) = linked_uuid {
+        if let Err(error) = twilight_core::horizon::sign_out(&ctx.paths, uuid).await {
+            let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+            let mut restored = state.clone();
+            if !restored.accounts.iter().any(|account| account.id == removed.id) {
+                let mut removed = removed;
+                if restored.accounts.iter().any(|account| account.active) { removed.active = false; }
+                restored.accounts.insert(removed_index.min(restored.accounts.len()), removed);
+            }
+            twilight_core::save_state(&ctx.paths, &restored).map_err(|rollback| {
+                format!("Horizon sign-out failed ({error}); restoring the Twilight account also failed: {rollback}")
+            })?;
+            *state = restored;
+            clear_pending_horizon_sign_out(&ctx.paths);
+            return Err(format!("Horizon sign-out failed; the Twilight account was kept so you can retry: {error}"));
+        }
+        clear_pending_horizon_sign_out(&ctx.paths);
     }
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
+    Ok(public_snapshot(next))
 }
 
 #[tauri::command]
@@ -312,7 +398,7 @@ async fn import_and_equip_wardrobe_png(
     let sync_seq = {
         let _fs_guard = ctx.wardrobe_fs_lock.lock().await;
 
-        let item: WardrobeItem = twilight_core::auth::import_png_to_wardrobe(
+        let mut item: WardrobeItem = twilight_core::auth::import_png_to_wardrobe(
             &ctx.paths,
             &png_bytes,
             &name,
@@ -332,6 +418,12 @@ async fn import_and_equip_wardrobe_png(
                 existing.variant = variant;
             }
         } else {
+            if kind == WardrobeAssetKind::Skin {
+                let next = staged.wardrobe.iter().filter(|item| item.kind == WardrobeAssetKind::Skin)
+                    .filter_map(|item| item.name.strip_prefix("Skin ")?.parse::<u32>().ok())
+                    .max().unwrap_or(0).saturating_add(1);
+                item.name = format!("Skin {next}");
+            }
             staged.wardrobe.insert(0, item.clone());
         }
         let mut needs_sync = false;
@@ -342,7 +434,7 @@ async fn import_and_equip_wardrobe_png(
                     acct.skin_variant = variant;
                     if acct.account_type == AccountType::Microsoft {
                         acct.pending_skin_upload = true;
-                        needs_sync = acct.access_token.is_some();
+                        needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -375,7 +467,8 @@ async fn sync_latest_premium_skin(
     account_id: &str,
     my_seq: u64,
 ) -> Result<(), String> {
-    microsoft::current_account(ctx, account_id).await?;
+    let account = microsoft::current_account(ctx, account_id).await?;
+    let token = account.access_token.ok_or("Reconnect your Microsoft account.")?;
 
     let upload_info = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -389,20 +482,18 @@ async fn sync_latest_premium_skin(
             .iter()
             .find(|a| a.id == account_id && a.account_type == AccountType::Microsoft)
             .and_then(|acct| {
-                let tok = acct.access_token.clone()?;
                 let sha = acct.skin_sha256.clone()?;
                 if sha.is_empty() {
                     return None;
                 }
                 Some((
-                    tok,
                     ctx.paths.wardrobe_skins_dir().join(format!("{sha}.png")),
                     acct.skin_variant,
                 ))
             })
     };
 
-    if let Some((tok, skin_path, active_variant)) = upload_info {
+    if let Some((skin_path, active_variant)) = upload_info {
         let png_bytes = std::fs::read(&skin_path).map_err(|err| {
             format!(
                 "Skin selected locally, but reading local PNG for Mojang sync failed (select again to retry): {err}"
@@ -410,7 +501,7 @@ async fn sync_latest_premium_skin(
         })?;
         twilight_core::auth::upload_skin_to_mojang_premium(
             &ctx.http,
-            &tok,
+            &token,
             png_bytes,
             active_variant,
         )
@@ -463,7 +554,7 @@ async fn equip_existing_wardrobe_item(
                     } else {
                         if acct.account_type == AccountType::Microsoft {
                             acct.pending_skin_upload = true;
-                            needs_sync = acct.access_token.is_some();
+                            needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
                         }
                         Some(sha256)
                     };
@@ -496,6 +587,23 @@ async fn equip_existing_wardrobe_item(
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
     Ok(public_snapshot(guard.clone()))
+}
+
+#[tauri::command]
+async fn rename_wardrobe_skin(ctx: State<'_, AppContext>, sha256: String, name: String) -> Result<LauncherStateSnapshot, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return Err("Enter a skin name of 1 to 64 characters.".into());
+    }
+    let _fs = ctx.wardrobe_fs_lock.lock().await;
+    let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+    let mut next = state.clone();
+    let skin = next.wardrobe.iter_mut().find(|item| item.kind == WardrobeAssetKind::Skin && item.sha256 == sha256)
+        .ok_or("Skin not found")?;
+    skin.name = name.to_owned();
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *state = next;
+    Ok(public_snapshot(state.clone()))
 }
 
 #[tauri::command]
@@ -717,7 +825,7 @@ fn explorer_upload_file(
     relative_dir: String,
     file_name: String,
     base64_bytes: String,
-) -> Result<Option<JarScanReport>, String> {
+) -> Result<(), String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
     let bytes = base64::engine::general_purpose::STANDARD
@@ -731,21 +839,7 @@ fn explorer_upload_file(
         &file_name,
         &bytes,
     )
-    .map_err(|e| e.to_string())?;
-
-    if file_name.to_ascii_lowercase().ends_with(".jar") {
-        let rel = if relative_dir.is_empty() {
-            file_name
-        } else {
-            format!("{}/{}", relative_dir.trim_end_matches('/'), file_name)
-        };
-        if let Ok(full_jar) = ctx.paths.resolve_inside_profile(&profile_id, &rel) {
-            if let Ok(report) = twilight_core::security::scan_jar_file(&full_jar) {
-                return Ok(Some(report));
-            }
-        }
-    }
-    Ok(None)
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -826,16 +920,6 @@ fn list_profile_screenshots_cmd(
         .map_err(|e| e.to_string())
 }
 
-// --- Twilight Shield, Java Manager & Crash Doctor ---
-
-#[tauri::command]
-fn scan_profile_mods_cmd(
-    ctx: State<'_, AppContext>,
-    profile_id: String,
-) -> Result<Vec<JarScanReport>, String> {
-    twilight_core::security::scan_profile_mods(&ctx.paths, &profile_id).map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 fn list_portable_javas_cmd(ctx: State<'_, AppContext>) -> Vec<JavaRuntimeInfo> {
     twilight_core::java_manager::list_installed_portable_javas(&ctx.paths)
@@ -906,6 +990,7 @@ async fn launch_profile_cmd(
     output: tauri::ipc::Channel<String>,
     started: tauri::ipc::Channel<bool>,
     world: Option<String>,
+    server: Option<String>,
 ) -> Result<Option<i32>, String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
@@ -916,12 +1001,12 @@ async fn launch_profile_cmd(
             .find(|p| p.id == profile_id)
             .cloned()
             .ok_or_else(|| "Profile not found".to_string())?;
-        let acct = guard
-            .accounts
-            .iter()
-            .find(|a| a.active)
-            .or_else(|| guard.accounts.first())
-            .cloned();
+        let acct = if prof.horizon {
+            guard.accounts.iter().find(|a| a.active && a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
+                .or_else(|| guard.accounts.iter().find(|a| a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))).cloned()
+        } else {
+            guard.accounts.iter().find(|a| a.active).or_else(|| guard.accounts.first()).cloned()
+        };
         (guard.settings.clone(), prof, acct)
     };
 
@@ -933,7 +1018,9 @@ async fn launch_profile_cmd(
         drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
-    let account = if profile.horizon { None } else {
+    let account = if profile.horizon {
+        Some(account.ok_or("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?)
+    } else {
         let account = account.ok_or("No active account configured")?;
         Some(microsoft::current_account(&ctx, &account.id).await?)
     };
@@ -946,13 +1033,16 @@ async fn launch_profile_cmd(
     let mut last_percent = None;
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     ctx.active_games.lock().map_err(|e| e.to_string())?.insert(profile_id.clone(), stop_tx);
-    let exit_code = twilight_core::launch::prepare_and_spawn_minecraft(
+    let mut game_started = false;
+    let started_flag = &mut game_started;
+    let exit_code = twilight_core::launch::launch_destination(
         &ctx.http,
         &ctx.paths,
         &settings,
         &mut profile,
         account.as_ref(),
         world.as_deref(),
+        server.as_deref(),
         stop_rx,
         move |status, progress| {
             let percent = (progress * 100.0) as u32;
@@ -968,6 +1058,7 @@ async fn launch_profile_cmd(
                 },
             );
             if progress >= 1.0 {
+                *started_flag = true;
                 let _ = started.send(true);
                 if let Some(win) = app_for_prog.get_webview_window("main") {
                     match window_action {
@@ -1007,8 +1098,8 @@ async fn launch_profile_cmd(
         if let Some(window) = app.get_webview_window("main") { let _ = window.close(); }
     }
 
-    // Persist updated loader_version & last_played timestamp
-    {
+    // A failed preparation never changes the profile’s recent-play time.
+    if game_started {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         if let Some(p) = guard.profiles.iter_mut().find(|p| p.id == profile.id) {
             p.loader_version = profile.loader_version;
@@ -1034,7 +1125,7 @@ pub fn run() {
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
     let initial_state = twilight_core::load_or_init_state(&paths).expect("Failed loading TwilightLauncher state");
     let http = reqwest::Client::builder()
-        .user_agent(concat!("TwilightLauncher/", env!("CARGO_PKG_VERSION"), " (github.com/vivo6810/minecraftlauncher)"))
+        .user_agent(concat!("TwilightLauncher/", env!("CARGO_PKG_VERSION"), " (github.com/vivaan6810/TwilightLauncher)"))
         .build()
         .expect("Failed building HTTP client");
 
@@ -1052,12 +1143,18 @@ pub fn run() {
             skin_sync_lock: tokio::sync::Mutex::new(()),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(reconcile_pending_horizon_sign_out(handle));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             failure_logs::save_failure_log,
             failure_logs::open_failure_log,
             horizon::horizon_action,
+            horizon::sign_in_for_twilight,
             horizon::open_horizon_sign_in_page,
-            library::recent_worlds,
+            library::recent_destinations,
             library::linked_versions,
             library::switch_version,
             library::duplicate_profile,
@@ -1070,6 +1167,7 @@ pub fn run() {
             updates::can_restore_appimage,
             updates::restore_appimage,
             system_memory_mb,
+            launcher_platform,
             save_world,
             list_world_saves,
             restore_world_save,
@@ -1088,6 +1186,7 @@ pub fn run() {
             import_and_equip_wardrobe_png,
             equip_existing_wardrobe_item,
             remove_wardrobe_item,
+            rename_wardrobe_skin,
             select_official_cape_cmd,
             search_modrinth_cmd,
             install_modrinth_to_profile_cmd,
@@ -1102,7 +1201,6 @@ pub fn run() {
             config_write_text,
             list_profile_worlds_cmd,
             list_profile_screenshots_cmd,
-            scan_profile_mods_cmd,
             list_portable_javas_cmd,
             list_available_java_majors_cmd,
             install_portable_java_cmd,

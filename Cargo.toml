@@ -6,11 +6,11 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.5"
+version = "1.1.6"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["vivo6810"]
-repository = "https://github.com/vivo6810/minecraftlauncher"
+repository = "https://github.com/vivaan6810/TwilightLauncher"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

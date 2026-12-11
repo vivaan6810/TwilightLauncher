@@ -5,6 +5,7 @@ use anyhow::{ensure, Context, Result};
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::process::Command;
 
+static RELEASE_WORK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static HELPER_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub async fn ensure_helper(http: &reqwest::Client, paths: &LauncherPaths, log: &impl Fn(String)) -> Result<()> {
@@ -32,12 +33,69 @@ fn helper(paths: &LauncherPaths) -> Result<PathBuf> {
     Ok(found)
 }
 
+pub const LINKED_ACCOUNT_PREFIX: &str = "horizon:";
+
+fn account_home(paths: &LauncherPaths) -> PathBuf { paths.root.join("horizon-account") }
+
+fn release_tag(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128 && !value.starts_with('-')
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"@._-+".contains(&byte))
+}
+
+pub async fn sign_in(paths: &LauncherPaths, log: &impl Fn(String)) -> Result<(String, String)> {
+    std::fs::create_dir_all(account_home(paths))?;
+    command_task(helper_command(paths, account_home(paths))?, &["account", "sign-in"], log).await?;
+    let accounts = command_json(helper_command(paths, account_home(paths))?, &["account", "list"]).await?;
+    ensure!(accounts["owner"] == true, "Use a Microsoft account that owns Minecraft Java Edition");
+    let selected = accounts["accounts"].as_array().and_then(|rows| rows.iter().find(|row| row["selected"] == true))
+        .context("No verified account is selected in Horizon")?;
+    let uuid = uuid::Uuid::parse_str(selected["uuid"].as_str().context("Missing Horizon account ID")?)?;
+    let username = selected["name"].as_str().context("Missing Horizon account name")?;
+    Ok((uuid.simple().to_string(), username.to_owned()))
+}
+
+pub async fn sign_out(paths: &LauncherPaths, uuid: &str) -> Result<()> {
+    let uuid = uuid::Uuid::parse_str(uuid)?.simple().to_string();
+    let accounts = command_json(helper_command(paths, account_home(paths))?, &["account", "list"]).await?;
+    let present = accounts["accounts"].as_array().is_some_and(|rows| rows.iter().any(|row| {
+        row["uuid"].as_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .is_some_and(|value| value.simple().to_string() == uuid)
+    }));
+    if !present { return Ok(()); }
+    command_task(helper_command(paths, account_home(paths))?, &["account", "sign-out", &uuid], &|_| {}).await
+}
+
+pub async fn java_access_token(paths: &LauncherPaths, uuid: &str) -> Result<String> {
+    use std::io::Read;
+    let uuid = uuid::Uuid::parse_str(uuid)?;
+    let home = account_home(paths);
+    let response = command_json(helper_command(paths, home.clone())?, &["account", "session", &uuid.simple().to_string()]).await?;
+    let path = PathBuf::from(response["session_file"].as_str()
+        .context("Horizon session unavailable. Sign in again in Twilight Accounts.")?);
+    let directory = home.join("sessions").canonicalize()?;
+    let path = path.canonicalize()?;
+    ensure!(path.parent() == Some(directory.as_path()) && path.is_file(), "Unexpected Horizon session location");
+    let file = std::fs::File::open(&path)?;
+    let session = serde_json::from_reader::<_, serde_json::Value>(file.take(16 * 1024));
+    std::fs::remove_file(&path)?;
+    let session = session.context("Invalid Horizon session file")?;
+    let identity = session["uuid"].as_str().and_then(|value| uuid::Uuid::parse_str(value).ok());
+    ensure!(identity == Some(uuid), "Horizon returned a different account");
+    Ok(session["access_token"].as_str().filter(|value| !value.is_empty()).context("Horizon did not supply a Java session")?.to_owned())
+}
+
 fn command(paths: &LauncherPaths, profile: &Profile) -> Result<Command> {
     ensure!(profile.horizon, "Select a Rust Edition profile");
     let home = paths.profile_dir(&profile.id)?;
+    helper_command(paths, home)
+}
+
+fn helper_command(paths: &LauncherPaths, home: PathBuf) -> Result<Command> {
+    let runtime = paths.root.join("horizon-runtime").join("shared");
+    std::fs::create_dir_all(&runtime)?;
     let mut cmd = Command::new(helper(paths)?);
     cmd.env("HORIZON_HOME", home)
-        .env("HORIZON_LAUNCHER_HOME", paths.root.join("horizon-runtime").join(&profile.id))
+        .env("HORIZON_LAUNCHER_HOME", runtime)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
@@ -45,58 +103,111 @@ fn command(paths: &LauncherPaths, profile: &Profile) -> Result<Command> {
 }
 
 pub async fn json(paths: &LauncherPaths, profile: &Profile, args: &[&str]) -> Result<serde_json::Value> {
-    let output = command(paths, profile)?.arg("--json").args(args).output().await?;
+    command_json(command(paths, profile)?, args).await
+}
+
+async fn command_json(mut command: Command, args: &[&str]) -> Result<serde_json::Value> {
+    let limit = if args.first() == Some(&"install") { 900 } else { 60 };
+    let output = tokio::time::timeout(std::time::Duration::from_secs(limit),
+        command.arg("--json").args(args).output()).await.context("Horizon command timed out")??;
     ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 pub async fn task(paths: &LauncherPaths, profile: &Profile, args: &[&str], log: &impl Fn(String)) -> Result<()> {
-    let mut child = command(paths, profile)?.args(args).spawn()?;
-    let result = launch::drain_pipes_with_exit(child.stdout.take(), child.stderr.take(), child.wait(),
-        std::time::Duration::from_secs(2), log).await?;
+    command_task(command(paths, profile)?, args, log).await
+}
+
+async fn command_task(mut command: Command, args: &[&str], log: &impl Fn(String)) -> Result<()> {
+    let mut child = command.args(args).spawn()?;
+    let limit = match args.first().copied() {
+        Some("native-build" | "prepare") => 3600,
+        Some("account") => 1000,
+        _ => 600,
+    };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let wait = async {
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let timer = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(limit)).await;
+            let _ = stop.send(());
+        });
+        let result = launch::wait_for_game(&mut child, stopped).await;
+        timer.abort();
+        result
+    };
+    let result = launch::drain_pipes_with_exit(stdout, stderr, wait, std::time::Duration::from_secs(2), log)
+        .await?.context("Horizon command timed out")?;
     ensure!(result.success(), "Horizon {} exited with {result}. See the preceding output.", args[0]);
     Ok(())
 }
 
 pub async fn prepare(paths: &LauncherPaths, profile: &Profile, version: &str, log: &impl Fn(String)) -> Result<()> {
-    ensure!(!version.is_empty() && version.len() <= 128 && !version.starts_with('-') &&
-        version.bytes().all(|b| b.is_ascii_alphanumeric() || b"@._-+".contains(&b)), "Choose a valid release");
+    ensure!(release_tag(version), "Choose a valid release");
+    let _guard = RELEASE_WORK.lock().await;
     let installed = json(paths, profile, &["install", version]).await?;
     let tag = installed["installed"].as_str().context("Missing installed release")?;
     if installed["prepared"] != true {
         task(paths, profile, &["prepare", "--version", tag, "--download"], log).await?;
     }
     let state = paths.root.join("horizon-runtime").join(&profile.id);
+    std::fs::create_dir_all(&state)?;
     let marker = tempfile::NamedTempFile::new_in(&state)?;
+    std::fs::write(marker.path(), tag)?;
     marker.persist(state.join("twilight-prepared"))?;
     Ok(())
 }
 
 pub async fn play(paths: &LauncherPaths, profile: &Profile, world: Option<&str>,
+    stop: tokio::sync::oneshot::Receiver<()>, progress: impl FnMut(String, f32),
+    log: impl Fn(String)) -> Result<Option<i32>> {
+    play_destination(paths, profile, world, None, None, stop, progress, log).await
+}
+
+pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: Option<&str>, server: Option<&str>, account: Option<&str>,
     stop: tokio::sync::oneshot::Receiver<()>, mut progress: impl FnMut(String, f32),
     log: impl Fn(String)) -> Result<Option<i32>> {
     progress("Checking Horizon installation…".into(), 0.05);
-    let installed = json(paths, profile, &["versions", "--installed"]).await?;
-    if installed["installed"].as_array().context("Invalid Horizon installed-version response")?.is_empty()
-        || !paths.root.join("horizon-runtime").join(&profile.id).join("twilight-prepared").is_file() {
+    let marker = paths.root.join("horizon-runtime").join(&profile.id).join("twilight-prepared");
+    let mut version = std::fs::read_to_string(&marker).unwrap_or_default();
+    if !release_tag(version.trim()) {
         progress("Downloading and preparing Horizon…".into(), 0.15);
         prepare(paths, profile, "latest", &log).await?;
+        version = std::fs::read_to_string(&marker)?;
+    } else {
+        // The marker is stored outside Horizon's release directory. Revalidate it in case
+        // Horizon's installed data was cleared while Twilight's marker remained.
+        let _guard = RELEASE_WORK.lock().await;
+        let installed = json(paths, profile, &["install", version.trim()]).await?;
+        let installed_tag = installed["installed"].as_str().context("Missing installed release")?;
+        if installed["prepared"] != true {
+            progress("Restoring the prepared Horizon release…".into(), 0.15);
+            task(paths, profile, &["prepare", "--version", installed_tag, "--download"], &log).await?;
+        }
+        version = installed_tag.to_owned();
+        std::fs::write(&marker, version.as_bytes())?;
     }
+    ensure!(release_tag(version.trim()), "Invalid prepared Rust Edition release");
     let native = paths.profile_dir(&profile.id)?.join("horizon-native-mods");
     if native.is_dir() && std::fs::read_dir(native)?.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "hmod"))) {
         ensure!(profile.horizon_native, "Enable native mod builds in this profile to run installed native code");
         progress("Building installed Horizon mods…".into(), 0.65);
-        task(paths, profile, &["native-build", "--instance", "horizon", "--trust-native-code"], &log).await?;
+        let _guard = RELEASE_WORK.lock().await;
+        task(paths, profile, &["native-build", "--instance", "horizon", "--version", version.trim(), "--trust-native-code"], &log).await?;
+        let instances = json(paths, profile, &["instance", "list"]).await?;
+        version = instances.as_array().and_then(|rows| rows.iter().find(|row| row["id"] == "horizon"))
+            .and_then(|row| row["version"].as_str()).context("Horizon did not report the native mod build")?.to_owned();
+        ensure!(release_tag(version.trim()), "Invalid Horizon native mod build");
     }
     let mut args: Vec<OsString> = ["play", "--instance", "horizon"].into_iter().map(Into::into).collect();
+    args.push(format!("--version={}", version.trim()).into());
+    if let Some(account) = account { args.push(format!("--account={account}").into()); }
     if let Some(name) = world { args.extend(["--world".into(), name.into()]); }
+    if let Some(address) = server { args.push(format!("--server={address}").into()); }
     let mut child = command(paths, profile)?.args(args).spawn()?;
     progress("Starting Horizon Rust Edition…".into(), 1.0);
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let code = launch::drain_pipes_with_exit(stdout, stderr, launch::wait_for_game(&mut child, stop),
-        std::time::Duration::from_secs(2), &log).await?;
-    Ok(code.map(|s| s.code().unwrap_or(-1)))
+    launch::track_game(paths, &profile.id, &mut child, stop, &log).await
 }
 
 /// Install only the named CLI binary after checking GitHub's release asset digest.
@@ -170,6 +281,37 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
+    async fn shared_sign_in_consumes_the_java_session_file() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().into())?;
+        let helpers = paths.tools_dir().join("horizon");
+        std::fs::create_dir_all(&helpers)?;
+        let helper = helpers.join("horizon-launcher");
+        std::fs::write(&helper, r#"#!/bin/sh
+set -eu
+case "$*" in
+  "account sign-in") touch "$HORIZON_LAUNCHER_HOME/signed-in"; exit 0 ;;
+  "--json account list") test -f "$HORIZON_LAUNCHER_HOME/signed-in"; echo '{"owner":true,"accounts":[{"uuid":"00000000000000000000000000000001","name":"Player","selected":true}]}' ;;
+  "--json account session "*)
+    mkdir -p "$HORIZON_HOME/sessions"
+    printf '{"uuid":"%s","access_token":"fixture-token"}' "$4" > "$HORIZON_HOME/sessions/test.json"
+    printf '{"session_file":"%s/sessions/test.json"}\n' "$HORIZON_HOME"
+    ;;
+  *) exit 12 ;;
+esac
+"#)?;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
+        let (uuid, name) = sign_in(&paths, &|_| {}).await?;
+        assert_eq!(name, "Player");
+        let profile = Profile { horizon: true, ..Profile::default() };
+        paths.ensure_profile_layout(&profile.id)?;
+        assert_eq!(json(&paths, &profile, &["account", "list"]).await?["owner"], true);
+        assert_eq!(java_access_token(&paths, &uuid).await?, "fixture-token");
+        assert!(!account_home(&paths).join("sessions/test.json").exists());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn fresh_profile_prepares_and_builds_before_play_and_reuses_ready_release() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let paths = LauncherPaths::from_root(tmp.path().into())?;
@@ -184,8 +326,13 @@ mkdir -p "$HORIZON_LAUNCHER_HOME"
 echo "$*" >> "$HORIZON_HOME/trace"
 case "$1 $2" in
   "--json versions") if test -e "$HORIZON_LAUNCHER_HOME/installed"; then echo '{"installed":["build-1"]}'; else echo '{"installed":[]}'; fi ;;
-  "--json install") touch "$HORIZON_LAUNCHER_HOME/installed"; echo '{"installed":"build-1","prepared":false}' ;;
-  "prepare --version"|"native-build --instance") exit 0 ;;
+  "--json install")
+    touch "$HORIZON_LAUNCHER_HOME/installed"
+    if test -e "$HORIZON_LAUNCHER_HOME/prepared"; then echo '{"installed":"build-1","prepared":true}'; else echo '{"installed":"build-1","prepared":false}'; fi
+    ;;
+  "prepare --version") touch "$HORIZON_LAUNCHER_HOME/prepared" ;;
+  "native-build --instance") cp "$HORIZON_HOME/next-built-version" "$HORIZON_HOME/built-version" ;;
+  "--json instance") printf '[{"id":"horizon","version":"%s"}]\n' "$(cat "$HORIZON_HOME/built-version")" ;;
   "play --instance") echo "game running"; exit 0 ;;
   *) exit 12 ;;
 esac
@@ -193,15 +340,17 @@ esac
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
         std::fs::create_dir(game.join("horizon-native-mods"))?;
         std::fs::write(game.join("horizon-native-mods/coordinates.hmod"), [])?;
-        for _ in 0..2 {
+        for version in ["native-fixture-a", "native-fixture-b"] {
+            std::fs::write(game.join("next-built-version"), version)?;
             let (_sender, stop) = tokio::sync::oneshot::channel();
             assert_eq!(play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?, Some(0));
         }
         let trace = std::fs::read_to_string(game.join("trace"))?;
         assert_eq!(trace.lines().collect::<Vec<_>>(), [
-            "--json versions --installed", "--json install latest", "prepare --version build-1 --download",
-            "native-build --instance horizon --trust-native-code", "play --instance horizon",
-            "--json versions --installed", "native-build --instance horizon --trust-native-code", "play --instance horizon",
+            "--json install latest", "prepare --version build-1 --download",
+            "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-a",
+            "--json install build-1",
+            "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-b",
         ]);
         Ok(())
     }

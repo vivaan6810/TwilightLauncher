@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
-  CheckCircle2,
   ClipboardCopy,
   Compass,
   FileCode,
@@ -18,17 +17,15 @@ import {
   Image as ImageIcon,
   Play,
   Square,
-  RefreshCw,
   Save,
   Settings,
-  Shield,
-  ShieldAlert,
   Sliders,
   Stethoscope,
   Trash2,
   X,
 } from "lucide-react";
 import { HorizonPanel } from "./HorizonPanel";
+import { ProfileContent } from "./ProfileContent";
 import { InstanceTools } from "./InstanceTools";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
@@ -36,7 +33,6 @@ import {
   ELASTIC_SPRING,
   type CrashDiagnosis,
   type FileNode,
-  type JarScanReport,
   type LoaderVersionOption,
   type MinecraftVersionEntry,
   type ModLoaderKind,
@@ -62,16 +58,18 @@ interface Props {
   onSaveProfile: (updated: Profile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   onProfilesChanged: (profiles: Profile[], created?: Profile) => void;
+  accountSignal: string;
   onToast: (msg: string) => void;
 }
 
+const gb = (mb: number) => (mb / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 });
+
 const TABS = [
-  { id: "overview", label: "General", icon: Sliders },
+  { id: "overview", label: "Content", icon: Sliders },
   { id: "modrinth", label: "Modrinth", icon: Compass },
   { id: "logs", label: "Live Logs", icon: FileCode },
   { id: "files", label: "Files", icon: FolderOpen },
   { id: "screenshots", label: "Screenshots", icon: ImageIcon },
-  { id: "shield", label: "Security", icon: Shield },
 ];
 
 export const ProfileWorkspace: React.FC<Props> = ({
@@ -86,6 +84,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   onSaveProfile,
   onDeleteProfile,
   onProfilesChanged,
+  accountSignal,
   onToast,
 }) => {
   const [tab, setTab] = useState(initialTab);
@@ -97,6 +96,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
     return () => { active = false; };
   }, []);
   const ramLimit = systemRam ? Math.max(1024, Math.floor(systemRam * 0.8 / 512) * 512) : 16384;
+  const ramSliderMax = Math.max(ramLimit, profile.allocated_ram_mb);
   const suggestedRam = systemRam ? Math.max(1024, Math.min(8192, Math.floor(systemRam / 1024) * 512)) : 4096;
   const [nameDraft, setNameDraft] = useState(profile.name);
   const [showSnapshots, setShowSnapshots] = useState(false);
@@ -112,7 +112,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
   const [screenshots, setScreenshots] = useState<ScreenshotItem[]>([]);
   const [lightboxShot, setLightboxShot] = useState<ScreenshotItem | null>(null);
 
-  const [jarReports, setJarReports] = useState<JarScanReport[]>([]);
   const [crashInput, setCrashInput] = useState("");
   const [diagnosis, setDiagnosis] = useState<CrashDiagnosis | null>(null);
   const prevProfileIdRef = useRef(profile.id);
@@ -171,9 +170,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
         } else if (tab === "screenshots") {
           const list = await LauncherBridge.listProfileScreenshots(profile.id);
           if (current) setScreenshots(list);
-        } else if (tab === "shield") {
-          const reports = await LauncherBridge.scanProfileMods(profile.id);
-          if (current) setJarReports(reports);
         }
       } catch (err) {
         if (current) onToast(String(err));
@@ -194,18 +190,14 @@ export const ProfileWorkspace: React.FC<Props> = ({
     reader.onload = async () => {
       try {
         const b64 = String(reader.result || "");
-        const scan = await LauncherBridge.uploadFile(
+        await LauncherBridge.uploadFile(
           profile.id,
           currentDir,
           file.name,
           b64
         );
         await refreshDir(currentDir);
-        if (scan && !scan.safe) {
-          onToast(`Flagged: ${file.name}`);
-        } else {
-          onToast(`Added ${file.name}`);
-        }
+        onToast(`Added ${file.name}`);
       } catch (err) {
         onToast(String(err));
       }
@@ -398,15 +390,15 @@ export const ProfileWorkspace: React.FC<Props> = ({
             <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
               <div>
               <label htmlFor="profile-ram" className="text-xs font-medium">
-                Memory ({profile.allocated_ram_mb} MB)
+                Memory ({gb(profile.allocated_ram_mb)} GB)
               </label>
-                <p className="text-xs text-muted">{systemRam ? `${(systemRam / 1024).toFixed(1)} GB detected` : "System RAM unavailable"} · Suggested {suggestedRam} MB</p>
+                <p className="text-xs text-muted">{systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Safe max {gb(ramLimit)} GB · Suggested {gb(suggestedRam)} GB</p>
               </div>
               <input
                 id="profile-ram"
                 type="range"
                 min={1024}
-                max={Math.max(ramLimit, profile.allocated_ram_mb)}
+                max={ramSliderMax}
                 step={512}
                 value={profile.allocated_ram_mb}
                 onChange={(e) =>
@@ -423,8 +415,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
           )}
         </fieldset>
       )}
-      {/* GENERAL */}
-      {tab === "overview" && <>
+      {tab === "settings" && <>
         <ProfileWorlds key={profile.id} profile={profile} running={running} />
         <fieldset disabled={running} className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
           <div className="px-4 py-3 flex items-center justify-between gap-3">
@@ -553,8 +544,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </fieldset>
       </>}
 
-      {tab === "overview" && !profile.horizon && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
+      {tab === "settings" && !profile.horizon && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
         running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>}
+
+      {tab === "overview" && !profile.horizon && <ProfileContent profile={profile} openBrowser={() => setTab("modrinth")} />}
 
       {/* MODRINTH */}
       {tab === "modrinth" && !profile.horizon && (
@@ -888,88 +881,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* SECURITY & CRASH LOGS */}
-      {tab === "shield" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="p-4 rounded-2xl bg-surface border border-border space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold flex items-center gap-2">
-                <Shield className="w-4 h-4" /> Mod Scan
-              </span>
-              <button
-                type="button"
-                aria-label="Rescan mods"
-                onClick={async () => {
-                  setJarReports(await LauncherBridge.scanProfileMods(profile.id));
-                }}
-                className="p-1.5 rounded-lg bg-elevated border border-border"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {jarReports.length === 0 ? (
-              <div className="p-4 rounded-xl bg-elevated text-xs text-muted">
-                No mods found
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {jarReports.map((rep) => (
-                  <div
-                    key={rep.file_name}
-                    className="p-3 rounded-xl bg-elevated border border-border space-y-2 text-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-medium flex items-center gap-2">
-                        {rep.safe ? (
-                          <CheckCircle2 className="w-4 h-4" />
-                        ) : (
-                          <ShieldAlert className="w-4 h-4" />
-                        )}
-                        {rep.file_name}
-                      </span>
-                      <span className="font-mono text-[10px] text-muted">
-                        {rep.scan_duration_ms}ms
-                      </span>
-                    </div>
-
-                    {!rep.safe && (
-                      <div className="space-y-1.5 pt-1 border-t border-border">
-                        {rep.findings.map((f, idx) => (
-                          <div
-                            key={idx}
-                            className="text-[11px] bg-surface p-2 rounded-lg border border-border"
-                          >
-                            <div className="font-semibold">
-                              [{f.severity}] {f.category}
-                            </div>
-                            <div className="text-muted">{f.matched_indicator}</div>
-                          </div>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await LauncherBridge.deleteEntry(
-                              profile.id,
-                              `mods/${rep.file_name}`
-                            );
-                            setJarReports(
-                              await LauncherBridge.scanProfileMods(profile.id)
-                            );
-                            onToast(`Deleted ${rep.file_name}`);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fg text-bg text-[11px] font-medium"
-                        >
-                          <Trash2 className="w-3 h-3" /> Delete
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
+      {tab === "logs" && (
+        <div>
           <div className="p-4 rounded-2xl bg-surface border border-border space-y-3">
             <span className="text-xs font-semibold flex items-center gap-2">
               <Stethoscope className="w-4 h-4" /> Crash Analyzer
@@ -1023,8 +936,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </div>
       )}
       </div>
-      {profile.horizon && <div hidden={tab !== "overview" && tab !== "modrinth"}>
-        <HorizonPanel key={profile.id} profile={profile} content={tab === "modrinth"} visible={tab === "overview" || tab === "modrinth"} running={running} save={onSaveProfile} />
+      {profile.horizon && <div hidden={tab !== "overview" && tab !== "modrinth" && tab !== "settings"}>
+        <HorizonPanel key={profile.id} profile={profile} content={tab !== "settings"} installedFirst={tab === "overview"} visible={tab === "overview" || tab === "modrinth" || tab === "settings"} running={running} accountSignal={accountSignal} save={onSaveProfile} />
       </div>}
     </div>
   );

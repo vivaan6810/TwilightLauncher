@@ -9,7 +9,8 @@ pub mod models;
 pub mod modrinth;
 pub mod mojang;
 pub mod paths;
-pub mod security;
+pub mod recent;
+mod session_broker;
 pub mod snapshots;
 pub mod yggdrasil_local;
 
@@ -70,10 +71,9 @@ mod tests {
         })).unwrap();
 
         assert_eq!(profile.id, "existing-profile");
-        assert!(!settings.shield.jar_scanner);
         let saved_settings = serde_json::to_value(settings).unwrap();
         let saved_profile = serde_json::to_value(profile).unwrap();
-        assert!(saved_settings["shield"].get("os_sandbox").is_none());
+        assert!(saved_settings.get("shield").is_none());
         assert!(saved_profile.get("sandbox_override").is_none());
     }
 
@@ -103,8 +103,6 @@ mod tests {
         let settings = LauncherSettings::default();
         assert_eq!(settings.window_launch_action, WindowLaunchAction::Minimize);
         assert!(!settings.auto_fullscreen);
-        assert!(settings.shield.token_vault);
-        assert!(settings.shield.jar_scanner);
     }
 
     #[test]
@@ -173,28 +171,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(first.sha256, second.sha256);
-    }
-
-    #[test]
-    fn rust_jar_scanner_detects_malicious_constant_pool_webhook() {
-        let temp = tempfile::tempdir().unwrap();
-        let bad_jar = temp.path().join("stealer.jar");
-
-        {
-            let f = std::fs::File::create(&bad_jar).unwrap();
-            let mut zip = zip::ZipWriter::new(f);
-            zip.start_file("com/evil/ModInit.class", zip::write::SimpleFileOptions::default())
-                .unwrap();
-            let mut fake_class = vec![0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x3D, 0x00, 0x10];
-            fake_class.extend_from_slice(b"https://discord.com/api/webhooks/12345/secret");
-            fake_class.extend_from_slice(b"Google/Chrome/User Data/Default/Login Data");
-            zip.write_all(&fake_class).unwrap();
-            zip.finish().unwrap();
-        }
-
-        let report = security::scan_jar_file(&bad_jar).unwrap();
-        assert!(!report.safe);
-        assert!(report.findings.len() >= 2);
     }
 
     #[test]

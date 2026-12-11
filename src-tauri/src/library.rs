@@ -56,28 +56,62 @@ pub async fn export_pack(ctx: State<'_, AppContext>, profile_id: String, folders
 }
 
 #[derive(serde::Serialize)]
-pub struct RecentWorld { profile: String, name: String, modified: u64 }
+pub struct RecentDestination {
+    profile: String,
+    kind: &'static str,
+    name: String,
+    target: String,
+    modified: u64,
+    icon: Option<String>,
+}
 
 #[tauri::command]
-pub async fn recent_worlds(ctx: State<'_, AppContext>) -> Result<Vec<RecentWorld>, String> {
-    let profiles = ctx.state.lock().map_err(|e| e.to_string())?.profiles.clone();
+pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids: Vec<String>) -> Result<Vec<RecentDestination>, String> {
+    use twilight_core::recent;
+    let visible = visible_profile_ids.into_iter().collect::<std::collections::HashSet<_>>();
+    let profiles = ctx.state.lock().map_err(|e| e.to_string())?.profiles.iter()
+        .filter(|profile| visible.contains(&profile.id)).cloned().collect::<Vec<_>>();
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
-        let mut worlds = Vec::new();
+        let mut visits = twilight_core::activity::history(&paths.root).map_err(|e| e.to_string())?;
+        visits.sort_by_key(|visit| std::cmp::Reverse(visit.end));
+        let mut result = Vec::new();
         for profile in profiles {
-            let Ok(dir) = paths.profile_dir(&profile.id) else { continue };
-            let saves = dir.join("saves");
-            let Ok(entries) = std::fs::read_dir(&saves) else { continue };
-            for entry in entries.flatten() {
-                let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-                if let Some(modified) = library::world_timestamp(&saves, &name) {
-                    worlds.push(RecentWorld { profile: profile.id.clone(), name, modified });
+            let Ok(home) = paths.profile_dir(&profile.id).and_then(|path| Ok(path.canonicalize()?)) else { continue };
+            let saves = home.join("saves");
+            if let Ok(entries) = std::fs::read_dir(&saves) {
+                let mut worlds = entries.flatten().filter_map(|entry| {
+                    let name = entry.file_name().into_string().ok()?;
+                    let time = library::world_timestamp(&saves, &name)?;
+                    Some((name, time))
+                }).collect::<Vec<_>>();
+                worlds.sort_by_key(|(_, time)| std::cmp::Reverse(*time));
+                for (name, modified) in worlds.into_iter().take(6) {
+                    result.push(RecentDestination {
+                        profile: profile.id.clone(), kind: "world", target: name.clone(),
+                        icon: recent::world_icon(&saves, &name), name, modified,
+                    });
                 }
             }
+            let mut seen = std::collections::HashSet::new();
+            let servers = visits.iter().filter(|visit| visit.profile == profile.id && visit.kind == "server")
+                .filter_map(|visit| Some((recent::logged_address(&visit.name)?, u64::try_from(visit.end).ok()?)))
+                .filter(|(address, _)| seen.insert(address.clone())).take(6).collect::<Vec<_>>();
+            if servers.is_empty() { continue; }
+            let saved = recent::saved_servers(&home);
+            for (target, modified) in servers {
+                let cached = saved.iter().find(|entry| entry.address == target);
+                let name = cached.filter(|entry| !entry.name.is_empty()).map(|e| e.name.clone()).unwrap_or_else(|| target.clone());
+                result.push(RecentDestination {
+                    profile: profile.id.clone(), kind: "server", name, target, modified,
+                    icon: cached.and_then(|entry| entry.icon.clone()),
+                });
+            }
         }
-        worlds.sort_by_key(|w| std::cmp::Reverse(w.modified));
-        worlds
-    }).await.map_err(|e| e.to_string())
+        result.sort_by_key(|item| std::cmp::Reverse(item.modified));
+        result.truncate(48);
+        Ok::<_, String>(result)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[derive(serde::Serialize)]
