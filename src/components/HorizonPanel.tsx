@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop } from "../lib/bridge";
@@ -7,13 +7,26 @@ type Hit = { id: string; title: string; summary: string; author: string; about?:
 type Release = { tag: string; available_here: boolean };
 const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-sm disabled:opacity-50";
 
+// Tabs remount the panel while the helper still holds its profile reservation.
+const profileQueues = new Map<string, Promise<void>>();
+
+function enqueue(profileId: string, work: () => Promise<unknown>) {
+  const previous = profileQueues.get(profileId) ?? Promise.resolve();
+  const result = previous.then(work);
+  const cleanup = () => {
+    if (profileQueues.get(profileId) === tail) profileQueues.delete(profileId);
+  };
+  const tail = result.then(cleanup, cleanup);
+  profileQueues.set(profileId, tail);
+  return result;
+}
+
 export function HorizonPanel({ profile, content, running, save }: {
   profile: Profile; content: boolean; running: boolean; save: (p: Profile) => Promise<void>;
 }) {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
-  const searchQueue = useRef(Promise.resolve());
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("mod");
   const [hits, setHits] = useState<Hit[]>([]);
@@ -30,7 +43,7 @@ export function HorizonPanel({ profile, content, running, save }: {
   async function run(label: string, work: () => Promise<unknown>, success: string) {
     setLogLines([]);
     setBusy(label); setMessage(label);
-    try { await work(); setMessage(success); }
+    try { await enqueue(profile.id, work); setMessage(success); }
     catch (err) { setMessage(String(err)); }
     finally { setBusy(""); }
   }
@@ -38,8 +51,7 @@ export function HorizonPanel({ profile, content, running, save }: {
     if (!content || !desktop || running) return;
     let active = true;
     setHits([]); setMessage("Loading Horizon catalogue…");
-    // The helper reserves the profile until the previous search returns.
-    searchQueue.current = searchQueue.current.then(async () => {
+    void enqueue(profile.id, async () => {
       if (!active) return;
       try {
         const rows = await request<Hit[]>("search", query, kind);
