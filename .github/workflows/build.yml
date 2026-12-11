@@ -111,7 +111,16 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           mkdir -p release-staging
-          cp target/release/bundle/appimage/*.AppImage release-staging/
+          appimagetool="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl -fLSs --retry 3 --max-time 120 \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
+            -o "$appimagetool"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $appimagetool" | sha256sum --check
+          chmod +x "$appimagetool"
+          appimages=(target/release/bundle/appimage/*.AppImage)
+          test "${#appimages[@]}" -eq 1
+          appimage="${appimages[0]}"
+          bash .github/build-slim-appimage.sh "$appimage" "$appimagetool" "release-staging/$(basename "$appimage" .AppImage)-Slim.AppImage"
           cp target/release/bundle/deb/*.deb release-staging/
           cp target/release/bundle/rpm/*.rpm release-staging/
           ls -lh release-staging/
