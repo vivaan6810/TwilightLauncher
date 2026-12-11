@@ -58,6 +58,7 @@ interface Props {
   onSaveProfile: (updated: Profile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   onProfilesChanged: (profiles: Profile[], created?: Profile) => void;
+  accountSignal: string;
   onToast: (msg: string) => void;
 }
 
@@ -83,6 +84,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   onSaveProfile,
   onDeleteProfile,
   onProfilesChanged,
+  accountSignal,
   onToast,
 }) => {
   const [tab, setTab] = useState(initialTab);
@@ -94,6 +96,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
     return () => { active = false; };
   }, []);
   const ramLimit = systemRam ? Math.max(1024, Math.floor(systemRam * 0.8 / 512) * 512) : 16384;
+  const ramSliderMax = Math.max(ramLimit, profile.allocated_ram_mb);
   const suggestedRam = systemRam ? Math.max(1024, Math.min(8192, Math.floor(systemRam / 1024) * 512)) : 4096;
   const [nameDraft, setNameDraft] = useState(profile.name);
   const [showSnapshots, setShowSnapshots] = useState(false);
@@ -389,15 +392,15 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <label htmlFor="profile-ram" className="text-xs font-medium">
                 Memory ({gb(profile.allocated_ram_mb)} GB)
               </label>
-                <p className="text-xs text-muted">{systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Max {gb(ramLimit)} GB · Suggested {gb(suggestedRam)} GB</p>
+                <p className="text-xs text-muted">{systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Safe max {gb(ramLimit)} GB · Suggested {gb(suggestedRam)} GB</p>
               </div>
               <input
                 id="profile-ram"
                 type="range"
                 min={1024}
-                max={ramLimit}
+                max={ramSliderMax}
                 step={512}
-                value={Math.min(ramLimit, profile.allocated_ram_mb)}
+                value={profile.allocated_ram_mb}
                 onChange={(e) =>
                   void saveGeneral({
                     ...profile,
@@ -934,7 +937,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
       )}
       </div>
       {profile.horizon && <div hidden={tab !== "overview" && tab !== "modrinth" && tab !== "settings"}>
-        <HorizonPanel key={profile.id} profile={profile} content={tab !== "settings"} installedFirst={tab === "overview"} visible={tab === "overview" || tab === "modrinth" || tab === "settings"} running={running} save={onSaveProfile} />
+        <HorizonPanel key={profile.id} profile={profile} content={tab !== "settings"} installedFirst={tab === "overview"} visible={tab === "overview" || tab === "modrinth" || tab === "settings"} running={running} accountSignal={accountSignal} save={onSaveProfile} />
       </div>}
     </div>
   );

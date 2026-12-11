@@ -397,6 +397,7 @@ export const App: React.FC = () => {
                   }}
                   profile={selectedProfile}
                   allProfiles={state.profiles}
+                  accountSignal={state.accounts.map(account => `${account.id}:${account.active}`).join("|")}
                   logLines={profileLogs[selectedProfile.id] ?? []}
                   initialTab={profileInitialTab}
                   mcVersions={mcVersions}

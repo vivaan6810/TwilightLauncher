@@ -66,9 +66,11 @@ pub struct RecentDestination {
 }
 
 #[tauri::command]
-pub async fn recent_destinations(ctx: State<'_, AppContext>) -> Result<Vec<RecentDestination>, String> {
+pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids: Vec<String>) -> Result<Vec<RecentDestination>, String> {
     use twilight_core::recent;
-    let profiles = ctx.state.lock().map_err(|e| e.to_string())?.profiles.clone();
+    let visible = visible_profile_ids.into_iter().collect::<std::collections::HashSet<_>>();
+    let profiles = ctx.state.lock().map_err(|e| e.to_string())?.profiles.iter()
+        .filter(|profile| visible.contains(&profile.id)).cloned().collect::<Vec<_>>();
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let mut visits = twilight_core::activity::history(&paths.root).map_err(|e| e.to_string())?;

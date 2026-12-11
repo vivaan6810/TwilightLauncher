@@ -24,8 +24,8 @@ function enqueue(profileId: string, work: () => Promise<unknown>) {
   return result;
 }
 
-export function HorizonPanel({ profile, content, visible, installedFirst = false, running, save }: {
-  profile: Profile; content: boolean; visible: boolean; installedFirst?: boolean; running: boolean; save: (p: Profile) => Promise<void>;
+export function HorizonPanel({ profile, content, visible, installedFirst = false, running, accountSignal, save }: {
+  profile: Profile; content: boolean; visible: boolean; installedFirst?: boolean; running: boolean; accountSignal: string; save: (p: Profile) => Promise<void>;
 }) {
   const [busy, setBusy] = useState("");
   const [setup, setSetup] = useState<{ signed_in: boolean; prepared: boolean } | null>(null);
@@ -73,9 +73,9 @@ export function HorizonPanel({ profile, content, visible, installedFirst = false
     finally { setBusy(""); }
   }
   useEffect(() => {
-    if (!desktop || !visible || content || running || setup) return;
+    if (!desktop || !visible || content || running) return;
     void run("Checking Rust Edition setup…", loadSetup, "");
-  }, [desktop, visible, content, running, profile.id]);
+  }, [desktop, visible, content, running, profile.id, accountSignal]);
   useEffect(() => {
     if (!visible || !content || !desktop || running) return;
     let active = true;

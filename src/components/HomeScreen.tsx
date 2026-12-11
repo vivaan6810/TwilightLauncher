@@ -27,14 +27,14 @@ export function HomeScreen({ profiles, playing, play, openProfiles }: {
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const items = await invoke<Destination[]>("recent_destinations");
+        const items = await invoke<Destination[]>("recent_destinations", { visibleProfileIds: visible.map(profile => profile.id) });
         if (active) { setDestinations(items); setError(""); }
       } catch (cause) { if (active) setError(String(cause)); }
       if (active && playing) timer = setTimeout(refresh, 15000);
     }
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [profiles, playing]);
+  }, [profiles, playing, visible.map(profile => profile.id).join("\0")]);
   const places = destinations.filter(item => byId.has(item.profile)).slice(0, 8);
 
   return <div className="space-y-8">

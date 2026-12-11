@@ -428,7 +428,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           <button type="button" disabled={savingName} className="text-xs text-muted" onClick={() => setRename(null)}>Cancel</button>
                         </form> : <>
                           <span className="w-full truncate text-center text-[11px] font-medium">{skin.name}</span>
-                          <button type="button" aria-label={`Rename ${skin.name}`} className="text-[11px] text-muted hover:text-fg"
+                          <button type="button" disabled={savingName} aria-label={`Rename ${skin.name}`} className="text-[11px] text-muted hover:text-fg disabled:opacity-50"
                             onClick={event => { event.stopPropagation(); setRename({ sha256: skin.sha256, name: skin.name }); }}>Rename</button>
                         </>}
                       </div>

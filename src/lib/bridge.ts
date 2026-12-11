@@ -597,7 +597,7 @@ export const LauncherBridge = {
 
   async renameWardrobeSkin(sha256: string, name: string): Promise<LauncherStateSnapshot> {
     const trimmed = name.trim();
-    if (!trimmed || [...trimmed].length > 64 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    if (!trimmed || [...trimmed].length > 64 || /[\x00-\x1f\x7f-\x9f]/.test(trimmed)) {
       throw new Error("Enter a skin name of 1 to 64 characters.");
     }
     if (isTauriDesktop()) return invoke("rename_wardrobe_skin", { sha256, name: trimmed });

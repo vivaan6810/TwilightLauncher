@@ -60,13 +60,13 @@ export function AccountPicker({ state, onChange }: {
       {avatar(active)}<span className="min-w-0"><strong className="block max-w-36 truncate text-xs">{active?.username ?? "Add account"}</strong>
       <small className="block text-[10px] leading-3 text-muted">{active?.account_type === "offline" ? "Offline account" : "Minecraft account"}</small></span><ChevronDown size={14}/>
     </button>
-    {open && <section aria-label="Minecraft accounts" className="absolute right-0 top-full z-50 mt-1 grid max-h-[65vh] w-64 gap-1 overflow-auto rounded-xl border border-border bg-surface p-2 shadow-xl">
+    <section aria-hidden={!open} aria-label="Minecraft accounts" className={`${open ? "grid" : "hidden"} absolute right-0 top-full z-50 mt-1 max-h-[65vh] w-64 gap-1 overflow-auto rounded-xl border border-border bg-surface p-2 shadow-xl`}>
       {state.accounts.map(a => <button key={a.id} type="button" disabled={busy} aria-pressed={a.active}
         className="flex items-center gap-2 rounded-lg p-2 text-left text-sm hover:bg-elevated" onClick={() => void select(a.id)}>
         {avatar(a)}<span className="flex-1 truncate">{a.username}</span>{a.active && <Check size={14}/>}
       </button>)}
       <TwilightSignIn label="Add Minecraft account" onAccount={finish}/>
       {error && <p role="alert" className="text-xs">{error}</p>}
-    </section>}
+    </section>
   </div>;
 }
