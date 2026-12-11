@@ -1,0 +1,28 @@
+import { readFileSync } from "node:fs";
+
+const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+const history = read("../src/release-history.json");
+const { version } = read("../src-tauri/tauri.conf.json");
+const manifest = read("../package.json");
+const categories = [["added", "Added"], ["changed", "Changed"], ["removed", "Removed"]];
+
+if (manifest.version !== version) {
+  throw new Error("The frontend and desktop release versions differ.");
+}
+if (Object.keys(history)[0] !== version) {
+  throw new Error(`Add v${version} first in src/release-history.json before publishing.`);
+}
+for (const [release, entry] of Object.entries(history)) {
+  if (!/^\d+\.\d+\.\d+$/.test(release)
+    || !categories.every(([key]) => Array.isArray(entry?.[key])
+      && entry[key].every(note => typeof note === "string" && note.trim() && !/[\r\n]/.test(note)))
+    || !categories.some(([key]) => entry[key].length)) {
+    throw new Error(`Invalid changelog entry for ${release}.`);
+  }
+}
+
+const entry = history[version];
+console.log(categories.map(([key, label]) => {
+  const notes = entry[key].map(note => `- ${note}`).join("\n");
+  return `## ${label}\n\n${notes || `No ${label.toLowerCase() === "removed" ? "removals" : label.toLowerCase() === "added" ? "additions" : "changes"} recorded.`}`;
+}).join("\n\n"));

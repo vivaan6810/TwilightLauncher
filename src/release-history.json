@@ -1,0 +1,77 @@
+{
+  "1.1.5": {
+    "added": [
+      "Browse the Added, Changed and Removed notes for every public release from the launcher sidebar.",
+      "Detect system RAM and apply a suggested memory allocation per Java profile.",
+      "Continue opens the most recently saved world in its original profile.",
+      "Rust Edition shows setup progress, retries and the active state of installed content.",
+      "Updates show the download size and changelog, check Slim AppImage dependencies and keep a copy you can restore."
+    ],
+    "changed": [
+      "Fixed update downloads after the GitHub repository moved to vivaan6810.",
+      "A Slim AppImage missing a library now shows the library name and the appropriate installation command.",
+      "Horizon sign-in keeps the device code when switching profile tabs and no longer waits for the browser to close."
+    ],
+    "removed": []
+  },
+  "1.1.4": {
+    "added": [
+      "Linux packaging now enforces a 30 MB AppImage limit.",
+      "The Slim AppImage checks for missing runtime libraries at startup."
+    ],
+    "changed": ["The Linux AppImage uses the system's WebKitGTK 4.1 and GTK 3."],
+    "removed": ["Removed the bundled Linux web and GTK runtime libraries from the standard AppImage."]
+  },
+  "1.1.3": {
+    "added": [
+      "A rotating gear beside Play opens per-profile settings.",
+      "Horizon Microsoft sign-in opens the browser and offers buttons to copy the code and sign-in address."
+    ],
+    "changed": ["Profile icon, banner and Java RAM allocation moved into profile settings."],
+    "removed": []
+  },
+  "1.1.2": {
+    "added": [
+      "Horizon Rust Edition profiles with Microsoft sign-in, version selection, setup and a content browser.",
+      "Browse mods, shaders, resource packs and data packs. View installed content per profile or world.",
+      "Switch linked modpack releases, sync game settings across profiles and stop running games per profile.",
+      "Open saved crash and failure logs directly from launch errors."
+    ],
+    "changed": [
+      "Twilight downloads the Horizon helper on first use with bounded download times.",
+      "Linux launches skip optional GameMode and MangoHud wrappers if they are unavailable."
+    ],
+    "removed": []
+  },
+  "1.1.1": {
+    "added": [
+      "Microsoft sign-in, an account switcher and live launch logs.",
+      "Instance library tools for favorites, groups, hidden profiles and modpack imports.",
+      "A title-bar notification history and animated toasts."
+    ],
+    "changed": ["The wardrobe refreshes skins and capes from the active Microsoft account."],
+    "removed": []
+  },
+  "1.1.0": {
+    "added": [
+      "ZIP world snapshots, a Saves page and custom profile icons and banners.",
+      "GitHub update checks and local playtime statistics.",
+      "The wardrobe character waves after equipping a skin."
+    ],
+    "changed": ["Faster startup and an animated first paint."],
+    "removed": []
+  },
+  "1.0.1": {
+    "added": ["Updated account setup and Modrinth pagination."],
+    "changed": ["Refreshed the launcher interface, wardrobe and game logs."],
+    "removed": []
+  },
+  "0.1.0": {
+    "added": [
+      "First public Twilight Launcher release for Minecraft Java Edition.",
+      "Windows installers and portable executable, plus Linux AppImage, DEB and RPM builds."
+    ],
+    "changed": [],
+    "removed": []
+  }
+}

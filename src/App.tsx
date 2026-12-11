@@ -1,3 +1,4 @@
+import { Changelog } from "./components/Changelog";
 import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
 import { invoke } from "@tauri-apps/api/core";
 import { AccountPicker } from "./components/AccountPicker";
@@ -6,7 +7,7 @@ import { ToastStack } from "./components/ToastStack";
 import "./components/ToastStack";
 import { motion } from "framer-motion";
 import {
-  Archive, Bell, X,
+  Archive, Bell, History, X,
   ChartColumn,
   Command,
   Compass,
@@ -50,6 +51,7 @@ export const App: React.FC = () => {
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const toastStack = useRef<ToastStack>(null);
   const [notifications, setNotifications] = useState<{id: number; text: string; time: string}[]>([]);
   const noticeId = useRef(0);
@@ -291,6 +293,11 @@ export const App: React.FC = () => {
                 </button>
               );
             })}
+            <button type="button" onClick={() => setChangelogOpen(true)} aria-label="Changelog"
+              className="flex w-full items-center justify-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-medium text-muted hover:bg-elevated hover:text-fg md:justify-start">
+              <History className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">Changelog</span>
+            </button>
           </nav>
 
           <button
@@ -462,6 +469,7 @@ export const App: React.FC = () => {
         </main>
       </div>
 
+      {changelogOpen && <Changelog onClose={() => setChangelogOpen(false)} />}
       {failures[0] && <CrashDialog key={failures[0].logId ?? failures[0].detail}
         failure={failures[0]} dismiss={() => setFailures(previous => previous.slice(1))}/>}
       {/* Command Palette */}
