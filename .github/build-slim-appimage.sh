@@ -22,7 +22,24 @@ cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 set -eu
 appdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-exec "$appdir/usr/bin/twilight-launcher" "$@"
+launcher="$appdir/usr/bin/twilight-launcher"
+if ! dependencies=$(LC_ALL=C ldd "$launcher" 2>&1); then
+    printf '%s\n' "$dependencies" >&2
+    exit 1
+fi
+missing=$(printf '%s\n' "$dependencies" | awk '/=> not found|version .* not found/ {print}')
+if [ -n "$missing" ]; then
+    message=$(printf '%s\n\n%s\n\n%s\n' \
+        'Twilight Launcher Slim needs compatible system libraries.' \
+        "$missing" \
+        'Install WebKitGTK 4.1 and GTK 3 with your Linux package manager, or use the DEB/RPM to resolve dependencies.')
+    printf '%s\n' "$message" >&2
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --no-markup --title='Twilight Launcher' --text="$message" || :
+    fi
+    exit 1
+fi
+exec "$launcher" "$@"
 EOF
 chmod +x "$appdir/AppRun"
 
@@ -37,4 +54,9 @@ rm -rf -- squashfs-root
 "$output" --appimage-extract >/dev/null
 test -x squashfs-root/AppRun
 test -x squashfs-root/usr/bin/twilight-launcher
+dependencies=$(LC_ALL=C ldd squashfs-root/usr/bin/twilight-launcher)
+if [[ "$dependencies" == *"not found"* ]]; then
+    printf '%s\n' "$dependencies" >&2
+    exit 1
+fi
 echo "AppImage size: $size bytes"

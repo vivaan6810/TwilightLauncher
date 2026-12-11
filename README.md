@@ -129,7 +129,7 @@ when building the desktop launcher or in its environment when running it.
 For example, on Linux:
 
 ```sh
-TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher.AppImage
+TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher_1.1.4_amd64-Slim.AppImage
 ```
 
 The launcher opens Microsoft's account chooser in the default browser and receives the result on a temporary loopback port.

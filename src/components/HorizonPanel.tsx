@@ -29,6 +29,8 @@ export function HorizonPanel({ profile, content, running, save }: {
 }) {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [signIn, setSignIn] = useState<{ url: string; code: string } | null>(null);
+  const [signInFeedback, setSignInFeedback] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("mod");
@@ -46,8 +48,39 @@ export function HorizonPanel({ profile, content, running, save }: {
 
   function request<T>(action: string, value = "", category = "", targetWorld?: string) {
     const output = new Channel<string>();
-    output.onmessage = line => setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
-    return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
+    let browserOpened = false;
+    output.onmessage = line => {
+      const prompt = action === "sign_in"
+        ? /^To sign in, open (https:\/\/\S+) in a browser and enter the code ([A-Z0-9-]{4,16})\s*$/i.exec(line)
+        : null;
+      if (prompt) {
+        const [, url, code] = prompt;
+        setSignIn({ url, code });
+        if (!browserOpened) {
+          browserOpened = true;
+          void openSignInPage(url);
+        }
+      } else {
+        setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
+      }
+    };
+    const result = invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
+    return action === "sign_in" ? result.finally(() => {
+      setSignIn(null);
+      setSignInFeedback("");
+    }) : result;
+  }
+  async function openSignInPage(url: string) {
+    try { await invoke("open_horizon_sign_in_page", { url }); }
+    catch { setSignInFeedback("Could not open the browser. Copy the address and open it manually."); }
+  }
+  async function copySignInText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSignInFeedback(label + " copied.");
+    } catch {
+      setSignInFeedback("Clipboard unavailable. Select the text and copy it manually.");
+    }
   }
   async function loadReleases() {
     const available = (await request<Release[]>("versions")).filter(release => release.available_here);
@@ -107,7 +140,8 @@ export function HorizonPanel({ profile, content, running, save }: {
     return () => { active = false; };
   }, [content, profile.id, kind, searchSerial, desktop, running, showInstalled, installedWorld]); // Search submits the current text.
   if (!desktop) return <p>Horizon profiles run in the desktop launcher.</p>;
-  return <fieldset disabled={running || !!busy} className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+  return <section className="space-y-3 rounded-2xl border border-border bg-surface p-4">
+  <fieldset disabled={running || !!busy} className="space-y-3">
     <h2 className="font-semibold">{content ? "Horizon content" : "Rust Edition setup"}</h2>
     {content ? <>
       <div className="flex flex-wrap gap-2">
@@ -158,5 +192,17 @@ export function HorizonPanel({ profile, content, running, save }: {
     </>}
     {logLines.length > 0 && <pre aria-label="Horizon task output" className="max-h-56 overflow-auto select-text whitespace-pre-wrap break-words text-xs">{logLines.join("\n")}</pre>}
     {message && <p role="status" className="select-text whitespace-pre-wrap break-words text-sm">{message}</p>}
-  </fieldset>;
+  </fieldset>
+    {signIn && <div className="space-y-2 rounded-xl bg-elevated p-3">
+      <p className="text-sm">Enter this code on the Microsoft sign-in page.</p>
+      <code className="select-all text-lg font-semibold">{signIn.code}</code>
+      <p className="select-all break-all text-xs text-muted">{signIn.url}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={control} onClick={() => void copySignInText(signIn.code, "Code")}>Copy code</button>
+        <button type="button" className={control} onClick={() => void openSignInPage(signIn.url)}>Open browser</button>
+        <button type="button" className={control} onClick={() => void copySignInText(signIn.url, "Address")}>Copy address</button>
+      </div>
+      {signInFeedback && <p role="status" className="text-sm">{signInFeedback}</p>}
+    </div>}
+  </section>;
 }

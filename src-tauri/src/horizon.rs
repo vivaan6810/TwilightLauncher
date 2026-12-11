@@ -7,6 +7,18 @@ use twilight_core::horizon;
 pub enum Action { SignIn, Versions, Prepare, Search, Install, Installed, Worlds, DataPacks }
 
 #[tauri::command]
+pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
+    if !matches!(url.as_str(), "https://www.microsoft.com/link" | "https://www.microsoft.com/devicelogin" | "https://microsoft.com/devicelogin" | "https://aka.ms/devicelogin") {
+        return Err("Unsupported Microsoft sign-in page.".into());
+    }
+    let mut browser = crate::microsoft::open_browser(&url)?;
+    match browser.wait().await {
+        Ok(status) if status.success() => Ok(()),
+        _ => Err("Could not open your web browser.".into()),
+    }
+}
+
+#[tauri::command]
 pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, action: Action,
     value: String, kind: String, world: Option<String>, output: Channel<String>) -> Result<serde_json::Value, String> {
     let _lock = reserve_profile(&ctx, &profile_id)?;

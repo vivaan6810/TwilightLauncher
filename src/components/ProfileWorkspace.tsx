@@ -19,6 +19,7 @@ import {
   Square,
   RefreshCw,
   Save,
+  Settings,
   Shield,
   ShieldAlert,
   Sliders,
@@ -319,17 +320,29 @@ export const ProfileWorkspace: React.FC<Props> = ({
             </div>
           </div>
 
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.93 }}
-            disabled={phase === "preparing" || phase === "stopping"}
-            onClick={() => phase === "running" ? onStop() : onLaunch(profile)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-accent-fg text-xs font-semibold"
-          >
-            {phase === "running" || phase === "stopping" ? <Square size={14} fill="currentColor"/> : <Play size={14} fill="currentColor"/>}
-            {phase === "preparing" ? "Preparing…" : phase === "stopping" ? "Stopping…" : phase === "running" ? "Stop" : "Play"}
-          </motion.button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Profile settings"
+              aria-pressed={tab === "settings"}
+              title="Profile settings"
+              onClick={() => setTab(tab === "settings" ? "overview" : "settings")}
+              className={`group grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-border bg-elevated hover:text-fg ${tab === "settings" ? "text-accent" : "text-muted"}`}
+            >
+              <Settings aria-hidden="true" className="h-4 w-4 motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:rotate-[360deg]" />
+            </button>
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.93 }}
+              disabled={phase === "preparing" || phase === "stopping"}
+              onClick={() => phase === "running" ? onStop() : onLaunch(profile)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-accent-fg text-xs font-semibold"
+            >
+              {phase === "running" || phase === "stopping" ? <Square size={14} fill="currentColor"/> : <Play size={14} fill="currentColor"/>}
+              {phase === "preparing" ? "Preparing…" : phase === "stopping" ? "Stopping…" : phase === "running" ? "Stop" : "Play"}
+            </motion.button>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5 mt-4 pt-2">
@@ -366,11 +379,39 @@ export const ProfileWorkspace: React.FC<Props> = ({
         setCurrentDir("logs");
         setTab("files");
       }} />}
+      {tab === "settings" && (
+        <fieldset disabled={running} className="max-w-3xl rounded-2xl border border-border bg-surface divide-y divide-border">
+          <legend className="sr-only">Profile settings</legend>
+          <h2 className="px-4 py-3 font-semibold">Profile settings</h2>
+          <ProfileArtwork profile={profile} onSave={onSaveProfile} />
+          {!profile.horizon && (
+            <div className="px-4 py-3 flex items-center justify-between gap-4">
+              <label htmlFor="profile-ram" className="text-xs font-medium">
+                Memory ({profile.allocated_ram_mb} MB)
+              </label>
+              <input
+                id="profile-ram"
+                type="range"
+                min={1024}
+                max={16384}
+                step={512}
+                value={profile.allocated_ram_mb}
+                onChange={(e) =>
+                  void saveGeneral({
+                    ...profile,
+                    allocated_ram_mb: Number(e.target.value),
+                  })
+                }
+                className="w-56 max-w-[55%] accent-current"
+              />
+            </div>
+          )}
+        </fieldset>
+      )}
       {/* GENERAL */}
       {tab === "overview" && <>
         <ProfileWorlds key={profile.id} profile={profile} running={running} />
         <fieldset disabled={running} className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
-          <ProfileArtwork profile={profile} onSave={onSaveProfile} />
           <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-xs font-medium">Name</span>
             <input
@@ -483,26 +524,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
               </label>
             </>
           )}
-
-          <div className="px-4 py-3 flex items-center justify-between gap-4">
-            <span className="text-xs font-medium">
-              Memory ({profile.allocated_ram_mb} MB)
-            </span>
-            <input
-              type="range"
-              min={1024}
-              max={16384}
-              step={512}
-              value={profile.allocated_ram_mb}
-              onChange={(e) =>
-                void saveGeneral({
-                  ...profile,
-                  allocated_ram_mb: Number(e.target.value),
-                })
-              }
-              className="w-56 accent-current"
-            />
-          </div>
 
           </>}
           <div className="px-4 py-3 flex items-center justify-end">
