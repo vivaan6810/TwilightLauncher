@@ -5,6 +5,9 @@ import { isTauriDesktop } from "../lib/bridge";
 
 type Hit = { id: string; title: string; summary: string; author: string; about?: string[] };
 type Release = { tag: string; available_here: boolean };
+type InstalledPack = { title: string; kind: string; file: string; number: string };
+type World = { folder: string; name: string };
+type WorldPack = { file: string; enabled: boolean };
 const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-sm disabled:opacity-50";
 
 // Tabs remount the panel while the helper still holds its profile reservation.
@@ -30,15 +33,21 @@ export function HorizonPanel({ profile, content, running, save }: {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("mod");
   const [hits, setHits] = useState<Hit[]>([]);
+  const [showInstalled, setShowInstalled] = useState(false);
+  const [installed, setInstalled] = useState<InstalledPack[]>([]);
+  const [worlds, setWorlds] = useState<World[]>([]);
+  const [world, setWorld] = useState("");
+  const [worldPacks, setWorldPacks] = useState<WorldPack[]>([]);
   const [versions, setVersions] = useState<Release[]>([]);
   const [version, setVersion] = useState("latest");
   const [searchSerial, setSearchSerial] = useState(0);
   const desktop = isTauriDesktop();
+  const installedWorld = showInstalled && kind === "datapack" ? world : "";
 
-  function request<T>(action: string, value = "", category = "") {
+  function request<T>(action: string, value = "", category = "", targetWorld?: string) {
     const output = new Channel<string>();
     output.onmessage = line => setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
-    return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, output });
+    return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
   }
   async function loadReleases() {
     const available = (await request<Release[]>("versions")).filter(release => release.available_here);
@@ -55,10 +64,37 @@ export function HorizonPanel({ profile, content, running, save }: {
   useEffect(() => {
     if (!content || !desktop || running) return;
     let active = true;
-    setHits([]); setMessage("Loading Horizon catalogue…");
+    setHits([]);
+    setInstalled([]);
+    setWorldPacks([]);
+    setMessage(showInstalled ? "Loading installed content…" : "Loading Horizon catalogue…");
     void enqueue(profile.id, async () => {
       if (!active) return;
       try {
+        if (kind === "datapack") {
+          const available = await request<World[]>("worlds");
+          if (!active) return;
+          setWorlds(available);
+          if (!available.some(item => item.folder === world)) setWorld("");
+        }
+        if (showInstalled) {
+          if (kind === "datapack") {
+            const selectedWorld = installedWorld;
+            const packs = selectedWorld ? await request<WorldPack[]>("data_packs", selectedWorld) : [];
+            if (active) {
+              setWorldPacks(packs);
+              setMessage(!selectedWorld ? "" : packs.length ? "" : "No data packs installed in this world.");
+            }
+          } else {
+            const packs = (await request<InstalledPack[]>("installed"))
+              .filter(pack => pack.kind === (kind === "resource" ? "resource-pack" : kind));
+            if (active) {
+              setInstalled(packs);
+              setMessage(packs.length ? "" : "No content installed from the catalogue.");
+            }
+          }
+          return;
+        }
         const rows = await request<Hit[]>("search", query, kind);
         if (active) {
           setHits(rows);
@@ -69,24 +105,36 @@ export function HorizonPanel({ profile, content, running, save }: {
       }
     });
     return () => { active = false; };
-  }, [content, profile.id, kind, searchSerial, desktop, running]); // Search submits the current text.
+  }, [content, profile.id, kind, searchSerial, desktop, running, showInstalled, installedWorld]); // Search submits the current text.
   if (!desktop) return <p>Horizon profiles run in the desktop launcher.</p>;
   return <fieldset disabled={running || !!busy} className="space-y-3 rounded-2xl border border-border bg-surface p-4">
     <h2 className="font-semibold">{content ? "Horizon content" : "Rust Edition setup"}</h2>
     {content ? <>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={control} aria-pressed={!showInstalled} onClick={() => setShowInstalled(false)}>Browse</button>
+        <button type="button" className={control} aria-pressed={showInstalled} onClick={() => setShowInstalled(true)}>Installed</button>
+      </div>
       <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); setSearchSerial(n => n + 1); }}>
-        <input className={control} aria-label="Search Horizon" placeholder="Search Horizon content" value={query} onChange={e => setQuery(e.target.value)}/>
-        <select className={control} aria-label="Content type" value={kind} onChange={e => setKind(e.target.value)}>
-          <option value="mod">Mods</option><option value="resource">Resource packs</option><option value="shader">Shaders</option>
+        {!showInstalled && <input className={control} aria-label="Search Horizon" placeholder="Search Horizon content" value={query} onChange={e => setQuery(e.target.value)}/>}
+        <select className={control} aria-label="Content type" value={kind} onChange={e => { setHits([]); setKind(e.target.value); }}>
+          <option value="mod">Mods</option><option value="resource">Resource packs</option><option value="shader">Shaders</option><option value="datapack">Data packs</option>
         </select>
-        <button className={control}>Search</button>
+        {kind === "datapack" && <select className={control} aria-label="World for data packs" value={world} onChange={e => setWorld(e.target.value)}>
+          <option value="">{worlds.length ? "Choose a world" : "Create a world first"}</option>
+          {worlds.map(item => <option value={item.folder} key={item.folder}>{item.name}</option>)}
+        </select>}
+        <button className={control}>{showInstalled ? "Refresh" : "Search"}</button>
       </form>
-      <div className="grid gap-3 sm:grid-cols-2">{hits.map(hit => <article key={hit.id} className="space-y-2 rounded-xl bg-elevated p-4">
+      {showInstalled ? <ul className="space-y-2 text-sm">
+        {kind === "datapack" ? worldPacks.map(pack => <li key={pack.file}>{pack.file} · {pack.enabled ? "Enabled" : "Disabled"}</li>)
+          : installed.map(pack =>
+            <li key={pack.file}>{pack.title} <span className="text-muted">{pack.number}</span></li>)}
+      </ul> : <div className="grid gap-3 sm:grid-cols-2">{hits.map(hit => <article key={hit.id} className="space-y-2 rounded-xl bg-elevated p-4">
         <h3 className="font-semibold">{hit.title}</h3><p className="text-xs text-muted">{hit.author}</p>
         <p className="text-sm">{hit.summary}</p>
         {hit.about?.map((line,i) => <p key={i} className="text-xs text-muted">{line}</p>)}
-        <button className={control} onClick={() => void run("Installing " + hit.title, () => request("install", hit.id), "Installed " + hit.title)}>Install</button>
-      </article>)}</div>
+        <button className={control} disabled={kind === "datapack" && !world} onClick={() => void run("Installing " + hit.title, () => request("install", hit.id, kind, world), "Installed " + hit.title)}>Install</button>
+      </article>)}</div>}
     </> : <>
       <p className="text-sm text-muted">Sign in with a Microsoft account that owns Minecraft Java Edition. Twilight downloads the official Horizon helper on first use. The sign-in code appears below.</p>
       <div className="flex flex-wrap gap-2">
