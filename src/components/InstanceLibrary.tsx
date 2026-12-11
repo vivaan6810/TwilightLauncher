@@ -57,6 +57,7 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
     if (profile && !shelves[profile.id]?.hidden) recent.push({ profile, world: item.name, time: item.modified * 1000 });
   }
   recent.sort((a,b) => b.time - a.time);
+  const continueWorld = recent.find(item => item.world !== undefined);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === key || event.key === null) setShelves(loadShelves());
@@ -86,7 +87,12 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
   }
   return <>
     {recent.length > 0 && <section><h2 className="mb-2 text-sm font-semibold">Jump back in</h2>
-      <div className="flex flex-wrap gap-2">{recent.slice(0, 4).map(({profile, world}) =>
+      <div className="flex flex-wrap gap-2">
+        {continueWorld && <button type="button" className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg"
+          onClick={() => play(continueWorld.profile, continueWorld.world)}>
+          Continue · {continueWorld.world} <span className="opacity-75">({continueWorld.profile.name})</span>
+        </button>}
+        {recent.filter(item => item !== continueWorld).slice(0, 4).map(({profile, world}) =>
         <button key={JSON.stringify([profile.id, world])} className={button} onClick={() => play(profile, world)}>
           {world ? world + " · " + profile.name : profile.name}
         </button>)}</div></section>}

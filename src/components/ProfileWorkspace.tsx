@@ -1,6 +1,7 @@
 import { ProfileIcon } from "./ProfileIcon";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -88,6 +89,15 @@ export const ProfileWorkspace: React.FC<Props> = ({
   onToast,
 }) => {
   const [tab, setTab] = useState(initialTab);
+  const [systemRam, setSystemRam] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (isTauriDesktop()) void invoke<number | null>("system_memory_mb")
+      .then(total => { if (active) setSystemRam(total); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const ramLimit = systemRam ? Math.max(1024, Math.floor(systemRam * 0.8 / 512) * 512) : 16384;
+  const suggestedRam = systemRam ? Math.max(1024, Math.min(8192, Math.floor(systemRam / 1024) * 512)) : 4096;
   const [nameDraft, setNameDraft] = useState(profile.name);
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [loaderOptions, setLoaderOptions] = useState<LoaderVersionOption[]>([]);
@@ -385,15 +395,18 @@ export const ProfileWorkspace: React.FC<Props> = ({
           <h2 className="px-4 py-3 font-semibold">Profile settings</h2>
           <ProfileArtwork profile={profile} onSave={onSaveProfile} />
           {!profile.horizon && (
-            <div className="px-4 py-3 flex items-center justify-between gap-4">
+            <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+              <div>
               <label htmlFor="profile-ram" className="text-xs font-medium">
                 Memory ({profile.allocated_ram_mb} MB)
               </label>
+                <p className="text-xs text-muted">{systemRam ? `${(systemRam / 1024).toFixed(1)} GB detected` : "System RAM unavailable"} · Suggested {suggestedRam} MB</p>
+              </div>
               <input
                 id="profile-ram"
                 type="range"
                 min={1024}
-                max={16384}
+                max={Math.max(ramLimit, profile.allocated_ram_mb)}
                 step={512}
                 value={profile.allocated_ram_mb}
                 onChange={(e) =>
@@ -404,6 +417,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 }
                 className="w-56 max-w-[55%] accent-current"
               />
+              <button type="button" className="rounded-lg bg-elevated px-3 py-2 text-xs"
+                onClick={() => void saveGeneral({ ...profile, allocated_ram_mb: suggestedRam })}>Use suggested</button>
             </div>
           )}
         </fieldset>
@@ -538,7 +553,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </fieldset>
       </>}
 
-      {profile.horizon && (tab === "overview" || tab === "modrinth") && <HorizonPanel profile={profile} content={tab === "modrinth"} running={running} save={onSaveProfile}/>}
       {tab === "overview" && !profile.horizon && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
         running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>}
 
@@ -1009,6 +1023,9 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </div>
       )}
       </div>
+      {profile.horizon && <div hidden={tab !== "overview" && tab !== "modrinth"}>
+        <HorizonPanel key={profile.id} profile={profile} content={tab === "modrinth"} visible={tab === "overview" || tab === "modrinth"} running={running} save={onSaveProfile} />
+      </div>}
     </div>
   );
 };
