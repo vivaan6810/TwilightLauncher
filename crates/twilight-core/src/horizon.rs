@@ -5,6 +5,21 @@ use anyhow::{ensure, Context, Result};
 use std::{ffi::OsString, path::PathBuf, process::Stdio};
 use tokio::process::Command;
 
+static HELPER_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub async fn ensure_helper(http: &reqwest::Client, paths: &LauncherPaths, log: &impl Fn(String)) -> Result<()> {
+    if std::env::var_os("TWILIGHT_HORIZON_CLI").is_some() {
+        return helper(paths).map(|_| ());
+    }
+    if helper(paths).is_ok() { return Ok(()); }
+    let _install = HELPER_INSTALL.lock().await;
+    if helper(paths).is_ok() { return Ok(()); }
+    log("Downloading the official Horizon helper…".into());
+    install_helper(http, paths).await.context("Could not download the official Horizon helper")?;
+    helper(paths)?;
+    Ok(())
+}
+
 fn helper(paths: &LauncherPaths) -> Result<PathBuf> {
     let name = if cfg!(windows) { "horizon-launcher.exe" } else { "horizon-launcher" };
     let explicit = std::env::var_os("TWILIGHT_HORIZON_CLI").map(PathBuf::from);
@@ -85,7 +100,7 @@ pub async fn play(paths: &LauncherPaths, profile: &Profile, world: Option<&str>,
 }
 
 /// Install only the named CLI binary after checking GitHub's release asset digest.
-pub async fn install_helper(http: &reqwest::Client, paths: &LauncherPaths) -> Result<()> {
+async fn install_helper(http: &reqwest::Client, paths: &LauncherPaths) -> Result<()> {
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     let asset = match (std::env::consts::OS, std::env::consts::ARCH) {

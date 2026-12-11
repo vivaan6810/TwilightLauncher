@@ -40,6 +40,11 @@ export function HorizonPanel({ profile, content, running, save }: {
     output.onmessage = line => setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
     return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, output });
   }
+  async function loadReleases() {
+    const available = (await request<Release[]>("versions")).filter(release => release.available_here);
+    setVersions(available);
+    setVersion(current => available.some(release => release.tag === current) ? current : "latest");
+  }
   async function run(label: string, work: () => Promise<unknown>, success: string) {
     setLogLines([]);
     setBusy(label); setMessage(label);
@@ -83,11 +88,14 @@ export function HorizonPanel({ profile, content, running, save }: {
         <button className={control} onClick={() => void run("Installing " + hit.title, () => request("install", hit.id), "Installed " + hit.title)}>Install</button>
       </article>)}</div>
     </> : <>
-      <p className="text-sm text-muted">Install the Horizon helper, then sign in with a Microsoft account that owns Minecraft Java Edition. The sign-in code appears below.</p>
+      <p className="text-sm text-muted">Sign in with a Microsoft account that owns Minecraft Java Edition. Twilight downloads the official Horizon helper on first use. The sign-in code appears below.</p>
       <div className="flex flex-wrap gap-2">
-        <button className={control} onClick={() => void run("Downloading verified helper…", () => request("helper"), "Horizon helper ready.")}>Install or update helper</button>
-        <button className={control} onClick={() => void run("Starting sign-in…", () => request("sign_in"), "Horizon sign-in complete.")}>Sign in to Horizon</button>
-        <button className={control} onClick={() => void run("Checking releases…", async () => setVersions((await request<Release[]>("versions")).filter(v => v.available_here)), "Release list updated.")}>Refresh releases</button>
+        <button className={control} onClick={() => void run("Starting sign-in…", async () => {
+          await request("sign_in");
+          try { await loadReleases(); }
+          catch (error) { throw new Error("Signed in, but could not load Rust Edition releases. " + String(error)); }
+        }, "Horizon sign-in complete.")}>Sign in with Microsoft</button>
+        <button className={control} onClick={() => void run("Checking releases…", loadReleases, "Release list updated.")}>Refresh releases</button>
       </div>
       <div className="flex flex-wrap gap-2">
         <select aria-label="Horizon release" className={control} value={version} onChange={e => setVersion(e.target.value)}>

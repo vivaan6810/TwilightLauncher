@@ -4,7 +4,7 @@ use twilight_core::horizon;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { Helper, SignIn, Versions, Prepare, Search, Install }
+pub enum Action { SignIn, Versions, Prepare, Search, Install }
 
 #[tauri::command]
 pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, action: Action,
@@ -14,8 +14,8 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
     if !profile.horizon { return Err("Select a Rust Edition profile".into()); }
     let log = |s| { let _ = output.send(s); };
     let run = async {
+        horizon::ensure_helper(&ctx.http, &ctx.paths, &log).await?;
         match action {
-            Action::Helper => horizon::install_helper(&ctx.http, &ctx.paths).await?,
             Action::SignIn => horizon::task(&ctx.paths, &profile, &["account", "sign-in"], &log).await?,
             Action::Versions => return horizon::json(&ctx.paths, &profile, &["versions"]).await,
             Action::Prepare => horizon::prepare(&ctx.paths, &profile, &value, &log).await?,

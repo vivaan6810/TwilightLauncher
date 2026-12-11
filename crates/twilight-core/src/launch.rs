@@ -73,7 +73,10 @@ where
         anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
     }
 
-    if profile.horizon { return crate::horizon::play(paths, profile, world, stop, on_progress, on_log_line).await; }
+    if profile.horizon {
+        crate::horizon::ensure_helper(client, paths, &on_log_line).await?;
+        return crate::horizon::play(paths, profile, world, stop, on_progress, on_log_line).await;
+    }
     let account = account.context("No active Minecraft account")?;
 
     // 1. Pre-launch Rust .jar malware constant-pool scan
