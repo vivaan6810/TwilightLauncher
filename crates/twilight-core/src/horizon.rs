@@ -56,6 +56,12 @@ pub async fn sign_in(paths: &LauncherPaths, log: &impl Fn(String)) -> Result<(St
 
 pub async fn sign_out(paths: &LauncherPaths, uuid: &str) -> Result<()> {
     let uuid = uuid::Uuid::parse_str(uuid)?.simple().to_string();
+    let accounts = command_json(helper_command(paths, account_home(paths))?, &["account", "list"]).await?;
+    let present = accounts["accounts"].as_array().is_some_and(|rows| rows.iter().any(|row| {
+        row["uuid"].as_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .is_some_and(|value| value.simple().to_string() == uuid)
+    }));
+    if !present { return Ok(()); }
     command_task(helper_command(paths, account_home(paths))?, &["account", "sign-out", &uuid], &|_| {}).await
 }
 
@@ -172,6 +178,7 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
     } else {
         // The marker is stored outside Horizon's release directory. Revalidate it in case
         // Horizon's installed data was cleared while Twilight's marker remained.
+        let _guard = RELEASE_WORK.lock().await;
         let installed = json(paths, profile, &["install", version.trim()]).await?;
         let installed_tag = installed["installed"].as_str().context("Missing installed release")?;
         if installed["prepared"] != true {
@@ -324,7 +331,7 @@ case "$1 $2" in
     if test -e "$HORIZON_LAUNCHER_HOME/prepared"; then echo '{"installed":"build-1","prepared":true}'; else echo '{"installed":"build-1","prepared":false}'; fi
     ;;
   "prepare --version") touch "$HORIZON_LAUNCHER_HOME/prepared" ;;
-  "native-build --instance") exit 0 ;;
+  "native-build --instance") cp "$HORIZON_HOME/next-built-version" "$HORIZON_HOME/built-version" ;;
   "--json instance") printf '[{"id":"horizon","version":"%s"}]\n' "$(cat "$HORIZON_HOME/built-version")" ;;
   "play --instance") echo "game running"; exit 0 ;;
   *) exit 12 ;;
@@ -334,7 +341,7 @@ esac
         std::fs::create_dir(game.join("horizon-native-mods"))?;
         std::fs::write(game.join("horizon-native-mods/coordinates.hmod"), [])?;
         for version in ["native-fixture-a", "native-fixture-b"] {
-            std::fs::write(game.join("built-version"), version)?;
+            std::fs::write(game.join("next-built-version"), version)?;
             let (_sender, stop) = tokio::sync::oneshot::channel();
             assert_eq!(play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?, Some(0));
         }

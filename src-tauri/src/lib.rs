@@ -286,6 +286,48 @@ fn set_active_account(
     Ok(public_snapshot(next))
 }
 
+fn pending_horizon_sign_out(paths: &LauncherPaths) -> std::path::PathBuf {
+    paths.root.join("horizon-account").join("pending-sign-out")
+}
+
+fn write_pending_horizon_sign_out(paths: &LauncherPaths, uuid: &str) -> Result<(), String> {
+    let uuid = uuid::Uuid::parse_str(uuid).map_err(|_| "Invalid linked account ID")?.simple().to_string();
+    let path = pending_horizon_sign_out(paths);
+    let directory = path.parent().ok_or("Invalid Horizon account directory")?;
+    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let mut pending = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(pending.as_file_mut(), uuid.as_bytes()).map_err(|e| e.to_string())?;
+    pending.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+fn clear_pending_horizon_sign_out(paths: &LauncherPaths) {
+    let _ = std::fs::remove_file(pending_horizon_sign_out(paths));
+}
+
+async fn reconcile_pending_horizon_sign_out(app: AppHandle) {
+    let ctx = app.state::<AppContext>();
+    let path = pending_horizon_sign_out(&ctx.paths);
+    let Ok(uuid) = std::fs::read_to_string(&path) else { return };
+    let Ok(uuid) = uuid::Uuid::parse_str(uuid.trim()) else { return };
+    let uuid = uuid.simple().to_string();
+    let _skin_sync = ctx.skin_sync_lock.lock().await;
+    let _renewal = ctx.renewal.lock().await;
+    if twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await.is_err()
+        || twilight_core::horizon::sign_out(&ctx.paths, &uuid).await.is_err() { return; }
+    let Ok(mut state) = ctx.state.lock() else { return };
+    let mut next = state.clone();
+    let id = format!("{}{uuid}", twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+    next.accounts.retain(|account| account.id != id);
+    if !next.accounts.iter().any(|account| account.active) {
+        if let Some(first) = next.accounts.first_mut() { first.active = true; }
+    }
+    if twilight_core::save_state(&ctx.paths, &next).is_ok() {
+        *state = next;
+        clear_pending_horizon_sign_out(&ctx.paths);
+    }
+}
+
 #[tauri::command]
 async fn remove_account(
     ctx: State<'_, AppContext>,
@@ -293,9 +335,13 @@ async fn remove_account(
 ) -> Result<LauncherStateSnapshot, String> {
     let _skin_sync = ctx.skin_sync_lock.lock().await;
     let _renewal = ctx.renewal.lock().await;
-    let (previous, next) = {
+    let linked_uuid = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+    let (removed, removed_index, next) = {
         let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
-        let previous = state.clone();
+        let removed_index = state.accounts.iter().position(|account| account.id == account_id)
+            .ok_or("Account removed.")?;
+        let removed = state.accounts[removed_index].clone();
+        if let Some(uuid) = linked_uuid { write_pending_horizon_sign_out(&ctx.paths, uuid)?; }
         let mut next = state.clone();
         next.accounts.retain(|account| account.id != account_id);
         if !next.accounts.iter().any(|account| account.active) {
@@ -303,19 +349,30 @@ async fn remove_account(
                 first.active = true;
             }
         }
-        twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+        if let Err(error) = twilight_core::save_state(&ctx.paths, &next) {
+            if linked_uuid.is_some() { clear_pending_horizon_sign_out(&ctx.paths); }
+            return Err(error.to_string());
+        }
         *state = next.clone();
-        (previous, next)
+        (removed, removed_index, next)
     };
-    if let Some(uuid) = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
+    if let Some(uuid) = linked_uuid {
         if let Err(error) = twilight_core::horizon::sign_out(&ctx.paths, uuid).await {
             let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
-            twilight_core::save_state(&ctx.paths, &previous).map_err(|rollback| {
+            let mut restored = state.clone();
+            if !restored.accounts.iter().any(|account| account.id == removed.id) {
+                let mut removed = removed;
+                if restored.accounts.iter().any(|account| account.active) { removed.active = false; }
+                restored.accounts.insert(removed_index.min(restored.accounts.len()), removed);
+            }
+            twilight_core::save_state(&ctx.paths, &restored).map_err(|rollback| {
                 format!("Horizon sign-out failed ({error}); restoring the Twilight account also failed: {rollback}")
             })?;
-            *state = previous;
+            *state = restored;
+            clear_pending_horizon_sign_out(&ctx.paths);
             return Err(format!("Horizon sign-out failed; the Twilight account was kept so you can retry: {error}"));
         }
+        clear_pending_horizon_sign_out(&ctx.paths);
     }
     Ok(public_snapshot(next))
 }
@@ -945,7 +1002,8 @@ async fn launch_profile_cmd(
             .cloned()
             .ok_or_else(|| "Profile not found".to_string())?;
         let acct = if prof.horizon {
-            guard.accounts.iter().find(|a| a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX)).cloned()
+            guard.accounts.iter().find(|a| a.active && a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
+                .or_else(|| guard.accounts.iter().find(|a| a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))).cloned()
         } else {
             guard.accounts.iter().find(|a| a.active).or_else(|| guard.accounts.first()).cloned()
         };
@@ -1084,6 +1142,11 @@ pub fn run() {
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
+        })
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(reconcile_pending_horizon_sign_out(handle));
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             failure_logs::save_failure_log,

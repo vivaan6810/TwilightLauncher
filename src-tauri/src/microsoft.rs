@@ -190,7 +190,8 @@ pub async fn sign_in_microsoft(
     if let Some(a) = next
         .accounts
         .iter_mut()
-        .find(|a| a.account_type == AccountType::Microsoft && a.uuid == uuid)
+        .find(|a| a.account_type == AccountType::Microsoft && a.uuid == uuid
+            && !a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
     {
         a.username = username;
         a.access_token = Some(token);
