@@ -16,6 +16,7 @@ import {
   FolderPlus,
   Image as ImageIcon,
   Play,
+  Square,
   RefreshCw,
   Save,
   Shield,
@@ -25,7 +26,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { LauncherBridge } from "../lib/bridge";
+import { HorizonPanel } from "./HorizonPanel";
+import { InstanceTools } from "./InstanceTools";
+import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
   BOUNCE_SPRING,
   ELASTIC_SPRING,
@@ -52,6 +55,8 @@ interface Props {
   onBack: () => void;
   onLaunch: (profile: Profile) => void;
   running: boolean;
+  phase?: "preparing" | "running" | "stopping";
+  onStop: () => void;
   onSaveProfile: (updated: Profile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   onProfilesChanged: (profiles: Profile[], created?: Profile) => void;
@@ -75,7 +80,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   mcVersions,
   onBack,
   onLaunch,
-  running,
+  running, phase, onStop,
   onSaveProfile,
   onDeleteProfile,
   onProfilesChanged,
@@ -236,6 +241,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
     }
   };
 
+  const saveGeneral = (updated: Profile) => onSaveProfile(updated).catch(err => onToast(String(err)));
+
   const commitNameDraft = () => {
     const trimmed = nameDraft.trim();
     if (!trimmed) {
@@ -307,7 +314,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 {profile.mc_version}
               </span>
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-elevated border border-border text-muted capitalize">
-                {profile.loader === "none" ? "Vanilla" : profile.loader}
+                {profile.horizon ? "Rust Edition" : profile.loader === "none" ? "Vanilla" : profile.loader}
               </span>
             </div>
           </div>
@@ -316,10 +323,12 @@ export const ProfileWorkspace: React.FC<Props> = ({
             type="button"
             whileHover={{ scale: 1.04 }}
             whileTap={{ scale: 0.93 }}
-            onClick={() => onLaunch(profile)}
+            disabled={phase === "preparing" || phase === "stopping"}
+            onClick={() => phase === "running" ? onStop() : onLaunch(profile)}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-accent-fg text-xs font-semibold"
           >
-            <Play className="w-3.5 h-3.5 fill-current" /> Play
+            {phase === "running" || phase === "stopping" ? <Square size={14} fill="currentColor"/> : <Play size={14} fill="currentColor"/>}
+            {phase === "preparing" ? "Preparing…" : phase === "stopping" ? "Stopping…" : phase === "running" ? "Stop" : "Play"}
           </motion.button>
         </div>
 
@@ -345,7 +354,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                   />
                 )}
                 <Icon className="w-3.5 h-3.5 relative z-10" />
-                <span className="relative z-10">{t.label}</span>
+                <span className="relative z-10">{profile.horizon && t.id === "modrinth" ? "Add content" : t.label}</span>
               </button>
             );
           })}
@@ -360,7 +369,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
       {/* GENERAL */}
       {tab === "overview" && <>
         <ProfileWorlds key={profile.id} profile={profile} running={running} />
-        <div className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
+        <fieldset disabled={running} className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
           <ProfileArtwork profile={profile} onSave={onSaveProfile} />
           <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-xs font-medium">Name</span>
@@ -377,7 +386,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             />
           </div>
 
-          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          {!profile.horizon && <><div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="text-xs font-medium">Version</span>
               <label className="flex items-center gap-1.5 text-[11px] text-muted cursor-pointer">
@@ -393,7 +402,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             <select
               value={profile.mc_version}
               onChange={(e) =>
-                void onSaveProfile({ ...profile, mc_version: e.target.value })
+                void saveGeneral({ ...profile, mc_version: e.target.value })
               }
               className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono text-fg focus:outline-none"
             >
@@ -414,7 +423,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                     key={ldr}
                     type="button"
                     onClick={() =>
-                      void onSaveProfile({
+                      void saveGeneral({
                         ...profile,
                         loader: ldr,
                         loader_version: "latest",
@@ -440,7 +449,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 <select
                   value={profile.loader_version}
                   onChange={(e) =>
-                    void onSaveProfile({
+                    void saveGeneral({
                       ...profile,
                       loader_version: e.target.value,
                       auto_update_loader:
@@ -464,7 +473,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                   type="checkbox"
                   checked={profile.auto_update_loader}
                   onChange={(e) =>
-                    void onSaveProfile({
+                    void saveGeneral({
                       ...profile,
                       auto_update_loader: e.target.checked,
                     })
@@ -486,7 +495,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               step={512}
               value={profile.allocated_ram_mb}
               onChange={(e) =>
-                void onSaveProfile({
+                void saveGeneral({
                   ...profile,
                   allocated_ram_mb: Number(e.target.value),
                 })
@@ -495,6 +504,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             />
           </div>
 
+          </>}
           <div className="px-4 py-3 flex items-center justify-end">
             <button
               type="button"
@@ -504,11 +514,15 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <Trash2 className="w-3.5 h-3.5" /> Delete Profile
             </button>
           </div>
-        </div>
+        </fieldset>
       </>}
 
+      {profile.horizon && (tab === "overview" || tab === "modrinth") && <HorizonPanel profile={profile} content={tab === "modrinth"} running={running} save={onSaveProfile}/>}
+      {tab === "overview" && !profile.horizon && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
+        running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>}
+
       {/* MODRINTH */}
-      {tab === "modrinth" && (
+      {tab === "modrinth" && !profile.horizon && (
         <ModrinthBrowser
           scopedProfile={profile}
           profiles={allProfiles}
@@ -525,6 +539,12 @@ export const ProfileWorkspace: React.FC<Props> = ({
               editingPath ? "lg:col-span-6" : "lg:col-span-12"
             } p-4 rounded-2xl bg-surface border border-border space-y-3`}
           >
+            <div className="flex flex-wrap gap-2">
+              {[["config", "Mod configs"], ["crash-reports", "Crash reports"]].map(([dir, label]) =>
+                <button key={dir} className="rounded-lg bg-elevated px-3 py-1.5 text-xs" onClick={() => {
+                  setCurrentDir(dir); setEditingPath(null);
+                }}>{label}</button>)}
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-1.5 text-xs font-mono">
                 <button

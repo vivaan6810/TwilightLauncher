@@ -1,0 +1,58 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { LauncherBridge } from "../lib/bridge";
+import type { Profile } from "../types/launcher";
+
+type Release = { id: string; label: string };
+interface Props {
+  profile: Profile;
+  profiles: Profile[];
+  running: boolean;
+  save: (profile: Profile) => Promise<void>;
+  changed: (profiles: Profile[], selected: Profile) => void;
+  notify: (message: string) => void;
+}
+const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-xs disabled:opacity-50";
+
+export function InstanceTools({ profile, profiles, running, save, changed, notify }: Props) {
+  const [releases, setReleases] = useState<Release[]>([]);
+  const [version, setVersion] = useState("");
+  const [busy, setBusy] = useState("");
+  async function run(label: string, action: () => Promise<void>) {
+    setBusy(label);
+    try { await action(); } catch (error) { notify(String(error)); }
+    finally { setBusy(""); }
+  }
+
+  return <fieldset disabled={running || !!busy} className="space-y-4 rounded-2xl border border-border bg-surface p-4">
+    <label className="flex flex-wrap items-center gap-3 text-sm">Sync settings before launch
+      <select className={control} value={profile.settings_source ?? ""} onChange={e => {
+        const source = e.target.value || null;
+        void run("Saving…", () => save({ ...profile, settings_source: source }));
+      }}>
+        <option value="">Off</option>
+        {profiles.filter(p => p.id !== profile.id).map(p => <option key={p.id} value={p.id}>From {p.name}</option>)}
+      </select>
+    </label>
+    {profile.settings_source && <p className="text-xs text-muted">Copies keybinds, game options and resource-pack order from the selected instance. Close its game before launching this one.</p>}
+    {profile.linked_modpack_id && <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button className={control} onClick={() => void run("Loading releases…", async () => {
+          const versions = await invoke<Release[]>("linked_versions", { profileId: profile.id });
+          setReleases(versions); setVersion("");
+          if (!versions.length) notify("No downloadable releases found.");
+        })}>Browse modpack versions</button>
+        {!!releases.length && <><select aria-label="Modpack version" className={control} value={version} onChange={e => setVersion(e.target.value)}>
+          <option value="">Choose release</option>
+          {releases.map(v => <option key={v.id} disabled={v.id === profile.linked_version_id} value={v.id}>{v.label}{v.id === profile.linked_version_id ? " (installed)" : ""}</option>)}
+        </select><button className={control} disabled={!version} onClick={() => void run("Preparing instance and saving worlds…", async () => {
+          const next = await invoke<Profile>("switch_version", { profileId: profile.id, versionId: version });
+          changed((await LauncherBridge.getState()).profiles, next);
+          notify("Switched to " + next.name);
+        })}>Switch version</button></>}
+      </div>
+      {!!releases.length && <p className="text-xs text-muted">Switching saves a snapshot of each world and opens the release in a new instance with copies of your worlds. The previous instance stays in your library.</p>}
+    </div>}
+    {busy && <p role="status" className="text-xs">{busy}</p>}
+  </fieldset>;
+}

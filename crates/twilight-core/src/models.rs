@@ -163,7 +163,11 @@ pub struct Profile {
     pub created_at: String,
     pub last_played: Option<String>,
     pub total_playtime_secs: u64,
+    pub horizon: bool,
+    pub horizon_native: bool,
     pub linked_modpack_id: Option<String>,
+    pub linked_version_id: Option<String>,
+    pub settings_source: Option<String>,
 }
 
 impl Default for Profile {
@@ -183,7 +187,11 @@ impl Default for Profile {
             created_at: chrono::Utc::now().to_rfc3339(),
             last_played: None,
             total_playtime_secs: 0,
-            linked_modpack_id: None,
+            horizon: false,
+        horizon_native: false,
+        linked_modpack_id: None,
+            linked_version_id: None,
+            settings_source: None,
         }
     }
 }

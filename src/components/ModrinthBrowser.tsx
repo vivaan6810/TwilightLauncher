@@ -45,11 +45,12 @@ const CONTENT_TABS: { id: ModrinthContentKind; label: string }[] = [
 
 export const ModrinthBrowser: React.FC<Props> = ({
   scopedProfile,
-  profiles,
+  profiles: allProfiles,
   onBack,
   onProfilesChanged,
   onToast,
 }) => {
+  const profiles = allProfiles.filter(p => !p.horizon);
   const [kind, setKind] = useState<ModrinthContentKind>("mod");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);

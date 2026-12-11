@@ -118,7 +118,7 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
       </>}
       {one && desktop && <><button className={button} onClick={() => void run(async () => {
         const p=await invoke<Profile>("duplicate_profile", {profileId:one.id}); await refresh(); return "Created " + p.name;
-      })}>Duplicate</button><button className={button} onClick={() => setExporting(!exporting)}>Export .mrpack</button></>}
+      })}>Duplicate</button>{!one.horizon && <button className={button} onClick={() => setExporting(!exporting)}>Export .mrpack</button>}</>}
     </fieldset>}
     {exporting && one && <fieldset disabled={busy} className="flex flex-wrap items-center gap-3 rounded-xl bg-surface p-3 text-xs">
       <legend>Include folders from {one.name}</legend>

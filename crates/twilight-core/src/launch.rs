@@ -21,6 +21,30 @@ pub struct BuiltLaunchPlan {
     pub resolved_loader_version: Option<String>,
 }
 
+#[cfg(target_os = "linux")]
+fn find_wrapper(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn ignores_missing_and_non_executable_wrappers() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let command = dir.path().join("gamemoderun");
+    let path = dir.path().as_os_str();
+    assert!(find_wrapper("gamemoderun", path).is_none());
+    std::fs::write(&command, b"#!/bin/sh").unwrap();
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(find_wrapper("gamemoderun", path).is_none());
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(find_wrapper("gamemoderun", path), Some(command));
+}
+
 /// Prepares and spawns Minecraft with:
 /// - Auto-updated Mod Loader (if `profile.auto_update_loader` is enabled)
 /// - Automatic Portable Java Runtime (`shared/java/temurin-*`)
@@ -33,11 +57,12 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     paths: &LauncherPaths,
     settings: &LauncherSettings,
     profile: &mut Profile,
-    account: &Account,
+    account: Option<&Account>,
     world: Option<&str>,
+    stop: tokio::sync::oneshot::Receiver<()>,
     mut on_progress: F,
     on_log_line: L,
-) -> Result<i32>
+) -> Result<Option<i32>>
 where
     F: FnMut(String, f32) + Send,
     L: Fn(String) + Send + Sync + 'static,
@@ -47,6 +72,12 @@ where
     if let Some(world) = world {
         anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
     }
+
+    if profile.horizon {
+        crate::horizon::ensure_helper(client, paths, &on_log_line).await?;
+        return crate::horizon::play(paths, profile, world, stop, on_progress, on_log_line).await;
+    }
+    let account = account.context("No active Minecraft account")?;
 
     // 1. Pre-launch Rust .jar malware constant-pool scan
     if settings.shield.jar_scanner {
@@ -233,19 +264,24 @@ where
     let mut program = java_rt.executable_path.clone();
     let mut final_args = combined_args;
 
-    if cfg!(target_os = "linux") {
-        if settings.linux_gaming.mangohud {
-            final_args.insert(0, program);
-            program = "mangohud".to_string();
-        }
-        if settings.linux_gaming.feral_gamemode {
-            final_args.insert(0, program);
-            program = "gamemoderun".to_string();
+    #[cfg(target_os = "linux")]
+    for (enabled, wrapper) in [
+        (settings.linux_gaming.mangohud, "mangohud"),
+        (settings.linux_gaming.feral_gamemode, "gamemoderun"),
+    ] {
+        if enabled {
+            if let Some(path) = std::env::var_os("PATH").and_then(|path| find_wrapper(wrapper, &path)) {
+                final_args.insert(0, program);
+                program = path.to_string_lossy().into_owned();
+            } else {
+                on_log_line(format!("Skipping optional {wrapper}: executable unavailable on PATH."));
+            }
         }
     }
 
-
     let mut cmd = Command::new(&program);
+    #[cfg(unix)]
+    cmd.process_group(0);
     cmd.args(&final_args)
         .current_dir(&profile_dir)
         .stdout(std::process::Stdio::piped())
@@ -263,7 +299,7 @@ where
 
     let mut child = cmd
         .spawn()
-        .with_context(|| format!("Failed spawning game command `{program}`"))?;
+        .map_err(|err| anyhow::anyhow!("Failed spawning game command `{program}`: {err}"))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -276,7 +312,8 @@ where
         activity.lock().unwrap().observe(&line, now());
         on_log_line(line);
     };
-    let wait = drain_pipes_with_exit(stdout, stderr, child.wait(), POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
+    let wait_game = wait_for_game(&mut child, stop);
+    let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
     tokio::pin!(wait);
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -291,13 +328,66 @@ where
     if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
         eprintln!("Could not save final playtime: {error}");
     }
-    Ok(status?.code().unwrap_or(-1))
+    Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
+}
+
+pub(crate) async fn wait_for_game(
+    child: &mut tokio::process::Child,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    tokio::select! {
+        biased;
+        result = child.wait() => result.map(Some),
+        Ok(()) = &mut stop => {
+            if let Some(pid) = child.id() {
+                // Give the JVM time to run its shutdown hooks before forcing exit.
+                #[cfg(unix)]
+                let mut request = {
+                    let mut cmd = Command::new("/bin/kill");
+                    cmd.args(["-TERM", "--", &format!("-{pid}")]);
+                    cmd
+                };
+                #[cfg(windows)]
+                let mut request = {
+                    let mut cmd = Command::new("taskkill.exe");
+                    cmd.args(["/T", "/PID", &pid.to_string()]);
+                    cmd.creation_flags(0x08000000);
+                    cmd
+                };
+                request.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+                let grace = async {
+                    if request.status().await?.success() { child.wait().await?; }
+                    Ok::<_, std::io::Error>(())
+                };
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(15), grace).await;
+            }
+            if child.try_wait()?.is_none() { child.kill().await?; }
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn stop_reaps_only_the_selected_child_and_preserves_real_exit_codes() -> Result<()> {
+    let mut selected = Command::new("sleep").arg("60").process_group(0).kill_on_drop(true).spawn()?;
+    let mut other = Command::new("sleep").arg("60").process_group(0).kill_on_drop(true).spawn()?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tx.send(()).unwrap();
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(5), wait_for_game(&mut selected, rx)).await??.is_none());
+    assert!(selected.try_wait()?.is_some());
+    assert!(other.try_wait()?.is_none());
+    other.kill().await?;
+    let mut crashed = Command::new("sh").args(["-c", "exit 7"]).spawn()?;
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    assert_eq!(wait_for_game(&mut crashed, rx).await?.and_then(|s| s.code()), Some(7));
+    Ok(())
 }
 
 const MAX_LOG_LINE_BYTES: usize = 8192;
 const POST_EXIT_PIPE_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-async fn drain_pipes_with_exit<Out, Err, WaitFut, T>(
+pub(crate) async fn drain_pipes_with_exit<Out, Err, WaitFut, T>(
     stdout: Option<Out>,
     stderr: Option<Err>,
     wait_fut: WaitFut,

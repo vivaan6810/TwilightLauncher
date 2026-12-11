@@ -9,6 +9,12 @@ const EDITABLE_EXTENSIONS: &[&str] = &[
     "toml", "json", "json5", "properties", "txt", "cfg", "conf", "yml", "yaml", "ini", "mcmeta",
 ];
 
+fn is_report_path(relative: &Path) -> bool {
+    relative.iter().next()
+        .and_then(|part| part.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("crash-reports"))
+}
+
 pub fn list_profile_directory(
     paths: &LauncherPaths,
     profile_id: &str,
@@ -42,14 +48,16 @@ pub fn list_profile_directory(
             .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
             .unwrap_or_default();
 
+        let rel_is_report_folder = is_report_path(Path::new(&rel));
+        let report = rel_is_report_folder && ext == "txt";
         nodes.push(FileNode {
             name,
             relative_path: rel,
             is_dir: meta.is_dir(),
             size_bytes: if meta.is_dir() { 0 } else { meta.len() },
             modified_at,
-            editable_config: !meta.is_dir() && EDITABLE_EXTENSIONS.contains(&ext.as_str()),
-            readable_log: !meta.is_dir() && ext == "log",
+            editable_config: !rel_is_report_folder && !meta.is_dir() && EDITABLE_EXTENSIONS.contains(&ext.as_str()),
+            readable_log: !meta.is_dir() && (report || ext == "log"),
             is_archive: !meta.is_dir() && ext == "zip",
         });
     }
@@ -225,6 +233,8 @@ pub fn read_profile_text_file(
     relative_path: &str,
 ) -> Result<String> {
     let target = paths.resolve_inside_profile(profile_id, relative_path)?;
+    let root = paths.instances_dir().canonicalize()?.join(profile_id);
+    anyhow::ensure!(target.canonicalize()? == target && target.starts_with(root), "Linked file unavailable");
     let meta = std::fs::metadata(&target)?;
     anyhow::ensure!(
         meta.len() <= 4 * 1024 * 1024,
@@ -253,11 +263,34 @@ pub fn write_profile_text_file(
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    anyhow::ensure!(ext != "log", "Log files are read-only");
-    if let Some(p) = target.parent() {
-        std::fs::create_dir_all(p)?;
+    let root = paths.instances_dir().canonicalize()?.join(profile_id);
+    let parent = target.parent().context("Missing parent")?;
+    let relative = parent.strip_prefix(&root).context("Linked file unavailable")?;
+    anyhow::ensure!(root.canonicalize()? == root, "Linked profile unavailable");
+    anyhow::ensure!(EDITABLE_EXTENSIONS.contains(&ext.as_str()) && !is_report_path(relative), "File is read-only");
+    anyhow::ensure!(content.len() <= 4 * 1024 * 1024, "File exceeds the editor size limit");
+    let mut dir = root.clone();
+    for part in relative.components() {
+        dir.push(part);
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            result => result?,
+        }
+        anyhow::ensure!(dir.canonicalize()? == dir && dir.is_dir(), "Linked directory unavailable");
     }
-    std::fs::write(target, content)?;
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    match target.symlink_metadata() {
+        Ok(meta) => {
+            anyhow::ensure!(meta.is_file() && target.canonicalize()? == target, "Linked file unavailable");
+            tmp.as_file().set_permissions(meta.permissions())?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    tmp.write_all(content.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(target)?;
     Ok(())
 }
 
@@ -318,4 +351,20 @@ pub fn list_profile_screenshots(
 
     items.sort_by(|a, b| b.captured_at.cmp(&a.captured_at));
     Ok(items)
+}
+
+#[test]
+fn mixed_case_crash_reports_are_read_only() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = LauncherPaths::from_root(temp.path().to_path_buf())?;
+    let folder = "Crash-Reports/archive";
+    let dir = paths.ensure_profile_layout("demo")?.join(folder);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("report.txt"), "original")?;
+    let entries = list_profile_directory(&paths, "demo", folder)?;
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].readable_log && !entries[0].editable_config);
+    assert!(write_profile_text_file(&paths, "demo", &entries[0].relative_path, "edit").is_err());
+    assert_eq!(std::fs::read_to_string(dir.join("report.txt"))?, "original");
+    write_profile_text_file(&paths, "demo", "config/crash-reports.txt", "allowed")
 }

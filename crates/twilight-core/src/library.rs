@@ -56,6 +56,7 @@ pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
 
 pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) -> Result<String> {
     let root = checked_root(paths, &profile.id)?;
+    ensure!(!profile.horizon, "Rust Edition profiles cannot be exported as Java modpacks");
     let dir = paths.root.join("exports");
     fs::create_dir_all(&dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
@@ -135,5 +136,140 @@ mod tests {
         assert_eq!(fs::read(imported_dir.join("config/options.txt")).unwrap(), b"example");
         assert!(!imported_dir.join("saves/World").exists());
         assert_eq!(imported.mc_version, profile.mc_version);
+    }
+}
+
+pub fn validate_settings_source(profile: &Profile, profiles: &[Profile]) -> Result<()> {
+    let mut seen = std::collections::HashSet::from([profile.id.as_str()]);
+    let mut source = profile.settings_source.as_deref();
+    while let Some(id) = source {
+        ensure!(seen.insert(id), "Settings sources cannot form a cycle");
+        source = profiles.iter().find(|p| p.id == id)
+            .context("Settings source no longer exists")?.settings_source.as_deref();
+    }
+    Ok(())
+}
+
+// Minecraft uses the version field to migrate settings. Keep that marker and
+// installation-specific values local to the receiving instance.
+fn shared_option(key: &str) -> bool {
+    !matches!(key, "" | "version" | "lastServer" | "fullscreenResolution")
+}
+
+pub fn sync_options(paths: &LauncherPaths, source: &str, target: &str) -> Result<()> {
+    ensure!(source != target, "Select another settings source");
+    let read = |path: &Path| -> Result<String> {
+        let file = fs::File::open(path)?;
+        ensure!(file.metadata()?.is_file(), "Expected a regular options.txt");
+        let mut text = String::new();
+        file.take((1 << 20) + 1).read_to_string(&mut text)?;
+        ensure!(text.len() <= 1 << 20, "options.txt exceeds 1 MiB");
+        Ok(text)
+    };
+    let input = checked_root(paths, source)?.join("options.txt");
+    ensure!(input.is_file() && input.canonicalize()? == input, "Launch the source instance and close Minecraft to generate options.txt");
+    let input = read(&input)?;
+    let root = checked_root(paths, target)?;
+    let output = root.join("options.txt");
+    let previous = match output.symlink_metadata() {
+        Ok(meta) => { ensure!(meta.is_file(), "Expected a regular options.txt"); read(&output)? }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let mut shared = std::collections::BTreeMap::new();
+    for (key, value) in input.lines().filter_map(|s| s.split_once(':')) {
+        if shared_option(key) { shared.insert(key, value); }
+    }
+    ensure!(!shared.is_empty(), "Source has no settings to sync");
+    let mut tmp = tempfile::NamedTempFile::new_in(root)?;
+    for line in previous.lines() {
+        if !line.split_once(':').is_some_and(|(key, _)| shared.contains_key(key)) {
+            writeln!(tmp, "{line}")?;
+        }
+    }
+    for (key, value) in shared { writeln!(tmp, "{key}:{value}")?; }
+    tmp.as_file().sync_all()?;
+    ensure!(tmp.as_file().metadata()?.len() <= 1 << 20, "Merged options exceed 1 MiB");
+    tmp.persist(output)?;
+    Ok(())
+}
+
+pub fn transfer_worlds(paths: &LauncherPaths, source: &Profile, target: &Profile) -> Result<()> {
+    let worlds = checked_root(paths, &source.id)?.join("saves");
+    ensure!(worlds.canonicalize()? == worlds, "Linked saves directory");
+    let destination = checked_root(paths, &target.id)?.join("saves");
+    for entry in fs::read_dir(worlds)? {
+        let entry = entry?;
+        ensure!(!entry.file_type()?.is_symlink(), "Linked world folder");
+        if !entry.file_type()?.is_dir() { continue; }
+        let name = entry.file_name().into_string().map_err(|_| anyhow::anyhow!("Unsupported world name"))?;
+        crate::snapshots::save(paths, &source.id, &source.name, &name)?;
+        let to = destination.join(&name);
+        ensure!(!to.exists(), "Selected release already contains a world named {name}");
+        fs::create_dir(&to)?;
+        let from = entry.path();
+        for item in WalkDir::new(&from).min_depth(1) {
+            let item = item?;
+            let relative = item.path().strip_prefix(&from)?;
+            if relative == Path::new("session.lock") { continue; }
+            let path = to.join(relative);
+            if item.file_type().is_dir() { fs::create_dir(path)?; }
+            else {
+                ensure!(item.file_type().is_file(), "Unsupported world entry");
+                fs::copy(item.path(), path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod instance_tool_tests {
+    use super::*;
+
+    #[test]
+    fn validates_settings_sources_against_the_current_library() {
+        let mut first = Profile::default();
+        let mut second = Profile::default();
+        first.settings_source = Some(second.id.clone());
+        assert!(validate_settings_source(&first, &[second.clone()]).is_ok());
+        assert!(validate_settings_source(&first, &[]).is_err());
+        second.settings_source = Some(first.id.clone());
+        assert!(validate_settings_source(&first, &[second]).is_err());
+        first.settings_source = Some(first.id.clone());
+        assert!(validate_settings_source(&first, &[]).is_err());
+    }
+
+    #[test]
+    fn sync_merges_bindings_and_pack_order_and_keeps_local_values() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().into())?;
+        let source = paths.ensure_profile_layout("source")?;
+        let target = paths.ensure_profile_layout("target")?;
+        fs::write(source.join("options.txt"), "version:100\nkey_key.jump:key.keyboard.r\nresourcePacks:[\"a\",\"b\"]\n")?;
+        fs::write(target.join("options.txt"), "version:200\nkey_key.jump:old\nmod:local\n")?;
+        sync_options(&paths, "source", "target")?;
+        let result = fs::read_to_string(target.join("options.txt"))?;
+        assert_eq!(result, "version:200\nmod:local\nkey_key.jump:key.keyboard.r\nresourcePacks:[\"a\",\"b\"]\n");
+        Ok(())
+    }
+
+    #[test]
+    fn switching_copies_world_and_records_restorable_snapshot() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().into())?;
+        let (source, target) = (Profile::default(), Profile::default());
+        let old = paths.ensure_profile_layout(&source.id)?.join("saves/World");
+        fs::create_dir(&old)?;
+        fs::write(old.join("level.dat"), b"world")?;
+        let new = paths.ensure_profile_layout(&target.id)?.join("saves/World");
+        transfer_worlds(&paths, &source, &target)?;
+        assert_eq!(fs::read(new.join("level.dat"))?, b"world");
+        assert_eq!(fs::read(old.join("level.dat"))?, b"world");
+        let saves = crate::snapshots::list(&paths)?;
+        assert_eq!(saves.len(), 1);
+        let restored = crate::snapshots::restore(&paths, &target.id, saves[0].id)?;
+        assert!(new.parent().unwrap().join(restored).join("level.dat").is_file());
+        Ok(())
     }
 }

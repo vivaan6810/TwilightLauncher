@@ -356,11 +356,17 @@ pub async fn install_modpack_as_new_profile(
     let latest = versions
         .first()
         .context("Modpack project has no published versions")?;
-    let mrpack_file = latest
+    install_pack_version(client, paths, latest, custom_profile_name, default_ram_mb).await
+}
+
+pub async fn install_pack_version(
+    client: &reqwest::Client, paths: &LauncherPaths, version: &ModrinthProjectVersion,
+    custom_profile_name: Option<String>, default_ram_mb: u32,
+) -> Result<Profile> {
+    let mrpack_file = version
         .files
         .iter()
         .find(|f| f.filename.ends_with(".mrpack"))
-        .or_else(|| latest.files.first())
         .context("No .mrpack archive found in Modrinth release")?;
 
     let pack_http = pack_client()?;
@@ -373,7 +379,12 @@ pub async fn install_modpack_as_new_profile(
         archive_bytes.extend_from_slice(&chunk);
     }
 
-    import_archive(client, paths, archive_bytes, Some(project_id), custom_profile_name, default_ram_mb).await
+    use sha1::{Digest, Sha1};
+    let expected = mrpack_file.hashes.sha1.as_deref().context("Missing archive checksum")?;
+    anyhow::ensure!(hex::encode(Sha1::digest(&archive_bytes)).eq_ignore_ascii_case(expected), "Archive checksum mismatch");
+    let mut profile = import_archive(client, paths, archive_bytes, Some(&version.project_id), custom_profile_name, default_ram_mb).await?;
+    profile.linked_version_id = Some(version.id.clone());
+    Ok(profile)
 }
 
 fn supported_pack_url(url: &reqwest::Url) -> bool {
@@ -464,7 +475,11 @@ pub async fn import_archive(
         created_at: chrono::Utc::now().to_rfc3339(),
         last_played: None,
         total_playtime_secs: 0,
+        horizon: false,
+        horizon_native: false,
         linked_modpack_id: project_id.map(str::to_owned),
+        linked_version_id: None,
+        settings_source: None,
     })
 }
 

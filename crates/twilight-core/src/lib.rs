@@ -249,6 +249,8 @@ mod tests {
         std::fs::write(prof_dir.join("logs/latest.log"), b"[main/INFO]: Ready \xff\n").unwrap();
         std::fs::write(prof_dir.join("options.txt"), b"fov:0.0\n").unwrap();
 
+        files::write_profile_text_file(&paths, "prof-logs", "config/new/nested.cfg", "created").unwrap();
+        assert_eq!(std::fs::read_to_string(prof_dir.join("config/new/nested.cfg")).unwrap(), "created");
         let log_nodes = files::list_profile_directory(&paths, "prof-logs", "logs").unwrap();
         assert_eq!(log_nodes.len(), 1);
         assert!(!log_nodes[0].editable_config);
@@ -269,3 +271,4 @@ mod tests {
 }
 
 pub mod library;
+pub mod horizon;
