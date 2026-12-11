@@ -1026,6 +1026,7 @@ pub fn run() {
             failure_logs::save_failure_log,
             failure_logs::open_failure_log,
             horizon::horizon_action,
+            horizon::open_horizon_sign_in_page,
             library::recent_worlds,
             library::linked_versions,
             library::switch_version,
