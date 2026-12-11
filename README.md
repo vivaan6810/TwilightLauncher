@@ -2,7 +2,7 @@
 
 > **Ultra-lightweight, strict monotone Minecraft: Java Edition launcher built from scratch with Rust, Tauri v2, and React.**
 
-[![Build & Release TwilightLauncher](https://github.com/vivo6810/minecraftlauncher/actions/workflows/build.yml/badge.svg)](https://github.com/vivo6810/minecraftlauncher/actions/workflows/build.yml)
+[![Build & Release TwilightLauncher](https://github.com/vivaan6810/TwilightLauncher/actions/workflows/build.yml/badge.svg)](https://github.com/vivaan6810/TwilightLauncher/actions/workflows/build.yml)
 
 ---
 

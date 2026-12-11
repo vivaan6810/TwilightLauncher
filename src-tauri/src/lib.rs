@@ -1050,7 +1050,7 @@ pub fn run() {
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
     let initial_state = twilight_core::load_or_init_state(&paths).expect("Failed loading TwilightLauncher state");
     let http = reqwest::Client::builder()
-        .user_agent(concat!("TwilightLauncher/", env!("CARGO_PKG_VERSION"), " (github.com/vivo6810/minecraftlauncher)"))
+        .user_agent(concat!("TwilightLauncher/", env!("CARGO_PKG_VERSION"), " (github.com/vivaan6810/TwilightLauncher)"))
         .build()
         .expect("Failed building HTTP client");
 

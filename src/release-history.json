@@ -10,7 +10,8 @@
     "changed": [
       "The full profile library has its own page. The Content tab lists installed packs and mods, and profile settings now includes configuration and backups.",
       "Java profile settings display detected, suggested and maximum RAM in GB.",
-      "Linux gaming controls appear only on Linux."
+      "Linux gaming controls appear only on Linux.",
+      "The updater uses the renamed TwilightLauncher repository and verifies release checksums."
     ],
     "removed": ["Removed the Twilight Shield tab, mod scanner and security toggles."]
   },

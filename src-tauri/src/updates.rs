@@ -9,8 +9,8 @@ use tauri::{
     State,
 };
 
-const LATEST: &str = "https://api.github.com/repos/vivaan6810/minecraftlauncher/releases/latest";
-const RELEASE_DOWNLOADS: &str = "https://github.com/vivaan6810/minecraftlauncher/releases/download/";
+const LATEST: &str = "https://api.github.com/repos/vivaan6810/TwilightLauncher/releases/latest";
+const RELEASE_DOWNLOADS: &str = "https://github.com/vivaan6810/TwilightLauncher/releases/download/";
 
 #[derive(Deserialize)]
 struct Release {
