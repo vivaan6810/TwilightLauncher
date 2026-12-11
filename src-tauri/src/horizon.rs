@@ -4,7 +4,7 @@ use twilight_core::horizon;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { SignIn, Versions, Prepare, Search, Install, Installed, Worlds, DataPacks }
+pub enum Action { SignIn, Versions, Prepare, Search, Install, Installed, Worlds, DataPacks, Setup }
 
 #[tauri::command]
 pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
@@ -12,10 +12,8 @@ pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
         return Err("Unsupported Microsoft sign-in page.".into());
     }
     let mut browser = crate::microsoft::open_browser(&url)?;
-    match browser.wait().await {
-        Ok(status) if status.success() => Ok(()),
-        _ => Err("Could not open your web browser.".into()),
-    }
+    tokio::spawn(async move { let _ = browser.wait().await; });
+    Ok(())
 }
 
 #[tauri::command]
@@ -29,9 +27,40 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
         horizon::ensure_helper(&ctx.http, &ctx.paths, &log).await?;
         match action {
             Action::SignIn => horizon::task(&ctx.paths, &profile, &["account", "sign-in"], &log).await?,
+            Action::Setup => {
+                let account = horizon::json(&ctx.paths, &profile, &["account", "list"]).await?;
+                let prepared = ctx.paths.root.join("horizon-runtime").join(&profile.id)
+                    .join("twilight-prepared").is_file();
+                return Ok(serde_json::json!({ "signed_in": account["owner"] == true, "prepared": prepared }));
+            }
             Action::Versions => return horizon::json(&ctx.paths, &profile, &["versions"]).await,
             Action::Prepare => horizon::prepare(&ctx.paths, &profile, &value, &log).await?,
-            Action::Installed => return horizon::json(&ctx.paths, &profile, &["mods", "list", "--instance", "horizon"]).await,
+            Action::Installed => {
+                if matches!(kind.as_str(), "resource" | "shader") {
+                    return horizon::json(&ctx.paths, &profile, &["packs", "list", "--kind", &kind, "--instance", "horizon"]).await;
+                }
+                let mut packs = horizon::json(&ctx.paths, &profile, &["mods", "list", "--instance", "horizon"]).await?;
+                let path = ctx.paths.profile_dir(&profile.id)?.join("horizon-mods.txt");
+                let settings = match tokio::fs::read_to_string(path).await {
+                    Ok(text) => text,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+                    Err(error) => return Err(error.into()),
+                };
+                if let Some(rows) = packs.as_array_mut() {
+                    for row in rows.iter_mut().filter(|row| row["kind"] == "mod") {
+                        let enabled = row["file"].as_str().and_then(|file| {
+                            let name = file.strip_prefix("horizon-mods/")
+                                .or_else(|| file.strip_prefix("horizon-native-mods/"))?;
+                            let id = name.strip_suffix(".hmod").unwrap_or(name);
+                            let key = format!("mod.{id}");
+                            Some(settings.lines().filter_map(|line| line.split_once(':'))
+                                .any(|(name, value)| name.trim() == key && value.trim() == "true"))
+                        });
+                        row["enabled"] = serde_json::json!(enabled);
+                    }
+                }
+                return Ok(packs);
+            }
             Action::Worlds => return horizon::json(&ctx.paths, &profile, &["worlds", "list", "--instance", "horizon"]).await,
             Action::DataPacks => return horizon::json(&ctx.paths, &profile, &["worlds", "datapack-list", "--instance", "horizon", "--", &value]).await,
             Action::Search => {

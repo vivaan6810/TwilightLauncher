@@ -9,11 +9,13 @@ use tauri::{
     State,
 };
 
-const LATEST: &str = "https://api.github.com/repos/vivo6810/minecraftlauncher/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/vivaan6810/minecraftlauncher/releases/latest";
+const RELEASE_DOWNLOADS: &str = "https://github.com/vivaan6810/minecraftlauncher/releases/download/";
 
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 #[derive(Deserialize)]
@@ -83,7 +85,7 @@ fn matches_asset(name: &str, package: Package, arch: &str) -> bool {
         }
 }
 
-async fn latest(http: &Client) -> Result<Option<(Version, Package, Asset)>, String> {
+async fn latest(http: &Client) -> Result<Option<(Version, Package, Asset, String)>, String> {
     let Some(package) = installed() else {
         return Ok(None);
     };
@@ -113,7 +115,7 @@ async fn latest(http: &Client) -> Result<Option<(Version, Package, Asset)>, Stri
     if assets.next().is_some() {
         return Err("Ambiguous update package.".into());
     }
-    Ok(Some((version, package, asset)))
+    Ok(Some((version, package, asset, release.body.unwrap_or_default())))
 }
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -124,18 +126,20 @@ pub struct AvailableUpdate {
     version: String,
     previous_failure: bool,
     pending: bool,
+    size: u64,
+    changelog: String,
 }
 
 #[tauri::command]
 pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
     if installed() == Some(Package::Portable) && portable_pending(&portable_lock(&ctx.paths.root)) {
-        return Ok(Some(AvailableUpdate { version: String::new(), previous_failure: false, pending: true }));
+        return Ok(Some(AvailableUpdate { version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
     }
-    Ok(latest(&ctx.http).await?.map(|(v, kind, _)| {
+    Ok(latest(&ctx.http).await?.map(|(v, kind, asset, changelog)| {
         let version = v.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
         let previous_failure = kind == Package::Portable && dir.join("portable-failed").is_file();
-        AvailableUpdate { version, previous_failure, pending: false }
+        AvailableUpdate { version, previous_failure, pending: false, size: asset.size, changelog }
     }))
 }
 
@@ -148,13 +152,31 @@ fn portable_pending(lock: &std::path::Path) -> bool {
     matches!(std::fs::File::open(lock), Err(e) if e.raw_os_error() == Some(32))
 }
 
+fn previous_image(path: &std::path::Path) -> PathBuf {
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".previous");
+    backup.into()
+}
+
+#[tauri::command]
+pub fn can_restore_appimage() -> bool {
+    image_path().is_some_and(|path| previous_image(&path).is_file())
+}
+
+#[tauri::command]
+pub fn restore_appimage(ctx: State<'_, AppContext>) -> Result<(), String> {
+    let _guard = ctx.updating.try_lock().map_err(|_| "An update is already running.")?;
+    let path = image_path().ok_or("AppImage location unavailable.")?;
+    std::fs::rename(previous_image(&path), &path).map_err(err)
+}
+
 #[tauri::command]
 pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Result<(), String> {
     let _guard = ctx
         .updating
         .try_lock()
         .map_err(|_| "An update is already running.")?;
-    let (available, kind, asset) = latest(&ctx.http).await?.ok_or("Update unavailable.")?;
+    let (available, kind, asset, _) = latest(&ctx.http).await?.ok_or("Update unavailable.")?;
     if available.to_string() != version {
         return Err("The release changed. Reopen the launcher to check again.".into());
     }
@@ -169,7 +191,7 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
         .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
         || !asset
             .browser_download_url
-            .starts_with("https://github.com/vivo6810/minecraftlauncher/releases/download/")
+            .starts_with(RELEASE_DOWNLOADS)
     {
         return Err("Unexpected release asset.".into());
     }
@@ -246,6 +268,27 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
         }
         staged.keep().map_err(err)?;
         return Ok(());
+    }
+    if kind == Package::Image {
+        if asset.name.ends_with("-Slim.AppImage") {
+            let check = tokio::time::timeout(Duration::from_secs(30),
+                tokio::process::Command::new(temp.path())
+                    .env_remove("APPIMAGE")
+                    .env_remove("APPDIR")
+                    .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+                    .arg("--twilight-check-deps")
+                    .kill_on_drop(true)
+                    .output()
+            ).await.map_err(|_| "Checking AppImage dependencies timed out.")?.map_err(err)?;
+            if !check.status.success() {
+                return Err(format!("The new AppImage cannot start on this system. {}", String::from_utf8_lossy(&check.stderr).trim()));
+            }
+        }
+        let parent = dest.parent().ok_or("Missing installation directory.")?;
+        let backup = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
+        std::fs::copy(&dest, backup.path()).map_err(err)?;
+        backup.as_file().sync_all().map_err(err)?;
+        backup.persist(previous_image(&dest)).map_err(err)?;
     }
     temp.persist(&dest).map_err(err)?;
     let handoff = match kind {

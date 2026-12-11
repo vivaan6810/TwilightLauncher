@@ -17,6 +17,36 @@ use twilight_core::models::{
 };
 use twilight_core::paths::LauncherPaths;
 
+#[tauri::command]
+async fn system_memory_mb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let info = tokio::fs::read_to_string("/proc/meminfo").await.ok()?;
+        let kb: u64 = info.lines()
+            .find_map(|line| line.strip_prefix("MemTotal:"))?
+            .split_whitespace().next()?.parse().ok()?;
+        Some(kb / 1024)
+    }
+    #[cfg(windows)]
+    {
+        let output = tokio::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
+            .output().await.ok()?;
+        let bytes: u64 = std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()?;
+        output.status.success().then_some(bytes / 1_048_576)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let output = tokio::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"]).output().await.ok()?;
+        let bytes: u64 = std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()?;
+        output.status.success().then_some(bytes / 1_048_576)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+    { None }
+}
+
 pub struct AppContext {
     pub paths: LauncherPaths,
     pub http: reqwest::Client,
@@ -1037,6 +1067,9 @@ pub fn run() {
             play_history,
             updates::check_update,
             updates::install_update,
+            updates::can_restore_appimage,
+            updates::restore_appimage,
+            system_memory_mb,
             save_world,
             list_world_saves,
             restore_world_save,

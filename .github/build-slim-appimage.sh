@@ -23,21 +23,62 @@ cat > "$appdir/AppRun" <<'EOF'
 set -eu
 appdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 launcher="$appdir/usr/bin/twilight-launcher"
-if ! dependencies=$(LC_ALL=C ldd "$launcher" 2>&1); then
-    printf '%s\n' "$dependencies" >&2
-    exit 1
-fi
+offer_restore() {
+    if [ -z "${APPIMAGE:-}" ] || [ ! -f "$APPIMAGE.previous" ]; then return; fi
+    printf 'Restore previous version: rename %s to %s.\n' "$APPIMAGE.previous" "$APPIMAGE" >&2
+    question='Twilight could not start. Restore the previous AppImage?'
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --question --title='Twilight Launcher' --text="$question" || return
+    elif command -v kdialog >/dev/null 2>&1; then
+        kdialog --title 'Twilight Launcher' --yesno "$question" || return
+    elif command -v xmessage >/dev/null 2>&1; then
+        xmessage -center -buttons 'Restore:0,Cancel:1' "$question" || return
+    else
+        return
+    fi
+    mv -f -- "$APPIMAGE.previous" "$APPIMAGE"
+}
+check_only=false
+if [ "${1:-}" = "--twilight-check-deps" ]; then check_only=true; fi
+dependencies=$(LC_ALL=C ldd "$launcher" 2>&1) || load_error=$dependencies
 missing=$(printf '%s\n' "$dependencies" | awk '/=> not found|version .* not found/ {print}')
+missing=${load_error:-$missing}
 if [ -n "$missing" ]; then
+    distro=$(awk -F= '/^ID=/{gsub(/"/,"",$2); print $2; exit}' /etc/os-release 2>/dev/null || :)
+    case "$distro" in
+        arch|cachyos|endeavouros|manjaro) install_command='sudo pacman -S --needed webkit2gtk-4.1 gtk3' ;;
+        debian|ubuntu|linuxmint|pop) install_command='sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0' ;;
+        fedora) install_command='sudo dnf install webkit2gtk4.1 gtk3' ;;
+        opensuse*) install_command='sudo zypper install libwebkit2gtk-4_1-0 libgtk-3-0' ;;
+        *) install_command='Install WebKitGTK 4.1 and GTK 3 through your distro, or use the DEB/RPM.' ;;
+    esac
     message=$(printf '%s\n\n%s\n\n%s\n' \
         'Twilight Launcher Slim needs compatible system libraries.' \
         "$missing" \
-        'Install WebKitGTK 4.1 and GTK 3 with your Linux package manager, or use the DEB/RPM to resolve dependencies.')
+        "$install_command")
+    if ! "$check_only" && [ -n "${APPIMAGE:-}" ] && [ -f "$APPIMAGE.previous" ]; then
+        message=$(printf '%s\n\nRestore previous version: rename %s to %s.\n' "$message" "$APPIMAGE.previous" "$APPIMAGE")
+    fi
     printf '%s\n' "$message" >&2
-    if command -v zenity >/dev/null 2>&1; then
-        zenity --error --no-markup --title='Twilight Launcher' --text="$message" || :
+    if ! "$check_only"; then
+        if command -v zenity >/dev/null 2>&1; then
+            zenity --error --no-markup --title='Twilight Launcher' --text="$message" || :
+        elif command -v kdialog >/dev/null 2>&1; then
+            kdialog --title 'Twilight Launcher' --error "$message" || :
+        elif command -v xmessage >/dev/null 2>&1; then
+            printf '%s\n' "$message" | xmessage -center -file - || :
+        fi
+        offer_restore
     fi
     exit 1
+fi
+if "$check_only"; then exit 0; fi
+if [ -n "${APPIMAGE:-}" ] && [ -f "$APPIMAGE.previous" ]; then
+    started=$(date +%s)
+    "$launcher" "$@" && exit 0
+    status=$?
+    if [ "$(($(date +%s) - started))" -lt 15 ]; then offer_restore; fi
+    exit "$status"
 fi
 exec "$launcher" "$@"
 EOF

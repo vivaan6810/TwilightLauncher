@@ -2,8 +2,12 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop } from "../lib/bridge";
 
+type Update = { version: string; previous_failure: boolean; pending: boolean; size: number; changelog: string };
+
 export function UpdatePrompt() {
-  const [version, setVersion] = useState<string | null>(null);
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [restore, setRestore] = useState(false);
+  const [canRestore, setCanRestore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
@@ -12,28 +16,65 @@ export function UpdatePrompt() {
     let timer: ReturnType<typeof setTimeout>;
     async function check() {
       try {
-        const update = await invoke<{version: string; previous_failure: boolean; pending: boolean} | null>("check_update");
-        if (!active || !update) return;
-        if (update.pending) {
+        const result = await invoke<Update | null>("check_update");
+        if (!active || !result) return;
+        if (result.pending) {
           timer = setTimeout(check, 3000);
           return;
         }
-        setVersion(update.version);
-        if (update.previous_failure) setError("The previous update failed. Close other Twilight windows, then press Continue to retry.");
+        setUpdate(result);
+        if (result.previous_failure) setError("The previous update failed. Close other Twilight windows, then retry.");
       } catch { /* Offline launches can continue normally. */ }
     }
-    if (isTauriDesktop()) void check();
+    if (isTauriDesktop()) {
+      void check();
+      void invoke<boolean>("can_restore_appimage").then(value => {
+        if (active) setCanRestore(value);
+      }).catch(() => {});
+    }
     return () => { active = false; clearTimeout(timer); };
   }, []);
-  if (!version) return null;
-  return <dialog open aria-modal="true" aria-labelledby="update-title" ref={el=>{ if (el && !el.matches(":modal")) { el.close(); el.showModal(); } }} onCancel={e=>{e.preventDefault(); if (!busy) setVersion(null);}}
-    className="fixed inset-0 m-auto w-[min(90vw,24rem)] rounded-2xl bg-surface p-6 text-fg shadow-2xl backdrop:bg-black/75">
-    <h1 id="update-title" className="launcher-heading text-2xl">Launcher needs update</h1>
-    <p role="status" className="my-4 text-sm text-muted">{error || (busy ? "Downloading and verifying the update…" : done ? "Update verified. Finish any installer, then reopen Twilight." : "Twilight Launcher "+version+" is available.")}</p>
-    <div className="flex gap-2"><button disabled={busy || done} className="rounded-xl bg-accent px-4 py-2 text-accent-fg" onClick={async()=>{
-      setBusy(true); setError("");
-      try { await invoke("install_update", {version}); setDone(true); }
-      catch(e) { setError(String(e)); } finally { setBusy(false); }
-    }}>Continue</button><button disabled={busy} className="rounded-xl bg-elevated px-4 py-2" onClick={()=>setVersion(null)}>Skip</button></div>
+  function close() {
+    setUpdate(null);
+    setRestore(false);
+    setDone(false);
+    setError("");
+  }
+  if (!update && !restore) return canRestore ? <button type="button"
+    className="fixed bottom-3 right-4 z-30 rounded-lg border border-border bg-surface px-3 py-2 text-xs"
+    onClick={() => setRestore(true)}>Restore previous version</button> : null;
+
+  async function apply() {
+    setBusy(true);
+    setError("");
+    try {
+      if (restore) {
+        await invoke("restore_appimage");
+        setCanRestore(false);
+      } else if (update) {
+        await invoke("install_update", { version: update.version });
+        setCanRestore(await invoke<boolean>("can_restore_appimage").catch(() => false));
+      }
+      setDone(true);
+    } catch (cause) { setError(String(cause)); }
+    finally { setBusy(false); }
+  }
+  return <dialog open aria-labelledby="update-title" ref={el => {
+    if (el && !el.matches(":modal")) { el.close(); el.showModal(); }
+  }} onCancel={event => { event.preventDefault(); if (!busy) close(); }}
+    className="fixed inset-0 m-auto w-[min(90vw,28rem)] rounded-2xl bg-surface p-6 text-fg shadow-2xl backdrop:bg-black/75">
+    <h1 id="update-title" className="launcher-heading text-2xl">{restore ? "Restore previous version" : "Launcher update available"}</h1>
+    <p role="status" className="my-4 whitespace-pre-wrap text-sm text-muted">{error || (busy ? restore
+      ? "Restoring the previous AppImage…" : "Downloading and verifying the update…"
+      : done ? restore ? "Previous version restored. Reopen Twilight." : "Update verified. Finish any installer, then reopen Twilight."
+      : restore ? "Replace this AppImage with the previous copy?" : update && `Twilight Launcher ${update.version} · ${(update.size / 1_000_000).toFixed(1)} MB`)}</p>
+    {!restore && update?.changelog && <details className="mb-4 text-sm">
+      <summary className="cursor-pointer">Changelog</summary>
+      <div className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-muted">{update.changelog}</div>
+    </details>}
+    <div className="flex flex-wrap gap-2">
+      <button disabled={busy || done} className="rounded-xl bg-accent px-4 py-2 text-accent-fg" onClick={() => void apply()}>{restore ? "Restore" : "Continue"}</button>
+      <button disabled={busy} className="rounded-xl bg-elevated px-4 py-2" onClick={close}>{done ? "Close" : "Skip"}</button>
+    </div>
   </dialog>;
 }
