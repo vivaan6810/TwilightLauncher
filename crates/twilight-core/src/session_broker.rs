@@ -1,14 +1,18 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use anyhow::{Context, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-#[derive(Debug, Clone)]
 pub struct VaultedSession {
     /// Random placeholder token given to `--accessToken` so the real token never enters JVM memory
     pub placeholder_token: String,
     /// `-Dminecraft.api.session.host=...` JVM property routing session joins to 127.0.0.1
     pub jvm_session_host_arg: String,
+    listener: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for VaultedSession {
+    fn drop(&mut self) { self.listener.abort(); }
 }
 
 /// Spawns a local 127.0.0.1 session-join broker in the launcher process.
@@ -28,20 +32,29 @@ pub async fn spawn_token_vault_broker(
     let secret_token = Arc::new(real_access_token);
     let http_client = Arc::new(client);
 
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
+    let listener = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            let mut stream = tokio::select! {
+                connection = listener.accept(), if connections.len() < 32 => match connection {
+                    Ok((stream, _)) => stream,
+                    Err(_) => break,
+                },
+                _ = connections.join_next(), if !connections.is_empty() => continue,
+            };
             let expected = Arc::clone(&expected_placeholder);
             let real_tok = Arc::clone(&secret_token);
             let req_client = Arc::clone(&http_client);
 
-            tokio::spawn(async move {
+            connections.spawn(async move {
                 let mut raw_bytes = Vec::with_capacity(4096);
                 let mut chunk = [0u8; 4096];
                 let mut header_end = None;
                 let mut content_len = 0usize;
+                let read_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
 
                 loop {
-                    let Ok(n) = stream.read(&mut chunk).await else {
+                    let Ok(Ok(n)) = tokio::time::timeout_at(read_deadline, stream.read(&mut chunk)).await else {
                         return;
                     };
                     if n == 0 {
@@ -65,7 +78,7 @@ pub async fn spawn_token_vault_broker(
                         }
                     }
                     if let Some(end) = header_end {
-                        if raw_bytes.len() >= end + content_len {
+                        if raw_bytes.len() >= end.saturating_add(content_len) {
                             break;
                         }
                     }
@@ -91,6 +104,7 @@ pub async fn spawn_token_vault_broker(
                             let upstream = req_client
                                 .post("https://sessionserver.mojang.com/session/minecraft/join")
                                 .json(&payload)
+                                .timeout(Duration::from_secs(12))
                                 .send()
                                 .await;
 
@@ -100,8 +114,10 @@ pub async fn spawn_token_vault_broker(
                                     "HTTP/1.1 {status} OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                                 );
                                 let _ = stream.write_all(header.as_bytes()).await;
-                                return;
+                            } else {
+                                let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
                             }
+                            return;
                         }
                     }
                     let _ = stream
@@ -110,9 +126,11 @@ pub async fn spawn_token_vault_broker(
                 } else if method == "GET" && path.starts_with('/') && !path.starts_with("//") {
                     // Forward read-only profile/hasJoined lookups transparently to Mojang
                     let upstream_url = format!("https://sessionserver.mojang.com{path}");
-                    if let Ok(resp) = req_client.get(&upstream_url).send().await {
-                        let status = resp.status().as_u16();
-                        let bytes = resp.bytes().await.unwrap_or_default();
+                    let profile = async {
+                        let response = req_client.get(&upstream_url).timeout(Duration::from_secs(12)).send().await?;
+                        Ok::<_, reqwest::Error>((response.status().as_u16(), response.bytes().await?))
+                    };
+                    if let Ok((status, bytes)) = profile.await {
                         let header = format!(
                             "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             bytes.len()
@@ -135,6 +153,7 @@ pub async fn spawn_token_vault_broker(
 
     Ok(VaultedSession {
         placeholder_token: placeholder,
+        listener,
         jvm_session_host_arg: format!("-Dminecraft.api.session.host=http://127.0.0.1:{port}"),
     })
 }

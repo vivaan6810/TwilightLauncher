@@ -113,6 +113,7 @@ export const SettingsView: React.FC<Props> = ({
       onStateChange(next);
     } catch (err) {
       onToast(String(err));
+      try { onStateChange(await LauncherBridge.getState()); } catch { /* Retain the last known state. */ }
     } finally {
       setBusyAccountId(null);
     }

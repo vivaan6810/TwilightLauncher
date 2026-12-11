@@ -8,8 +8,9 @@ import { loadShelves } from "./InstanceLibrary";
 
 type Destination = { profile: string; kind: "world" | "server"; name: string; target: string; icon?: string | null };
 
-export function HomeScreen({ profiles, play, openProfiles }: {
+export function HomeScreen({ profiles, playing, play, openProfiles }: {
   profiles: Profile[];
+  playing: boolean;
   play: (profile: Profile, world?: string, server?: string) => void;
   openProfiles: () => void;
 }) {
@@ -23,11 +24,17 @@ export function HomeScreen({ profiles, play, openProfiles }: {
   useEffect(() => {
     if (!isTauriDesktop()) return;
     let active = true;
-    void invoke<Destination[]>("recent_destinations").then(items => {
-      if (active) { setDestinations(items); setError(""); }
-    }).catch(cause => { if (active) setError(String(cause)); });
-    return () => { active = false; };
-  }, [profiles]);
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const items = await invoke<Destination[]>("recent_destinations");
+        if (active) { setDestinations(items); setError(""); }
+      } catch (cause) { if (active) setError(String(cause)); }
+      if (active && playing) timer = setTimeout(refresh, 15000);
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [profiles, playing]);
   const places = destinations.filter(item => byId.has(item.profile)).slice(0, 8);
 
   return <div className="space-y-8">

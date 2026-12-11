@@ -292,18 +292,24 @@ async fn remove_account(
     account_id: String,
 ) -> Result<LauncherStateSnapshot, String> {
     let _renewal = ctx.renewal.lock().await;
-    if let Some(uuid) = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
-        twilight_core::horizon::sign_out(&ctx.paths, uuid).await.map_err(|error| error.to_string())?;
-    }
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    guard.accounts.retain(|a| a.id != account_id);
-    if !guard.accounts.iter().any(|a| a.active) {
-        if let Some(first) = guard.accounts.first_mut() {
-            first.active = true;
+    let snapshot = {
+        let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+        let mut next = state.clone();
+        next.accounts.retain(|account| account.id != account_id);
+        if !next.accounts.iter().any(|account| account.active) {
+            if let Some(first) = next.accounts.first_mut() {
+                first.active = true;
+            }
         }
+        twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+        *state = next.clone();
+        public_snapshot(next)
+    };
+    if let Some(uuid) = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
+        twilight_core::horizon::sign_out(&ctx.paths, uuid).await
+            .map_err(|error| format!("Account removed from Twilight, but Horizon sign-out failed: {error}"))?;
     }
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -363,7 +369,7 @@ async fn import_and_equip_wardrobe_png(
                     acct.skin_variant = variant;
                     if acct.account_type == AccountType::Microsoft {
                         acct.pending_skin_upload = true;
-                        needs_sync = acct.access_token.is_some();
+                        needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -396,7 +402,8 @@ async fn sync_latest_premium_skin(
     account_id: &str,
     my_seq: u64,
 ) -> Result<(), String> {
-    microsoft::current_account(ctx, account_id).await?;
+    let account = microsoft::current_account(ctx, account_id).await?;
+    let token = account.access_token.ok_or("Reconnect your Microsoft account.")?;
 
     let upload_info = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -410,20 +417,18 @@ async fn sync_latest_premium_skin(
             .iter()
             .find(|a| a.id == account_id && a.account_type == AccountType::Microsoft)
             .and_then(|acct| {
-                let tok = acct.access_token.clone()?;
                 let sha = acct.skin_sha256.clone()?;
                 if sha.is_empty() {
                     return None;
                 }
                 Some((
-                    tok,
                     ctx.paths.wardrobe_skins_dir().join(format!("{sha}.png")),
                     acct.skin_variant,
                 ))
             })
     };
 
-    if let Some((tok, skin_path, active_variant)) = upload_info {
+    if let Some((skin_path, active_variant)) = upload_info {
         let png_bytes = std::fs::read(&skin_path).map_err(|err| {
             format!(
                 "Skin selected locally, but reading local PNG for Mojang sync failed (select again to retry): {err}"
@@ -431,7 +436,7 @@ async fn sync_latest_premium_skin(
         })?;
         twilight_core::auth::upload_skin_to_mojang_premium(
             &ctx.http,
-            &tok,
+            &token,
             png_bytes,
             active_variant,
         )
@@ -484,7 +489,7 @@ async fn equip_existing_wardrobe_item(
                     } else {
                         if acct.account_type == AccountType::Microsoft {
                             acct.pending_skin_upload = true;
-                            needs_sync = acct.access_token.is_some();
+                            needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
                         }
                         Some(sha256)
                     };
@@ -948,7 +953,10 @@ async fn launch_profile_cmd(
         drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
-    let account = if profile.horizon { account } else {
+    let account = if profile.horizon {
+        Some(account.filter(|account| account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
+            .ok_or("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?)
+    } else {
         let account = account.ok_or("No active account configured")?;
         Some(microsoft::current_account(&ctx, &account.id).await?)
     };
@@ -961,7 +969,9 @@ async fn launch_profile_cmd(
     let mut last_percent = None;
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     ctx.active_games.lock().map_err(|e| e.to_string())?.insert(profile_id.clone(), stop_tx);
-    let exit_code = twilight_core::launch::prepare_and_spawn_minecraft(
+    let mut game_started = false;
+    let started_flag = &mut game_started;
+    let exit_code = twilight_core::launch::launch_destination(
         &ctx.http,
         &ctx.paths,
         &settings,
@@ -984,6 +994,7 @@ async fn launch_profile_cmd(
                 },
             );
             if progress >= 1.0 {
+                *started_flag = true;
                 let _ = started.send(true);
                 if let Some(win) = app_for_prog.get_webview_window("main") {
                     match window_action {
@@ -1023,8 +1034,8 @@ async fn launch_profile_cmd(
         if let Some(window) = app.get_webview_window("main") { let _ = window.close(); }
     }
 
-    // Persist updated loader_version & last_played timestamp
-    {
+    // A failed preparation never changes the profile’s recent-play time.
+    if game_started {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         if let Some(p) = guard.profiles.iter_mut().find(|p| p.id == profile.id) {
             p.loader_version = profile.loader_version;

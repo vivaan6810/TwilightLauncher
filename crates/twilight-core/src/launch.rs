@@ -49,6 +49,24 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     profile: &mut Profile,
     account: Option<&Account>,
     world: Option<&str>,
+    stop: tokio::sync::oneshot::Receiver<()>,
+    on_progress: F,
+    on_log_line: L,
+) -> Result<Option<i32>>
+where
+    F: FnMut(String, f32) + Send,
+    L: Fn(String) + Send + Sync + 'static,
+{
+    launch_destination(client, paths, settings, profile, account, world, None, stop, on_progress, on_log_line).await
+}
+
+pub async fn launch_destination<F, L>(
+    client: &reqwest::Client,
+    paths: &LauncherPaths,
+    settings: &LauncherSettings,
+    profile: &mut Profile,
+    account: Option<&Account>,
+    world: Option<&str>,
     server: Option<&str>,
     stop: tokio::sync::oneshot::Receiver<()>,
     mut on_progress: F,
@@ -69,9 +87,9 @@ where
     }
     if profile.horizon {
         crate::horizon::ensure_helper(client, paths, &on_log_line).await?;
-        let account = account.filter(|account| account.id.starts_with(crate::horizon::LINKED_ACCOUNT_PREFIX))
-            .context("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?;
-        return crate::horizon::play(paths, profile, world, server, Some(&account.uuid), stop, on_progress, on_log_line).await;
+        let linked = account.filter(|account| account.id.starts_with(crate::horizon::LINKED_ACCOUNT_PREFIX));
+        return crate::horizon::play_destination(paths, profile, world, server,
+            linked.map(|account| account.uuid.as_str()), stop, on_progress, on_log_line).await;
     }
     let account = account.context("No active Minecraft account")?;
 
@@ -172,6 +190,7 @@ where
         .clone()
         .unwrap_or_else(|| "0".to_string());
 
+    let mut session_broker = None;
     if account.account_type == AccountType::Offline {
         if account.skin_sha256.is_some()
             || account.custom_cape_sha256.is_some()
@@ -192,8 +211,9 @@ where
         effective_access_token = "0".to_string();
     } else if let Some(real_token) = &account.access_token {
         let vaulted = spawn_token_vault_broker(client.clone(), real_token.clone()).await?;
-        jvm_args.push(vaulted.jvm_session_host_arg);
-        effective_access_token = vaulted.placeholder_token;
+        jvm_args.push(vaulted.jvm_session_host_arg.clone());
+        effective_access_token.clone_from(&vaulted.placeholder_token);
+        session_broker = Some(vaulted);
     }
 
     if cfg!(target_os = "linux") && settings.linux_gaming.wayland_native_glfw {
@@ -284,7 +304,9 @@ where
         .map_err(|err| anyhow::anyhow!("Failed spawning game command `{program}`: {err}"))?;
 
     on_progress("Launching Minecraft...".to_string(), 1.0);
-    track_game(paths, &profile.id, &mut child, stop, &on_log_line).await
+    let result = track_game(paths, &profile.id, &mut child, stop, &on_log_line).await;
+    drop(session_broker);
+    result
 }
 
 pub(crate) async fn track_game(

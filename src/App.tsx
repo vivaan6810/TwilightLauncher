@@ -350,7 +350,7 @@ export const App: React.FC = () => {
             </Suspense>
           ) : (
             <Suspense fallback={<span role="status">Loading…</span>}><div className="max-w-5xl mx-auto">
-              {screen === "home" && <HomeScreen profiles={state.profiles}
+              {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
                 play={(profile, world, server) => void handleLaunch(profile, world, server)}
                 openProfiles={() => setScreen("profiles")} />}
               {screen === "profiles" && (
