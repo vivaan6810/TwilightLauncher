@@ -2,7 +2,7 @@
 //! release installer, entitlement checks, registry validation and SDK builder.
 use crate::{launch, models::Profile, paths::LauncherPaths};
 use anyhow::{ensure, Context, Result};
-use std::{ffi::OsString, path::PathBuf, process::Stdio};
+use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::process::Command;
 
 static HELPER_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -110,6 +110,7 @@ async fn install_helper(http: &reqwest::Client, paths: &LauncherPaths) -> Result
         _ => anyhow::bail!("Install the official Horizon launcher for this platform and set TWILIGHT_HORIZON_CLI."),
     };
     let releases: Vec<serde_json::Value> = http.get("https://api.github.com/repos/horizon-rust/horizon/releases?per_page=100")
+        .timeout(Duration::from_secs(30))
         .send().await?.error_for_status()?.json().await?;
     let file = releases.iter().filter(|r| r["draft"] == false && r["prerelease"] == false)
         .filter_map(|r| r["assets"].as_array()?.iter().find(|a| a["name"] == asset)).next()
@@ -119,7 +120,9 @@ async fn install_helper(http: &reqwest::Client, paths: &LauncherPaths) -> Result
     ensure!(url.starts_with("https://github.com/horizon-rust/horizon/releases/download/"), "Invalid release URL");
     let size = file["size"].as_u64().context("Missing archive size")?;
     ensure!(size > 0 && size <= 256 << 20, "Unsupported Horizon archive size");
-    let mut response = http.get(url).send().await?.error_for_status()?;
+    let mut response = http.get(url)
+        .timeout(Duration::from_secs(180))
+        .send().await?.error_for_status()?;
     let mut bytes = Vec::new();
     while let Some(part) = response.chunk().await? {
         ensure!(bytes.len() as u64 + part.len() as u64 <= size, "Horizon archive exceeds published size");
