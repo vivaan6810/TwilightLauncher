@@ -109,7 +109,9 @@ npm run tauri build
 
 The CI/CD workflow (`.github/workflows/build.yml`) runs **exclusively on `main`** (on every push/merge to `main` or manual **Run workflow** dispatch on `main`), building Windows and Linux installers in parallel with Rust/npm/Tauri caching and automatically publishing the GitHub Release matching `src-tauri/tauri.conf.json` (currently **`v1.0.1`**):
 - **Windows (`windows-latest`):** Portable `TwilightLauncher-portable-x64.exe`, NSIS `*-setup.exe`, and WiX `*.msi`
-- **Linux (`ubuntu-22.04`):** `*.AppImage`, `*.deb`, and `*.rpm`
+- **Linux (`ubuntu-22.04`):** `*-Slim.AppImage`, `*.deb`, and `*.rpm`
+
+The Slim AppImage has a 30 MB build limit and uses the Linux system's WebKitGTK 4.1 and GTK 3 libraries. On Arch or CachyOS, install `webkit2gtk-4.1` if it is missing. On Ubuntu, the runtime package is `libwebkit2gtk-4.1-0`. The DEB and RPM remain available for package-manager installs.
 - **Checksums:** `SHA256SUMS.txt` attached automatically to the GitHub Release
 
 ---
@@ -127,7 +129,7 @@ when building the desktop launcher or in its environment when running it.
 For example, on Linux:
 
 ```sh
-TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher.AppImage
+TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher_1.1.4_amd64-Slim.AppImage
 ```
 
 The launcher opens Microsoft's account chooser in the default browser and receives the result on a temporary loopback port.
