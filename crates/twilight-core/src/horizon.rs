@@ -169,6 +169,17 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
         progress("Downloading and preparing Horizon…".into(), 0.15);
         prepare(paths, profile, "latest", &log).await?;
         version = std::fs::read_to_string(&marker)?;
+    } else {
+        // The marker is stored outside Horizon's release directory. Revalidate it in case
+        // Horizon's installed data was cleared while Twilight's marker remained.
+        let installed = json(paths, profile, &["install", version.trim()]).await?;
+        let installed_tag = installed["installed"].as_str().context("Missing installed release")?;
+        if installed["prepared"] != true {
+            progress("Restoring the prepared Horizon release…".into(), 0.15);
+            task(paths, profile, &["prepare", "--version", installed_tag, "--download"], &log).await?;
+        }
+        version = installed_tag.to_owned();
+        std::fs::write(&marker, version.as_bytes())?;
     }
     ensure!(release_tag(version.trim()), "Invalid prepared Rust Edition release");
     let native = paths.profile_dir(&profile.id)?.join("horizon-native-mods");
@@ -308,8 +319,12 @@ mkdir -p "$HORIZON_LAUNCHER_HOME"
 echo "$*" >> "$HORIZON_HOME/trace"
 case "$1 $2" in
   "--json versions") if test -e "$HORIZON_LAUNCHER_HOME/installed"; then echo '{"installed":["build-1"]}'; else echo '{"installed":[]}'; fi ;;
-  "--json install") touch "$HORIZON_LAUNCHER_HOME/installed"; echo '{"installed":"build-1","prepared":false}' ;;
-  "prepare --version"|"native-build --instance") exit 0 ;;
+  "--json install")
+    touch "$HORIZON_LAUNCHER_HOME/installed"
+    if test -e "$HORIZON_LAUNCHER_HOME/prepared"; then echo '{"installed":"build-1","prepared":true}'; else echo '{"installed":"build-1","prepared":false}'; fi
+    ;;
+  "prepare --version") touch "$HORIZON_LAUNCHER_HOME/prepared" ;;
+  "native-build --instance") exit 0 ;;
   "--json instance") printf '[{"id":"horizon","version":"%s"}]\n' "$(cat "$HORIZON_HOME/built-version")" ;;
   "play --instance") echo "game running"; exit 0 ;;
   *) exit 12 ;;
@@ -327,6 +342,7 @@ esac
         assert_eq!(trace.lines().collect::<Vec<_>>(), [
             "--json install latest", "prepare --version build-1 --download",
             "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-a",
+            "--json install build-1",
             "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-b",
         ]);
         Ok(())

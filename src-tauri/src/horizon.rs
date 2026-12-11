@@ -59,7 +59,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                     .join("twilight-prepared");
                 let prepared = std::fs::read_to_string(prepared).is_ok_and(|value| !value.trim().is_empty());
                 let linked = ctx.state.lock().map_err(|_| anyhow_error("Accounts unavailable"))?.accounts.iter()
-                    .any(|account| account.active && account.id.starts_with(horizon::LINKED_ACCOUNT_PREFIX));
+                    .any(|account| account.id.starts_with(horizon::LINKED_ACCOUNT_PREFIX));
                 return Ok(serde_json::json!({ "signed_in": linked && account["owner"] == true, "prepared": prepared }));
             }
             Action::Versions => return horizon::json(&ctx.paths, &profile, &["versions"]).await,

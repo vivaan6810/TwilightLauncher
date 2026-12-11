@@ -3,6 +3,30 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+fn decode_chunked(mut body: &[u8]) -> Result<Option<Vec<u8>>> {
+    let mut decoded = Vec::new();
+    loop {
+        let Some(line_end) = body.windows(2).position(|window| window == b"\r\n") else {
+            return Ok(None);
+        };
+        let size = std::str::from_utf8(&body[..line_end])?.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size, 16).context("Invalid chunk size")?;
+        body = &body[line_end + 2..];
+        if size == 0 {
+            // A zero chunk is followed by either an empty trailer or trailer headers.
+            return Ok((body.starts_with(b"\r\n") || body.windows(4).any(|window| window == b"\r\n\r\n"))
+                .then_some(decoded));
+        }
+        let end = size.checked_add(2).context("Chunk is too large")?;
+        if body.len() < end {
+            return Ok(None);
+        }
+        decoded.extend_from_slice(&body[..size]);
+        anyhow::ensure!(&body[size..end] == b"\r\n", "Invalid chunk terminator");
+        body = &body[end..];
+    }
+}
+
 pub struct VaultedSession {
     /// Random placeholder token given to `--accessToken` so the real token never enters JVM memory
     pub placeholder_token: String,
@@ -51,6 +75,7 @@ pub async fn spawn_token_vault_broker(
                 let mut chunk = [0u8; 4096];
                 let mut header_end = None;
                 let mut content_len = 0usize;
+                let mut chunked = false;
                 let read_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
 
                 loop {
@@ -71,6 +96,8 @@ pub async fn spawn_token_vault_broker(
                                 if let Some((k, v)) = line.split_once(':') {
                                     if k.trim().eq_ignore_ascii_case("content-length") {
                                         content_len = v.trim().parse::<usize>().unwrap_or(0);
+                                    } else if k.trim().eq_ignore_ascii_case("transfer-encoding") {
+                                        chunked = v.split(',').any(|value| value.trim().eq_ignore_ascii_case("chunked"));
                                     }
                                 }
                             }
@@ -78,7 +105,12 @@ pub async fn spawn_token_vault_broker(
                         }
                     }
                     if let Some(end) = header_end {
-                        if raw_bytes.len() >= end.saturating_add(content_len) {
+                        let complete = if chunked {
+                            decode_chunked(&raw_bytes[end..]).is_ok_and(|body| body.is_some())
+                        } else {
+                            raw_bytes.len() >= end.saturating_add(content_len)
+                        };
+                        if complete {
                             break;
                         }
                     }
@@ -93,10 +125,13 @@ pub async fn spawn_token_vault_broker(
                 let method = parts.next().unwrap_or("GET");
                 let path = parts.next().unwrap_or("/");
 
-                let body_str = raw.split("\r\n\r\n").nth(1).unwrap_or("");
+                let body = header_end.and_then(|end| {
+                    if chunked { decode_chunked(&raw_bytes[end..]).ok().flatten() }
+                    else { Some(raw_bytes[end..].to_vec()) }
+                }).unwrap_or_default();
 
                 if method == "POST" && path.ends_with("/session/minecraft/join") {
-                    if let Ok(mut payload) = serde_json::from_str::<serde_json::Value>(body_str) {
+                    if let Ok(mut payload) = serde_json::from_slice::<serde_json::Value>(&body) {
                         let provided = payload["accessToken"].as_str().unwrap_or("");
                         if provided == expected.as_str() {
                             payload["accessToken"] =
@@ -156,4 +191,20 @@ pub async fn spawn_token_vault_broker(
         listener,
         jvm_session_host_arg: format!("-Dminecraft.api.session.host=http://127.0.0.1:{port}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_chunked;
+
+    #[test]
+    fn decodes_complete_chunked_body() {
+        let body = b"4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
+        assert_eq!(decode_chunked(body).unwrap(), Some(b"Wikipedia".to_vec()));
+    }
+
+    #[test]
+    fn waits_for_incomplete_chunked_body() {
+        assert_eq!(decode_chunked(b"4\r\nWiki\r\n5\r\nped").unwrap(), None);
+    }
 }

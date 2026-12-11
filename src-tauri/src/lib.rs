@@ -291,9 +291,11 @@ async fn remove_account(
     ctx: State<'_, AppContext>,
     account_id: String,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _skin_sync = ctx.skin_sync_lock.lock().await;
     let _renewal = ctx.renewal.lock().await;
-    let snapshot = {
+    let (previous, next) = {
         let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+        let previous = state.clone();
         let mut next = state.clone();
         next.accounts.retain(|account| account.id != account_id);
         if !next.accounts.iter().any(|account| account.active) {
@@ -303,13 +305,19 @@ async fn remove_account(
         }
         twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
         *state = next.clone();
-        public_snapshot(next)
+        (previous, next)
     };
     if let Some(uuid) = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
-        twilight_core::horizon::sign_out(&ctx.paths, uuid).await
-            .map_err(|error| format!("Account removed from Twilight, but Horizon sign-out failed: {error}"))?;
+        if let Err(error) = twilight_core::horizon::sign_out(&ctx.paths, uuid).await {
+            let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+            twilight_core::save_state(&ctx.paths, &previous).map_err(|rollback| {
+                format!("Horizon sign-out failed ({error}); restoring the Twilight account also failed: {rollback}")
+            })?;
+            *state = previous;
+            return Err(format!("Horizon sign-out failed; the Twilight account was kept so you can retry: {error}"));
+        }
     }
-    Ok(snapshot)
+    Ok(public_snapshot(next))
 }
 
 #[tauri::command]
@@ -936,12 +944,11 @@ async fn launch_profile_cmd(
             .find(|p| p.id == profile_id)
             .cloned()
             .ok_or_else(|| "Profile not found".to_string())?;
-        let acct = guard
-            .accounts
-            .iter()
-            .find(|a| a.active)
-            .or_else(|| guard.accounts.first())
-            .cloned();
+        let acct = if prof.horizon {
+            guard.accounts.iter().find(|a| a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX)).cloned()
+        } else {
+            guard.accounts.iter().find(|a| a.active).or_else(|| guard.accounts.first()).cloned()
+        };
         (guard.settings.clone(), prof, acct)
     };
 
@@ -954,8 +961,7 @@ async fn launch_profile_cmd(
     }
     let _ = output.send("Checking account session…".into());
     let account = if profile.horizon {
-        Some(account.filter(|account| account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
-            .ok_or("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?)
+        Some(account.ok_or("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?)
     } else {
         let account = account.ok_or("No active account configured")?;
         Some(microsoft::current_account(&ctx, &account.id).await?)

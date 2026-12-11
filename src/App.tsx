@@ -136,7 +136,7 @@ export const App: React.FC = () => {
 
   const handleLaunch = async (profile: Profile, world?: string, server?: string) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
-    if (profile.horizon && !state.accounts.some(account => account.active && account.id.startsWith("horizon:"))) {
+    if (profile.horizon && !state.accounts.some(account => account.id.startsWith("horizon:"))) {
       setScreen("settings");
       showToast("Sign in with Microsoft to play Rust Edition.");
       return;
