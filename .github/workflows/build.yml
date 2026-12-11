@@ -110,6 +110,10 @@ jobs:
           "$RUNNER_TEMP/launcher-ui/bin/pip" install playwright==1.56.0
           "$RUNNER_TEMP/launcher-ui/bin/python" tests/library_smoke.py
 
+      - name: Test Linux updater locking and digest checks
+        if: matrix.platform == 'ubuntu-22.04'
+        run: cargo test --locked -p twilight-launcher updates::tests
+
       - name: Stage Linux AppImage, DEB & RPM bundles
         if: matrix.platform == 'ubuntu-22.04'
         run: |

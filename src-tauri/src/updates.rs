@@ -3,7 +3,7 @@ use reqwest::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::PathBuf, time::Duration};
+use std::{io::{Read, Write}, path::{Path, PathBuf}, time::Duration};
 use tauri::{
     utils::{config::BundleType, platform::bundle_type},
     State,
@@ -152,10 +152,36 @@ fn portable_pending(lock: &std::path::Path) -> bool {
     matches!(std::fs::File::open(lock), Err(e) if e.raw_os_error() == Some(32))
 }
 
-fn previous_image(path: &std::path::Path) -> PathBuf {
-    let mut backup = path.as_os_str().to_os_string();
-    backup.push(".previous");
-    backup.into()
+fn image_sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    name.into()
+}
+
+fn previous_image(path: &Path) -> PathBuf {
+    image_sidecar(path, ".previous")
+}
+
+fn lock_image(path: &Path) -> Result<std::fs::File, String> {
+    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(image_sidecar(path, ".update-lock")).map_err(err)?;
+    lock.try_lock().map_err(|error| format!("Could not lock the AppImage for an update or restore: {error}"))?;
+    Ok(lock)
+}
+
+fn image_matches(path: &Path, size: u64, expected: &str) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    if file.metadata()?.len() != size {
+        return Ok(false);
+    }
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 { break; }
+        hash.update(&buffer[..read]);
+    }
+    Ok(hex::encode(hash.finalize()) == expected)
 }
 
 #[tauri::command]
@@ -167,6 +193,7 @@ pub fn can_restore_appimage() -> bool {
 pub fn restore_appimage(ctx: State<'_, AppContext>) -> Result<(), String> {
     let _guard = ctx.updating.try_lock().map_err(|_| "An update is already running.")?;
     let path = image_path().ok_or("AppImage location unavailable.")?;
+    let _image_lock = lock_image(&path)?;
     std::fs::rename(previous_image(&path), &path).map_err(err)
 }
 
@@ -218,6 +245,14 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
             dest
         }
     };
+    let _image_lock = if kind == Package::Image {
+        Some(lock_image(&dest)?)
+    } else {
+        None
+    };
+    if kind == Package::Image && image_matches(&dest, asset.size, expected).map_err(err)? {
+        return Ok(());
+    }
     let mut temp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing installation directory.")?).map_err(err)?;
     let mut response = ctx
         .http
@@ -240,11 +275,6 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
     }
     if size == 0 || size != asset.size || hex::encode(hash.finalize()) != expected {
         return Err("The downloaded update failed verification.".into());
-    }
-    if kind == Package::Image {
-        temp.as_file()
-            .set_permissions(std::fs::metadata(&dest).map_err(err)?.permissions())
-            .map_err(err)?;
     }
     temp.as_file().sync_all().map_err(err)?;
     if kind == Package::Portable {
@@ -270,11 +300,16 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
         return Ok(());
     }
     if kind == Package::Image {
+        let permissions = std::fs::metadata(&dest).map_err(err)?.permissions();
+        temp.as_file().set_permissions(permissions.clone()).map_err(err)?;
+        // Linux refuses to execute a file while any handle still has it open for writing.
+        let staged = temp.into_temp_path();
         if asset.name.ends_with("-Slim.AppImage") {
             let check = tokio::time::timeout(Duration::from_secs(30),
-                tokio::process::Command::new(temp.path())
+                tokio::process::Command::new(&*staged)
                     .env_remove("APPIMAGE")
                     .env_remove("APPDIR")
+                    .env_remove("LD_LIBRARY_PATH")
                     .env("APPIMAGE_EXTRACT_AND_RUN", "1")
                     .arg("--twilight-check-deps")
                     .kill_on_drop(true)
@@ -287,12 +322,15 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
         let parent = dest.parent().ok_or("Missing installation directory.")?;
         let backup = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
         std::fs::copy(&dest, backup.path()).map_err(err)?;
+        backup.as_file().set_permissions(permissions).map_err(err)?;
         backup.as_file().sync_all().map_err(err)?;
         backup.persist(previous_image(&dest)).map_err(err)?;
+        staged.persist(&dest).map_err(err)?;
+        return Ok(());
     }
     temp.persist(&dest).map_err(err)?;
     let handoff = match kind {
-        Package::Image => Ok(()),
+        Package::Image => unreachable!(),
         Package::Deb | Package::Rpm => tokio::process::Command::new("xdg-open")
             .arg(&dest)
             .status()
@@ -322,6 +360,29 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_lock_serializes_replacement_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("Twilight.AppImage");
+        let first = lock_image(&image).unwrap();
+        assert!(lock_image(&image).is_err());
+        drop(first);
+        assert!(lock_image(&image).is_ok());
+    }
+
+    #[test]
+    fn detects_an_already_installed_image_by_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("Twilight.AppImage");
+        std::fs::write(&image, b"new image").unwrap();
+        let digest = hex::encode(Sha256::digest(b"new image"));
+        assert!(image_matches(&image, 9, &digest).unwrap());
+        assert!(!image_matches(&image, 8, &digest).unwrap());
+        std::fs::write(&image, b"old image").unwrap();
+        assert!(!image_matches(&image, 9, &digest).unwrap());
+    }
+
     #[test]
     fn chooses_matching_format_and_architecture() {
         assert!(matches_asset(

@@ -36,7 +36,13 @@ offer_restore() {
     else
         return
     fi
-    mv -f -- "$APPIMAGE.previous" "$APPIMAGE"
+    if ! command -v flock >/dev/null 2>&1; then
+        printf 'Cannot restore automatically without flock. Use the rename above.\n' >&2
+        return
+    fi
+    if ! (flock -n 9 && mv -f -- "$APPIMAGE.previous" "$APPIMAGE") 9>>"$APPIMAGE.update-lock"; then
+        printf 'Could not restore the previous AppImage. Close other Twilight windows and retry.\n' >&2
+    fi
 }
 check_only=false
 if [ "${1:-}" = "--twilight-check-deps" ]; then check_only=true; fi
