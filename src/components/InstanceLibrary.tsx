@@ -5,12 +5,11 @@ import type { Profile } from "../types/launcher";
 
 type Shelf = { favorite?: boolean; hidden?: boolean; group?: string };
 type Shelves = Record<string, Shelf>;
-type World = { profile: string; name: string; modified: number };
 const key = "twilight.library.organization.v1";
 const folders = ["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-xs hover:bg-elevated disabled:opacity-50";
 
-function loadShelves(): Shelves {
+export function loadShelves(): Shelves {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
     return value && typeof value === "object" && !Array.isArray(value)
@@ -18,9 +17,8 @@ function loadShelves(): Shelves {
   } catch { return {}; }
 }
 
-export function InstanceLibrary({ profiles, refresh, play, children }: {
+export function InstanceLibrary({ profiles, refresh, children }: {
   profiles: Profile[]; refresh: () => Promise<void>;
-  play: (profile: Profile, world?: string) => void;
   children: (profile: Profile) => ReactNode;
 }) {
   const [shelves, setShelves] = useState(loadShelves);
@@ -32,16 +30,8 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
   const [included, setIncluded] = useState(folders.filter(f => f !== "saves"));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [worlds, setWorlds] = useState<World[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const desktop = isTauriDesktop();
-  useEffect(() => {
-    let current = true;
-    if (desktop) void invoke<World[]>("recent_worlds").then(v => { if (current) setWorlds(v); })
-      .catch(e => { if (current) setMessage(String(e)); });
-    return () => { current = false; };
-  }, [profiles, desktop]);
-
   const groups = [...new Set(profiles.map(p => shelves[p.id]?.group).filter((s): s is string => !!s))].sort();
   const visible = profiles.filter(p => {
     const shelf = shelves[p.id] ?? {};
@@ -50,14 +40,6 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
   });
   const selected = visible.filter(p => selection.includes(p.id));
   const one = selected.length === 1 ? selected[0] : undefined;
-  const recent = profiles.filter(p => p.last_played && !shelves[p.id]?.hidden)
-    .map(profile => ({ profile, world: undefined as string | undefined, time: Date.parse(profile.last_played!) }));
-  for (const item of worlds) {
-    const profile = profiles.find(p => p.id === item.profile);
-    if (profile && !shelves[profile.id]?.hidden) recent.push({ profile, world: item.name, time: item.modified * 1000 });
-  }
-  recent.sort((a,b) => b.time - a.time);
-  const continueWorld = recent.find(item => item.world !== undefined);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === key || event.key === null) setShelves(loadShelves());
@@ -86,16 +68,6 @@ export function InstanceLibrary({ profiles, refresh, play, children }: {
     finally { setBusy(false); }
   }
   return <>
-    {recent.length > 0 && <section><h2 className="mb-2 text-sm font-semibold">Jump back in</h2>
-      <div className="flex flex-wrap gap-2">
-        {continueWorld && <button type="button" className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg"
-          onClick={() => play(continueWorld.profile, continueWorld.world)}>
-          Continue · {continueWorld.world} <span className="opacity-75">({continueWorld.profile.name})</span>
-        </button>}
-        {recent.filter(item => item !== continueWorld).slice(0, 4).map(({profile, world}) =>
-        <button key={JSON.stringify([profile.id, world])} className={button} onClick={() => play(profile, world)}>
-          {world ? world + " · " + profile.name : profile.name}
-        </button>)}</div></section>}
     <div className="flex flex-wrap items-center gap-2">
       <select aria-label="Library view" value={filter} className={button} onChange={e => {setFilter(e.target.value); setSelection([]); setExporting(false);}}>
         <option value="all">All profiles</option><option value="favorites">Favorites</option><option value="hidden">Hidden</option>

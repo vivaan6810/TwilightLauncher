@@ -11,11 +11,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use twilight_core::models::{
-    AccountType, CrashDiagnosis, DatapackInstallTarget, FileNode, JarScanReport, JavaRuntimeInfo,
+    AccountType, CrashDiagnosis, DatapackInstallTarget, FileNode, JavaRuntimeInfo,
     LauncherSettings, LauncherStateSnapshot, ModLoaderKind, ModrinthContentKind,
     Profile, ScreenshotItem, SkinVariant, WardrobeAssetKind, WardrobeItem, WindowLaunchAction,
 };
 use twilight_core::paths::LauncherPaths;
+
+#[tauri::command]
+fn launcher_platform() -> &'static str { std::env::consts::OS }
 
 #[tauri::command]
 async fn system_memory_mb() -> Option<u64> {
@@ -133,7 +136,15 @@ fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot
 #[tauri::command]
 async fn play_history(ctx: State<'_, AppContext>) -> Result<Vec<twilight_core::activity::Visit>, String> {
     let root = ctx.paths.root.clone();
-    tokio::task::spawn_blocking(move || twilight_core::activity::history(&root)).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())
+    tokio::task::spawn_blocking(move || {
+        let mut visits = twilight_core::activity::history(&root).map_err(|error| error.to_string())?;
+        for visit in visits.iter_mut().filter(|visit| visit.kind == "server") {
+            if let Some(address) = twilight_core::recent::logged_address(&visit.name) {
+                visit.name = address;
+            }
+        }
+        Ok(visits)
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -276,10 +287,14 @@ fn set_active_account(
 }
 
 #[tauri::command]
-fn remove_account(
+async fn remove_account(
     ctx: State<'_, AppContext>,
     account_id: String,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _renewal = ctx.renewal.lock().await;
+    if let Some(uuid) = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
+        twilight_core::horizon::sign_out(&ctx.paths, uuid).await.map_err(|error| error.to_string())?;
+    }
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     guard.accounts.retain(|a| a.id != account_id);
     if !guard.accounts.iter().any(|a| a.active) {
@@ -312,7 +327,7 @@ async fn import_and_equip_wardrobe_png(
     let sync_seq = {
         let _fs_guard = ctx.wardrobe_fs_lock.lock().await;
 
-        let item: WardrobeItem = twilight_core::auth::import_png_to_wardrobe(
+        let mut item: WardrobeItem = twilight_core::auth::import_png_to_wardrobe(
             &ctx.paths,
             &png_bytes,
             &name,
@@ -332,6 +347,12 @@ async fn import_and_equip_wardrobe_png(
                 existing.variant = variant;
             }
         } else {
+            if kind == WardrobeAssetKind::Skin {
+                let next = staged.wardrobe.iter().filter(|item| item.kind == WardrobeAssetKind::Skin)
+                    .filter_map(|item| item.name.strip_prefix("Skin ")?.parse::<u32>().ok())
+                    .max().unwrap_or(0).saturating_add(1);
+                item.name = format!("Skin {next}");
+            }
             staged.wardrobe.insert(0, item.clone());
         }
         let mut needs_sync = false;
@@ -496,6 +517,23 @@ async fn equip_existing_wardrobe_item(
 
     let guard = ctx.state.lock().map_err(|e| e.to_string())?;
     Ok(public_snapshot(guard.clone()))
+}
+
+#[tauri::command]
+async fn rename_wardrobe_skin(ctx: State<'_, AppContext>, sha256: String, name: String) -> Result<LauncherStateSnapshot, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return Err("Enter a skin name of 1 to 64 characters.".into());
+    }
+    let _fs = ctx.wardrobe_fs_lock.lock().await;
+    let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+    let mut next = state.clone();
+    let skin = next.wardrobe.iter_mut().find(|item| item.kind == WardrobeAssetKind::Skin && item.sha256 == sha256)
+        .ok_or("Skin not found")?;
+    skin.name = name.to_owned();
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *state = next;
+    Ok(public_snapshot(state.clone()))
 }
 
 #[tauri::command]
@@ -717,7 +755,7 @@ fn explorer_upload_file(
     relative_dir: String,
     file_name: String,
     base64_bytes: String,
-) -> Result<Option<JarScanReport>, String> {
+) -> Result<(), String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
     let bytes = base64::engine::general_purpose::STANDARD
@@ -731,21 +769,7 @@ fn explorer_upload_file(
         &file_name,
         &bytes,
     )
-    .map_err(|e| e.to_string())?;
-
-    if file_name.to_ascii_lowercase().ends_with(".jar") {
-        let rel = if relative_dir.is_empty() {
-            file_name
-        } else {
-            format!("{}/{}", relative_dir.trim_end_matches('/'), file_name)
-        };
-        if let Ok(full_jar) = ctx.paths.resolve_inside_profile(&profile_id, &rel) {
-            if let Ok(report) = twilight_core::security::scan_jar_file(&full_jar) {
-                return Ok(Some(report));
-            }
-        }
-    }
-    Ok(None)
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -826,16 +850,6 @@ fn list_profile_screenshots_cmd(
         .map_err(|e| e.to_string())
 }
 
-// --- Twilight Shield, Java Manager & Crash Doctor ---
-
-#[tauri::command]
-fn scan_profile_mods_cmd(
-    ctx: State<'_, AppContext>,
-    profile_id: String,
-) -> Result<Vec<JarScanReport>, String> {
-    twilight_core::security::scan_profile_mods(&ctx.paths, &profile_id).map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 fn list_portable_javas_cmd(ctx: State<'_, AppContext>) -> Vec<JavaRuntimeInfo> {
     twilight_core::java_manager::list_installed_portable_javas(&ctx.paths)
@@ -906,6 +920,7 @@ async fn launch_profile_cmd(
     output: tauri::ipc::Channel<String>,
     started: tauri::ipc::Channel<bool>,
     world: Option<String>,
+    server: Option<String>,
 ) -> Result<Option<i32>, String> {
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
@@ -933,7 +948,7 @@ async fn launch_profile_cmd(
         drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
-    let account = if profile.horizon { None } else {
+    let account = if profile.horizon { account } else {
         let account = account.ok_or("No active account configured")?;
         Some(microsoft::current_account(&ctx, &account.id).await?)
     };
@@ -953,6 +968,7 @@ async fn launch_profile_cmd(
         &mut profile,
         account.as_ref(),
         world.as_deref(),
+        server.as_deref(),
         stop_rx,
         move |status, progress| {
             let percent = (progress * 100.0) as u32;
@@ -1056,8 +1072,9 @@ pub fn run() {
             failure_logs::save_failure_log,
             failure_logs::open_failure_log,
             horizon::horizon_action,
+            horizon::sign_in_for_twilight,
             horizon::open_horizon_sign_in_page,
-            library::recent_worlds,
+            library::recent_destinations,
             library::linked_versions,
             library::switch_version,
             library::duplicate_profile,
@@ -1070,6 +1087,7 @@ pub fn run() {
             updates::can_restore_appimage,
             updates::restore_appimage,
             system_memory_mb,
+            launcher_platform,
             save_world,
             list_world_saves,
             restore_world_save,
@@ -1088,6 +1106,7 @@ pub fn run() {
             import_and_equip_wardrobe_png,
             equip_existing_wardrobe_item,
             remove_wardrobe_item,
+            rename_wardrobe_skin,
             select_official_cape_cmd,
             search_modrinth_cmd,
             install_modrinth_to_profile_cmd,
@@ -1102,7 +1121,6 @@ pub fn run() {
             config_write_text,
             list_profile_worlds_cmd,
             list_profile_screenshots_cmd,
-            scan_profile_mods_cmd,
             list_portable_javas_cmd,
             list_available_java_majors_cmd,
             install_portable_java_cmd,

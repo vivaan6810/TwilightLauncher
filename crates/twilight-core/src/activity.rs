@@ -38,9 +38,7 @@ impl Session {
 
     pub fn observe(&mut self, line: &str, now: i64) {
         // Only client/server log events can change destinations. Chat messages can contain identical text.
-        let Some((source, message)) = line.split_once("]: ") else {
-            return;
-        };
+        let Some((source, message)) = line.split_once("]: ") else { return; };
         if ![
             "Render thread/INFO",
             "Client thread/INFO",
@@ -48,10 +46,12 @@ impl Session {
         ]
         .iter()
         .any(|s| source.contains(s))
+            && !(source.contains("Server Connector #") && source.ends_with("/INFO"))
         {
             return;
         }
         let last = self.visits.last_mut().unwrap();
+        let address_value;
         let next = if let Some(name) = message
             .strip_prefix("Connecting to a realm ")
             .or_else(|| message.strip_prefix("Connecting to Realm "))
@@ -63,6 +63,8 @@ impl Session {
             if last.kind == "realm" {
                 return;
             }
+            address_value = crate::recent::logged_address(address);
+            let Some(address) = address_value.as_deref() else { return; };
             ("server", address)
         } else if message.starts_with("Starting integrated minecraft server") {
             ("world", "Unidentified world")
@@ -152,6 +154,15 @@ pub fn history(root: &Path) -> Result<Vec<Visit>> {
 mod tests {
     use super::*;
     #[test]
+    fn records_native_server_connector_without_a_render_thread_prefix() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut session = Session::new(root.path(), "rust-profile", 5);
+        session.observe("[12:00:00] [Server Connector #1/INFO]: Connecting to Example.net, 25570", 6);
+        let last = session.visits.last().unwrap();
+        assert_eq!((last.kind.as_str(), last.name.as_str()), ("server", "example.net:25570"));
+        Ok(())
+    }
+    #[test]
     fn tracks_destinations_and_replaces_checkpoints() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut s = Session::new(dir.path(), "Profile", 1);
@@ -170,7 +181,7 @@ mod tests {
         s.checkpoint(40)?;
         let records = history(dir.path())?;
         assert_eq!(records.iter().map(|v| v.end - v.start).sum::<i64>(), 39);
-        for (name, secs) in [("Home", 9), ("mc.example, 25565", 10), ("Friends", 6)] {
+        for (name, secs) in [("Home", 9), ("mc.example", 10), ("Friends", 6)] {
             assert!(records
                 .iter()
                 .any(|v| v.name == name && v.end - v.start == secs));

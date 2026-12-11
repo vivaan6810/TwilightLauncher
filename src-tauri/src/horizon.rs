@@ -4,7 +4,7 @@ use twilight_core::horizon;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { SignIn, Versions, Prepare, Search, Install, Installed, Worlds, DataPacks, Setup }
+pub enum Action { Versions, Prepare, Search, Install, Installed, Worlds, DataPacks, Setup }
 
 #[tauri::command]
 pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
@@ -17,6 +17,33 @@ pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn sign_in_for_twilight(ctx: State<'_, AppContext>, output: Channel<String>) -> Result<twilight_core::models::LauncherStateSnapshot, String> {
+    use twilight_core::models::{Account, AccountType, SkinVariant};
+    let _guard = ctx.renewal.try_lock().map_err(|_| "Another Microsoft account request is in progress")?;
+    let log = |line| { let _ = output.send(line); };
+    horizon::ensure_helper(&ctx.http, &ctx.paths, &log).await.map_err(|error| format!("{error:#}"))?;
+    let (uuid, username) = horizon::sign_in(&ctx.paths, &log).await.map_err(|error| format!("{error:#}"))?;
+    let id = format!("{}{uuid}", horizon::LINKED_ACCOUNT_PREFIX);
+    let mut state = ctx.state.lock().map_err(|error| error.to_string())?;
+    let mut next = state.clone();
+    for item in &mut next.accounts { item.active = item.id == id; }
+    if let Some(account) = next.accounts.iter_mut().find(|account| account.id == id) {
+        account.username = username;
+    } else {
+        next.accounts.push(Account {
+            id, username, uuid, account_type: AccountType::Microsoft, active: true,
+            access_token: None, refresh_token: None, microsoft_token_client_id: None,
+            sisu_redirect_uri: None, access_expires_at: None, skin_sha256: None,
+            pending_skin_upload: false, skin_variant: SkinVariant::Classic, custom_cape_sha256: None,
+            official_cape_id: None, official_capes: Vec::new(), external_yggdrasil_url: None,
+        });
+    }
+    twilight_core::save_state(&ctx.paths, &next).map_err(|error| error.to_string())?;
+    *state = next.clone();
+    Ok(crate::public_snapshot(next))
+}
+
+#[tauri::command]
 pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, action: Action,
     value: String, kind: String, world: Option<String>, output: Channel<String>) -> Result<serde_json::Value, String> {
     let _lock = reserve_profile(&ctx, &profile_id)?;
@@ -26,12 +53,14 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
     let run = async {
         horizon::ensure_helper(&ctx.http, &ctx.paths, &log).await?;
         match action {
-            Action::SignIn => horizon::task(&ctx.paths, &profile, &["account", "sign-in"], &log).await?,
             Action::Setup => {
                 let account = horizon::json(&ctx.paths, &profile, &["account", "list"]).await?;
                 let prepared = ctx.paths.root.join("horizon-runtime").join(&profile.id)
-                    .join("twilight-prepared").is_file();
-                return Ok(serde_json::json!({ "signed_in": account["owner"] == true, "prepared": prepared }));
+                    .join("twilight-prepared");
+                let prepared = std::fs::read_to_string(prepared).is_ok_and(|value| !value.trim().is_empty());
+                let linked = ctx.state.lock().map_err(|_| anyhow_error("Accounts unavailable"))?.accounts.iter()
+                    .any(|account| account.active && account.id.starts_with(horizon::LINKED_ACCOUNT_PREFIX));
+                return Ok(serde_json::json!({ "signed_in": linked && account["owner"] == true, "prepared": prepared }));
             }
             Action::Versions => return horizon::json(&ctx.paths, &profile, &["versions"]).await,
             Action::Prepare => horizon::prepare(&ctx.paths, &profile, &value, &log).await?,

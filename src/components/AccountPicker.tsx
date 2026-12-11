@@ -5,7 +5,7 @@ import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import type { Account, LauncherStateSnapshot } from "../types/launcher";
 import { SkinHead } from "./SkinHead";
-import { MicrosoftSignIn } from "./MicrosoftSignIn";
+import { TwilightSignIn } from "./TwilightSignIn";
 
 export function AccountPicker({ state, onChange }: {
   state: LauncherStateSnapshot;
@@ -65,7 +65,7 @@ export function AccountPicker({ state, onChange }: {
         className="flex items-center gap-2 rounded-lg p-2 text-left text-sm hover:bg-elevated" onClick={() => void select(a.id)}>
         {avatar(a)}<span className="flex-1 truncate">{a.username}</span>{a.active && <Check size={14}/>}
       </button>)}
-      <MicrosoftSignIn label="Add Minecraft account" onAccount={finish}/>
+      <TwilightSignIn label="Add Minecraft account" onAccount={finish}/>
       {error && <p role="alert" className="text-xs">{error}</p>}
     </section>}
   </div>;

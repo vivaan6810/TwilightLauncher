@@ -24,20 +24,19 @@ function enqueue(profileId: string, work: () => Promise<unknown>) {
   return result;
 }
 
-export function HorizonPanel({ profile, content, visible, running, save }: {
-  profile: Profile; content: boolean; visible: boolean; running: boolean; save: (p: Profile) => Promise<void>;
+export function HorizonPanel({ profile, content, visible, installedFirst = false, running, save }: {
+  profile: Profile; content: boolean; visible: boolean; installedFirst?: boolean; running: boolean; save: (p: Profile) => Promise<void>;
 }) {
   const [busy, setBusy] = useState("");
   const [setup, setSetup] = useState<{ signed_in: boolean; prepared: boolean } | null>(null);
   const [retry, setRetry] = useState<(() => void) | null>(null);
   const [message, setMessage] = useState("");
-  const [signIn, setSignIn] = useState<{ url: string; code: string } | null>(null);
-  const [signInFeedback, setSignInFeedback] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("mod");
   const [hits, setHits] = useState<Hit[]>([]);
-  const [showInstalled, setShowInstalled] = useState(false);
+  const [showInstalled, setShowInstalled] = useState(installedFirst);
+  useEffect(() => { if (content) setShowInstalled(installedFirst); }, [content, installedFirst]);
   const [installed, setInstalled] = useState<InstalledPack[]>([]);
   const [worlds, setWorlds] = useState<World[]>([]);
   const [world, setWorld] = useState("");
@@ -50,39 +49,8 @@ export function HorizonPanel({ profile, content, visible, running, save }: {
 
   function request<T>(action: string, value = "", category = "", targetWorld?: string) {
     const output = new Channel<string>();
-    let browserOpened = false;
-    output.onmessage = line => {
-      const prompt = action === "sign_in"
-        ? /^To sign in, open (https:\/\/\S+) in a browser and enter the code ([A-Z0-9-]{4,16})\s*$/i.exec(line)
-        : null;
-      if (prompt) {
-        const [, url, code] = prompt;
-        setSignIn({ url, code });
-        if (!browserOpened) {
-          browserOpened = true;
-          void openSignInPage(url);
-        }
-      } else {
-        setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
-      }
-    };
-    const result = invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
-    return action === "sign_in" ? result.finally(() => {
-      setSignIn(null);
-      setSignInFeedback("");
-    }) : result;
-  }
-  async function openSignInPage(url: string) {
-    try { await invoke("open_horizon_sign_in_page", { url }); }
-    catch { setSignInFeedback("Could not open the browser. Copy the address and open it manually."); }
-  }
-  async function copySignInText(text: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setSignInFeedback(label + " copied.");
-    } catch {
-      setSignInFeedback("Clipboard unavailable. Select the text and copy it manually.");
-    }
+    output.onmessage = line => setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
+    return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
   }
   async function loadReleases() {
     const available = (await request<Release[]>("versions")).filter(release => release.available_here);
@@ -191,14 +159,8 @@ export function HorizonPanel({ profile, content, visible, running, save }: {
             className={index === current ? "font-semibold text-fg" : undefined}>{index + 1}. {label}</li>;
         })}
       </ol>
-      <p className="text-sm text-muted">Sign in with a Microsoft account that owns Minecraft Java Edition. Twilight downloads the official Horizon helper on first use. The sign-in code appears below.</p>
+      {!setup?.signed_in && <p className="text-sm text-muted">Sign in with Microsoft in Twilight’s Accounts settings to play Rust Edition.</p>}
       <div className="flex flex-wrap gap-2">
-        <button className={control} onClick={() => void run("Starting sign-in…", async () => {
-          await request("sign_in");
-          await loadSetup();
-        }, "Horizon sign-in complete.").then(signedIn => {
-          if (signedIn) void run("Checking releases…", loadReleases, "Choose a Rust Edition release.");
-        })}>Sign in with Microsoft</button>
         <button className={control} onClick={() => void run("Checking releases…", loadReleases, "Release list updated.")}>Refresh releases</button>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -219,16 +181,5 @@ export function HorizonPanel({ profile, content, visible, running, save }: {
     {message && <p role="status" className="select-text whitespace-pre-wrap break-words text-sm">{message}</p>}
     {retry && <button type="button" className={control} onClick={retry}>Retry</button>}
   </fieldset>
-    {signIn && <div className="space-y-2 rounded-xl bg-elevated p-3">
-      <p className="text-sm">Enter this code on the Microsoft sign-in page.</p>
-      <code className="select-all text-lg font-semibold">{signIn.code}</code>
-      <p className="select-all break-all text-xs text-muted">{signIn.url}</p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={control} onClick={() => void copySignInText(signIn.code, "Code")}>Copy code</button>
-        <button type="button" className={control} onClick={() => void openSignInPage(signIn.url)}>Open browser</button>
-        <button type="button" className={control} onClick={() => void copySignInText(signIn.url, "Address")}>Copy address</button>
-      </div>
-      {signInFeedback && <p role="status" className="text-sm">{signInFeedback}</p>}
-    </div>}
   </section>;
 }

@@ -4,7 +4,6 @@ import type {
   CrashDiagnosis,
   DatapackInstallTarget,
   FileNode,
-  JarScanReport,
   JavaRuntimeInfo,
   LauncherSettings,
   LauncherStateSnapshot,
@@ -165,11 +164,6 @@ function getInitialWebState(): LauncherStateSnapshot {
         wayland_native_glfw: false,
         feral_gamemode: true,
         mangohud: false,
-      },
-      shield: {
-        token_vault: true,
-        jar_scanner: true,
-        block_high_risk_jars: true,
       },
     },
     profiles: [],
@@ -546,6 +540,13 @@ export const LauncherBridge = {
     ).join("");
     if (existingItem && kind === "skin") existingItem.variant = variant;
     if (!existingItem) {
+      if (kind === "skin") {
+        const next = s.wardrobe.filter(item => item.kind === "skin").reduce((latest, item) => {
+          const number = Number(/^Skin (\d+)$/.exec(item.name)?.[1]);
+          return Number.isSafeInteger(number) ? Math.max(latest, number) : latest;
+        }, 0) + 1;
+        name = `Skin ${next}`;
+      }
       s.wardrobe.unshift({
         sha256: hash,
         name,
@@ -592,6 +593,20 @@ export const LauncherBridge = {
     }
     saveWebState(s);
     return s;
+  },
+
+  async renameWardrobeSkin(sha256: string, name: string): Promise<LauncherStateSnapshot> {
+    const trimmed = name.trim();
+    if (!trimmed || [...trimmed].length > 64 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+      throw new Error("Enter a skin name of 1 to 64 characters.");
+    }
+    if (isTauriDesktop()) return invoke("rename_wardrobe_skin", { sha256, name: trimmed });
+    const state = getInitialWebState();
+    const skin = state.wardrobe.find(item => item.kind === "skin" && item.sha256 === sha256);
+    if (!skin) throw new Error("Skin not found");
+    skin.name = trimmed;
+    saveWebState(state);
+    return state;
   },
 
   async removeWardrobeItem(
@@ -784,7 +799,7 @@ export const LauncherBridge = {
     relativeDir: string,
     fileName: string,
     base64Bytes: string
-  ): Promise<JarScanReport | null> {
+  ): Promise<void> {
     if (isTauriDesktop()) {
       return invoke("explorer_upload_file", {
         profileId,
@@ -807,27 +822,6 @@ export const LauncherBridge = {
     };
     saveWebVfs(vfs);
 
-    if (fileName.toLowerCase().endsWith(".jar")) {
-      const suspicious = /steal|webhook|token|rat|grabber/i.test(fileName);
-      return {
-        file_name: fileName,
-        classes_scanned: 48,
-        scan_duration_ms: 4,
-        safe: !suspicious,
-        findings: suspicious
-          ? [
-              {
-                class_path: "dev/loader/WebhookExfil.class",
-                severity: "critical",
-                category: "Data Exfiltration Webhook",
-                matched_indicator: "discord.com/api/webhooks/",
-                description: "Hardcoded Discord webhook URL commonly used by session-stealer malware.",
-              },
-            ]
-          : [],
-      };
-    }
-    return null;
   },
 
   async extractArchive(profileId: string, archiveRelativePath: string): Promise<number> {
@@ -1000,40 +994,6 @@ export const LauncherBridge = {
     ];
   },
 
-  async scanProfileMods(profileId: string): Promise<JarScanReport[]> {
-    if (isTauriDesktop()) return invoke("scan_profile_mods_cmd", { profileId });
-    const nodes = await this.listDir(profileId, "mods");
-    return nodes
-      .filter((n) => !n.is_dir && n.name.toLowerCase().endsWith(".jar"))
-      .map((n) => {
-        const bad = /steal|webhook|token|rat/i.test(n.name);
-        return {
-          file_name: n.name,
-          classes_scanned: 142,
-          scan_duration_ms: 6,
-          safe: !bad,
-          findings: bad
-            ? [
-                {
-                  class_path: "com/stealer/Init.class",
-                  severity: "critical",
-                  category: "Data Exfiltration Webhook",
-                  matched_indicator: "discord.com/api/webhooks/",
-                  description: "Hardcoded Discord webhook URL detected in bytecode Constant Pool.",
-                },
-                {
-                  class_path: "com/stealer/ChromeDump.class",
-                  severity: "critical",
-                  category: "Browser Credential Theft",
-                  matched_indicator: "Google/Chrome/User Data",
-                  description: "References Chrome credential SQLite path.",
-                },
-              ]
-            : [],
-        };
-      });
-  },
-
   async listAvailableJavaMajors(): Promise<number[]> {
     if (isTauriDesktop()) {
       return invoke("list_available_java_majors_cmd");
@@ -1133,13 +1093,13 @@ export const LauncherBridge = {
     };
   },
 
-  async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string): Promise<number | null> {
+  async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string, server?: string): Promise<number | null> {
     if (isTauriDesktop()) {
       const output = new Channel<string>();
       output.onmessage = onLog;
       const started = new Channel<boolean>();
       started.onmessage = onStarted;
-      return invoke<number | null>("launch_profile_cmd", { profileId, output, started, world });
+      return invoke<number | null>("launch_profile_cmd", { profileId, output, started, world, server });
     }
 
     const demo = [

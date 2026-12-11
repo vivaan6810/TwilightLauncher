@@ -262,6 +262,12 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
         .find(|a| a.id == id)
         .cloned()
         .ok_or("Account unavailable.")?;
+    if account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
+        twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await.map_err(|error| error.to_string())?;
+        account.access_token = Some(twilight_core::horizon::java_access_token(&ctx.paths, &account.uuid)
+            .await.map_err(|error| error.to_string())?);
+        return Ok(account);
+    }
     if account.account_type == AccountType::Offline
         || (account.access_token.is_some()
             && account

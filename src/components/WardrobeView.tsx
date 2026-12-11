@@ -22,6 +22,8 @@ interface Props {
 }
 
 export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, onRefresh }) => {
+  const [rename, setRename] = useState<{ sha256: string; name: string } | null>(null);
+  const [savingName, setSavingName] = useState(false);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [renderLeftContent, setRenderLeftContent] = useState(true);
   const [pendingSkinSyncRetry, setPendingSkinSyncRetry] = useState(false);
@@ -166,7 +168,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           skinVariant
         );
         applyIfCurrent(reqId, next, kind === "skin");
-        onToast(`Added ${cleanName}`);
+        const equipped = next.accounts.find(account => account.id === activeAccount.id);
+        const hash = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
+        const name = next.wardrobe.find(item => item.kind === kind && item.sha256 === hash)?.name;
+        onToast(`Added ${name ?? cleanName}`);
       } catch (err) {
         await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
       }
@@ -406,9 +411,26 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
 
                         {selected && <Check aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-accent" />}
                         <SkinHead skinUrl={skin.preview_data_url} />
-                        <span className="text-[11px] font-medium truncate w-full text-center">
-                          {skin.name}
-                        </span>
+                        {rename?.sha256 === skin.sha256 ? <form className="flex w-full flex-wrap justify-center gap-1"
+                          onClick={event => event.stopPropagation()} onSubmit={async event => {
+                            event.preventDefault();
+                            if (savingName || !rename.name.trim()) return;
+                            setSavingName(true);
+                            try {
+                              onStateChange(await LauncherBridge.renameWardrobeSkin(skin.sha256, rename.name));
+                              setRename(null);
+                            } catch (error) { onToast(String(error)); }
+                            finally { setSavingName(false); }
+                          }}>
+                          <input autoFocus aria-label="Skin name" value={rename.name} maxLength={64} disabled={savingName}
+                            className="w-full rounded bg-elevated px-1 py-1 text-xs" onChange={event => setRename({ sha256: skin.sha256, name: event.target.value })} />
+                          <button type="submit" disabled={savingName} className="text-xs">Save</button>
+                          <button type="button" disabled={savingName} className="text-xs text-muted" onClick={() => setRename(null)}>Cancel</button>
+                        </form> : <>
+                          <span className="w-full truncate text-center text-[11px] font-medium">{skin.name}</span>
+                          <button type="button" aria-label={`Rename ${skin.name}`} className="text-[11px] text-muted hover:text-fg"
+                            onClick={event => { event.stopPropagation(); setRename({ sha256: skin.sha256, name: skin.name }); }}>Rename</button>
+                        </>}
                       </div>
                     );
                   })}

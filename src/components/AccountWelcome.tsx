@@ -1,4 +1,4 @@
-import { MicrosoftSignIn } from "./MicrosoftSignIn";
+import { TwilightSignIn } from "./TwilightSignIn";
 import { useState } from "react";
 import { LauncherBridge } from "../lib/bridge";
 import type { LauncherStateSnapshot } from "../types/launcher";
@@ -21,7 +21,7 @@ export function AccountWelcome({ onAccount, onSkip }: {
         <h1 className="launcher-heading text-3xl sm:text-4xl">Welcome to <span className="boot-word">Twilight</span> <span className="boot-word">Launcher</span></h1>
         {method === null ? (
           <div className="flex flex-wrap justify-center gap-3">
-            <MicrosoftSignIn onAccount={onAccount} />
+            <TwilightSignIn onAccount={onAccount} />
             <button type="button" className="rounded-xl bg-elevated px-6 py-3 text-sm font-semibold" onClick={() => setMethod("offline")}>Offline</button>
           </div>
         ) : (

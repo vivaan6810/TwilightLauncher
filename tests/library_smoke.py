@@ -1,7 +1,9 @@
 """Exercise the built launcher preview with a fresh, isolated browser profile."""
 import os
 import shutil
+import struct
 import threading
+import zlib
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import expect, sync_playwright
@@ -20,6 +22,11 @@ with sync_playwright() as p:
  localStorage.setItem(key, JSON.stringify(s));
  }""")
     page.reload()
+    page.get_by_role("button", name="Profiles", exact=True).click()
+    page.get_by_role("button", name="Home", exact=True).click()
+    expect(page.get_by_role("heading", name="Jump back in")).to_be_visible()
+    expect(page.get_by_role("button", name="Play Played", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Profiles", exact=True).click()
     picker = page.get_by_role('button', name='Choose Minecraft account')
     picker.click()
     page.get_by_role('button', name='TestTwo').click()
@@ -40,6 +47,7 @@ with sync_playwright() as p:
     page.get_by_label('Library view').select_option('hidden')
     expect(page.get_by_role('heading', name='Fresh')).to_have_count(1)
     page.reload()
+    page.get_by_role("button", name="Profiles", exact=True).click()
     page.get_by_label('Library view').select_option('hidden')
     expect(page.get_by_role('heading', name='Fresh')).to_have_count(1)
     page.get_by_role('button', name='Select profiles').click()
@@ -59,6 +67,24 @@ with sync_playwright() as p:
     page.keyboard.press('Escape')
     expect(dialog).to_have_count(0)
     expect(changelog).to_be_focused()
+    page.get_by_role('button', name='Fresh', exact=True).click()
+    expect(page.get_by_role('heading', name='Installed content')).to_be_visible()
+    page.get_by_role('button', name='Profile settings').click()
+    expect(page.get_by_text('Memory (4 GB)', exact=True)).to_be_visible()
+    expect(page.get_by_text('Suggested 4 GB', exact=False)).to_be_visible()
+    page.get_by_role('button', name='Wardrobe', exact=True).click()
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 64, 64, 8, 6, 0, 0, 0))
+    png += chunk(b'IDAT', zlib.compress((b'\x00' + b'\xff\x00\x00\xff' * 64) * 64)) + chunk(b'IEND', b'')
+    page.locator('input[type=file]').first.set_input_files({'name': 'example.png', 'mimeType': 'image/png', 'buffer': png})
+    page.get_by_role('button', name='Rename Skin 1', exact=True).click()
+    page.get_by_role('textbox', name='Skin name').fill('Race Red')
+    page.get_by_role('textbox', name='Skin name').press('Enter')
+    expect(page.get_by_role('button', name='Rename Race Red', exact=True)).to_be_visible()
+    page.reload()
+    page.get_by_role('button', name='Wardrobe', exact=True).click()
+    expect(page.get_by_role('button', name='Rename Race Red', exact=True)).to_be_visible()
     print('PASS account switching, status text, favorites, groups, hiding and persistence')
     b.close()
 server.shutdown()

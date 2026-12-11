@@ -9,17 +9,8 @@ use crate::models::{Account, AccountType, LauncherSettings, Profile};
 use crate::modrinth::sync_global_datapacks_to_worlds;
 use crate::mojang::prepare_shared_vanilla_engine;
 use crate::paths::LauncherPaths;
-use crate::security::{scan_profile_mods, spawn_token_vault_broker};
+use crate::session_broker::spawn_token_vault_broker;
 use crate::yggdrasil_local::{ensure_authlib_injector_jar, spawn_local_yggdrasil_skin_server};
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct BuiltLaunchPlan {
-    pub executable: String,
-    pub args: Vec<String>,
-    pub working_dir: String,
-    pub token_vault_active: bool,
-    pub resolved_loader_version: Option<String>,
-}
 
 #[cfg(target_os = "linux")]
 fn find_wrapper(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
@@ -49,7 +40,6 @@ fn ignores_missing_and_non_executable_wrappers() {
 /// - Auto-updated Mod Loader (if `profile.auto_update_loader` is enabled)
 /// - Automatic Portable Java Runtime (`shared/java/temurin-*`)
 /// - Strictly separated `[Isolated Loader JARs] + [Shared Pure Vanilla JARs]`
-/// - Twilight Shield: Pre-launch Rust `.jar` threat scan, Token Vault (`127.0.0.1` broker)
 /// - Offline custom skin & cape rendering via `authlib-injector` + localhost Yggdrasil server
 /// - `--fullscreen` flag controlled by `profile.fullscreen_override` or `settings.auto_fullscreen` (default OFF)
 pub async fn prepare_and_spawn_minecraft<F, L>(
@@ -59,6 +49,7 @@ pub async fn prepare_and_spawn_minecraft<F, L>(
     profile: &mut Profile,
     account: Option<&Account>,
     world: Option<&str>,
+    server: Option<&str>,
     stop: tokio::sync::oneshot::Receiver<()>,
     mut on_progress: F,
     on_log_line: L,
@@ -73,25 +64,16 @@ where
         anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
     }
 
+    if let Some(address) = server {
+        anyhow::ensure!(world.is_none() && crate::recent::valid_address(address), "Invalid server address");
+    }
     if profile.horizon {
         crate::horizon::ensure_helper(client, paths, &on_log_line).await?;
-        return crate::horizon::play(paths, profile, world, stop, on_progress, on_log_line).await;
+        let account = account.filter(|account| account.id.starts_with(crate::horizon::LINKED_ACCOUNT_PREFIX))
+            .context("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?;
+        return crate::horizon::play(paths, profile, world, server, Some(&account.uuid), stop, on_progress, on_log_line).await;
     }
     let account = account.context("No active Minecraft account")?;
-
-    // 1. Pre-launch Rust .jar malware constant-pool scan
-    if settings.shield.jar_scanner {
-        on_progress("Scanning mod JARs with Twilight Shield...".to_string(), 0.05);
-        let reports = scan_profile_mods(paths, &profile.id)?;
-        let flagged: Vec<_> = reports.iter().filter(|r| !r.safe).collect();
-        if !flagged.is_empty() && settings.shield.block_high_risk_jars {
-            let names: Vec<_> = flagged.iter().map(|r| r.file_name.as_str()).collect();
-            anyhow::bail!(
-                "Twilight Shield blocked launch: high-risk code detected in [{}]. Inspect findings in Profile > Shield.",
-                names.join(", ")
-            );
-        }
-    }
 
     // 2. Sync global "All Worlds" datapacks into any newly created world folders
     let _ = sync_global_datapacks_to_worlds(&profile_dir);
@@ -114,11 +96,12 @@ where
     )
     .await?;
 
-    if world.is_some() {
+    if world.is_some() || server.is_some() {
+        let flag = if server.is_some() { "--quickPlayMultiplayer" } else { "--quickPlaySingleplayer" };
         anyhow::ensure!(vanilla_detail.arguments.get("game").and_then(|a| a.as_array()).is_some_and(|args|
-            args.iter().any(|arg| arg.get("value").is_some_and(|v| v.as_str() == Some("--quickPlaySingleplayer") ||
-                v.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some("--quickPlaySingleplayer")))))),
-            "This Minecraft version does not support direct world launch. Launch the profile and choose Singleplayer.");
+            args.iter().any(|arg| arg.get("value").is_some_and(|v| v.as_str() == Some(flag) ||
+                v.as_array().is_some_and(|values| values.iter().any(|v| v.as_str() == Some(flag)))))),
+            "This Minecraft version does not support direct launch. Open the profile and choose the destination in Minecraft.");
     }
 
     // 5. Ensure Automatic Portable Java Runtime matching Mojang's `javaVersion.majorVersion` (8 / 17 / 21 / 25+),
@@ -207,12 +190,10 @@ where
             ));
         }
         effective_access_token = "0".to_string();
-    } else if settings.shield.token_vault {
-        if let Some(real_token) = &account.access_token {
-            let vaulted = spawn_token_vault_broker(client.clone(), real_token.clone()).await?;
-            jvm_args.push(vaulted.jvm_session_host_arg);
-            effective_access_token = vaulted.placeholder_token;
-        }
+    } else if let Some(real_token) = &account.access_token {
+        let vaulted = spawn_token_vault_broker(client.clone(), real_token.clone()).await?;
+        jvm_args.push(vaulted.jvm_session_host_arg);
+        effective_access_token = vaulted.placeholder_token;
     }
 
     if cfg!(target_os = "linux") && settings.linux_gaming.wayland_native_glfw {
@@ -250,6 +231,7 @@ where
     if let Some(world) = world {
         game_args.push(format!("--quickPlaySingleplayer={world}"));
     }
+    if let Some(address) = server { game_args.push(format!("--quickPlayMultiplayer={address}")); }
     let enable_fullscreen = profile
         .fullscreen_override
         .unwrap_or(settings.auto_fullscreen);
@@ -301,18 +283,28 @@ where
         .spawn()
         .map_err(|err| anyhow::anyhow!("Failed spawning game command `{program}`: {err}"))?;
 
+    on_progress("Launching Minecraft...".to_string(), 1.0);
+    track_game(paths, &profile.id, &mut child, stop, &on_log_line).await
+}
+
+pub(crate) async fn track_game(
+    paths: &LauncherPaths,
+    profile_id: &str,
+    child: &mut tokio::process::Child,
+    stop: tokio::sync::oneshot::Receiver<()>,
+    on_log_line: &impl Fn(String),
+) -> Result<Option<i32>> {
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    on_progress("Launching Minecraft...".to_string(), 1.0);
     let started = std::time::Instant::now();
     let wall_start = chrono::Utc::now().timestamp();
     let now = || wall_start + started.elapsed().as_secs() as i64;
-    let activity = std::sync::Mutex::new(crate::activity::Session::new(paths.root_path(), &profile.id, now()));
+    let activity = std::sync::Mutex::new(crate::activity::Session::new(paths.root_path(), profile_id, now()));
     let track_log = |line: String| {
         activity.lock().unwrap().observe(&line, now());
         on_log_line(line);
     };
-    let wait_game = wait_for_game(&mut child, stop);
+    let wait_game = wait_for_game(child, stop);
     let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
     tokio::pin!(wait);
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));

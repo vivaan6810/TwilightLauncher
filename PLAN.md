@@ -11,9 +11,9 @@
 - **On-Launch Action:** Default = **Minimize on Launch** (user-configurable: Keep Open, Minimize, Minimize to System Tray, Close Launcher + Restore on Game Exit).
 - **Auto-Enable Fullscreen:** Default = **OFF** (user-configurable toggle passing `--fullscreen`).
 
-## 3. Twilight Shield
-1. **Native Session Token Vault:** Never passes real Microsoft `accessToken` into the JVM; uses a random placeholder token and brokers `/session/minecraft/join` over `127.0.0.1` in Rust.
-2. **Fast Rust `.jar` Threat Scanner:** Scans `.class` Constant Pool UTF-8 entries in milliseconds before launch and on file upload to flag exfiltration webhooks, browser credential theft, and shell execution.
+## 3. Home
+- Recent worlds and servers with cached destination icons where available.
+- Recent profiles with Play buttons, and a separate page for the full profile library.
 
 ## 4. Accounts, Skins, Capes & Wardrobe History
 - Multiple accounts saved simultaneously with 1-click switching.
