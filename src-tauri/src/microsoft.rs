@@ -50,6 +50,13 @@ pub(crate) async fn exchange(http: &Client, url: &str, body: Value, label: &str)
         .map_err(|_| format!("Invalid {label} response."))
 }
 
+pub(crate) fn open_browser(url: &str) -> Result<tokio::process::Child, String> {
+    let opener = if cfg!(windows) { "rundll32.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let mut command = tokio::process::Command::new(opener);
+    if cfg!(windows) { command.arg("url.dll,FileProtocolHandler"); }
+    command.arg(url).spawn().map_err(|_| "Could not open your web browser.".into())
+}
+
 async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::sisu::Device) -> Result<(Value, String, String), String> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await
         .map_err(|_| "Unable to open the local sign-in callback.")?;
@@ -60,10 +67,7 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
     let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let (url, session) = device.begin(http, id, title, &redirect, &state, &challenge).await?;
-    let opener = if cfg!(windows) { "rundll32.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let mut command = tokio::process::Command::new(opener);
-    if cfg!(windows) { command.arg("url.dll,FileProtocolHandler"); }
-    let mut child = command.arg(url.as_str()).spawn().map_err(|_| "Could not open your web browser.")?;
+    let mut child = open_browser(url.as_str())?;
     let callback = timeout(Duration::from_secs(300), async {
         loop {
             let (mut stream, _) = match &ipv6 {
