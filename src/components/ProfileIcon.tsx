@@ -1,3 +1,5 @@
+import { Globe, Mountain, Pickaxe } from "lucide-react";
+
 export const profileIconOptions = [
   ["backpack", "Backpack"],
   ["beacon", "Beacon"],
@@ -19,6 +21,7 @@ export const profileIconOptions = [
   ["engine", "Engine"],
   ["fabric", "Fabric"],
   ["forge", "Forge"],
+  ["globe", "Globe"],
   ["image-2", "Additional icon 1"],
   ["image-3", "Additional icon 2"],
   ["image-4", "Additional icon 3"],
@@ -40,6 +43,8 @@ export const profileIconOptions = [
   ["image-20", "Additional icon 19"],
   ["image-21", "Additional icon 20"],
   ["mr-pack", "Mr. Pack"],
+  ["mountain", "Mountain"],
+  ["pickaxe", "Pickaxe"],
   ["quilt", "Quilt"],
   ["redstone-block", "Redstone block"],
   ["sculk-sensor", "Sculk sensor"],
@@ -50,17 +55,20 @@ export const profileIconOptions = [
   ["zombie", "Zombie"],
 ] as const;
 
+const legacyProfileIcons = { globe: Globe, mountain: Mountain, pickaxe: Pickaxe };
+
 // Default artwork: https://blockrender.dev/block/grass_block/
 export function ProfileIcon({ icon }: { icon: string }) {
   const custom = icon.startsWith("data:image/");
   const builtin = profileIconOptions.some(([id]) => id === icon);
+  const LegacySymbol = legacyProfileIcons[icon as keyof typeof legacyProfileIcons];
   return (
     <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-elevated">
-      <img
+      {LegacySymbol ? <LegacySymbol size={23} aria-hidden="true" /> : <img
         src={custom ? icon : builtin ? `/profile-icons/${icon}.png` : "/grass-block.png"}
         alt=""
         className={custom ? "size-full object-cover" : "size-full object-contain"}
-      />
+      />}
     </span>
   );
 }

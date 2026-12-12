@@ -1090,33 +1090,24 @@ export const LauncherBridge = {
   async diagnoseCrash(rawLog: string): Promise<CrashDiagnosis> {
     if (isTauriDesktop()) return invoke("diagnose_crash_cmd", { rawLog });
     const lower = rawLog.toLowerCase();
-    if (lower.includes("outofmemoryerror")) {
+    if (lower.includes("outofmemoryerror") || lower.includes("java heap space")) {
       return {
         title: "Out of Allocated RAM",
         summary: "Minecraft exhausted its JVM heap while loading mods or high-res assets.",
-        root_cause: "java.lang.OutOfMemoryError: Java heap space",
-        suggested_fix: "Increase this profile's allocated RAM by +2048 MB in 1 click.",
-        fix_action_code: "bump_ram_2048",
-        sanitized_log_excerpt: rawLog.replace(/--accessToken\s+\S+/g, "--accessToken <REDACTED>"),
+        suggested_fix: "Increase the profile’s allocated RAM in Profile Settings.",
       };
     }
     if (lower.includes("fabric-api")) {
       return {
         title: "Missing Required Dependency: Fabric API",
-        summary: "An installed mod requires `fabric-api`, which was not found in `/mods`.",
-        root_cause: "Unmet dependency: fabric-api",
-        suggested_fix: "Install Fabric API directly from Modrinth into this profile.",
-        fix_action_code: "install_fabric_api",
-        sanitized_log_excerpt: rawLog,
+        summary: "An installed mod requires Fabric API, which was not found in the mods folder.",
+        suggested_fix: "Install the matching Fabric API build from Modrinth into this profile.",
       };
     }
     return {
-      title: "Incompatible Mod Mixin / Version Mismatch",
-      summary: "A mod attempted to patch a class signature from a different Minecraft release.",
-      root_cause: "MixinTransformerError during client bootstrap",
-      suggested_fix: "Inspect `/mods` in the built-in File Explorer or switch Mod Loader build.",
-      fix_action_code: "open_mods_folder",
-      sanitized_log_excerpt: rawLog,
+      title: "Unexpected Game Exit",
+      summary: "The game exited, but its output did not identify a specific cause.",
+      suggested_fix: "Check recently added mods or configs and review the downloaded log.",
     };
   },
 

@@ -179,10 +179,7 @@ export interface JavaRuntimeInfo {
 export interface CrashDiagnosis {
   title: string;
   summary: string;
-  root_cause: string;
   suggested_fix: string;
-  fix_action_code: string | null;
-  sanitized_log_excerpt: string;
 }
 
 export interface IslandActivity {

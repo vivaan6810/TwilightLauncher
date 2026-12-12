@@ -2,7 +2,21 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.0 (unreleased)
+## 1.2.1 (unreleased)
+
+### Added
+- Home profile cards show saved banners, Minecraft versions and loaders.
+- Minecraft crashes open a dialog with a downloadable log, the profile log folder, and backend-generated possible causes.
+
+### Changed
+- Existing profile settings show the current loader without allowing the loader family to be switched.
+- Profile logs no longer contain the manual Crash Analyzer; analysis runs automatically when a launch fails.
+
+### Fixed
+- Restored older Globe, Mountain and Pickaxe profile icons; imported and Modrinth-created profiles use valid built-in artwork.
+- Corrected the Fabric and Quilt launcher icon masks.
+
+## 1.2.0
 
 ### Added
 - Added built-in profile icon choices and recognizable launcher icons from the SVG collection.

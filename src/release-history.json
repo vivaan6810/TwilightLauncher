@@ -1,4 +1,14 @@
 {
+  "1.2.1": {
+    "added": [
+      "Home profile cards show your saved banner, Minecraft version and loader.",
+      "Minecraft crashes open a dialog with downloadable logs, the profile log folder and an automatic explanation of possible causes."
+    ],
+    "changed": [
+      "An existing profile’s loader family is now fixed; choose a loader when you create the profile."
+    ],
+    "removed": ["Removed the separate manual Crash Analyzer from profile logs; crash analysis now runs automatically in the background."]
+  },
   "1.2.0": {
     "added": [
       "Choose from a larger set of built-in Minecraft-themed profile icons, or keep using a custom upload.",

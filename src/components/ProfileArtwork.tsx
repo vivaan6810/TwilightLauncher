@@ -25,7 +25,6 @@ export function ProfileArtwork({ profile, onSave }: {
     <div className="flex flex-wrap items-center gap-3 text-xs">
         <label className="flex flex-wrap items-center gap-3">Profile banner
           <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
-            className="max-w-full file:rounded-lg file:bg-elevated file:px-3 file:py-2 file:text-fg"
             onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void update(file); }} />
         </label>
         {profile.banner_screenshot && <button type="button" disabled={busy} onClick={() => void update()}>Reset banner</button>}

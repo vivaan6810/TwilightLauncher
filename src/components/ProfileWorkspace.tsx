@@ -5,7 +5,6 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  AlertTriangle,
   Archive,
   ArrowLeft,
   ClipboardCopy,
@@ -17,7 +16,6 @@ import {
   Square,
   Save,
   Settings,
-  Stethoscope,
   Trash2,
   X,
 } from "lucide-react";
@@ -33,11 +31,9 @@ import {
   MODAL_OUT,
   MODAL_TRANSITION,
   INDICATOR_SPRING,
-  type CrashDiagnosis,
   type FileNode,
   type LoaderVersionOption,
   type MinecraftVersionEntry,
-  type ModLoaderKind,
   type Profile,
   type ScreenshotItem,
 } from "../types/launcher";
@@ -114,11 +110,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
   const [screenshots, setScreenshots] = useState<ScreenshotItem[]>([]);
   const [lightboxShot, setLightboxShot] = useState<ScreenshotItem | null>(null);
 
-  const [crashInput, setCrashInput] = useState("");
-  const [diagnosis, setDiagnosis] = useState<CrashDiagnosis | null>(null);
   const prevProfileIdRef = useRef(profile.id);
   const submittedNameRef = useRef<string | null>(null);
-  const diagSeqRef = useRef(0);
 
   useEffect(() => {
     setTab(initialTab);
@@ -264,28 +257,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
     }
   };
 
-  const applyCrashFix = async (code: string | null) => {
-    if (!code) return;
-    if (code === "bump_ram_2048") {
-      await onSaveProfile({
-        ...profile,
-        allocated_ram_mb: Math.min(16384, profile.allocated_ram_mb + 2048),
-      });
-      onToast(`RAM set to ${Math.min(16384, profile.allocated_ram_mb + 2048)} MB`);
-    } else if (code === "install_fabric_api") {
-      await LauncherBridge.installModrinthToProfile(
-        profile.id,
-        "P7dR8mSH",
-        "fabric-api",
-        "mod"
-      );
-      onToast("Installed Fabric API");
-    } else if (code === "open_mods_folder") {
-      setCurrentDir("mods");
-      setTab("files");
-    }
-  };
-
   return (
     <div className="space-y-5">
       {/* Profile Header */}
@@ -384,7 +355,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
         setTab("files");
       }} />}
       {tab === "settings" && (
-        <fieldset disabled={running} className="max-w-3xl rounded-2xl border border-border bg-surface divide-y divide-border">
+        <fieldset disabled={running} className="max-w-3xl rounded-2xl border-x border-b border-border bg-surface divide-y divide-border">
           <legend className="sr-only">Profile settings</legend>
           <h2 className="px-4 py-3 font-semibold">Profile settings</h2>
           <ProfileArtwork profile={profile} onSave={onSaveProfile} />
@@ -467,31 +438,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
 
           <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium">Loader</span>
-            <div className="inline-flex p-0.5 rounded-lg bg-elevated border border-border">
-              {(["none", "fabric", "quilt", "neoforge", "forge"] as ModLoaderKind[]).map(
-                (ldr) => (
-                  <button
-                    key={ldr}
-                    type="button"
-                    onClick={() =>
-                      void saveGeneral({
-                        ...profile,
-                        loader: ldr,
-                        loader_version: "latest",
-                      })
-                    }
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium capitalize ${
-                      profile.loader === ldr
-                        ? "bg-fg text-bg"
-                        : "text-muted hover:text-fg"
-                    }`}
-                  >
-                    <RepoIcon name={(ldr === "none" ? "vanilla" : ldr) as RepoIconName} className="size-3.5" />
-                    {ldr === "none" ? "None" : ldr}
-                  </button>
-                )
-              )}
-            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-elevated px-3 py-1.5 text-xs capitalize text-muted">
+              <RepoIcon name={(profile.loader === "none" ? "vanilla" : profile.loader) as RepoIconName} className="size-3.5" />
+              {profile.loader === "none" ? "Vanilla" : profile.loader}
+            </span>
           </div>
 
           {profile.loader !== "none" && (
@@ -888,61 +838,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {tab === "logs" && (
-        <div>
-          <div className="p-4 rounded-2xl bg-surface border border-border space-y-3">
-            <span className="text-xs font-semibold flex items-center gap-2">
-              <Stethoscope className="w-4 h-4" /> Crash Analyzer
-            </span>
-            <textarea
-              aria-label="Crash log"
-              value={crashInput}
-              onChange={(e) => {
-                const next = e.target.value;
-                setCrashInput(next);
-                const seq = ++diagSeqRef.current;
-                if (!next.trim()) {
-                  setDiagnosis(null);
-                  return;
-                }
-                void LauncherBridge.diagnoseCrash(next)
-                  .then((res) => {
-                    if (diagSeqRef.current === seq) {
-                      setDiagnosis(res);
-                    }
-                  })
-                  .catch(() => {
-                    if (diagSeqRef.current === seq) {
-                      setDiagnosis(null);
-                    }
-                  });
-              }}
-              rows={5}
-              placeholder="Paste crash log..."
-              className="w-full font-mono text-[11px] p-3 rounded-xl bg-elevated border border-border text-fg focus:outline-none"
-            />
-
-            {diagnosis && (
-              <div className="p-3.5 rounded-xl bg-elevated border border-border space-y-2 text-xs">
-                <div className="flex items-center gap-2 font-semibold">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{diagnosis.title}</span>
-                </div>
-                <p className="text-muted">{diagnosis.suggested_fix}</p>
-                {diagnosis.fix_action_code && (
-                  <button
-                    type="button"
-                    onClick={() => void applyCrashFix(diagnosis.fix_action_code)}
-                    className="px-3 py-1.5 rounded-lg bg-fg text-bg font-semibold text-xs"
-                  >
-                    Apply Fix
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
       </div>
       {profile.horizon && <div hidden={tab !== "overview" && tab !== "modrinth" && tab !== "settings"}>
         <HorizonPanel key={profile.id} profile={profile} content={tab !== "settings"} installedFirst={tab === "overview"} visible={tab === "overview" || tab === "modrinth" || tab === "settings"} running={running} accountSignal={accountSignal} save={onSaveProfile} />
