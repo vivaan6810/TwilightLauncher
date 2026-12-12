@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { LauncherBridge } from "../lib/bridge";
 import type { Profile } from "../types/launcher";
 
-type Release = { id: string; label: string };
+type Release = { id: string; label: string; recommended: boolean };
 interface Props {
   profile: Profile;
   profiles: Profile[];
@@ -39,12 +39,13 @@ export function InstanceTools({ profile, profiles, running, save, changed, notif
       <div className="flex flex-wrap items-center gap-2">
         <button className={control} onClick={() => void run("Loading releases…", async () => {
           const versions = await invoke<Release[]>("linked_versions", { profileId: profile.id });
-          setReleases(versions); setVersion("");
+          setReleases(versions);
+          setVersion(versions.find(release => release.recommended)?.id ?? "");
           if (!versions.length) notify("No downloadable releases found.");
         })}>Browse modpack versions</button>
         {!!releases.length && <><select aria-label="Modpack version" className={control} value={version} onChange={e => setVersion(e.target.value)}>
           <option value="">Choose release</option>
-          {releases.map(v => <option key={v.id} disabled={v.id === profile.linked_version_id} value={v.id}>{v.label}{v.id === profile.linked_version_id ? " (installed)" : ""}</option>)}
+          {releases.map(v => <option key={v.id} disabled={v.id === profile.linked_version_id} value={v.id}>{v.label}{v.id === profile.linked_version_id ? " (installed)" : v.recommended ? " (available update)" : ""}</option>)}
         </select><button className={control} disabled={!version} onClick={() => void run("Preparing instance and saving worlds…", async () => {
           const next = await invoke<Profile>("switch_version", { profileId: profile.id, versionId: version });
           changed((await LauncherBridge.getState()).profiles, next);

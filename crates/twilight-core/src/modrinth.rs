@@ -24,6 +24,10 @@ pub struct ModrinthProjectVersion {
     pub project_id: String,
     pub name: String,
     pub version_number: String,
+    #[serde(default)]
+    pub version_type: String,
+    #[serde(default)]
+    pub date_published: String,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub files: Vec<ModrinthVersionFile>,
@@ -146,6 +150,62 @@ pub async fn fetch_compatible_versions(
 
     let versions: Vec<ModrinthProjectVersion> = req.send().await?.error_for_status()?.json().await?;
     Ok(versions)
+}
+
+/// Recommend a newer release of the same pack, starting from the installed
+/// archive's published hash and keeping the installed release channel.
+pub fn recommended_pack_release<'a>(
+    releases: &'a [ModrinthProjectVersion],
+    installed: &ModrinthProjectVersion,
+) -> Option<&'a ModrinthProjectVersion> {
+    fn archive_hash(release: &ModrinthProjectVersion) -> Option<&str> {
+        release.files.iter().filter(|file| file.filename.ends_with(".mrpack"))
+            .max_by_key(|file| file.primary)
+            .and_then(|file| file.hashes.sha1.as_deref())
+    }
+    fn published(release: &ModrinthProjectVersion) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        chrono::DateTime::parse_from_rfc3339(&release.date_published).ok()
+    }
+    let installed_hash = archive_hash(installed)?;
+    let installed_date = published(installed)?;
+    releases.iter().filter_map(|release| {
+        let date = published(release)?;
+        (release.project_id == installed.project_id
+            && release.version_type == installed.version_type
+            && archive_hash(release).is_some_and(|hash| !hash.eq_ignore_ascii_case(installed_hash))
+            && date > installed_date).then_some((date, release))
+    }).max_by_key(|(date, _)| *date).map(|(_, release)| release)
+}
+
+#[cfg(test)]
+#[test]
+fn recommends_only_newer_pack_archives_on_the_installed_channel() {
+    let release = |id: &str, hash: &str, day: u8, channel: &str| ModrinthProjectVersion {
+        id: id.into(),
+        project_id: "pack".into(),
+        name: id.into(),
+        version_number: id.into(),
+        version_type: channel.into(),
+        date_published: format!("2026-01-{day:02}T00:00:00Z"),
+        game_versions: vec![],
+        loaders: vec![],
+        dependencies: vec![],
+        files: vec![ModrinthVersionFile {
+            url: String::new(),
+            filename: "pack.mrpack".into(),
+            primary: true,
+            size: 0,
+            hashes: ModrinthHashes { sha1: Some(hash.into()), sha512: None },
+        }],
+    };
+    let installed = release("installed", "a", 2, "release");
+    let candidates = [
+        release("older", "b", 1, "release"),
+        release("newer", "c", 3, "release"),
+        release("same archive", "a", 4, "release"),
+        release("beta", "d", 5, "beta"),
+    ];
+    assert_eq!(recommended_pack_release(&candidates, &installed).unwrap().id, "newer");
 }
 
 /// Installs a Mod, Resource Pack, Shader Pack, or Data Pack into the target profile.
