@@ -49,15 +49,6 @@
   --tw-spotlight: transparent;
 }
 
-.launcher-accent-line {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: var(--tw-accent);
-  z-index: 60;
-  pointer-events: none;
-}
-
 * {
   box-sizing: border-box;
 }

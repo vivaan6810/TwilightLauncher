@@ -255,7 +255,6 @@ export const App: React.FC = () => {
 
   return (
     <div className="launcher-shell launcher-reveal relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
-      <div aria-hidden="true" className="launcher-accent-line" />
       {(state.settings.custom_background_enabled ?? Boolean(state.settings.background_image)) && state.settings.background_image && (
         <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" aria-hidden="true">
           <img src={state.settings.background_image} alt="" className="h-full w-full object-cover"
