@@ -1,4 +1,11 @@
 {
+  "1.2.3": {
+    "added": [],
+    "changed": [
+      "Restore the previous AppImage and browse release notes from Settings; restore is shown only when a backup is available."
+    ],
+    "removed": []
+  },
   "1.2.2": {
     "added": [
       "Home profile cards show your saved banner, Minecraft version and loader.",
@@ -7,7 +14,9 @@
     "changed": [
       "An existing profile’s loader family is now fixed; choose a loader when you create the profile."
     ],
-    "removed": ["Removed the separate manual Crash Analyzer from profile logs; crash analysis now runs automatically in the background."]
+    "removed": [
+      "Removed the separate manual Crash Analyzer from profile logs; crash analysis now runs automatically in the background."
+    ]
   },
   "1.2.0": {
     "added": [
@@ -65,7 +74,9 @@
       "Linux gaming controls appear only on Linux.",
       "The updater uses the renamed TwilightLauncher repository and verifies release checksums."
     ],
-    "removed": ["Removed the Twilight Shield tab, mod scanner and security toggles."]
+    "removed": [
+      "Removed the Twilight Shield tab, mod scanner and security toggles."
+    ]
   },
   "1.1.5": {
     "added": [
@@ -87,15 +98,21 @@
       "Linux packaging now enforces a 30 MB AppImage limit.",
       "The Slim AppImage checks for missing runtime libraries at startup."
     ],
-    "changed": ["The Linux AppImage uses the system's WebKitGTK 4.1 and GTK 3."],
-    "removed": ["Removed the bundled Linux web and GTK runtime libraries from the standard AppImage."]
+    "changed": [
+      "The Linux AppImage uses the system's WebKitGTK 4.1 and GTK 3."
+    ],
+    "removed": [
+      "Removed the bundled Linux web and GTK runtime libraries from the standard AppImage."
+    ]
   },
   "1.1.3": {
     "added": [
       "A rotating gear beside Play opens per-profile settings.",
       "Horizon Microsoft sign-in opens the browser and offers buttons to copy the code and sign-in address."
     ],
-    "changed": ["Profile icon, banner and Java RAM allocation moved into profile settings."],
+    "changed": [
+      "Profile icon, banner and Java RAM allocation moved into profile settings."
+    ],
     "removed": []
   },
   "1.1.2": {
@@ -117,7 +134,9 @@
       "Instance library tools for favorites, groups, hidden profiles and modpack imports.",
       "A title-bar notification history and animated toasts."
     ],
-    "changed": ["The wardrobe refreshes skins and capes from the active Microsoft account."],
+    "changed": [
+      "The wardrobe refreshes skins and capes from the active Microsoft account."
+    ],
     "removed": []
   },
   "1.1.0": {
@@ -126,12 +145,18 @@
       "GitHub update checks and local playtime statistics.",
       "The wardrobe character waves after equipping a skin."
     ],
-    "changed": ["Faster startup and an animated first paint."],
+    "changed": [
+      "Faster startup and an animated first paint."
+    ],
     "removed": []
   },
   "1.0.1": {
-    "added": ["Updated account setup and Modrinth pagination."],
-    "changed": ["Refreshed the launcher interface, wardrobe and game logs."],
+    "added": [
+      "Updated account setup and Modrinth pagination."
+    ],
+    "changed": [
+      "Refreshed the launcher interface, wardrobe and game logs."
+    ],
     "removed": []
   },
   "0.1.0": {

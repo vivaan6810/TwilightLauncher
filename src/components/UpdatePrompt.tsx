@@ -41,14 +41,33 @@ export function UpdatePrompt() {
     setDone(false);
     setError("");
   }
-  if (!update && !restore) return canRestore ? <button type="button"
-    className="fixed bottom-3 right-4 z-30 rounded-lg border border-border bg-surface px-3 py-2 text-xs"
-    onClick={() => {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("twilight:restore-availability", { detail: canRestore }));
+  }, [canRestore]);
+  useEffect(() => {
+    const openRestore = async () => {
+      let available = false;
+      try {
+        available = await invoke<boolean>("can_restore_appimage");
+      } catch { /* The backup may not be available on this platform. */ }
+      setCanRestore(available);
+      if (!available) {
+        setRestore(true);
+        setError("The previous version backup is no longer available. Its Settings option will be removed.");
+        return;
+      }
+      setError("");
+      setDone(false);
       setRestore(true);
       void LauncherBridge.getState()
         .then(state => setKeychainAccounts(state.accounts.some(account => account.secrets_in_keychain)))
         .catch(() => setKeychainAccounts(false));
-    }}>Restore previous version</button> : null;
+    };
+    window.addEventListener("twilight:restore-previous-version", openRestore);
+    return () => window.removeEventListener("twilight:restore-previous-version", openRestore);
+  }, []);
+
+  if (!update && !restore) return null;
 
   async function apply() {
     setBusy(true);
@@ -81,7 +100,7 @@ export function UpdatePrompt() {
       <div className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-muted">{update.changelog}</div>
     </details>}
     <div className="flex flex-wrap gap-2">
-      <button disabled={busy || done} className="rounded-xl bg-accent px-4 py-2 text-accent-fg" onClick={() => void apply()}>{restore ? "Restore" : "Continue"}</button>
+      <button disabled={busy || done || (restore && !canRestore)} className="rounded-xl bg-accent px-4 py-2 text-accent-fg disabled:opacity-50" onClick={() => void apply()}>{restore ? canRestore ? "Restore" : "Unavailable" : "Continue"}</button>
       <button disabled={busy} className="rounded-xl bg-elevated px-4 py-2" onClick={close}>{done ? "Close" : "Skip"}</button>
     </div>
   </dialog>;
