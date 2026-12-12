@@ -1,6 +1,7 @@
 mod horizon;
 mod failure_logs;
 mod library;
+mod content;
 mod updates;
 mod microsoft;
 mod errors;
@@ -834,8 +835,10 @@ pub fn run() {
             horizon::open_horizon_sign_in_page,
             library::recent_destinations,
             library::linked_versions,
-            library::check_content_updates,
-            library::apply_content_update,
+            content::check_content_updates,
+            content::apply_content_updates,
+            content::content_versions,
+            content::edit_content,
             library::switch_version,
             library::duplicate_profile,
             library::import_pack,

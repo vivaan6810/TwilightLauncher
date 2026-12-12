@@ -1,0 +1,806 @@
+//! Java profile content. The UI supplies filenames and version IDs, never URLs.
+use super::{
+    content_sha1, pack_client, supported_pack_url, ModrinthProjectVersion as Version,
+    ModrinthVersionFile, PackReleaseMetadata as Release, MODRINTH_API_V2,
+};
+use crate::{
+    models::{ModLoaderKind, Profile},
+    mojang::{download_batch, DownloadTask},
+};
+use anyhow::{bail, ensure, Context, Result};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub struct Folder {
+    dir: PathBuf,
+    loader: String,
+    game: String,
+    extension: &'static str,
+}
+
+fn world_folder(folder: &str) -> bool {
+    matches!(folder.split('/').collect::<Vec<_>>().as_slice(), ["saves", world, "datapacks"]
+        if !matches!(*world, "" | "." | "..") && !world.contains(['\\', ':']))
+}
+
+fn plain(name: &str) -> bool {
+    !name.starts_with('.') && !name.contains(['/', '\\', ':', '\0'])
+}
+
+impl Folder {
+    pub fn open(root: &Path, profile: &Profile, folder: &str) -> Result<Self> {
+        ensure!(!profile.horizon, "Java profiles only");
+        let (loader, extension) = match folder {
+            "mods" => (
+                if profile.loader == ModLoaderKind::None {
+                    ""
+                } else {
+                    profile.loader.as_str()
+                },
+                ".jar",
+            ),
+            "resourcepacks" => ("minecraft", ".zip"),
+            "shaderpacks" => ("iris", ".zip"),
+            "datapacks_global" => ("datapack", ".zip"),
+            _ if world_folder(folder) => ("datapack", ".zip"),
+            _ => bail!("Unsupported content location"),
+        };
+        let dir = root.canonicalize()?.join(folder);
+        ensure!(
+            dir.canonicalize()? == dir && dir.is_dir(),
+            "Invalid content directory"
+        );
+        Ok(Self {
+            dir,
+            loader: loader.into(),
+            game: profile.mc_version.clone(),
+            extension,
+        })
+    }
+
+    fn archive(&self, name: &str) -> bool {
+        plain(name) && name.to_ascii_lowercase().ends_with(self.extension)
+    }
+
+    fn path(&self, name: &str) -> Result<PathBuf> {
+        ensure!(
+            self.archive(name.strip_suffix(".disabled").unwrap_or(name)),
+            "Invalid content filename"
+        );
+        let path = self.dir.join(name);
+        ensure!(
+            path.symlink_metadata()?.is_file(),
+            "Content file unavailable"
+        );
+        Ok(path)
+    }
+
+    pub fn edit(&self, names: Vec<String>, action: Edit) -> Result<()> {
+        let mut moves = Vec::new();
+        let mut seen = HashSet::new();
+        for name in names {
+            ensure!(seen.insert(name.clone()), "Duplicate selection");
+            let path = self.path(&name)?;
+            let target = match action {
+                Edit::Enable => self
+                    .dir
+                    .join(name.strip_suffix(".disabled").context("Already enabled")?),
+                Edit::Disable => {
+                    ensure!(!name.ends_with(".disabled"), "Already disabled");
+                    self.dir.join(format!("{name}.disabled"))
+                }
+                Edit::Remove => self.dir.join(format!(".removed-{}", uuid::Uuid::new_v4())),
+            };
+            vacant(&target)?;
+            moves.push((path, target));
+        }
+        move_files(&moves)?;
+        if matches!(action, Edit::Remove) {
+            for (_, target) in moves {
+                fs::remove_file(target)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn file<'a>(&self, v: &'a Version) -> Option<&'a ModrinthVersionFile> {
+        v.files
+            .iter()
+            .filter(|f| self.archive(&f.filename))
+            .max_by_key(|f| f.primary)
+    }
+
+    fn compatible(&self, v: &Version) -> bool {
+        v.game_versions.contains(&self.game)
+            && v.loaders.contains(&self.loader)
+            && self.file(v).is_some()
+    }
+
+    async fn releases(&self, client: &Client, project: &str) -> Result<Vec<Release>> {
+        valid_id(project)?;
+        let mut versions: Vec<Release> = client
+            .get(format!("{MODRINTH_API_V2}/project/{project}/version"))
+            .query(&[
+                ("game_versions", serde_json::json!([self.game]).to_string()),
+                ("loaders", serde_json::json!([self.loader]).to_string()),
+            ])
+            .timeout(TIMEOUT)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        versions.retain(|v| v.version.project_id == project && self.compatible(&v.version));
+        versions.sort_by_key(|v| std::cmp::Reverse(published(v)));
+        Ok(versions)
+    }
+
+    pub async fn choices(&self, client: &Client, name: &str) -> Result<Vec<Choice>> {
+        let path = self.path(name)?;
+        let hash = tokio::task::spawn_blocking(move || content_sha1(&path)).await??;
+        let installed = lookup(client, &[&hash])
+            .await?
+            .remove(&hash)
+            .context("File not recognized by Modrinth")?;
+        let versions = self.releases(client, &installed.version.project_id).await?;
+        Ok(versions
+            .iter()
+            .filter(|v| v.version.id != installed.version.id)
+            .map(|v| Choice::new(v, &hash))
+            .collect())
+    }
+
+    async fn scan(&self, client: &Client) -> Result<Vec<Installed>> {
+        ensure!(!self.loader.is_empty(), "Choose a mod loader first");
+        let dir = self.dir.clone();
+        let ext = self.extension;
+        let files = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
+            let mut files = Vec::new();
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if plain(&name)
+                    && name
+                        .strip_suffix(".disabled")
+                        .unwrap_or(&name)
+                        .to_ascii_lowercase()
+                        .ends_with(ext)
+                    && entry.file_type()?.is_file()
+                {
+                    files.push((name, content_sha1(&entry.path())?));
+                }
+            }
+            Ok(files)
+        })
+        .await??;
+        let mut found = Vec::new();
+        for batch in files.chunks(100) {
+            let hashes = batch.iter().map(|(_, h)| h.as_str()).collect::<Vec<_>>();
+            let known = lookup(client, &hashes).await?;
+            for (name, hash) in batch {
+                if let Some(release) = known.get(hash) {
+                    found.push(Installed {
+                        name: name.clone(),
+                        hash: hash.clone(),
+                        release: release.clone(),
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    pub async fn check(&self, client: &Client) -> Result<HashMap<String, Row>> {
+        let installed = self.scan(client).await?;
+        let mut result = HashMap::new();
+        for batch in installed.chunks(100) {
+            let hashes = batch.iter().map(|i| &i.hash).collect::<Vec<_>>();
+            let updates: HashMap<String, Release> = client
+                .post(format!("{MODRINTH_API_V2}/version_files/update"))
+                .timeout(TIMEOUT)
+                .json(&serde_json::json!({"hashes":hashes,"algorithm":"sha1",
+                "loaders":[self.loader],"game_versions":[self.game],"version_types":["release"]}))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            let ids = batch
+                .iter()
+                .map(|i| &i.release.version.project_id)
+                .collect::<Vec<_>>();
+            // Project names and icons are cosmetic. Don't lose usable updates if this request fails.
+            let projects = async {
+                client
+                    .get(format!("{MODRINTH_API_V2}/projects"))
+                    .query(&[("ids", serde_json::json!(ids).to_string())])
+                    .timeout(TIMEOUT)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json::<Vec<Project>>()
+                    .await
+            }
+            .await
+            .unwrap_or_default();
+            for item in batch {
+                let current = &item.release.version;
+                let project = projects.iter().find(|p| p.id == current.project_id);
+                let update = updates
+                    .get(&item.hash)
+                    .filter(|v| self.newer(item, v))
+                    .map(|v| Choice::new(v, &item.hash));
+                result.insert(
+                    item.name.clone(),
+                    Row {
+                        title: project.map_or_else(|| current.name.clone(), |p| p.title.clone()),
+                        icon: project
+                            .and_then(|p| p.icon_url.clone())
+                            .filter(|url| url.starts_with("https://cdn.modrinth.com/")),
+                        version: current.version_number.clone(),
+                        update,
+                    },
+                );
+            }
+        }
+        Ok(result)
+    }
+
+    fn newer(&self, current: &Installed, next: &Release) -> bool {
+        next.version.project_id == current.release.version.project_id
+            && next.version_type == "release"
+            && next.version.id != current.release.version.id
+            && self.compatible(&next.version)
+            && published(&current.release).is_some()
+            && published(next) > published(&current.release)
+            && !next
+                .version
+                .files
+                .iter()
+                .any(|f| f.hashes.sha1.as_ref() == Some(&current.hash))
+    }
+}
+
+const TIMEOUT: Duration = Duration::from_secs(25);
+fn published(v: &Release) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(&v.date_published).ok()
+}
+
+async fn lookup(client: &Client, hashes: &[&str]) -> Result<HashMap<String, Release>> {
+    Ok(client
+        .post(format!("{MODRINTH_API_V2}/version_files"))
+        .timeout(TIMEOUT)
+        .json(&serde_json::json!({"hashes":hashes,"algorithm":"sha1"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
+
+fn valid_id(id: &str) -> Result<()> {
+    ensure!(
+        !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "Invalid Modrinth ID"
+    );
+    Ok(())
+}
+
+fn vacant(path: &Path) -> Result<()> {
+    ensure!(
+        matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound),
+        "Destination already exists or is inaccessible: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+// Same-filesystem moves. Never replace an unrelated existing destination.
+fn move_files(moves: &[(PathBuf, PathBuf)]) -> Result<()> {
+    for (index, (src, dst)) in moves.iter().enumerate() {
+        if let Err(error) = vacant(dst).and_then(|_| Ok(fs::rename(src, dst)?)) {
+            for (original, moved) in moves[..index].iter().rev() {
+                vacant(original)?;
+                fs::rename(moved, original)?;
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edit {
+    Enable,
+    Disable,
+    Remove,
+}
+#[derive(Deserialize)]
+struct Project {
+    id: String,
+    title: String,
+    icon_url: Option<String>,
+}
+struct Installed {
+    name: String,
+    hash: String,
+    release: Release,
+}
+#[derive(Serialize)]
+pub struct Row {
+    title: String,
+    icon: Option<String>,
+    version: String,
+    update: Option<Choice>,
+}
+#[derive(Serialize)]
+pub struct Choice {
+    id: String,
+    label: String,
+    channel: String,
+    hash: String,
+}
+impl Choice {
+    fn new(v: &Release, hash: &str) -> Self {
+        Self {
+            id: v.version.id.clone(),
+            label: v.version.version_number.clone(),
+            channel: v.version_type.clone(),
+            hash: hash.into(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Selection {
+    name: String,
+    hash: String,
+    id: String,
+}
+
+async fn version(client: &Client, id: &str) -> Result<Version> {
+    valid_id(id)?;
+    let v: Version = client
+        .get(format!("{MODRINTH_API_V2}/version/{id}"))
+        .timeout(TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(v.id == id, "Unexpected version returned");
+    Ok(v)
+}
+
+type Plan = BTreeMap<String, Version>;
+type Inventory = HashMap<String, Installed>;
+
+fn schedule(plan: &mut Plan, v: Version) -> Result<bool> {
+    if let Some(other) = plan.get(&v.project_id) {
+        ensure!(
+            other.id == v.id,
+            "Conflicting versions requested for {}",
+            v.name
+        );
+        return Ok(false);
+    }
+    plan.insert(v.project_id.clone(), v);
+    Ok(true)
+}
+
+fn check_conflicts(plan: &Plan, installed: &Inventory) -> Result<()> {
+    let mut active: HashMap<_, _> = installed
+        .iter()
+        .filter(|(_, i)| !i.name.ends_with(".disabled"))
+        .map(|(id, i)| (id, &i.release.version))
+        .collect();
+    for (id, v) in plan {
+        if !installed
+            .get(id)
+            .is_some_and(|i| i.name.ends_with(".disabled"))
+        {
+            active.insert(id, v);
+        }
+    }
+    for (id, v) in &active {
+        for dep in &v.dependencies {
+            let target = dep
+                .project_id
+                .as_ref()
+                .and_then(|k| active.get(k).copied())
+                .or_else(|| {
+                    active
+                        .values()
+                        .copied()
+                        .find(|t| dep.version_id.as_ref() == Some(&t.id))
+                });
+            if let Some(t) = target {
+                if !plan.contains_key(*id) && !plan.contains_key(&t.project_id) {
+                    continue;
+                }
+                let matches = dep.version_id.as_ref().is_none_or(|pin| pin == &t.id);
+                ensure!(
+                    dep.dependency_type != "incompatible" || !matches,
+                    "{} conflicts with {}",
+                    v.name,
+                    t.name
+                );
+                ensure!(
+                    dep.dependency_type != "required" || matches,
+                    "{} requires another version of {}",
+                    v.name,
+                    t.name
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Folder {
+    async fn resolve(
+        &self,
+        client: &Client,
+        installed: &Inventory,
+        mut plan: Plan,
+    ) -> Result<Plan> {
+        let mut stack: Vec<_> = plan.keys().cloned().collect();
+        while let Some(id) = stack.pop() {
+            if installed
+                .get(&id)
+                .is_some_and(|i| i.name.ends_with(".disabled"))
+            {
+                continue;
+            }
+            let mut dependencies = plan[&id].dependencies.clone();
+            dependencies.sort_by_key(|d| d.version_id.is_none());
+            for dep in dependencies
+                .into_iter()
+                .filter(|d| d.dependency_type == "required")
+            {
+                if self.loader == "quilt" && dep.project_id.as_deref() == Some("P7dR8mSH") {
+                    continue;
+                }
+                let next = if let Some(pin) = dep.version_id {
+                    if let Some(existing) = plan.values().find(|v| v.id == pin) {
+                        existing.clone()
+                    } else if let Some(existing) =
+                        installed.values().find(|i| i.release.version.id == pin)
+                    {
+                        existing.release.version.clone()
+                    } else {
+                        version(client, &pin).await?
+                    }
+                } else {
+                    let project = dep
+                        .project_id
+                        .as_ref()
+                        .context("Required dependency has no Modrinth ID")?;
+                    if plan.contains_key(project) {
+                        continue;
+                    }
+                    if let Some(i) = installed
+                        .get(project)
+                        .filter(|i| self.compatible(&i.release.version))
+                    {
+                        i.release.version.clone()
+                    } else {
+                        let versions = self.releases(client, project).await?;
+                        versions
+                            .iter()
+                            .find(|v| v.version_type == "release")
+                            .or(versions.first())
+                            .with_context(|| format!("No compatible dependency for {project}"))?
+                            .version
+                            .clone()
+                    }
+                };
+                ensure!(
+                    dep.project_id
+                        .as_ref()
+                        .is_none_or(|p| p == &next.project_id)
+                        && self.compatible(&next),
+                    "Incompatible required dependency: {}",
+                    next.name
+                );
+                if let Some(i) = installed.get(&next.project_id) {
+                    ensure!(
+                        !i.name.ends_with(".disabled"),
+                        "Enable {} before updating",
+                        i.name
+                    );
+                }
+                let key = next.project_id.clone();
+                if schedule(&mut plan, next)? {
+                    stack.push(key)
+                }
+            }
+        }
+        check_conflicts(&plan, installed)?;
+        Ok(plan)
+    }
+
+    pub async fn apply(&self, client: &Client, selections: Vec<Selection>) -> Result<usize> {
+        ensure!(!selections.is_empty(), "Select a version");
+        let mut installed = Inventory::new();
+        for item in self.scan(client).await? {
+            let id = item.release.version.project_id.clone();
+            ensure!(
+                installed.insert(id, item).is_none(),
+                "Duplicate copies of one project. Remove duplicates first."
+            );
+        }
+        let mut roots = Plan::new();
+        for batch in selections.chunks(100) {
+            let mut ids = Vec::new();
+            for selection in batch {
+                valid_id(&selection.id)?;
+                ids.push(&selection.id);
+            }
+            let versions: Vec<Version> = client
+                .get(format!("{MODRINTH_API_V2}/versions"))
+                .query(&[("ids", serde_json::to_string(&ids)?)])
+                .timeout(TIMEOUT)
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            let mut targets: HashMap<_, _> =
+                versions.into_iter().map(|v| (v.id.clone(), v)).collect();
+            for selection in batch {
+                let target = targets
+                    .remove(&selection.id)
+                    .context("Selected version is unavailable")?;
+                let current = installed
+                    .get(&target.project_id)
+                    .filter(|i| i.name == selection.name && i.hash == selection.hash)
+                    .context("Installed content changed. Check again.")?;
+                ensure!(
+                    self.compatible(&target),
+                    "Selected version is incompatible with {}",
+                    current.name
+                );
+                schedule(&mut roots, target)?;
+            }
+        }
+        let plan = self.resolve(client, &installed, roots).await?;
+        ensure!(
+            self.dir.canonicalize()? == self.dir,
+            "Content directory moved"
+        );
+        let stage = tempfile::Builder::new()
+            .prefix(".twilight-")
+            .tempdir_in(&self.dir)?;
+        let mut tasks = Vec::new();
+        let mut moves = Vec::new();
+        let mut originals = Vec::new();
+        for (id, v) in plan {
+            let file = self.file(&v).context("No matching archive")?;
+            let hash = file
+                .hashes
+                .sha1
+                .as_ref()
+                .filter(|h| h.len() == 40 && h.bytes().all(|c| c.is_ascii_hexdigit()))
+                .context("Missing archive checksum")?;
+            let index = tasks.len();
+            let destination = if let Some(i) = installed.get(&id) {
+                originals.push((self.dir.join(&i.name), i.hash.clone()));
+                if i.release.version.id == v.id {
+                    continue;
+                }
+                // Preserve filenames referenced by options.txt and world data, including .disabled.
+                let path = self.path(&i.name)?;
+                moves.push((path.clone(), stage.path().join(format!("old-{index}"))));
+                path
+            } else {
+                let path = self.dir.join(&file.filename);
+                vacant(&path)?;
+                vacant(&self.dir.join(format!("{}.disabled", file.filename)))?;
+                path
+            };
+            let url = reqwest::Url::parse(&file.url)?;
+            ensure!(supported_pack_url(&url), "Unsupported archive URL");
+            let candidate = stage.path().join(format!("new-{index}"));
+            moves.push((candidate.clone(), destination));
+            tasks.push(DownloadTask {
+                url: url.into(),
+                destination: candidate,
+                expected_sha1: Some(hash.clone()),
+                label: file.filename.clone(),
+            });
+        }
+        let count = tasks.len();
+        let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_LOCAL_PACK_BYTES);
+        download_batch(&pack_client()?, tasks, 4, Some(&budget), |_, _, _| {}).await?;
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || -> Result<usize> {
+            ensure!(dir.canonicalize()? == dir, "Content directory moved");
+            for (path, hash) in originals {
+                ensure!(
+                    path.symlink_metadata()?.is_file() && content_sha1(&path)? == hash,
+                    "Installed file changed. Check again."
+                );
+            }
+            if let Err(error) = move_files(&moves) {
+                // Keep backups if the filesystem prevented a complete rollback.
+                if moves
+                    .iter()
+                    .any(|(_, p)| p.starts_with(stage.path()) && p.exists())
+                {
+                    bail!("{error}. Recovery files: {}", stage.keep().display());
+                }
+                return Err(error);
+            }
+            Ok(count)
+        })
+        .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> Result<(tempfile::TempDir, Folder)> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("mods"))?;
+        let profile = Profile {
+            loader: ModLoaderKind::Fabric,
+            linked_modpack_id: Some("pack".into()),
+            ..Default::default()
+        };
+        let folder = Folder::open(root.path(), &profile, "mods")?;
+        Ok((root, folder))
+    }
+
+    #[test]
+    fn linked_profile_edits_preserve_bytes_and_refuse_collisions() -> Result<()> {
+        let (_root, f) = fixture()?;
+        for n in ["one.jar", "two.jar", "two.jar.disabled"] {
+            fs::write(f.dir.join(n), n)?
+        }
+        assert!(f
+            .edit(vec!["one.jar".into(), "two.jar".into()], Edit::Disable)
+            .is_err());
+        assert!(f.dir.join("one.jar").exists());
+        f.edit(vec!["one.jar".into()], Edit::Disable)?;
+        f.edit(vec!["one.jar.disabled".into()], Edit::Enable)?;
+        assert_eq!(fs::read_to_string(f.dir.join("one.jar"))?, "one.jar");
+        assert!(f.edit(vec!["../one.jar".into()], Edit::Remove).is_err());
+        f.edit(vec!["one.jar".into()], Edit::Remove)?;
+        assert!(!f.dir.join("one.jar").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn world_disable_survives_global_sync_and_is_isolated() -> Result<()> {
+        let (root, _) = fixture()?;
+        for d in [
+            "saves/First/datapacks",
+            "saves/Other/datapacks",
+            "datapacks_global",
+        ] {
+            fs::create_dir_all(root.path().join(d))?;
+        }
+        let profile = Profile::default();
+        let f = Folder::open(root.path(), &profile, "saves/First/datapacks")?;
+        fs::write(root.path().join("datapacks_global/pack.zip"), "global")?;
+        fs::write(f.dir.join("pack.zip"), "local")?;
+        f.edit(vec!["pack.zip".into()], Edit::Disable)?;
+        crate::modrinth::sync_global_datapacks_to_worlds(&root.path().to_path_buf())?;
+        assert!(!f.dir.join("pack.zip").exists());
+        assert_eq!(
+            fs::read_to_string(f.dir.join("pack.zip.disabled"))?,
+            "local"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("saves/Other/datapacks/pack.zip"))?,
+            "global"
+        );
+        for bad in [
+            "saves/../datapacks",
+            "saves//datapacks",
+            "saves/First/other/datapacks",
+            "saves/First/datapacks/..",
+        ] {
+            assert!(Folder::open(root.path(), &profile, bad).is_err());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlink_edits() -> Result<()> {
+        let (root, f) = fixture()?;
+        std::os::unix::fs::symlink(root.path(), f.dir.join("bad.jar"))?;
+        assert!(f.edit(vec!["bad.jar".into()], Edit::Remove).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_batch_rolls_back_prior_moves() -> Result<()> {
+        let (_root, f) = fixture()?;
+        let original = f.dir.join("a.jar");
+        let backup = f.dir.join("old");
+        fs::write(&original, "original")?;
+        assert!(move_files(&[
+            (original.clone(), backup.clone()),
+            (f.dir.join("missing"), original.clone())
+        ])
+        .is_err());
+        assert_eq!(fs::read_to_string(original)?, "original");
+        assert!(!backup.exists());
+        Ok(())
+    }
+
+    fn release(id: &str, project: &str, day: u8) -> Release {
+        serde_json::from_value(serde_json::json!({
+            "id":id,"project_id":project,"name":project,"version_number":id,"version_type":"release",
+            "date_published":format!("2026-01-{day:02}T00:00:00Z"),"game_versions":["26.3"],"loaders":["fabric"],
+            "files":[{"primary":true,"filename":"test.jar","url":"","size":1,"hashes":{"sha1":id}}],
+            "dependencies":[]
+        })).unwrap()
+    }
+
+    #[test]
+    fn update_rejects_downgrades_wrong_project_and_loader() -> Result<()> {
+        let (_root, f) = fixture()?;
+        let item = Installed {
+            name: "a.jar.disabled".into(),
+            hash: "a".into(),
+            release: release("a", "p", 2),
+        };
+        assert!(f.newer(&item, &release("b", "p", 3)));
+        assert!(!f.newer(&item, &release("b", "p", 1)));
+        assert!(!f.newer(&item, &release("b", "q", 3)));
+        let mut wrong = release("b", "p", 3);
+        wrong.version.loaders = vec!["forge".into()];
+        assert!(!f.newer(&item, &wrong));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dependency_walk_reuses_installed_versions_and_terminates_cycles() -> Result<()> {
+        let (_root, f) = fixture()?;
+        let mut plan = Plan::new();
+        let mut inventory = Inventory::new();
+        for (project, dependency) in [("a", "b"), ("b", "c"), ("c", "a")] {
+            let mut r = release(project, project, 1);
+            r.version
+                .dependencies
+                .push(crate::modrinth::ModrinthDependency {
+                    dependency_type: "required".into(),
+                    project_id: Some(dependency.into()),
+                    version_id: None,
+                });
+            if project == "a" {
+                schedule(&mut plan, r.version)?;
+            } else {
+                inventory.insert(
+                    project.into(),
+                    Installed {
+                        name: format!("{project}.jar"),
+                        hash: project.into(),
+                        release: r,
+                    },
+                );
+            }
+        }
+        plan.get_mut("a").unwrap().dependencies[0].version_id = Some("b".into());
+        let mut resolved = f.resolve(&Client::new(), &inventory, plan).await?;
+        assert_eq!(resolved.len(), 3);
+        assert!(schedule(&mut resolved, release("other", "c", 2).version).is_err());
+        resolved.get_mut("a").unwrap().dependencies[0].dependency_type = "incompatible".into();
+        assert!(check_conflicts(&resolved, &inventory).is_err());
+        Ok(())
+    }
+}
