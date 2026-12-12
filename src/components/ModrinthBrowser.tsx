@@ -238,7 +238,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
     const created: Profile = {
       id: `prof-${Date.now()}`,
       name: `${pendingItem.title} (${mcVer})`,
-      icon: "sparkles",
+      icon: "crafting-table",
       banner_screenshot: null,
       mc_version: mcVer,
       loader: inferredLoader,

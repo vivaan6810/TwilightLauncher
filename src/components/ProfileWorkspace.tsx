@@ -1,4 +1,5 @@
 import { ProfileIcon } from "./ProfileIcon";
+import { RepoIcon, type RepoIconName } from "./RepoIcon";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -8,18 +9,14 @@ import {
   Archive,
   ArrowLeft,
   ClipboardCopy,
-  Compass,
   FileCode,
   FilePlus,
   Folder,
-  FolderOpen,
   FolderPlus,
-  Image as ImageIcon,
   Play,
   Square,
   Save,
   Settings,
-  Sliders,
   Stethoscope,
   Trash2,
   X,
@@ -70,12 +67,12 @@ interface Props {
 const gb = (mb: number) => (mb / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 const TABS = [
-  { id: "overview", label: "Content", icon: Sliders },
-  { id: "modrinth", label: "Modrinth", icon: Compass },
-  { id: "logs", label: "Live Logs", icon: FileCode },
-  { id: "files", label: "Files", icon: FolderOpen },
-  { id: "screenshots", label: "Screenshots", icon: ImageIcon },
-];
+  { id: "overview", label: "Content", icon: "modded" },
+  { id: "modrinth", label: "Modrinth", icon: "compass" },
+  { id: "logs", label: "Live Logs", icon: "terminal" },
+  { id: "files", label: "Files", icon: "folder-open" },
+  { id: "screenshots", label: "Screenshots", icon: "image" },
+] as const;
 
 export const ProfileWorkspace: React.FC<Props> = ({
   profile,
@@ -355,7 +352,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
 
         <div className="flex flex-wrap gap-1.5 mt-4 pt-2">
           {TABS.map((t) => {
-            const Icon = t.icon;
             const active = tab === t.id;
             return (
               <button
@@ -374,7 +370,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                     className="absolute inset-0 bg-elevated rounded-xl"
                   />
                 )}
-                <Icon className="w-3.5 h-3.5 relative z-10" />
+                <RepoIcon name={t.icon} className="w-3.5 h-3.5 relative z-10" />
                 <span className="relative z-10">{profile.horizon && t.id === "modrinth" ? "Add content" : t.label}</span>
               </button>
             );
@@ -484,12 +480,13 @@ export const ProfileWorkspace: React.FC<Props> = ({
                         loader_version: "latest",
                       })
                     }
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium capitalize ${
                       profile.loader === ldr
                         ? "bg-fg text-bg"
                         : "text-muted hover:text-fg"
                     }`}
                   >
+                    <RepoIcon name={(ldr === "none" ? "vanilla" : ldr) as RepoIconName} className="size-3.5" />
                     {ldr === "none" ? "None" : ldr}
                   </button>
                 )

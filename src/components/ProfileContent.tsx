@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { FileArchive } from "lucide-react";
+import { RepoIcon } from "./RepoIcon";
 import { LauncherBridge } from "../lib/bridge";
 import type { FileNode, Profile } from "../types/launcher";
 
 const categories = [
-  { title: "Mods", folder: "mods" },
-  { title: "Resource packs", folder: "resourcepacks" },
-  { title: "Shaders", folder: "shaderpacks" },
-  { title: "Data packs", folder: "datapacks_global" },
+  { title: "Mods", folder: "mods", icon: "modded" },
+  { title: "Resource packs", folder: "resourcepacks", icon: "blocks" },
+  { title: "Shaders", folder: "shaderpacks", icon: "core-shaders" },
+  { title: "Data packs", folder: "datapacks_global", icon: "datapack" },
 ] as const;
 
 export function ProfileContent({ profile, openBrowser }: { profile: Profile; openBrowser: () => void }) {
@@ -44,7 +45,7 @@ export function ProfileContent({ profile, openBrowser }: { profile: Profile; ope
     </div>
     <div className="flex flex-wrap gap-2">
       {categories.map(item => <button key={item.folder} type="button" aria-pressed={kind === item}
-        onClick={() => setKind(item)} className={`rounded-lg px-3 py-2 text-xs ${kind === item ? "bg-accent text-accent-fg" : "bg-elevated text-muted"}`}>{item.title}</button>)}
+        onClick={() => setKind(item)} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs ${kind === item ? "bg-accent text-accent-fg" : "bg-elevated text-muted"}`}><RepoIcon name={item.icon} className="size-3.5" />{item.title}</button>)}
       {kind.folder === "datapacks_global" && <select aria-label="World for data packs" className="rounded-lg bg-elevated px-3 py-2 text-xs" value={world} onChange={event => setWorld(event.target.value)}>
         <option value="">All-worlds packs</option>
         {worlds.map(name => <option key={name}>{name}</option>)}

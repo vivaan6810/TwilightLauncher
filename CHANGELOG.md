@@ -2,7 +2,12 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.1.9 (unreleased)
+## 1.2.0 (unreleased)
+
+### Added
+- Added built-in profile icon choices and recognizable launcher icons from the SVG collection.
+
+## 1.1.9
 
 ### Added
 - Wardrobe shows a "Reconnect account" button when Minecraft or Horizon needs the account signed in again.

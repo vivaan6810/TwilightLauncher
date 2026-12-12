@@ -66,7 +66,7 @@ export const StartScreen: React.FC<Props> = ({
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
-  const [newIcon, setNewIcon] = useState("cube");
+  const [newIcon, setNewIcon] = useState("crafting-table");
   const [newVersion, setNewVersion] = useState(releaseVersions[0]?.id ?? "");
   const [newLoader, setNewLoader] = useState<ModLoaderKind | "horizon">("none");
 
@@ -108,7 +108,7 @@ export const StartScreen: React.FC<Props> = ({
       await onCreateProfile(created);
       setCreating(false);
       setNewName("");
-      setNewIcon("cube");
+      setNewIcon("crafting-table");
       setNewLoader("none");
     } catch (err) {
       setCreateError(String(err));
