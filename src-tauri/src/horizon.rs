@@ -24,6 +24,7 @@ pub async fn sign_in_for_twilight(ctx: State<'_, AppContext>, output: Channel<St
     horizon::ensure_helper(&ctx.http, &ctx.paths, &log).await.map_err(|error| format!("{error:#}"))?;
     let (uuid, username) = horizon::sign_in(&ctx.paths, &log).await.map_err(|error| format!("{error:#}"))?;
     let id = format!("{}{uuid}", horizon::LINKED_ACCOUNT_PREFIX);
+    crate::microsoft::forget_java_session(&ctx, Some(&id));
     let mut state = ctx.state.lock().map_err(|error| error.to_string())?;
     let mut next = state.clone();
     for item in &mut next.accounts { item.active = item.id == id; }

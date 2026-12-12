@@ -1,4 +1,14 @@
 {
+  "1.1.8": {
+    "added": [
+      "The wardrobe shows “Applying to Minecraft…” while a skin or cape change is in progress."
+    ],
+    "changed": [
+      "After the first wardrobe change, the linked account’s Java session is reused, so later skin and cape changes and Java launches skip the multi-second Microsoft renewal.",
+      "Wardrobe errors now say whether Horizon needs a new sign-in, could not renew the session for a moment, or Minecraft rejected the change."
+    ],
+    "removed": []
+  },
   "1.1.7": {
     "added": [
       "Choose a built-in icon or upload a custom image when creating a profile, and change it later in profile settings.",
