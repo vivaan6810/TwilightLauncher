@@ -1,4 +1,14 @@
 {
+  "1.2.4": {
+    "added": [
+      "Microsoft cape artwork is saved to the local Wardrobe so offline accounts can select it later."
+    ],
+    "changed": [
+      "Offline cape launches use TwilightLauncher’s embedded Yggdrasil server.",
+      "Saved profile banners render correctly on Home."
+    ],
+    "removed": []
+  },
   "1.2.3": {
     "added": [],
     "changed": [
