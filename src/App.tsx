@@ -171,7 +171,7 @@ export const App: React.FC = () => {
     };
 
     const report = async (title: string, detail: string) => {
-      const failure: LaunchFailure = { id: crypto.randomUUID(), title, profile: profile.name, profileId: profile.id };
+      const failure: LaunchFailure = { id: crypto.randomUUID(), title, profile: profile.name, profileId: profile.id, detail };
       try {
         failure.logId = await invoke<string>("save_failure_log", {
           content: [new Date().toISOString(), profile.name, ...tail, detail].join("\n")

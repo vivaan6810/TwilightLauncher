@@ -1,5 +1,5 @@
 {
-  "1.2.1": {
+  "1.2.2": {
     "added": [
       "Home profile cards show your saved banner, Minecraft version and loader.",
       "Minecraft crashes open a dialog with downloadable logs, the profile log folder and an automatic explanation of possible causes."
