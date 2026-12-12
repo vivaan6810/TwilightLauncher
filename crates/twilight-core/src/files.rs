@@ -296,12 +296,12 @@ pub fn write_profile_text_file(
 
 pub fn list_profile_worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<String>> {
     let saves = paths.resolve_inside_profile(profile_id, "saves")?;
-    if !saves.exists() {
+    if !saves.exists() || saves.is_symlink() {
         return Ok(Vec::new());
     }
     let mut worlds = Vec::new();
     for entry in std::fs::read_dir(saves)?.flatten() {
-        if entry.path().is_dir() {
+        if entry.file_type()?.is_dir() && !entry.path().join("datapacks").is_symlink() {
             worlds.push(entry.file_name().to_string_lossy().to_string());
         }
     }

@@ -1,7 +1,9 @@
 //! Java profile content. The UI supplies filenames and version IDs, never URLs.
+mod transaction;
 use super::{
-    content_sha1, pack_client, supported_pack_url, ModrinthProjectVersion as Version,
-    ModrinthVersionFile, PackReleaseMetadata as Release, MODRINTH_API_V2,
+    content_sha1, pack_client, supported_pack_url, DependencyType,
+    ModrinthProjectVersion as Version, ModrinthVersionFile, PackReleaseMetadata as Release,
+    MODRINTH_API_V2,
 };
 use crate::{
     models::{ModLoaderKind, Profile},
@@ -33,6 +35,68 @@ fn plain(name: &str) -> bool {
     !name.starts_with('.') && !name.contains(['/', '\\', ':', '\0'])
 }
 
+fn checked_root(root: &Path) -> Result<PathBuf> {
+    let instances = root
+        .parent()
+        .context("Missing instances directory")?
+        .canonicalize()?;
+    let actual = root.canonicalize()?;
+    ensure!(
+        root.symlink_metadata()?.is_dir() && actual.parent() == Some(instances.as_path()),
+        "Profile must be a directory directly inside instances"
+    );
+    Ok(actual)
+}
+
+pub fn recover_listing(root: &Path, folder: &str) -> Result<()> {
+    if !matches!(
+        folder,
+        "mods" | "resourcepacks" | "shaderpacks" | "datapacks_global"
+    ) && !world_folder(folder)
+    {
+        return Ok(());
+    }
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let dir = checked_root(root)?.join(folder);
+    if dir.try_exists()? {
+        ensure!(
+            dir.canonicalize()? == dir && dir.is_dir(),
+            "Invalid content directory"
+        );
+        transaction::recover(&dir)?;
+    }
+    Ok(())
+}
+
+// Caller holds the profile reservation. Run before launch and fresh installs too.
+pub fn recover_profile(root: &Path) -> Result<()> {
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let root = checked_root(root)?;
+    let recover = |dir: PathBuf| -> Result<()> {
+        if dir.is_dir() && dir.canonicalize()? == dir {
+            transaction::recover(&dir)?;
+        }
+        Ok(())
+    };
+    for folder in ["mods", "resourcepacks", "shaderpacks", "datapacks_global"] {
+        recover(root.join(folder))?;
+    }
+    let saves = root.join("saves");
+    if saves.is_dir() && !saves.is_symlink() {
+        for world in fs::read_dir(saves)? {
+            let world = world?;
+            if world.file_type()?.is_dir() {
+                recover(world.path().join("datapacks"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Folder {
     pub fn open(root: &Path, profile: &Profile, folder: &str) -> Result<Self> {
         ensure!(!profile.horizon, "Java profiles only");
@@ -51,11 +115,12 @@ impl Folder {
             _ if world_folder(folder) => ("datapack", ".zip"),
             _ => bail!("Unsupported content location"),
         };
-        let dir = root.canonicalize()?.join(folder);
+        let dir = checked_root(root)?.join(folder);
         ensure!(
             dir.canonicalize()? == dir && dir.is_dir(),
             "Invalid content directory"
         );
+        transaction::recover(&dir)?;
         Ok(Self {
             dir,
             loader: loader.into(),
@@ -82,6 +147,7 @@ impl Folder {
     }
 
     pub fn edit(&self, names: Vec<String>, action: Edit) -> Result<()> {
+        let stage = transaction::stage(&self.dir)?;
         let mut moves = Vec::new();
         let mut seen = HashSet::new();
         for name in names {
@@ -95,18 +161,12 @@ impl Folder {
                     ensure!(!name.ends_with(".disabled"), "Already disabled");
                     self.dir.join(format!("{name}.disabled"))
                 }
-                Edit::Remove => self.dir.join(format!(".removed-{}", uuid::Uuid::new_v4())),
+                Edit::Remove => stage.path().join(format!("old-{}", moves.len())),
             };
             vacant(&target)?;
             moves.push((path, target));
         }
-        move_files(&moves)?;
-        if matches!(action, Edit::Remove) {
-            for (_, target) in moves {
-                fs::remove_file(target)?;
-            }
-        }
-        Ok(())
+        transaction::commit(stage, moves)
     }
 
     fn file<'a>(&self, v: &'a Version) -> Option<&'a ModrinthVersionFile> {
@@ -303,20 +363,6 @@ fn vacant(path: &Path) -> Result<()> {
     Ok(())
 }
 
-// Same-filesystem moves. Never replace an unrelated existing destination.
-fn move_files(moves: &[(PathBuf, PathBuf)]) -> Result<()> {
-    for (index, (src, dst)) in moves.iter().enumerate() {
-        if let Err(error) = vacant(dst).and_then(|_| Ok(fs::rename(src, dst)?)) {
-            for (original, moved) in moves[..index].iter().rev() {
-                vacant(original)?;
-                fs::rename(moved, original)?;
-            }
-            return Err(error);
-        }
-    }
-    Ok(())
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Edit {
@@ -429,13 +475,13 @@ fn check_conflicts(plan: &Plan, installed: &Inventory) -> Result<()> {
                 }
                 let matches = dep.version_id.as_ref().is_none_or(|pin| pin == &t.id);
                 ensure!(
-                    dep.dependency_type != "incompatible" || !matches,
+                    dep.dependency_type != DependencyType::Incompatible || !matches,
                     "{} conflicts with {}",
                     v.name,
                     t.name
                 );
                 ensure!(
-                    dep.dependency_type != "required" || matches,
+                    dep.dependency_type != DependencyType::Required || matches,
                     "{} requires another version of {}",
                     v.name,
                     t.name
@@ -455,21 +501,12 @@ impl Folder {
     ) -> Result<Plan> {
         let mut stack: Vec<_> = plan.keys().cloned().collect();
         while let Some(id) = stack.pop() {
-            if installed
-                .get(&id)
-                .is_some_and(|i| i.name.ends_with(".disabled"))
-            {
-                continue;
-            }
             let mut dependencies = plan[&id].dependencies.clone();
             dependencies.sort_by_key(|d| d.version_id.is_none());
             for dep in dependencies
                 .into_iter()
-                .filter(|d| d.dependency_type == "required")
+                .filter(|d| d.dependency_type == DependencyType::Required)
             {
-                if self.loader == "quilt" && dep.project_id.as_deref() == Some("P7dR8mSH") {
-                    continue;
-                }
                 let next = if let Some(pin) = dep.version_id {
                     if let Some(existing) = plan.values().find(|v| v.id == pin) {
                         existing.clone()
@@ -485,10 +522,9 @@ impl Folder {
                         .project_id
                         .as_ref()
                         .context("Required dependency has no Modrinth ID")?;
-                    if plan.contains_key(project) {
-                        continue;
-                    }
-                    if let Some(i) = installed
+                    if let Some(planned) = plan.get(project) {
+                        planned.clone()
+                    } else if let Some(i) = installed
                         .get(project)
                         .filter(|i| self.compatible(&i.release.version))
                     {
@@ -499,7 +535,12 @@ impl Folder {
                             .iter()
                             .find(|v| v.version_type == "release")
                             .or(versions.first())
-                            .with_context(|| format!("No compatible dependency for {project}"))?
+                            .with_context(|| {
+                                format!(
+                                    "Missing required dependency {project} for {} on {}",
+                                    self.loader, self.game
+                                )
+                            })?
                             .version
                             .clone()
                     }
@@ -578,9 +619,7 @@ impl Folder {
             self.dir.canonicalize()? == self.dir,
             "Content directory moved"
         );
-        let stage = tempfile::Builder::new()
-            .prefix(".twilight-")
-            .tempdir_in(&self.dir)?;
+        let stage = transaction::stage(&self.dir)?;
         let mut tasks = Vec::new();
         let mut moves = Vec::new();
         let mut originals = Vec::new();
@@ -631,16 +670,7 @@ impl Folder {
                     "Installed file changed. Check again."
                 );
             }
-            if let Err(error) = move_files(&moves) {
-                // Keep backups if the filesystem prevented a complete rollback.
-                if moves
-                    .iter()
-                    .any(|(_, p)| p.starts_with(stage.path()) && p.exists())
-                {
-                    bail!("{error}. Recovery files: {}", stage.keep().display());
-                }
-                return Err(error);
-            }
+            transaction::commit(stage, moves)?;
             Ok(count)
         })
         .await?
@@ -726,22 +756,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn failed_batch_rolls_back_prior_moves() -> Result<()> {
-        let (_root, f) = fixture()?;
-        let original = f.dir.join("a.jar");
-        let backup = f.dir.join("old");
-        fs::write(&original, "original")?;
-        assert!(move_files(&[
-            (original.clone(), backup.clone()),
-            (f.dir.join("missing"), original.clone())
-        ])
-        .is_err());
-        assert_eq!(fs::read_to_string(original)?, "original");
-        assert!(!backup.exists());
-        Ok(())
-    }
-
     fn release(id: &str, project: &str, day: u8) -> Release {
         serde_json::from_value(serde_json::json!({
             "id":id,"project_id":project,"name":project,"version_number":id,"version_type":"release",
@@ -778,7 +792,7 @@ mod tests {
             r.version
                 .dependencies
                 .push(crate::modrinth::ModrinthDependency {
-                    dependency_type: "required".into(),
+                    dependency_type: DependencyType::Required,
                     project_id: Some(dependency.into()),
                     version_id: None,
                 });
@@ -799,8 +813,123 @@ mod tests {
         let mut resolved = f.resolve(&Client::new(), &inventory, plan).await?;
         assert_eq!(resolved.len(), 3);
         assert!(schedule(&mut resolved, release("other", "c", 2).version).is_err());
-        resolved.get_mut("a").unwrap().dependencies[0].dependency_type = "incompatible".into();
+        resolved.get_mut("a").unwrap().dependencies[0].dependency_type =
+            DependencyType::Incompatible;
         assert!(check_conflicts(&resolved, &inventory).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unknown_dependency_types() {
+        assert!(serde_json::from_str::<crate::modrinth::ModrinthDependency>(
+            r#"{"dependency_type":"unexpected"}"#
+        )
+        .is_err());
+        for kind in ["embedded", "required", "optional", "incompatible"] {
+            assert!(serde_json::from_value::<DependencyType>(serde_json::json!(kind)).is_ok());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_and_world_symlinks_are_excluded() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir()?;
+        let paths = crate::paths::LauncherPaths::from_root(dir.path().to_path_buf())?;
+        let real = paths.ensure_profile_layout("real")?;
+        let alias = paths.profile_dir("alias")?;
+        symlink(&real, &alias)?;
+        assert!(Folder::open(&alias, &Profile::default(), "mods").is_err());
+        fs::create_dir(real.join("saves/World"))?;
+        symlink(real.join("saves/World"), real.join("saves/Link"))?;
+        assert_eq!(
+            crate::files::list_profile_worlds(&paths, "real")?,
+            vec!["World"]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabled_roots_resolve_dependencies_but_disabled_requirements_fail() -> Result<()> {
+        let (_root, folder) = fixture()?;
+        let mut root = release("new", "a", 2).version;
+        root.dependencies.push(crate::modrinth::ModrinthDependency {
+            project_id: Some("api".into()),
+            version_id: None,
+            dependency_type: DependencyType::Required,
+        });
+        let mut plan = Plan::from([("a".into(), root)]);
+        let mut installed = Inventory::from([
+            (
+                "a".into(),
+                Installed {
+                    name: "a.jar.disabled".into(),
+                    hash: String::new(),
+                    release: release("old", "a", 1),
+                },
+            ),
+            (
+                "api".into(),
+                Installed {
+                    name: "api.jar".into(),
+                    hash: String::new(),
+                    release: release("dep", "api", 1),
+                },
+            ),
+        ]);
+        let client = Client::new();
+        assert!(folder
+            .resolve(&client, &installed, plan.clone())
+            .await?
+            .contains_key("api"));
+        installed.get_mut("a").unwrap().name = "a.jar".into();
+        installed.get_mut("api").unwrap().name = "api.jar.disabled".into();
+        plan.insert("api".into(), release("newdep", "api", 2).version);
+        assert!(folder
+            .resolve(&client, &installed, plan)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Enable api.jar.disabled"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn quilt_does_not_silently_skip_fabric_api() -> Result<()> {
+        let (_root, mut folder) = fixture()?;
+        folder.loader = "quilt".into();
+        let mut root = release("new", "a", 2).version;
+        root.loaders = vec!["quilt".into()];
+        root.dependencies.push(crate::modrinth::ModrinthDependency {
+            project_id: Some("P7dR8mSH".into()),
+            version_id: Some("api".into()),
+            dependency_type: DependencyType::Required,
+        });
+        let plan = Plan::from([("a".into(), root)]);
+        let mut inventory = Inventory::from([(
+            "P7dR8mSH".into(),
+            Installed {
+                name: "api.jar".into(),
+                hash: String::new(),
+                release: release("api", "P7dR8mSH", 1),
+            },
+        )]);
+        let client = Client::new();
+        assert!(folder
+            .resolve(&client, &inventory, plan.clone())
+            .await
+            .is_err());
+        inventory
+            .get_mut("P7dR8mSH")
+            .unwrap()
+            .release
+            .version
+            .loaders
+            .push("quilt".into());
+        assert!(folder
+            .resolve(&client, &inventory, plan)
+            .await?
+            .contains_key("P7dR8mSH"));
         Ok(())
     }
 }

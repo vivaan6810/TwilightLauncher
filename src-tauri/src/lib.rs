@@ -368,6 +368,7 @@ async fn install_modrinth_to_profile_cmd(
     };
 
     if profile.horizon { return Err("Use Add content in the Rust Edition profile".into()); }
+    content::recover(&ctx, &profile_id)?;
     let _ = app.emit(
         "twilight://island",
         IslandEventPayload {
@@ -471,6 +472,13 @@ fn explorer_list_dir(
     profile_id: String,
     relative_dir: String,
 ) -> Result<Vec<FileNode>, String> {
+    // Recover before displaying the first Content listing after an interruption.
+    // Never compete with a running game or another mutation for recovery.
+    if let Ok(_activity) = reserve_profile(&ctx, &profile_id) {
+        let root = ctx.paths.profile_dir(&profile_id).map_err(|e| e.to_string())?;
+        twilight_core::modrinth::content::recover_listing(&root, &relative_dir)
+            .map_err(|e| e.to_string())?;
+    }
     twilight_core::files::list_profile_directory(&ctx.paths, &profile_id, &relative_dir)
         .map_err(|e| e.to_string())
 }
@@ -676,6 +684,7 @@ async fn launch_profile_cmd(
         (guard.settings.clone(), prof, acct)
     };
 
+    if !profile.horizon { content::recover(&ctx, &profile_id)?; }
     if let Some(source) = &profile.settings_source {
         let source_lock = reserve_profile(&ctx, source)?;
         snapshot_profile(&ctx, source)?;

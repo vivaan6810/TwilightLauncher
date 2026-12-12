@@ -2,6 +2,14 @@ use crate::{reserve_profile, snapshot_profile, AppContext};
 use tauri::State;
 use twilight_core::modrinth::content::{Choice, Edit, Folder, Row, Selection};
 
+pub(crate) fn recover(ctx: &AppContext, profile_id: &str) -> Result<(), String> {
+    let root = ctx
+        .paths
+        .profile_dir(profile_id)
+        .map_err(|e| e.to_string())?;
+    twilight_core::modrinth::content::recover_profile(&root).map_err(|e| e.to_string())
+}
+
 fn open(ctx: &AppContext, profile_id: &str, folder: &str) -> Result<Folder, String> {
     let profile = snapshot_profile(ctx, profile_id)?;
     let root = ctx
@@ -65,7 +73,11 @@ pub async fn edit_content(
 ) -> Result<(), String> {
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
-    open(&ctx, &profile_id, &folder)?
-        .edit(names, action)
-        .map_err(|e| e.to_string())
+    let folder = open(&ctx, &profile_id, &folder)?;
+    tokio::task::spawn_blocking(move || {
+        let _reservation = _activity;
+        folder.edit(names, action).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

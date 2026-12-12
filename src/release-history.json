@@ -1,4 +1,13 @@
 {
+  "1.2.9": {
+    "added": [
+      "Change versions, enable or disable files, and delete selected items from Java profile Content.",
+      "Use Update All for the current category or world, with automatic installation of required dependencies.",
+      "Manage individual files in linked modpacks or switch the entire pack from Content."
+    ],
+    "changed": ["Disabled world data packs stay disabled when global packs sync."],
+    "removed": []
+  },
   "1.2.8": {
     "added": ["Check Java profile content for direct Modrinth updates and install available updates from the row's download button."],
     "changed": [],

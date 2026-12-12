@@ -56,11 +56,20 @@ pub struct ModrinthHashes {
     pub sha512: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DependencyType {
+    Required,
+    Optional,
+    Incompatible,
+    Embedded,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModrinthDependency {
     pub version_id: Option<String>,
     pub project_id: Option<String>,
-    pub dependency_type: String,
+    pub dependency_type: DependencyType,
 }
 
 #[derive(Debug, Deserialize)]
@@ -320,7 +329,7 @@ pub async fn install_content_into_profile(
                 installed_files.push(safe_filename);
 
                 for dep in &chosen.dependencies {
-                    if dep.dependency_type == "required" {
+                    if dep.dependency_type == DependencyType::Required {
                         if let Some(dep_proj) = &dep.project_id {
                             stack.push(dep_proj.clone());
                         }
@@ -410,7 +419,7 @@ pub async fn install_content_into_profile(
 pub fn sync_global_datapacks_to_worlds(profile_dir: &PathBuf) -> Result<()> {
     let global_dir = profile_dir.join("datapacks_global");
     let saves_dir = profile_dir.join("saves");
-    if !global_dir.exists() || !saves_dir.exists() {
+    if !global_dir.exists() || !saves_dir.exists() || global_dir.is_symlink() || saves_dir.is_symlink() {
         return Ok(());
     }
 
@@ -426,8 +435,9 @@ pub fn sync_global_datapacks_to_worlds(profile_dir: &PathBuf) -> Result<()> {
 
     for world_entry in std::fs::read_dir(&saves_dir)?.flatten() {
         let world_path = world_entry.path();
-        if world_path.is_dir() {
+        if world_entry.file_type()?.is_dir() {
             let dp_dir = world_path.join("datapacks");
+            if dp_dir.is_symlink() { continue; }
             std::fs::create_dir_all(&dp_dir)?;
             for pack in &staged {
                 if let Some(name) = pack.file_name() {
