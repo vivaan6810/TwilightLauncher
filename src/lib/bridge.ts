@@ -748,7 +748,7 @@ export const LauncherBridge = {
   },
 
   async installModpackNewProfile(projectId: string, customName: string, iconUrl?: string | null): Promise<Profile> {
-    let icon = "layers";
+    let icon = "crafting-table";
     if (iconUrl?.startsWith("https://cdn.modrinth.com/")) {
       try {
         const response = await fetch(iconUrl, { signal: AbortSignal.timeout(5000) });

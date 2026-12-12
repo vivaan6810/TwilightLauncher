@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { RepoIcon } from "./RepoIcon";
 import { isTauriDesktop } from "../lib/bridge";
 import type { Profile } from "../types/launcher";
 
@@ -74,7 +75,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         {groups.map(g => <option key={g} value={"group:"+g}>{g}</option>)}
       </select>
       <button className={button} aria-pressed={selecting} onClick={() => {setSelecting(!selecting); setSelection([]); setExporting(false);}}>{selecting ? "Done" : "Select profiles"}</button>
-      {desktop && <><button className={button} disabled={busy} onClick={() => picker.current?.click()}>Import .mrpack</button>
+      {desktop && <><button className={`${button} inline-flex items-center gap-1.5`} disabled={busy} onClick={() => picker.current?.click()}><RepoIcon name="mrpack" className="size-3.5" />Import .mrpack</button>
         <input type="file" accept=".mrpack" hidden ref={picker} onChange={e => {
           const file=e.target.files?.[0]; e.target.value=""; if (!file) return;
           void run(async () => {
@@ -96,14 +97,14 @@ export function InstanceLibrary({ profiles, refresh, children }: {
       </>}
       {one && desktop && <><button className={button} onClick={() => void run(async () => {
         const p=await invoke<Profile>("duplicate_profile", {profileId:one.id}); await refresh(); return "Created " + p.name;
-      })}>Duplicate</button>{!one.horizon && <button className={button} onClick={() => setExporting(!exporting)}>Export .mrpack</button>}</>}
+      })}>Duplicate</button>{!one.horizon && <button className={`${button} inline-flex items-center gap-1.5`} onClick={() => setExporting(!exporting)}><RepoIcon name="mrpack" className="size-3.5" />Export .mrpack</button>}</>}
     </fieldset>}
     {exporting && one && <fieldset disabled={busy} className="flex flex-wrap items-center gap-3 rounded-xl bg-surface p-3 text-xs">
       <legend>Include folders from {one.name}</legend>
       {folders.map(f => <label key={f}><input type="checkbox" checked={included.includes(f)} onChange={e => setIncluded(e.target.checked ? [...included,f] : included.filter(v => v!==f))}/> {f}</label>)}
       <button className={button} onClick={() => void run(async () => {
         const path=await invoke<string>("export_pack",{profileId:one.id,folders:included}); setExporting(false); return "Exported to " + path;
-      })}>Save pack</button>
+      })}><RepoIcon name="package-open" className="size-3.5" />Save pack</button>
     </fieldset>}
     {message && <p role="status" className="select-text break-all text-xs">{message}</p>}
     {visible.length === 0 ? <p className="text-sm text-muted">No profiles in this view.</p> :

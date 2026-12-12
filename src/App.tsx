@@ -7,15 +7,8 @@ import React, { Suspense, useEffect, useRef, useState } from "react";
 import { ToastStack } from "./components/ToastStack";
 import "./components/ToastStack";
 import { motion } from "framer-motion";
-import {
-  Archive, Bell, History, X,
-  ChartColumn,
-  Command,
-  Compass,
-  Home, Layers,
-  Settings as SettingsIcon,
-  User,
-} from "lucide-react";
+import { Bell, History, X, Command } from "lucide-react";
+import { RepoIcon, type RepoIconName } from "./components/RepoIcon";
 import { accentRgb, readableAccentText } from "./lib/accent";
 import { isTauriDesktop, LauncherBridge } from "./lib/bridge";
 import {
@@ -248,14 +241,14 @@ export const App: React.FC = () => {
   const selectedProfile =
     state.profiles.find((p) => p.id === selectedProfileId) ?? state.profiles[0];
 
-  const navItems = [
-    { id: "home" as const, label: "Home", icon: Home },
-    { id: "profiles" as const, label: "Profiles", icon: Layers },
-    { id: "modrinth" as const, label: "Modrinth", icon: Compass },
-    { id: "accounts" as const, label: "Wardrobe", icon: User },
-    { id: "settings" as const, label: "Settings", icon: SettingsIcon },
-    { id: "statistics" as const, label: "Statistics", icon: ChartColumn },
-    { id: "saves" as const, label: "Saves", icon: Archive },
+  const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "statistics" | "saves"; label: string; icon: RepoIconName }[] = [
+    { id: "home", label: "Home", icon: "home" },
+    { id: "profiles", label: "Profiles", icon: "minecraft" },
+    { id: "modrinth", label: "Modrinth", icon: "compass" },
+    { id: "accounts", label: "Wardrobe", icon: "user" },
+    { id: "settings", label: "Settings", icon: "settings" },
+    { id: "statistics", label: "Statistics", icon: "chart-column-big" },
+    { id: "saves", label: "Saves", icon: "archive" },
   ];
 
   const isWardrobeScreen = screen === "accounts";
@@ -282,7 +275,6 @@ export const App: React.FC = () => {
         <aside className="launcher-dock w-[3.75rem] md:w-44 shrink-0 flex flex-col justify-between p-2 md:p-3">
           <nav className="space-y-1">
             {navItems.map((item) => {
-              const Icon = item.icon;
               const active =
                 screen === item.id || (item.id === "profiles" && screen === "profile");
               return (
@@ -303,7 +295,7 @@ export const App: React.FC = () => {
                       className="absolute inset-0 bg-elevated rounded-xl"
                     />
                   )}
-                  <Icon className={`w-4 h-4 relative z-10 shrink-0 ${active ? "text-accent" : ""}`} />
+                  <RepoIcon name={item.icon} className={`w-4 h-4 relative z-10 ${active ? "text-accent" : ""}`} />
                   <span className="hidden md:inline relative z-10">{item.label}</span>
                 </button>
               );
