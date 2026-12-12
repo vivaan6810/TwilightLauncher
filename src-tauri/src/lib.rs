@@ -834,6 +834,8 @@ pub fn run() {
             horizon::open_horizon_sign_in_page,
             library::recent_destinations,
             library::linked_versions,
+            library::check_content_updates,
+            library::apply_content_update,
             library::switch_version,
             library::duplicate_profile,
             library::import_pack,

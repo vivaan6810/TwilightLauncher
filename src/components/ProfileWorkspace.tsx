@@ -503,7 +503,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
       {tab === "settings" && !profile.horizon && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
         running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>}
 
-      {tab === "overview" && !profile.horizon && <ProfileContent profile={profile} openBrowser={() => setTab("modrinth")} />}
+      {tab === "overview" && !profile.horizon && <ProfileContent key={profile.id} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
 
       {/* MODRINTH */}
       {tab === "modrinth" && !profile.horizon && (

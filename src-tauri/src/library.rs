@@ -1,6 +1,87 @@
 use crate::{reserve_profile, snapshot_profile, AppContext};
 use tauri::{ipc::{InvokeBody, Request}, State};
 use twilight_core::{library, models::Profile};
+use twilight_core::modrinth;
+
+fn content_loader<'a>(profile: &'a Profile, folder: &str) -> Result<(&'a str, &'static str), String> {
+    if profile.horizon || profile.linked_modpack_id.is_some() {
+        return Err("Use the linked pack's version picker to update managed content.".into());
+    }
+    match folder {
+        "mods" if profile.loader != twilight_core::models::ModLoaderKind::None => Ok((profile.loader.as_str(), ".jar")),
+        "resourcepacks" => Ok(("minecraft", ".zip")),
+        "shaderpacks" => Ok(("iris", ".zip")),
+        "datapacks_global" => Ok(("datapack", ".zip")),
+        _ => Err("This content location is unsupported.".into()),
+    }
+}
+
+fn is_content_archive(name: &str, extension: &str) -> bool {
+    !name.starts_with('.') && !name.contains(['/', '\\', ':'])
+        && name.strip_suffix(".disabled").unwrap_or(name).ends_with(extension)
+}
+
+#[tauri::command]
+pub async fn check_content_updates(ctx: State<'_, AppContext>, profile_id: String, folder: String)
+    -> Result<std::collections::HashMap<String, ContentUpdate>, String> {
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let (loader, extension) = content_loader(&profile, &folder)?;
+    let directory = ctx.paths.resolve_inside_profile(&profile_id, &folder).map_err(|e| e.to_string())?;
+    let files = tokio::task::spawn_blocking(move || {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(directory)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_content_archive(&name, extension) || !entry.file_type().is_ok_and(|kind| kind.is_file()) { continue; }
+            if let Ok(hash) = modrinth::content_sha1(&entry.path()) { files.push((name, hash)); }
+        }
+        Ok::<_, std::io::Error>(files)
+    }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let mut result = std::collections::HashMap::new();
+    for batch in files.chunks(100) {
+        let hashes = batch.iter().map(|(_, hash)| hash.clone()).collect::<Vec<_>>();
+        let updates = modrinth::content_updates(&ctx.http, &profile, &hashes, loader).await.map_err(|e| e.to_string())?;
+        for (name, hash) in batch {
+            if let Some(version) = updates.get(hash).filter(|version| is_direct_update(version, hash, extension)) {
+                result.insert(name.clone(), ContentUpdate { id: version.id.clone(), label: version.version_number.clone() });
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[derive(serde::Serialize)]
+pub struct ContentUpdate { id: String, label: String }
+
+fn is_direct_update(version: &modrinth::ModrinthProjectVersion, hash: &str, extension: &str) -> bool {
+    !version.dependencies.iter().any(|dependency| dependency.dependency_type == "required")
+        && !version.files.iter().any(|file| file.hashes.sha1.as_deref() == Some(hash))
+        && version.files.iter().any(|file| file.filename.ends_with(extension))
+}
+
+#[tauri::command]
+pub async fn apply_content_update(ctx: State<'_, AppContext>, profile_id: String, folder: String, name: String, expected_version: String)
+    -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let (loader, extension) = content_loader(&profile, &folder)?;
+    if !is_content_archive(&name, extension) { return Err("Invalid content filename.".into()); }
+    let path = ctx.paths.resolve_inside_profile(&profile_id, &format!("{folder}/{name}")).map_err(|e| e.to_string())?;
+    if !std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err("Content file is unavailable.".into());
+    }
+    let old_path = path.clone();
+    let hash = tokio::task::spawn_blocking(move || modrinth::content_sha1(&old_path))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let updates = modrinth::content_updates(&ctx.http, &profile, std::slice::from_ref(&hash), loader)
+        .await.map_err(|e| e.to_string())?;
+    let version = updates.get(&hash).filter(|version| version.id == expected_version
+        && is_direct_update(version, &hash, extension)).ok_or("Update changed; check again.")?;
+    let mut files = version.files.iter().filter(|file| file.filename.ends_with(extension));
+    let first = files.next().ok_or("Update archive is unavailable.")?;
+    let file = if first.primary { first } else { files.find(|file| file.primary).unwrap_or(first) };
+    modrinth::replace_content_archive(&path, file, &hash).await.map_err(|e| e.to_string())
+}
 
 pub(crate) fn register(ctx: &AppContext, mut profile: Profile) -> Result<Profile, String> {
     let result = (|| {
