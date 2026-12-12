@@ -198,10 +198,9 @@ where
         {
             on_progress("Starting local Yggdrasil skin/cape server...".to_string(), 0.90);
             let injector_jar = ensure_authlib_injector_jar(client, paths).await?;
-            let ygg_url = match &account.external_yggdrasil_url {
-                Some(ext) if !ext.trim().is_empty() => ext.trim().to_string(),
-                _ => spawn_local_yggdrasil_skin_server(paths.clone(), account.clone()).await?,
-            };
+            // Offline texture overrides are served by TwilightLauncher's local Yggdrasil
+            // endpoint so the selected wardrobe cape is the profile texture used by the client.
+            let ygg_url = spawn_local_yggdrasil_skin_server(paths.clone(), account.clone()).await?;
             jvm_args.push(format!(
                 "-javaagent:{}={}",
                 injector_jar.display(),

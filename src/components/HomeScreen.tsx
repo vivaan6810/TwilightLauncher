@@ -68,15 +68,14 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
       </div>
       {!recent.length && <p className="text-sm text-muted">Profiles you play will appear here.</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {recent.map(profile => <article key={profile.id} className="relative rounded-xl border border-border bg-surface p-4 hover:bg-elevated"
-          style={profile.banner_screenshot ? {
-            backgroundImage: `linear-gradient(#101113b8, #101113df), url("${profile.banner_screenshot}")`,
-            backgroundSize: "cover",
-            backgroundPosition: "center",
-          } : undefined}>
+        {recent.map(profile => <article key={profile.id} className="relative isolate overflow-hidden rounded-xl border border-border bg-surface p-4 hover:bg-elevated">
+          {profile.banner_screenshot && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-xl">
+            <img src={profile.banner_screenshot} alt="" className="absolute inset-0 size-full object-cover object-center" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#101113b8] to-[#101113df]" />
+          </div>}
           <button type="button" aria-label={`Open ${profile.name}`} onClick={() => openProfile(profile)}
-            className="absolute inset-0 rounded-xl focus-visible:ring-2 focus-visible:ring-accent" />
-          <div className="flex items-center gap-2">
+            className="absolute inset-0 z-10 rounded-xl focus-visible:ring-2 focus-visible:ring-accent" />
+          <div className="pointer-events-none relative z-10 flex items-center gap-2">
             <ProfileIcon icon={profile.icon} />
             <span className="min-w-0 flex-1">
               <h3 className={`truncate text-sm font-semibold ${profile.banner_screenshot ? "text-white" : "text-fg"}`}>{profile.name}</h3>
@@ -86,7 +85,7 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
             </span>
           </div>
           <button type="button" aria-label={`Play ${profile.name}`} onClick={() => play(profile)}
-            className="relative mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-fg">Play</button>
+            className="pointer-events-auto relative z-20 mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-fg">Play</button>
         </article>)}
       </div>
     </section>

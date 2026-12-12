@@ -10,9 +10,79 @@ use tokio::time::timeout;
 
 use crate::AppContext;
 use crate::errors::CommandError;
-use twilight_core::models::{Account, AccountType, LauncherStateSnapshot, SkinVariant};
+use twilight_core::models::{
+    Account, AccountType, LauncherStateSnapshot, OfficialMojangCape, SkinVariant,
+    WardrobeAssetKind, WardrobeItem,
+};
 
 const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+
+async fn cache_mojang_capes(ctx: &AppContext, capes: &[OfficialMojangCape]) -> Vec<WardrobeItem> {
+    let mut downloads = tokio::task::JoinSet::new();
+    for cape in capes.iter().take(32) {
+        let Ok(url) = reqwest::Url::parse(&cape.url) else { continue };
+        if url.scheme() != "https"
+            || url.host_str() != Some("textures.minecraft.net")
+            || !url.path().starts_with("/texture/")
+        {
+            continue;
+        }
+        let client = ctx.http.clone();
+        let name = cape.alias.trim().chars().take(64).collect::<String>();
+        downloads.spawn(async move {
+            let mut response = client.get(url).timeout(Duration::from_secs(12)).send().await.ok()?
+                .error_for_status().ok()?;
+            if response.url().scheme() != "https"
+                || response.url().host_str() != Some("textures.minecraft.net")
+            {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.ok()? {
+                if bytes.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
+                    return None;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            (!bytes.is_empty()).then_some((name, bytes))
+        });
+    }
+    let mut assets = Vec::new();
+    while let Some(result) = downloads.join_next().await {
+        if let Ok(Some(asset)) = result { assets.push(asset); }
+    }
+    if assets.is_empty() { return Vec::new(); }
+
+    let _fs = ctx.wardrobe_fs_lock.lock().await;
+    assets.into_iter().filter_map(|(name, bytes)| {
+        let name = if name.is_empty() { "Mojang Cape" } else { &name };
+        twilight_core::auth::import_png_to_wardrobe(
+            &ctx.paths, &bytes, name, WardrobeAssetKind::Cape, SkinVariant::Classic,
+        ).ok()
+    }).collect()
+}
+
+fn merge_cached_capes(wardrobe: &mut Vec<WardrobeItem>, cached: Vec<WardrobeItem>) {
+    for item in cached {
+        if !wardrobe.iter().any(|existing| {
+            existing.kind == WardrobeAssetKind::Cape && existing.sha256 == item.sha256
+        }) {
+            wardrobe.insert(0, item);
+        }
+    }
+}
+
+fn save_cached_capes(ctx: &AppContext, cached: Vec<WardrobeItem>) -> Result<(), String> {
+    if cached.is_empty() { return Ok(()); }
+    let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
+    let mut next = state.clone();
+    let old_len = next.wardrobe.len();
+    merge_cached_capes(&mut next.wardrobe, cached);
+    if next.wardrobe.len() == old_len { return Ok(()); }
+    twilight_core::save_state(&ctx.paths, &next).map_err(|error| error.to_string())?;
+    *state = next;
+    Ok(())
+}
 
 pub(crate) fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value
@@ -174,6 +244,7 @@ pub async fn sign_in_microsoft(
         result = fetch => result,
     };
     // The locks are held only for this block: the keychain write below awaits.
+    let capes_to_cache;
     let signed_in = {
     let mut active = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
     if !active.as_ref().is_some_and(|(id, _)| id == &attempt) {
@@ -181,6 +252,7 @@ pub async fn sign_in_microsoft(
     }
     active.take();
     let (token, refresh, expires, uuid, username, capes, redirect) = result?;
+    capes_to_cache = capes.clone();
     let mut state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?;
     let mut next = state.clone();
     for a in &mut next.accounts {
@@ -239,6 +311,10 @@ pub async fn sign_in_microsoft(
             Err(problem) if !problem.committed => return Err(problem.message),
             result => crate::notify_on_error(&ctx, result),
         }
+    }
+    let cached_capes = cache_mojang_capes(&ctx, &capes_to_cache).await;
+    if let Err(error) = save_cached_capes(&ctx, cached_capes) {
+        crate::notify(&ctx, format!("Could not save Minecraft capes to the Wardrobe: {error}"));
     }
     let state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.clone();
     Ok(crate::public_snapshot(state))
@@ -546,6 +622,7 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     if uuid != account.uuid {
         return Err(CommandError::new("sign_in_required", "The Minecraft profile changed. Reconnect your account."));
     }
+    let cached_capes = cache_mojang_capes(&ctx, &capes).await;
     let mut texture = None;
     let mut unchanged_variant = None;
     let skin = skin.filter(|_| !account.pending_skin_upload);
@@ -577,6 +654,7 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     let _fs = ctx.wardrobe_fs_lock.lock().await;
     let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
     let mut next = state.clone();
+    merge_cached_capes(&mut next.wardrobe, cached_capes);
     let a = next.accounts.iter_mut().find(|a| a.id == account_id && a.active).ok_or("Account changed.")?;
     if a.skin_sha256 != account.skin_sha256 || a.skin_variant != account.skin_variant || a.official_cape_id != account.official_cape_id {
         return Ok(crate::public_snapshot(next));

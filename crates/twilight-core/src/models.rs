@@ -251,7 +251,7 @@ pub struct Account {
     /// For Microsoft Premium accounts: selected official Mojang cape ID
     pub official_cape_id: Option<String>,
     pub official_capes: Vec<OfficialMojangCape>,
-    /// Optional external Yggdrasil server URL (None = use TwilightLauncher's embedded localhost server)
+    /// Retained for settings compatibility; offline texture launches always use the embedded server.
     pub external_yggdrasil_url: Option<String>,
 }
 

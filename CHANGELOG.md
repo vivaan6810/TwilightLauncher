@@ -2,7 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.3 (unreleased)
+## 1.2.4 (unreleased)
+
+### Added
+- Microsoft cape artwork is saved to the local Wardrobe for manual use on offline accounts.
+
+### Fixed
+- Offline cape and skin launches always use TwilightLauncher’s embedded Yggdrasil server.
+- Fixed striped rendering of saved profile banners on Home.
+
+## 1.2.3
 
 ### Changed
 - The previous AppImage restore action appears in Settings only when a backup is available; clicking it revalidates the backup.
