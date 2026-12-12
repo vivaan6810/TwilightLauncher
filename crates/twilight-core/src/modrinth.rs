@@ -34,6 +34,7 @@ pub async fn replace_content_archive(
     let expected = file.hashes.sha1.as_ref().filter(|hash| hash.len() == 40
         && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).context("Missing archive checksum")?;
     let parent = destination.parent().context("Missing content directory")?;
+    anyhow::ensure!(parent.canonicalize()? == parent, "Content directory moved; check again");
     let stage = tempfile::tempdir_in(parent)?;
     let candidate = stage.path().join("replacement");
     let url = reqwest::Url::parse(&file.url)?;
@@ -42,8 +43,16 @@ pub async fn replace_content_archive(
         expected_sha1: Some(expected.clone()), label: file.filename.clone() }];
     let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_LOCAL_PACK_BYTES);
     crate::mojang::download_batch(&pack_client()?, tasks, 1, Some(&budget), |_, _, _| {}).await?;
-    anyhow::ensure!(content_sha1(destination)? == old_hash, "Installed file changed; check again");
-    std::fs::rename(candidate, destination)?;
+    let mut replacement = tempfile::NamedTempFile::new_in(stage.path())?;
+    std::io::copy(&mut std::fs::File::open(candidate)?, replacement.as_file_mut())?;
+    replacement.as_file().sync_all()?;
+    anyhow::ensure!(parent.canonicalize()? == parent, "Content directory moved; check again");
+    let metadata = std::fs::symlink_metadata(destination)?;
+    anyhow::ensure!(metadata.is_file() && content_sha1(destination)? == old_hash, "Installed file changed; check again");
+    let current = std::fs::symlink_metadata(destination)?;
+    anyhow::ensure!(current.is_file() && current.len() == metadata.len()
+        && current.modified()? == metadata.modified()?, "Installed file changed; check again");
+    replacement.persist(destination).map_err(|error| error.error)?;
     Ok(())
 }
 

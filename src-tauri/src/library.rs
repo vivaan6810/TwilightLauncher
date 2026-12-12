@@ -18,24 +18,46 @@ fn content_loader<'a>(profile: &'a Profile, folder: &str) -> Result<(&'a str, &'
 
 fn is_content_archive(name: &str, extension: &str) -> bool {
     !name.starts_with('.') && !name.contains(['/', '\\', ':'])
-        && name.strip_suffix(".disabled").unwrap_or(name).ends_with(extension)
+        && has_content_extension(name.strip_suffix(".disabled").unwrap_or(name), extension)
+}
+
+fn has_content_extension(name: &str, extension: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case(extension.trim_start_matches('.')))
+}
+
+fn content_directory(ctx: &AppContext, profile_id: &str, folder: &str) -> Result<std::path::PathBuf, String> {
+    let root = ctx.paths.profile_dir(profile_id).and_then(|path| Ok(path.canonicalize()?))
+        .map_err(|e| e.to_string())?;
+    let directory = root.join(folder);
+    let actual = directory.canonicalize().map_err(|e| e.to_string())?;
+    if actual != directory || !actual.is_dir() {
+        return Err("Content directory must be a regular directory inside the profile.".into());
+    }
+    Ok(actual)
 }
 
 #[tauri::command]
 pub async fn check_content_updates(ctx: State<'_, AppContext>, profile_id: String, folder: String)
     -> Result<std::collections::HashMap<String, ContentUpdate>, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let _activity = reserve_profile(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let (loader, extension) = content_loader(&profile, &folder)?;
-    let directory = ctx.paths.resolve_inside_profile(&profile_id, &folder).map_err(|e| e.to_string())?;
+    let directory = content_directory(&ctx, &profile_id, &folder)?;
     let files = tokio::task::spawn_blocking(move || {
         let mut files = Vec::new();
-        for entry in std::fs::read_dir(directory)?.flatten() {
+        for entry in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !is_content_archive(&name, extension) || !entry.file_type().is_ok_and(|kind| kind.is_file()) { continue; }
-            if let Ok(hash) = modrinth::content_sha1(&entry.path()) { files.push((name, hash)); }
+            if !is_content_archive(&name, extension) { continue; }
+            let kind = entry.file_type().map_err(|error| format!("Could not inspect {name}: {error}"))?;
+            if !kind.is_file() { continue; }
+            let hash = modrinth::content_sha1(&entry.path())
+                .map_err(|error| format!("Could not read {name}: {error}"))?;
+            files.push((name, hash));
         }
-        Ok::<_, std::io::Error>(files)
-    }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        Ok::<_, String>(files)
+    }).await.map_err(|e| e.to_string())??;
     let mut result = std::collections::HashMap::new();
     for batch in files.chunks(100) {
         let hashes = batch.iter().map(|(_, hash)| hash.clone()).collect::<Vec<_>>();
@@ -53,9 +75,9 @@ pub async fn check_content_updates(ctx: State<'_, AppContext>, profile_id: Strin
 pub struct ContentUpdate { id: String, label: String }
 
 fn is_direct_update(version: &modrinth::ModrinthProjectVersion, hash: &str, extension: &str) -> bool {
-    !version.dependencies.iter().any(|dependency| dependency.dependency_type == "required")
+    !version.dependencies.iter().any(|dependency| matches!(dependency.dependency_type.as_str(), "required" | "incompatible"))
         && !version.files.iter().any(|file| file.hashes.sha1.as_deref() == Some(hash))
-        && version.files.iter().any(|file| file.filename.ends_with(extension))
+        && version.files.iter().any(|file| has_content_extension(&file.filename, extension))
 }
 
 #[tauri::command]
@@ -66,7 +88,7 @@ pub async fn apply_content_update(ctx: State<'_, AppContext>, profile_id: String
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let (loader, extension) = content_loader(&profile, &folder)?;
     if !is_content_archive(&name, extension) { return Err("Invalid content filename.".into()); }
-    let path = ctx.paths.resolve_inside_profile(&profile_id, &format!("{folder}/{name}")).map_err(|e| e.to_string())?;
+    let path = content_directory(&ctx, &profile_id, &folder)?.join(&name);
     if !std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
         return Err("Content file is unavailable.".into());
     }
@@ -77,7 +99,7 @@ pub async fn apply_content_update(ctx: State<'_, AppContext>, profile_id: String
         .await.map_err(|e| e.to_string())?;
     let version = updates.get(&hash).filter(|version| version.id == expected_version
         && is_direct_update(version, &hash, extension)).ok_or("Update changed; check again.")?;
-    let mut files = version.files.iter().filter(|file| file.filename.ends_with(extension));
+    let mut files = version.files.iter().filter(|file| has_content_extension(&file.filename, extension));
     let first = files.next().ok_or("Update archive is unavailable.")?;
     let file = if first.primary { first } else { files.find(|file| file.primary).unwrap_or(first) };
     modrinth::replace_content_archive(&path, file, &hash).await.map_err(|e| e.to_string())
