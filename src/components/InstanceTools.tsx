@@ -15,8 +15,6 @@ interface Props {
 const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-xs disabled:opacity-50";
 
 export function InstanceTools({ profile, profiles, running, save, changed, notify }: Props) {
-  const [releases, setReleases] = useState<Release[]>([]);
-  const [version, setVersion] = useState("");
   const [busy, setBusy] = useState("");
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label);
@@ -35,7 +33,24 @@ export function InstanceTools({ profile, profiles, running, save, changed, notif
       </select>
     </label>
     {profile.settings_source && <p className="text-xs text-muted">Copies keybinds, game options and resource-pack order from the selected instance. Close its game before launching this one.</p>}
-    {profile.linked_modpack_id && <div className="space-y-2">
+    <LinkedPackControl profile={profile} running={running || !!busy} changed={changed} notify={notify} />
+    {busy && <p role="status" className="text-xs">{busy}</p>}
+  </fieldset>;
+}
+
+
+export function LinkedPackControl({ profile, running, changed, notify }: Pick<Props, "profile" | "running" | "changed" | "notify">) {
+  const [releases, setReleases] = useState<Release[]>([]);
+  const [version, setVersion] = useState("");
+  const [busy, setBusy] = useState("");
+  async function run(label: string, action: () => Promise<void>) {
+    setBusy(label);
+    try { await action(); } catch (error) { notify(String(error)); }
+    finally { setBusy(""); }
+  }
+
+  if (!profile.linked_modpack_id) return null;
+  return <fieldset className="space-y-2" disabled={running || !!busy}>
       <div className="flex flex-wrap items-center gap-2">
         <button className={control} onClick={() => void run("Loading releases…", async () => {
           const versions = await invoke<Release[]>("linked_versions", { profileId: profile.id });
@@ -53,7 +68,6 @@ export function InstanceTools({ profile, profiles, running, save, changed, notif
         })}>Switch version</button></>}
       </div>
       {!!releases.length && <p className="text-xs text-muted">Switching saves a snapshot of each world and opens the release in a new instance with copies of your worlds. The previous instance stays in your library.</p>}
-    </div>}
     {busy && <p role="status" className="text-xs">{busy}</p>}
   </fieldset>;
 }

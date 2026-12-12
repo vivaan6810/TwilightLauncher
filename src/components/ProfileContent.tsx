@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { FileArchive } from "lucide-react";
+import { LinkedPackControl } from "./InstanceTools";
 import { RepoIcon } from "./RepoIcon";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import type { FileNode, Profile } from "../types/launcher";
@@ -12,18 +12,45 @@ const categories = [
   { title: "Data packs", folder: "datapacks_global", icon: "datapack" },
 ] as const;
 
-type ContentUpdate = { id: string; label: string };
+type Choice = { id: string; label: string; channel: string; hash: string };
+type Row = { title: string; icon: string | null; version: string; update: Choice | null };
+type Target = Choice & { name: string };
+type Props = {
+  profile: Profile;
+  openBrowser: () => void;
+  running: boolean;
+  changed: (profiles: Profile[], selected: Profile) => void;
+  notify: (message: string) => void;
+};
+const button = "rounded-lg bg-elevated px-3 py-2 text-xs hover:text-accent disabled:opacity-50";
+const icon = "inline-grid size-8 place-items-center rounded-lg text-muted hover:bg-elevated hover:text-accent disabled:opacity-40";
+const grid = "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 px-2 sm:grid-cols-[1rem_minmax(0,1fr)_minmax(0,0.85fr)_11rem]";
+const disabled = (name: string) => name.endsWith(".disabled");
 
-export function ProfileContent({ profile, openBrowser, running }: { profile: Profile; openBrowser: () => void; running: boolean }) {
+export function ProfileContent({ profile, openBrowser, running, changed, notify }: Props) {
   const [kind, setKind] = useState<(typeof categories)[number]>(categories[0]);
   const [entries, setEntries] = useState<FileNode[]>([]);
   const [worlds, setWorlds] = useState<string[]>([]);
   const [world, setWorld] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [updates, setUpdates] = useState<Record<string, ContentUpdate>>({});
-  const [updateStatus, setUpdateStatus] = useState("");
+  const [rows, setRows] = useState<Record<string, Row>>({});
+  const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [selected, select] = useState<string[]>([]);
+  const [details, showDetails] = useState("");
+  const [picker, setPicker] = useState<{name: string; versions: Choice[]} | null>(null);
+  const [pending, setPending] = useState<{ title: string; message: string; confirm: () => void } | null>(null);
+  const desktop = isTauriDesktop();
+  const folder = kind.folder === "datapacks_global" && world ? `saves/${world}/datapacks` : kind.folder;
+  const args = { profileId: profile.id, folder };
+  const locked = busy || running || loading || !!pending;
+  const online = desktop && !(kind.folder === "mods" && profile.loader === "none");
+  const manageable = (item: FileNode) => !item.is_dir && (kind.folder === "mods"
+    ? /\.jar(\.disabled)?$/i : /\.zip(\.disabled)?$/i).test(item.name);
+  const names = entries.filter(manageable).map(item => item.name);
+  const updates = names.flatMap(name => rows[name]?.update ? [{...rows[name].update!, name}] : []);
+
   useEffect(() => {
     if (kind.folder !== "datapacks_global") return;
     let active = true;
@@ -31,77 +58,193 @@ export function ProfileContent({ profile, openBrowser, running }: { profile: Pro
       .catch(cause => { if (active) setError(String(cause)); });
     return () => { active = false; };
   }, [profile.id, kind]);
-  const folder = kind.folder === "datapacks_global" && world ? `saves/${world}/datapacks` : kind.folder;
+
+  async function read() {
+    return (await LauncherBridge.listDir(profile.id, folder)).filter(item => !item.name.startsWith("."));
+  }
+
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError("");
-    setUpdates({});
-    setUpdateStatus("");
-    void LauncherBridge.listDir(profile.id, folder).then(items => {
-      if (active) setEntries(items.filter(item => !item.name.startsWith(".")));
-    }).catch(cause => {
-      if (active) { setEntries([]); setError(String(cause)); }
-    }).finally(() => { if (active) setLoading(false); });
+    setEntries([]);
+    setRows({});
+    setStatus("");
+    select([]);
+    showDetails("");
+    setPicker(null);
+    void read().then(items => { if (active) setEntries(items); })
+      .catch(cause => { if (active) setError(String(cause)); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [profile.id, folder]);
 
-  const canCheck = isTauriDesktop() && !profile.linked_modpack_id
-    && !(kind.folder === "datapacks_global" && world)
-    && !(kind.folder === "mods" && profile.loader === "none");
-
-  async function checkUpdates() {
-    setBusy(true);
-    setUpdates({});
-    setUpdateStatus("Checking Modrinth for updates…");
-    try {
-      const found = await invoke<Record<string, ContentUpdate>>("check_content_updates", { profileId: profile.id, folder });
-      setUpdates(found);
-      setUpdateStatus(Object.keys(found).length ? "Updates available" : "No direct updates found.");
-    } catch (cause) { setUpdateStatus(String(cause)); }
-    finally { setBusy(false); }
-  }
-
-  async function applyUpdate(name: string, update: ContentUpdate) {
+  async function run(label: string, action: () => Promise<string>) {
     if (busy || running) return;
-    const note = folder === "datapacks_global" ? " Existing copies in worlds will stay unchanged." : "";
-    if (!window.confirm(`Update "${name}" to ${update.label}?${note}`)) return;
     setBusy(true);
-    setUpdateStatus(`Updating ${name}…`);
-    try {
-      await invoke("apply_content_update", { profileId: profile.id, folder, name, expectedVersion: update.id });
-      setUpdates(current => Object.fromEntries(Object.entries(current).filter(([file]) => file !== name)));
-      setUpdateStatus(`Updated to ${update.label}.`);
-    } catch (cause) { setUpdateStatus(String(cause)); }
+    setError("");
+    setStatus(label);
+    setPicker(null);
+    try { setStatus(await action()); }
+    catch (cause) { setStatus(""); setError(String(cause)); }
     finally { setBusy(false); }
   }
 
-  return <section className="space-y-4 rounded-2xl border border-border bg-surface p-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="font-semibold">Installed content</h2>
-      {canCheck && <button type="button" disabled={busy || running || loading || !entries.length}
-        onClick={() => void checkUpdates()} className="ml-auto rounded-lg bg-elevated px-3 py-2 text-xs disabled:opacity-50">Check for updates</button>}
-      <button type="button" onClick={openBrowser} className="rounded-lg bg-accent px-3 py-2 text-xs text-accent-fg">Add content</button>
+  async function check() {
+    const result = await invoke<Record<string, Row>>("check_content_updates", args);
+    setRows(result);
+    const count = Object.values(result).filter(item => item.update).length;
+    return `${Object.keys(result).length} of ${names.length} recognized by Modrinth · ${count} available update${count === 1 ? "" : "s"}`;
+  }
+
+  function choose(name: string) {
+    void run("Finding compatible versions…", async () => {
+      const versions = await invoke<Choice[]>("content_versions", { ...args, name });
+      if (!versions.length) return "No other compatible versions found.";
+      setPicker({ name, versions });
+      return "";
+    });
+  }
+
+  function update(targets: Target[]) {
+    const scope = folder.startsWith("saves/") ? `Only “${world}” will change.`
+      : folder === "datapacks_global" ? "Existing world copies will stay unchanged." : "";
+    setPending({
+      title: targets.length === 1 ? `Change ${targets[0].name} to ${targets[0].label}?` : `Update ${targets.length} files in ${kind.title}?`,
+      message: `Required dependencies may also be installed or changed. ${scope}`,
+      confirm: () => void run("Resolving dependencies and verifying downloads…", async () => {
+        const selections = targets.map(({ id, hash, name }) => ({ id, hash, name }));
+        const count = await invoke<number>("apply_content_updates", { ...args, selections });
+        setRows({});
+        select([]);
+        setEntries(await read());
+        const done = `Updated ${count} file${count === 1 ? "" : "s"}.`;
+        try { await check(); return done; }
+        catch { return done + " Check again to refresh version details."; }
+      }),
+    });
+  }
+
+  function edit(action: "enable" | "disable" | "remove", files: string[]) {
+    const apply = () => void run("Changing files…", async () => {
+      await invoke("edit_content", { ...args, action, names: files });
+      select([]);
+      showDetails("");
+      setEntries(await read());
+      setRows(previous => {
+        const next = { ...previous };
+        for (const name of files) {
+          if (action !== "remove" && previous[name]) {
+            next[disabled(name) ? name.slice(0, -9) : name + ".disabled"] = previous[name];
+          }
+          delete next[name];
+        }
+        return next;
+      });
+      return "";
+    });
+    if (action !== "remove") return apply();
+    setPending({ title: `Delete ${files.length === 1 ? files[0] : files.length + " files"}?`,
+      message: "This permanently deletes the selected files. Projects that depend on them may stop working.", confirm: apply });
+  }
+
+  return <section className="min-w-0 space-y-4 rounded-2xl border border-border bg-surface p-4">
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="mr-auto font-semibold">Installed content</h2>
+      {online && <>
+        <button disabled={locked || !names.length} className={button}
+          onClick={() => void run("Checking Modrinth…", check)}>Check for updates</button>
+        <button disabled={locked || !updates.length} className={button} title="Update all available files in this category"
+          onClick={() => update(updates)}>Update All{updates.length ? ` (${updates.length})` : ""}</button>
+      </>}
+      <button disabled={busy || !!pending} onClick={openBrowser} className="rounded-lg bg-accent px-3 py-2 text-xs text-accent-fg">Add content</button>
     </div>
+    {desktop && profile.linked_modpack_id && <div className="space-y-2 border-b border-border pb-3">
+      <p className="text-xs text-muted">Changing individual files customizes this linked pack and may affect compatibility.</p>
+      <LinkedPackControl profile={profile} changed={changed} notify={notify} running={locked} />
+    </div>}
     <div className="flex flex-wrap gap-2">
-      {categories.map(item => <button key={item.folder} type="button" disabled={busy} aria-pressed={kind === item}
+      {categories.map(item => <button key={item.folder} disabled={busy || !!pending} aria-pressed={kind === item}
         onClick={() => setKind(item)} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs ${kind === item ? "bg-accent text-accent-fg" : "bg-elevated text-muted"}`}><RepoIcon name={item.icon} className="size-3.5" />{item.title}</button>)}
-      {kind.folder === "datapacks_global" && <select disabled={busy} aria-label="World for data packs" className="rounded-lg bg-elevated px-3 py-2 text-xs" value={world} onChange={event => setWorld(event.target.value)}>
+      {kind.folder === "datapacks_global" && <select disabled={busy || !!pending} aria-label="World for data packs" className={button} value={world} onChange={event => setWorld(event.target.value)}>
         <option value="">All-worlds packs</option>
         {worlds.map(name => <option key={name}>{name}</option>)}
       </select>}
     </div>
-    {updateStatus && <p role="status" className="text-xs text-muted">{updateStatus}</p>}
-    {error ? <p role="alert" className="text-sm text-muted">{error}</p> : loading ? <p role="status" className="text-sm text-muted">Loading installed content…</p>
-      : entries.length === 0 ? <p className="text-sm text-muted">Nothing installed in this category.</p>
-      : <ul className="divide-y divide-border">{entries.map(item => <li key={item.relative_path} className="flex min-w-0 items-center gap-3 py-3 text-sm">
-          <FileArchive size={18} className="shrink-0 text-muted" />
-          <span className="truncate">{item.name}</span>
-          {item.name.endsWith(".disabled") && <span className="ml-auto text-xs text-muted">Disabled</span>}
-          {Object.prototype.hasOwnProperty.call(updates, item.name) && <button type="button" disabled={busy || running}
-            aria-label={`Update ${item.name} to ${updates[item.name].label}`} title={`Update to ${updates[item.name].label}`}
-            className="ml-auto inline-grid size-8 shrink-0 place-items-center rounded-lg text-accent hover:bg-elevated disabled:opacity-50"
-            onClick={() => void applyUpdate(item.name, updates[item.name])}><RepoIcon name="download" className="size-5" /></button>}
-        </li>)}</ul>}
+    {status && <p role="status" className="text-xs text-muted">{status}</p>}
+    {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}
+    {pending && <div role="alertdialog" aria-label={pending.title} className="space-y-2 rounded-xl border border-border p-3 text-sm">
+      <p className="break-all font-medium">{pending.title}</p>
+      <p className="text-xs text-muted">{pending.message}</p>
+      <div className="flex gap-2"><button autoFocus className={button} onClick={() => setPending(null)}>Cancel</button>
+        <button className={button} disabled={running} onClick={() => { setPending(null); pending.confirm(); }}>Confirm</button></div>
+    </div>}
+    {!!selected.length && !pending && <div className="flex flex-wrap items-center gap-2 text-xs">
+      {selected.length} selected
+      <button className={button} disabled={locked || !selected.some(disabled)} onClick={() => edit("enable", selected.filter(disabled))}>Enable</button>
+      <button className={button} disabled={locked || selected.every(disabled)} onClick={() => edit("disable", selected.filter(n => !disabled(n)))}>Disable</button>
+      <button className={button} disabled={locked} onClick={() => edit("remove", selected)}>Delete</button>
+      <button className={button} onClick={() => select([])}>Clear</button>
+    </div>}
+    {loading ? <p role="status" className="text-sm text-muted">Loading installed content…</p>
+      : !entries.length ? !error && <p className="text-sm text-muted">Nothing installed in this category.</p>
+      : <div className="divide-y divide-border overflow-hidden rounded-xl border border-border text-sm">
+        <div className={grid + " bg-elevated py-2 text-xs font-medium text-muted"}>
+          <input type="checkbox" aria-label="Select all files" disabled={!desktop || locked || !names.length}
+            checked={!!names.length && selected.length === names.length} onChange={e => select(e.target.checked ? names : [])} />
+          <span>Project</span><span className="hidden sm:block">Version</span><span className="text-right">Actions</span>
+        </div>
+        {entries.map(item => {
+          const name = item.name;
+          const row = rows[name];
+          const off = disabled(name);
+          const available = manageable(item) && desktop;
+          const change = row?.update;
+          return <div key={name}>
+            <div className={grid + " py-3 hover:bg-elevated/40"}>
+              <input type="checkbox" aria-label={`Select ${name}`} disabled={!available || locked} checked={selected.includes(name)}
+                onChange={e => select(e.target.checked ? [...selected, name] : selected.filter(n => n !== name))} />
+              <div className={`flex min-w-0 items-center gap-2 ${off ? "opacity-60" : ""}`}>
+                {row?.icon ? <img src={row.icon} loading="lazy" alt="" className="size-9 rounded-lg" />
+                  : <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-elevated"><RepoIcon name={kind.icon} className="size-5" /></span>}
+                <div className="min-w-0"><p className="truncate font-medium" title={row?.title ?? name}>{row?.title ?? name}</p>
+                  {off && <p className="text-xs text-muted">Disabled</p>}
+                  {row && <p className="truncate text-xs text-muted sm:hidden">{row.version}</p>}
+                </div>
+              </div>
+              <div className="hidden min-w-0 sm:block">
+                <p className="truncate">{row?.version ?? "—"}{change && <span className="text-accent"> → {change.label}</span>}</p>
+                {row && <p className="truncate text-xs text-muted" title={name}>{name}</p>}
+              </div>
+              <div className="flex items-center justify-end gap-1">
+                {change && <button disabled={locked} className={icon + " text-accent"} title={`Update to ${change.label}`} aria-label={`Update ${name}`}
+                  onClick={() => update([{ ...change, name }])}><RepoIcon name="download" className="size-5" /></button>}
+                {available && <>
+                  {online && <button className={icon} disabled={locked} title="Change version" aria-label={`Change version of ${name}`}
+                    onClick={() => choose(name)}><RepoIcon name="arrow-left-right" className="size-4" /></button>}
+                  <button role="switch" aria-checked={!off} aria-label={`Enable ${name}`} title={off ? "Enable" : "Disable"}
+                    className={`flex h-5 w-10 items-center rounded-full p-0.5 disabled:opacity-50 ${off ? "bg-muted" : "bg-accent"}`}
+                    disabled={locked} onClick={() => edit(off ? "enable" : "disable", [name])}>
+                    <span className={`size-4 rounded-full bg-surface motion-safe:transition-transform ${off ? "" : "translate-x-5"}`} />
+                  </button>
+                  <button className={icon + " hover:text-red-400"} disabled={locked} title="Delete" aria-label={`Delete ${name}`}
+                    onClick={() => edit("remove", [name])}><RepoIcon name="trash" className="size-4" /></button>
+                </>}
+                <button className={icon} title="File details" aria-expanded={details === name} aria-label={`File details for ${name}`}
+                  onClick={() => showDetails(details === name ? "" : name)}><RepoIcon name="more-vertical" className="size-4" /></button>
+              </div>
+            </div>
+            {details === name && <p className="break-all px-3 pb-3 text-xs text-muted">{item.relative_path} · {(item.size_bytes / 1024).toFixed(1)} KiB</p>}
+            {picker?.name === name && !pending && <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+              <select autoFocus className={button + " min-w-0 max-w-full"} aria-label="Compatible version" value="" disabled={locked}
+                onChange={e => { const choice = picker.versions.find(v => v.id === e.target.value); if (choice) update([{ ...choice, name }]); }}>
+                <option value="" disabled>Change version…</option>
+                {picker.versions.map(v => <option key={v.id} value={v.id}>{v.label} · {v.channel}</option>)}
+              </select>
+              <button className={button} onClick={() => setPicker(null)}>Cancel</button>
+            </div>}
+          </div>;
+        })}
+      </div>}
   </section>;
 }
