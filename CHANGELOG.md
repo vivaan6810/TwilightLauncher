@@ -2,7 +2,13 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.2 (unreleased)
+## 1.2.3 (unreleased)
+
+### Changed
+- The previous AppImage restore action appears in Settings only when a backup is available; clicking it revalidates the backup.
+- Release notes are available from Settings instead of the navigation sidebar.
+
+## 1.2.2
 
 ### Added
 - Home profile cards show saved banners, Minecraft versions and loaders.

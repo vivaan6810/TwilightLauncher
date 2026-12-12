@@ -2,7 +2,7 @@ import { TwilightSignIn } from "./TwilightSignIn";
 import { Changelog } from "./Changelog";
 import { invoke } from "@tauri-apps/api/core";
 import { MicrosoftSignIn } from "./MicrosoftSignIn";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AccentSettings } from "./AccentSettings";
 import { BackgroundSettings } from "./BackgroundSettings";
 import { RubberSegment } from "./RubberSegment";
@@ -60,18 +60,25 @@ export const SettingsView: React.FC<Props> = ({
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
   const [canRestorePreviousVersion, setCanRestorePreviousVersion] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const restoreAvailabilityRevision = useRef(0);
 
   useEffect(() => {
     if (!isTauriDesktop()) return;
     let active = true;
     const updateAvailability = (event: Event) => {
       if (event instanceof CustomEvent && typeof event.detail === "boolean") {
+        restoreAvailabilityRevision.current += 1;
         setCanRestorePreviousVersion(event.detail);
       }
     };
     window.addEventListener("twilight:restore-availability", updateAvailability);
+    const queryRevision = restoreAvailabilityRevision.current;
     void invoke<boolean>("can_restore_appimage")
-      .then(value => { if (active) setCanRestorePreviousVersion(value); })
+      .then(value => {
+        if (active && restoreAvailabilityRevision.current === queryRevision) {
+          setCanRestorePreviousVersion(value);
+        }
+      })
       .catch(() => {});
     return () => {
       active = false;
