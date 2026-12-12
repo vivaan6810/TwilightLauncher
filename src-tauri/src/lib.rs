@@ -68,6 +68,26 @@ pub struct AppContext {
     pub skin_sync_seq: Mutex<std::collections::HashMap<String, u64>>,
     pub java_sessions: Mutex<HashMap<String, microsoft::CachedJavaSession>>,
     pub secrets: Box<dyn secrets::SecretStore>,
+    /// Serializes keychain writes and deletions (src/secrets.rs).
+    pub keychain_lock: tokio::sync::Mutex<()>,
+    /// Messages for the user raised outside a command, collected by `take_launcher_notices`.
+    pub notices: Mutex<Vec<String>>,
+    pub app: std::sync::OnceLock<AppHandle>,
+}
+
+/// Queue a message for the user and tell the window to collect it.
+pub(crate) fn notify(ctx: &AppContext, message: String) {
+    if let Ok(mut notices) = ctx.notices.lock() { notices.push(message); }
+    if let Some(app) = ctx.app.get() { let _ = app.emit("twilight://notices", ()); }
+}
+
+pub(crate) fn notify_on_error(ctx: &AppContext, result: Result<(), secrets::Unsaved>) {
+    if let Err(problem) = result { notify(ctx, problem.message); }
+}
+
+#[tauri::command]
+fn take_launcher_notices(ctx: State<'_, AppContext>) -> Vec<String> {
+    ctx.notices.lock().map(|mut notices| std::mem::take(&mut *notices)).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -725,15 +745,18 @@ pub fn run() {
             skin_sync_lock: tokio::sync::Mutex::new(()),
             java_sessions: Mutex::new(HashMap::new()),
             secrets: secrets::system(),
+            keychain_lock: tokio::sync::Mutex::new(()),
+            notices: Mutex::new(Vec::new()),
+            app: std::sync::OnceLock::new(),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .setup(|app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(accounts::reconcile_pending_horizon_sign_out(handle.clone()));
+            let _ = app.state::<AppContext>().app.set(handle.clone());
             tauri::async_runtime::spawn(async move {
                 let ctx = handle.state::<AppContext>();
-                let _renewal = ctx.renewal.lock().await;
-                secrets::startup(&ctx).await;
+                for notice in secrets::startup(&ctx).await { notify(&ctx, notice); }
             });
             Ok(())
         })
@@ -750,6 +773,7 @@ pub fn run() {
             library::import_pack,
             library::export_pack,
             get_launcher_state,
+            take_launcher_notices,
             play_history,
             updates::check_update,
             updates::install_update,

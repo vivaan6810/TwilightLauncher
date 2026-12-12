@@ -501,7 +501,7 @@ export const LauncherBridge = {
 
   async createOfflineAccount(username: string, externalYggdrasilUrl: string | null): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
-      return invoke("create_offline_account_cmd", { username, externalYggdrasilUrl });
+      return invokeCommand("create_offline_account_cmd", { username, externalYggdrasilUrl });
     }
     const s = getInitialWebState();
     s.accounts.forEach((a) => (a.active = false));
@@ -523,7 +523,7 @@ export const LauncherBridge = {
   },
 
   async setActiveAccount(accountId: string): Promise<LauncherStateSnapshot> {
-    if (isTauriDesktop()) return invoke("set_active_account", { accountId });
+    if (isTauriDesktop()) return invokeCommand("set_active_account", { accountId });
     const s = getInitialWebState();
     s.accounts.forEach((a) => (a.active = a.id === accountId));
     saveWebState(s);
@@ -531,7 +531,7 @@ export const LauncherBridge = {
   },
 
   async removeAccount(accountId: string): Promise<LauncherStateSnapshot> {
-    if (isTauriDesktop()) return invoke("remove_account", { accountId });
+    if (isTauriDesktop()) return invokeCommand("remove_account", { accountId });
     const s = getInitialWebState();
     s.accounts = s.accounts.filter((a) => a.id !== accountId);
     if (s.accounts.length > 0 && !s.accounts.some((a) => a.active)) {
@@ -627,7 +627,7 @@ export const LauncherBridge = {
     if (!trimmed || [...trimmed].length > 64 || /[\x00-\x1f\x7f-\x9f]/.test(trimmed)) {
       throw new Error("Enter a skin name of 1 to 64 characters.");
     }
-    if (isTauriDesktop()) return invoke("rename_wardrobe_skin", { sha256, name: trimmed });
+    if (isTauriDesktop()) return invokeCommand("rename_wardrobe_skin", { sha256, name: trimmed });
     const state = getInitialWebState();
     const skin = state.wardrobe.find(item => item.kind === "skin" && item.sha256 === sha256);
     if (!skin) throw new Error("Skin not found");
@@ -641,7 +641,7 @@ export const LauncherBridge = {
     kind: WardrobeAssetKind
   ): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
-      return invoke("remove_wardrobe_item", { sha256, kind });
+      return invokeCommand("remove_wardrobe_item", { sha256, kind });
     }
     const s = getInitialWebState();
     s.wardrobe = s.wardrobe.filter((w) => !(w.sha256 === sha256 && w.kind === kind));

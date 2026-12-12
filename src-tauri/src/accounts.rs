@@ -3,6 +3,7 @@ use tauri::{AppHandle, Manager, State};
 use twilight_core::models::LauncherStateSnapshot;
 use twilight_core::paths::LauncherPaths;
 
+use crate::errors::CommandError;
 use crate::{microsoft, public_snapshot, AppContext};
 
 #[tauri::command]
@@ -10,7 +11,7 @@ pub(crate) fn create_offline_account_cmd(
     ctx: State<'_, AppContext>,
     username: String,
     external_yggdrasil_url: Option<String>,
-) -> Result<LauncherStateSnapshot, String> {
+) -> Result<LauncherStateSnapshot, CommandError> {
     let mut acct = twilight_core::auth::create_offline_account(&username);
     acct.external_yggdrasil_url = external_yggdrasil_url;
 
@@ -19,7 +20,7 @@ pub(crate) fn create_offline_account_cmd(
         a.active = false;
     }
     guard.accounts.push(acct);
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
+    twilight_core::save_state(&ctx.paths, &guard).map_err(CommandError::storage)?;
     Ok(public_snapshot(guard.clone()))
 }
 
@@ -27,15 +28,15 @@ pub(crate) fn create_offline_account_cmd(
 pub(crate) fn set_active_account(
     ctx: State<'_, AppContext>,
     account_id: String,
-) -> Result<LauncherStateSnapshot, String> {
+) -> Result<LauncherStateSnapshot, CommandError> {
     let mut attempt = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    if !guard.accounts.iter().any(|a| a.id == account_id) { return Err("Account removed.".into()); }
+    if !guard.accounts.iter().any(|a| a.id == account_id) { return Err(CommandError::account_removed()); }
     let mut next = guard.clone();
     for acct in &mut next.accounts {
         acct.active = acct.id == account_id;
     }
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    twilight_core::save_state(&ctx.paths, &next).map_err(CommandError::storage)?;
     *guard = next.clone();
     attempt.take();
     Ok(public_snapshot(next))
@@ -88,7 +89,7 @@ pub(crate) async fn reconcile_pending_horizon_sign_out(app: AppHandle) {
 pub(crate) async fn remove_account(
     ctx: State<'_, AppContext>,
     account_id: String,
-) -> Result<LauncherStateSnapshot, String> {
+) -> Result<LauncherStateSnapshot, CommandError> {
     let _skin_sync = ctx.skin_sync_lock.lock().await;
     let _renewal = ctx.renewal.lock().await;
     let linked_uuid = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
@@ -96,9 +97,9 @@ pub(crate) async fn remove_account(
     let (removed, removed_index, next) = {
         let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
         let removed_index = state.accounts.iter().position(|account| account.id == account_id)
-            .ok_or("Account removed.")?;
+            .ok_or_else(CommandError::account_removed)?;
         let removed = state.accounts[removed_index].clone();
-        if let Some(uuid) = linked_uuid { write_pending_horizon_sign_out(&ctx.paths, uuid)?; }
+        if let Some(uuid) = linked_uuid { write_pending_horizon_sign_out(&ctx.paths, uuid).map_err(CommandError::storage)?; }
         let mut next = state.clone();
         next.accounts.retain(|account| account.id != account_id);
         if !next.accounts.iter().any(|account| account.active) {
@@ -108,7 +109,7 @@ pub(crate) async fn remove_account(
         }
         if let Err(error) = twilight_core::save_state(&ctx.paths, &next) {
             if linked_uuid.is_some() { clear_pending_horizon_sign_out(&ctx.paths); }
-            return Err(error.to_string());
+            return Err(CommandError::storage(error));
         }
         *state = next.clone();
         (removed, removed_index, next)
@@ -122,19 +123,17 @@ pub(crate) async fn remove_account(
                 if restored.accounts.iter().any(|account| account.active) { removed.active = false; }
                 restored.accounts.insert(removed_index.min(restored.accounts.len()), removed);
             }
-            twilight_core::save_state(&ctx.paths, &restored).map_err(|rollback| {
-                format!("Horizon sign-out failed ({error}); restoring the Twilight account also failed: {rollback}")
-            })?;
+            twilight_core::save_state(&ctx.paths, &restored).map_err(|rollback| CommandError::new("storage",
+                format!("Horizon sign-out failed ({error}); restoring the Twilight account also failed: {rollback}")))?;
             *state = restored;
             clear_pending_horizon_sign_out(&ctx.paths);
-            return Err(format!("Horizon sign-out failed; the Twilight account was kept so you can retry: {error}"));
+            return Err(CommandError::new("helper_error",
+                format!("Horizon sign-out failed; the Twilight account was kept so you can retry: {error}")));
         }
         clear_pending_horizon_sign_out(&ctx.paths);
     }
     if removed.secrets_in_keychain {
-        if let Err(reason) = crate::secrets::forget(ctx.secrets.as_ref(), &removed.id).await {
-            eprintln!("[accounts] keychain: could not remove a deleted account's sign-in ({reason})");
-        }
+        crate::secrets::remove(&ctx, &removed.id).await;
     }
     Ok(public_snapshot(next))
 }

@@ -1,6 +1,7 @@
 import { Changelog } from "./components/Changelog";
 import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { AccountPicker } from "./components/AccountPicker";
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { ToastStack } from "./components/ToastStack";
@@ -120,6 +121,19 @@ export const App: React.FC = () => {
     setNotifications(prev => [entry, ...prev].slice(0, 100));
     toastStack.current?.push(msg);
   };
+
+  // Messages the backend raises outside a command (for example a keychain migration problem).
+  const noticeToast = useRef(showToast);
+  noticeToast.current = showToast;
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    const collect = () => invoke<string[]>("take_launcher_notices")
+      .then(notices => notices.forEach(notice => noticeToast.current(notice)))
+      .catch(() => {});
+    void collect();
+    const stop = listen("twilight://notices", () => void collect());
+    return () => { void stop.then(unlisten => unlisten()); };
+  }, []);
 
   const handleSaveSettings = async (nextSettings: LauncherSettings, reportInSettings = false) => {
     try {

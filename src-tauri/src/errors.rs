@@ -13,6 +13,15 @@ impl CommandError {
         Self { code, message: message.into() }
     }
 
+    /// Launcher settings could not be written to disk.
+    pub fn storage(error: impl std::fmt::Display) -> Self {
+        Self::new("storage", format!("Could not save launcher settings: {error}"))
+    }
+
+    pub fn account_removed() -> Self {
+        Self::new("account_removed", "This account was removed.")
+    }
+
     /// Keep the code but put `prefix` in front of the message.
     pub fn context(mut self, prefix: &str) -> Self {
         self.message = format!("{prefix} {}", self.message);

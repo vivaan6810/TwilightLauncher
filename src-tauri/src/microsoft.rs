@@ -234,7 +234,11 @@ pub async fn sign_in_microsoft(
     signed_in
     };
     if let Some(account_id) = signed_in {
-        crate::secrets::secure(&ctx, &account_id).await;
+        match crate::secrets::secure(&ctx, &account_id).await {
+            // Neither the keychain nor the settings file kept the new sign-in.
+            Err(problem) if !problem.committed => return Err(problem.message),
+            result => crate::notify_on_error(&ctx, result),
+        }
     }
     let state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.clone();
     Ok(crate::public_snapshot(state))
@@ -459,10 +463,12 @@ async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), 
     if !ok {
         if body["error"] == "invalid_grant" && account.microsoft_token_client_id.is_some() {
             update_session(ctx, &account, |a| {
+                // Cleared first, so a concurrent load cannot bring the rejected tokens back.
+                a.secrets_in_keychain = false;
                 a.refresh_token = None;
                 a.access_token = None;
             })?;
-            crate::secrets::secure(ctx, &account.id).await;
+            crate::notify_on_error(ctx, crate::secrets::secure(ctx, &account.id).await);
             return Err(reconnect());
         }
         return Err("Microsoft could not renew the session. Try again.".into());
@@ -473,6 +479,8 @@ async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), 
             a.microsoft_token_client_id = Some(registration.clone());
             if let Some(value) = rotated { a.refresh_token = Some(value.to_owned()); }
         })?;
+        // The rotated refresh token must be durable before the Minecraft exchange, which can fail.
+        if rotated.is_some() { crate::notify_on_error(ctx, crate::secrets::secure(ctx, &account.id).await); }
     }
     let ms = field(&body,"access_token")?;
     let (token, expiry) = if account.sisu_redirect_uri.is_some() {
@@ -482,7 +490,7 @@ async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), 
         a.access_token = Some(token);
         a.access_expires_at = Some(expiry);
     })?;
-    crate::secrets::secure(ctx, &account.id).await;
+    crate::notify_on_error(ctx, crate::secrets::secure(ctx, &account.id).await);
     Ok((account, false))
 }
 
@@ -655,6 +663,7 @@ esac
             wardrobe_fs_lock: tokio::sync::Mutex::new(()), skin_sync_lock: tokio::sync::Mutex::new(()),
             java_sessions: Mutex::new(HashMap::new()), skin_sync_seq: Mutex::new(HashMap::new()),
             secrets: Box::new(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
+            keychain_lock: tokio::sync::Mutex::new(()), notices: Mutex::new(Vec::new()), app: std::sync::OnceLock::new(),
         };
         (root, ctx)
     }
@@ -804,7 +813,7 @@ esac
     async fn java_tokens_move_into_the_keychain_and_return_after_a_restart() {
         let (_root, mut ctx) = context();
         let store = java_account(&mut ctx);
-        crate::secrets::startup(&ctx).await;
+        assert!(crate::secrets::startup(&ctx).await.is_empty());
         let file = std::fs::read_to_string(ctx.paths.state_file()).unwrap();
         assert!(!file.contains("secret-access") && !file.contains("secret-refresh"));
         assert!(store.items.lock().unwrap().get("java-1").unwrap().contains("secret-refresh"));
@@ -838,6 +847,84 @@ esac
         store.broken.store(false, std::sync::atomic::Ordering::SeqCst);
         store.items.lock().unwrap().clear();
         assert_eq!(current_account(&ctx, "java-1").await.unwrap_err().code, "sign_in_required");
+    }
+
+    #[tokio::test]
+    async fn the_keychain_always_receives_the_newest_tokens() {
+        let (_root, mut ctx) = context();
+        let store = java_account(&mut ctx);
+        crate::secrets::startup(&ctx).await;
+        ctx.state.lock().unwrap().accounts[1].refresh_token = Some("rotated-refresh".into());
+        assert!(crate::secrets::secure(&ctx, "java-1").await.is_ok());
+        assert!(store.items.lock().unwrap()["java-1"].contains("rotated-refresh"));
+    }
+
+    #[tokio::test]
+    async fn an_invalidated_sign_in_is_not_loaded_back_from_the_keychain() {
+        let (_root, mut ctx) = context();
+        let store = java_account(&mut ctx);
+        crate::secrets::startup(&ctx).await;
+        store.broken.store(true, std::sync::atomic::Ordering::SeqCst);
+        {
+            let mut state = ctx.state.lock().unwrap();
+            let account = &mut state.accounts[1];
+            account.secrets_in_keychain = false;
+            account.access_token = None;
+            account.refresh_token = None;
+        }
+        assert!(crate::secrets::secure(&ctx, "java-1").await.is_ok());
+        store.broken.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(crate::secrets::hydrate(&ctx, "java-1").await.unwrap());
+        assert_eq!(ctx.state.lock().unwrap().accounts[1].refresh_token, None, "the rejected tokens stay gone");
+        crate::secrets::startup(&ctx).await;
+        assert!(!store.items.lock().unwrap().contains_key("java-1"), "the stale entry is cleaned up at the next start");
+    }
+
+    #[tokio::test]
+    async fn a_failed_keychain_deletion_is_retried_at_the_next_start() {
+        let (_root, mut ctx) = context();
+        let store = java_account(&mut ctx);
+        crate::secrets::startup(&ctx).await;
+        store.broken.store(true, std::sync::atomic::Ordering::SeqCst);
+        ctx.state.lock().unwrap().accounts.retain(|a| a.id != "java-1");
+        crate::secrets::remove(&ctx, "java-1").await;
+        assert!(store.items.lock().unwrap().contains_key("java-1"));
+        assert!(ctx.paths.root.join("keychain-cleanup").exists());
+        store.broken.store(false, std::sync::atomic::Ordering::SeqCst);
+        crate::secrets::startup(&ctx).await;
+        assert!(store.items.lock().unwrap().is_empty());
+        assert!(!ctx.paths.root.join("keychain-cleanup").exists());
+    }
+
+    #[tokio::test]
+    async fn a_state_file_that_cannot_be_updated_is_reported() {
+        let (root, mut ctx) = context();
+        let _store = java_account(&mut ctx);
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let notices = crate::secrets::startup(&ctx).await;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("system keychain") && !notices[0].contains("secret-"));
+        assert!(std::fs::read_to_string(ctx.paths.state_file()).unwrap().contains("secret-refresh"),
+            "the tokens are still in the file until migration succeeds");
+    }
+
+    #[tokio::test]
+    async fn startup_stops_waiting_once_the_keychain_does_not_answer() {
+        let (_root, mut ctx) = context();
+        let store = java_account(&mut ctx);
+        {
+            let mut state = ctx.state.lock().unwrap();
+            let mut second = state.accounts[1].clone();
+            second.id = "java-2".into();
+            state.accounts.push(second);
+        }
+        store.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        crate::secrets::startup(&ctx).await;
+        assert_eq!(store.calls.load(std::sync::atomic::Ordering::SeqCst), 1, "the second account is not tried");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(!ctx.state.lock().unwrap().accounts[1].secrets_in_keychain);
     }
 
     #[test]

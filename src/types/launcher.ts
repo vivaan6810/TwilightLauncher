@@ -92,6 +92,8 @@ export interface Account {
   active: boolean;
   access_token?: string | null;
   pending_skin_upload?: boolean;
+  /** Sign-in tokens are in the OS keychain (Java-only Microsoft accounts, 1.1.9+). */
+  secrets_in_keychain?: boolean;
   skin_sha256: string | null;
   skin_variant: SkinVariant;
   custom_cape_sha256: string | null;

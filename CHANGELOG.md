@@ -20,6 +20,16 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 - Pack downloads no longer use the deprecated `AtomicU64::fetch_update`.
 - Playtime tracking no longer panics if its visit list or activity folder is ever missing.
 - Back buttons, search fields, version pickers, editors and the command palette have accessible names.
+- Review fixes (Sourcery, CodeRabbit) for the keychain and errors:
+  - Keychain writes, loads and deletions run under one lock and always use the current tokens, so an older write never replaces a newer sign-in; removing an account mid-write still deletes its entry.
+  - A rotated Microsoft refresh token is saved before the Minecraft exchange that can fail.
+  - A sign-in that neither the keychain nor `state.json` could store fails instead of reporting success; a keychain save whose settings update failed is reported as a notice.
+  - Failed keychain deletions are recorded in `keychain-cleanup` and retried at startup; an invalidated sign-in is never loaded back.
+  - Startup migration no longer holds the account lock and stops after the first keychain timeout.
+  - Windows: tokens are written as a new generation of pieces and published by one head entry, so an interrupted write keeps the previous token; tokens over 64 pieces fall back to `state.json`; at most one Credential Manager call runs at a time.
+  - Skin sync is attempted for keychain-backed accounts even before their tokens are loaded.
+  - The remaining account and wardrobe commands (offline account, switch, remove, rename, remove item) return `{ code, message }`.
+  - Restoring the previous AppImage warns that Java-only accounts moved to the keychain must sign in again there.
 
 ## 1.1.8
 

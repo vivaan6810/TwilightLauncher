@@ -64,7 +64,8 @@ pub(crate) async fn import_and_equip_wardrobe_png(
                     acct.skin_variant = variant;
                     if acct.account_type == AccountType::Microsoft {
                         acct.pending_skin_upload = true;
-                        needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+                        needs_sync = acct.access_token.is_some() || acct.secrets_in_keychain
+                            || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
                     }
                 }
                 WardrobeAssetKind::Cape => {
@@ -154,7 +155,7 @@ pub(crate) async fn equip_existing_wardrobe_item(
 ) -> Result<LauncherStateSnapshot, errors::CommandError> {
     let _serial = ctx.skin_sync_lock.lock().await;
     if !sha256.is_empty() && !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid wardrobe asset hash".into());
+        return Err(errors::CommandError::new("invalid_input", "Invalid wardrobe asset hash."));
     }
     let sync_seq = {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -177,7 +178,8 @@ pub(crate) async fn equip_existing_wardrobe_item(
                     } else {
                         if acct.account_type == AccountType::Microsoft {
                             acct.pending_skin_upload = true;
-                            needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+                            needs_sync = acct.access_token.is_some() || acct.secrets_in_keychain
+                            || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
                         }
                         Some(sha256)
                     };
@@ -213,18 +215,18 @@ pub(crate) async fn equip_existing_wardrobe_item(
 }
 
 #[tauri::command]
-pub(crate) async fn rename_wardrobe_skin(ctx: State<'_, AppContext>, sha256: String, name: String) -> Result<LauncherStateSnapshot, String> {
+pub(crate) async fn rename_wardrobe_skin(ctx: State<'_, AppContext>, sha256: String, name: String) -> Result<LauncherStateSnapshot, errors::CommandError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
-        return Err("Enter a skin name of 1 to 64 characters.".into());
+        return Err(errors::CommandError::new("invalid_input", "Enter a skin name of 1 to 64 characters."));
     }
     let _fs = ctx.wardrobe_fs_lock.lock().await;
     let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
     let mut next = state.clone();
     let skin = next.wardrobe.iter_mut().find(|item| item.kind == WardrobeAssetKind::Skin && item.sha256 == sha256)
-        .ok_or("Skin not found")?;
+        .ok_or_else(|| errors::CommandError::new("not_found", "That skin is no longer in your wardrobe."))?;
     skin.name = name.to_owned();
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    twilight_core::save_state(&ctx.paths, &next).map_err(errors::CommandError::storage)?;
     *state = next;
     Ok(public_snapshot(state.clone()))
 }
@@ -234,10 +236,10 @@ pub(crate) async fn remove_wardrobe_item(
     ctx: State<'_, AppContext>,
     sha256: String,
     kind: WardrobeAssetKind,
-) -> Result<LauncherStateSnapshot, String> {
+) -> Result<LauncherStateSnapshot, errors::CommandError> {
     let _serial = ctx.skin_sync_lock.lock().await;
     if sha256.is_empty() || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid wardrobe asset hash".to_string());
+        return Err(errors::CommandError::new("invalid_input", "Invalid wardrobe asset hash."));
     }
     let _fs_guard = ctx.wardrobe_fs_lock.lock().await;
     let asset_path = match kind {
@@ -266,7 +268,7 @@ pub(crate) async fn remove_wardrobe_item(
                 }
             }
         }
-        twilight_core::save_state(&ctx.paths, &staged).map_err(|e| e.to_string())?;
+        twilight_core::save_state(&ctx.paths, &staged).map_err(errors::CommandError::storage)?;
         *guard = staged.clone();
         staged
     };

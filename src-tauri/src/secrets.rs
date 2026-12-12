@@ -25,10 +25,16 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// A keychain can wait on an unlock prompt or a stuck service; never wait longer than this.
-const LIMIT: Duration = Duration::from_secs(15);
+const LIMIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(15) };
+const NO_ANSWER: &str = "The system keychain did not answer.";
+/// Set when a call times out, so startup can stop trying the remaining accounts.
+static LAST_TIMEOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 async fn bounded<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
-    tokio::time::timeout(LIMIT, work).await.unwrap_or_else(|_| Err("The system keychain did not answer.".into()))
+    tokio::time::timeout(LIMIT, work).await.unwrap_or_else(|_| {
+        LAST_TIMEOUT.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err(NO_ANSWER.into())
+    })
 }
 
 pub async fn load(store: &dyn SecretStore, account_id: &str) -> Result<Option<Tokens>, String> {
@@ -47,33 +53,110 @@ pub async fn forget(store: &dyn SecretStore, account_id: &str) -> Result<(), Str
     bounded(store.delete(account_id)).await
 }
 
-/// Move one account's current tokens into the keychain and drop them from `state.json`. On any
-/// keychain failure the tokens are written to `state.json` instead, exactly as before.
-pub async fn secure(ctx: &AppContext, account_id: &str) {
-    let Some(tokens) = ({
-        let Ok(state) = ctx.state.lock() else { return };
-        state.accounts.iter().find(|a| a.id == account_id && eligible(a))
-            .map(|a| Tokens { access_token: a.access_token.clone(), refresh_token: a.refresh_token.clone() })
-    }) else { return };
+/// Move one account's current tokens into the keychain and drop them from `state.json`. When no
+/// keychain answers, the tokens are written to `state.json` instead, exactly as before.
+///
+/// Every keychain write and deletion runs under `ctx.keychain_lock` and uses the tokens that are
+/// current once the lock is held, so an older write can never land after a newer one. Returns an
+/// error only when the keychain took the tokens but `state.json` could not be updated, which the
+/// user is told about; the tokens then remain in `state.json` and migration is retried later.
+pub async fn secure(ctx: &AppContext, account_id: &str) -> Result<(), Unsaved> {
+    let _keychain = ctx.keychain_lock.lock().await;
+    let Some(tokens) = current_tokens(ctx, account_id) else { return Ok(()) };
     let empty = tokens.access_token.is_none() && tokens.refresh_token.is_none();
     let stored = if empty { forget(ctx.secrets.as_ref(), account_id).await } else { save(ctx.secrets.as_ref(), account_id, &tokens).await };
     if let Err(reason) = &stored {
         eprintln!("[accounts] keychain: unavailable, sign-in kept in launcher state ({reason})");
+        // An entry that could not be emptied must not be loaded again later.
+        if empty { remember_cleanup(ctx, account_id); }
     }
-    let Ok(mut state) = ctx.state.lock() else { return };
-    let mut next = state.clone();
-    let Some(account) = next.accounts.iter_mut().find(|a| a.id == account_id) else { return };
-    // A newer renewal changed the tokens meanwhile; it secures its own copy.
-    if account.access_token != tokens.access_token || account.refresh_token != tokens.refresh_token { return; }
     let in_keychain = stored.is_ok() && !empty;
-    if account.secrets_in_keychain == in_keychain { return; }
-    account.secrets_in_keychain = in_keychain;
-    if twilight_core::save_state(&ctx.paths, &next).is_ok() { *state = next; }
+    // The state lock is released before any further keychain call.
+    let removed = {
+        let mut state = ctx.state.lock().map_err(|_| Unsaved { committed: false, message: "Accounts unavailable.".into() })?;
+        let mut next = state.clone();
+        match next.accounts.iter_mut().find(|a| a.id == account_id) {
+            None => true,
+            Some(account) => {
+                // A renewal changed the tokens meanwhile; its own `secure` call writes the newer ones.
+                if account.access_token != tokens.access_token || account.refresh_token != tokens.refresh_token
+                    || account.secrets_in_keychain == in_keychain {
+                    return Ok(());
+                }
+                account.secrets_in_keychain = in_keychain;
+                return match twilight_core::save_state(&ctx.paths, &next) {
+                    Ok(()) => { *state = next; Ok(()) }
+                    Err(error) if in_keychain => {
+                        eprintln!("[accounts] keychain: saved, but launcher state could not be updated ({error})");
+                        Err(Unsaved { committed: true, message: "Your Microsoft sign-in was saved to the system keychain, but Twilight could not update its settings file, so the sign-in is also still stored there. Free some disk space; Twilight retries on the next start.".into() })
+                    }
+                    Err(error) => {
+                        eprintln!("[accounts] keychain: unavailable and launcher state could not be saved ({error})");
+                        Err(Unsaved { committed: false, message: "Twilight could not save your Microsoft sign-in: the system keychain is unavailable and the settings file could not be written. You will need to sign in again after restarting Twilight.".into() })
+                    }
+                };
+            }
+        }
+    };
+    // Removed while the keychain was being written: nothing may stay behind.
+    if removed && in_keychain && forget(ctx.secrets.as_ref(), account_id).await.is_err() {
+        remember_cleanup(ctx, account_id);
+    }
+    Ok(())
+}
+
+/// Why `secure` could not finish. `committed` means the tokens are stored somewhere durable.
+#[derive(Debug)]
+pub struct Unsaved {
+    pub committed: bool,
+    pub message: String,
+}
+
+fn current_tokens(ctx: &AppContext, account_id: &str) -> Option<Tokens> {
+    let state = ctx.state.lock().ok()?;
+    state.accounts.iter().find(|a| a.id == account_id && eligible(a))
+        .map(|a| Tokens { access_token: a.access_token.clone(), refresh_token: a.refresh_token.clone() })
+}
+
+/// Delete a removed account's keychain entry, or record it for a retry at the next start.
+pub async fn remove(ctx: &AppContext, account_id: &str) {
+    let _keychain = ctx.keychain_lock.lock().await;
+    if let Err(reason) = forget(ctx.secrets.as_ref(), account_id).await {
+        eprintln!("[accounts] keychain: could not remove a deleted account's sign-in, will retry ({reason})");
+        remember_cleanup(ctx, account_id);
+    }
+}
+
+fn cleanup_file(ctx: &AppContext) -> std::path::PathBuf {
+    ctx.paths.root.join("keychain-cleanup")
+}
+
+fn pending_cleanup(ctx: &AppContext) -> Vec<String> {
+    std::fs::read_to_string(cleanup_file(ctx)).unwrap_or_default()
+        .lines().map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect()
+}
+
+fn write_cleanup(ctx: &AppContext, ids: &[String]) {
+    let path = cleanup_file(ctx);
+    let result = if ids.is_empty() {
+        match std::fs::remove_file(&path) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }
+    } else {
+        std::fs::write(&path, ids.join("\n") + "\n")
+    };
+    if let Err(error) = result { eprintln!("[accounts] keychain: could not record pending cleanup ({error})"); }
+}
+
+fn remember_cleanup(ctx: &AppContext, account_id: &str) {
+    let mut ids = pending_cleanup(ctx);
+    if !ids.iter().any(|id| id == account_id) { ids.push(account_id.to_owned()); }
+    write_cleanup(ctx, &ids);
 }
 
 /// Load tokens kept in the keychain into memory (never into `state.json`). Returns whether the
 /// account now has tokens in memory.
 pub async fn hydrate(ctx: &AppContext, account_id: &str) -> Result<bool, String> {
+    // Never interleaves with a keychain write or an invalidation of this account.
+    let _keychain = ctx.keychain_lock.lock().await;
     let needed = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
         .find(|a| a.id == account_id)
         .is_some_and(|a| a.secrets_in_keychain && a.access_token.is_none() && a.refresh_token.is_none());
@@ -89,21 +172,40 @@ pub async fn hydrate(ctx: &AppContext, account_id: &str) -> Result<bool, String>
     Ok(true)
 }
 
-/// At startup: move tokens still in `state.json` into the keychain, and load the rest.
-pub async fn startup(ctx: &AppContext) {
+/// At startup: retry pending deletions, move tokens still in `state.json` into the keychain, and
+/// load the rest. It takes no account lock: each step serializes on `keychain_lock`, and once
+/// the keychain stops answering the remaining accounts are skipped instead of waiting 15 s each.
+/// Returns messages to show the user.
+pub async fn startup(ctx: &AppContext) -> Vec<String> {
+    let mut notices = Vec::new();
+    let pending = pending_cleanup(ctx);
+    if !pending.is_empty() {
+        let _keychain = ctx.keychain_lock.lock().await;
+        let mut left = Vec::new();
+        for id in pending {
+            if forget(ctx.secrets.as_ref(), &id).await.is_err() { left.push(id); }
+        }
+        write_cleanup(ctx, &left);
+    }
     let ids: Vec<(String, bool)> = match ctx.state.lock() {
         Ok(state) => state.accounts.iter().filter(|a| eligible(a)).map(|a| (a.id.clone(), a.secrets_in_keychain)).collect(),
-        Err(_) => return,
+        Err(_) => return notices,
     };
+    LAST_TIMEOUT.store(false, std::sync::atomic::Ordering::SeqCst);
     for (id, in_keychain) in ids {
         if in_keychain {
             if let Err(reason) = hydrate(ctx, &id).await {
                 eprintln!("[accounts] keychain: could not load a saved sign-in ({reason})");
             }
-        } else {
-            secure(ctx, &id).await;
+        } else if let Err(problem) = secure(ctx, &id).await {
+            notices.push(problem.message);
+        }
+        if LAST_TIMEOUT.load(std::sync::atomic::Ordering::SeqCst) {
+            eprintln!("[accounts] keychain: not answering; remaining accounts load on demand");
+            break;
         }
     }
+    notices
 }
 
 fn eligible(account: &twilight_core::models::Account) -> bool {
@@ -158,100 +260,149 @@ impl SecretStore for SystemStore {
     }
 }
 
-/// Credential Manager stores at most 2560 bytes per credential (UTF-16), so long tokens are kept
-/// in pieces: the first under the account's key with the piece count, the rest under `key.N`.
+/// Credential Manager stores at most 2560 bytes per credential (UTF-16), so long tokens are
+/// written as pieces under a new generation (`key#G.N`) and only then published by rewriting a
+/// small head entry (`v2 G COUNT`) under the account's key. Rewriting one credential is atomic, so
+/// a reader always sees one complete generation: an interrupted write leaves the old head pointing
+/// at the old pieces, which are deleted only after the new head is in place.
 #[cfg(any(windows, test))]
-const PIECE: usize = 1000;
+trait Credentials {
+    fn read(&self, key: &str) -> Result<Option<String>, String>;
+    fn write(&self, key: &str, value: &str) -> Result<(), String>;
+    fn remove(&self, key: &str) -> Result<(), String>;
+}
 
 #[cfg(any(windows, test))]
-fn split_pieces(value: &str) -> Vec<String> {
+const PIECE: usize = 1000;
+/// Readers reject a head with more pieces than this, so writers never produce one.
+#[cfg(any(windows, test))]
+const MAX_PIECES: usize = 64;
+
+#[cfg(any(windows, test))]
+fn split_pieces(value: &str) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut rest = value;
     while !rest.is_empty() {
         let mut end = rest.len().min(PIECE);
         while !rest.is_char_boundary(end) { end -= 1; }
-        pieces.push(rest[..end].to_owned());
+        pieces.push(&rest[..end]);
         rest = &rest[end..];
     }
-    if pieces.is_empty() { pieces.push(String::new()); }
-    let count = pieces.len();
-    pieces[0] = format!("{count}\n{}", pieces[0]);
     pieces
 }
 
 #[cfg(any(windows, test))]
-fn piece_key(key: &str, n: usize) -> String {
-    if n == 0 { key.to_owned() } else { format!("{key}.{n}") }
+fn piece_key(key: &str, generation: u32, n: usize) -> String {
+    format!("{key}#{generation}.{n}")
 }
 
-/// The piece count and the first piece's text.
 #[cfg(any(windows, test))]
-fn first_piece(text: &str) -> Option<(usize, &str)> {
-    let (count, rest) = text.split_once('\n')?;
-    let count = count.parse().ok().filter(|n| (1..=64).contains(n))?;
-    Some((count, rest))
+fn parse_head(text: &str) -> Option<(u32, usize)> {
+    let mut parts = text.strip_prefix("v2 ")?.split(' ');
+    let generation = parts.next()?.parse().ok()?;
+    let count = parts.next()?.parse().ok().filter(|n| *n <= MAX_PIECES)?;
+    parts.next().is_none().then_some((generation, count))
+}
+
+#[cfg(any(windows, test))]
+fn read_pieces(store: &impl Credentials, key: &str) -> Result<Option<String>, String> {
+    let Some(head) = store.read(key)? else { return Ok(None) };
+    let (generation, count) = parse_head(&head).ok_or("The saved sign-in is damaged.")?;
+    let mut value = String::new();
+    for n in 0..count {
+        value.push_str(&store.read(&piece_key(key, generation, n))?.ok_or("The saved sign-in is incomplete.")?);
+    }
+    Ok(Some(value))
+}
+
+#[cfg(any(windows, test))]
+fn write_pieces(store: &impl Credentials, key: &str, value: &str) -> Result<(), String> {
+    let previous = store.read(key)?.as_deref().and_then(parse_head);
+    let generation = previous.map_or(1, |(g, _)| g.wrapping_add(1));
+    let pieces = split_pieces(value);
+    if pieces.len() > MAX_PIECES {
+        return Err("The sign-in is too large for Credential Manager.".into());
+    }
+    for (n, piece) in pieces.iter().enumerate() {
+        store.write(&piece_key(key, generation, n), piece)?;
+    }
+    store.write(key, &format!("v2 {generation} {}", pieces.len()))?;
+    if let Some((old, count)) = previous {
+        for n in 0..count { let _ = store.remove(&piece_key(key, old, n)); }
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn delete_pieces(store: &impl Credentials, key: &str) -> Result<(), String> {
+    if let Some((generation, count)) = store.read(key)?.as_deref().and_then(parse_head) {
+        for n in 0..count { store.remove(&piece_key(key, generation, n))?; }
+    }
+    store.remove(key)
+}
+
+#[cfg(windows)]
+struct CredentialManager;
+
+#[cfg(windows)]
+impl Credentials for CredentialManager {
+    fn read(&self, key: &str) -> Result<Option<String>, String> {
+        let entry = keyring::Entry::new(SERVICE, key).map_err(|_| "Credential Manager is unavailable.")?;
+        match entry.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err("Credential Manager could not be read.".into()),
+        }
+    }
+    fn write(&self, key: &str, value: &str) -> Result<(), String> {
+        keyring::Entry::new(SERVICE, key).and_then(|e| e.set_password(value))
+            .map_err(|_| "Credential Manager refused the sign-in.".into())
+    }
+    fn remove(&self, key: &str) -> Result<(), String> {
+        match keyring::Entry::new(SERVICE, key).and_then(|e| e.delete_credential()) {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("Credential Manager could not remove the sign-in.".into()),
+        }
+    }
+}
+
+/// At most one Credential Manager call runs at a time. A timed-out call cannot be cancelled once
+/// its blocking thread has started, so later calls fail fast instead of piling up behind it.
+#[cfg(windows)]
+static WORKER_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+struct WorkerSlot;
+
+#[cfg(windows)]
+impl Drop for WorkerSlot {
+    fn drop(&mut self) { WORKER_BUSY.store(false, std::sync::atomic::Ordering::SeqCst); }
+}
+
+#[cfg(windows)]
+async fn on_worker<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    if WORKER_BUSY.compare_exchange(false, true, SeqCst, SeqCst).is_err() {
+        return Err("Credential Manager is still busy with an earlier request.".into());
+    }
+    let slot = WorkerSlot;
+    tokio::task::spawn_blocking(move || { let _slot = slot; work() })
+        .await.map_err(|_| "Credential Manager stopped unexpectedly.".to_string())?
 }
 
 #[cfg(windows)]
 impl SecretStore for SystemStore {
     fn get<'a>(&'a self, key: &'a str) -> Pending<'a, Option<String>> {
         let key = key.to_owned();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
-                let read = |n: usize| -> Result<Option<String>, String> {
-                    let entry = keyring::Entry::new(SERVICE, &piece_key(&key, n)).map_err(|_| "Credential Manager is unavailable.")?;
-                    match entry.get_password() {
-                        Ok(value) => Ok(Some(value)),
-                        Err(keyring::Error::NoEntry) => Ok(None),
-                        Err(_) => Err("Credential Manager could not be read.".into()),
-                    }
-                };
-                let Some(first) = read(0)? else { return Ok(None) };
-                let (count, text) = first_piece(&first).ok_or("The saved sign-in is damaged.")?;
-                let mut value = text.to_owned();
-                for n in 1..count {
-                    value.push_str(&read(n)?.ok_or("The saved sign-in is incomplete.")?);
-                }
-                Ok(Some(value))
-            }).await.map_err(|_| "Credential Manager could not be read.".to_string())?
-        })
+        Box::pin(on_worker(move || read_pieces(&CredentialManager, &key)))
     }
-
     fn set<'a>(&'a self, key: &'a str, value: &'a str) -> Pending<'a, ()> {
         let (key, value) = (key.to_owned(), value.to_owned());
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || -> Result<(), String> {
-                let previous = keyring::Entry::new(SERVICE, &key).ok().and_then(|e| e.get_password().ok())
-                    .and_then(|text| first_piece(&text).map(|(count, _)| count)).unwrap_or(1);
-                let pieces = split_pieces(&value);
-                // Later pieces first, so a reader never sees a new count with old pieces.
-                for (n, piece) in pieces.iter().enumerate().rev() {
-                    keyring::Entry::new(SERVICE, &piece_key(&key, n)).and_then(|e| e.set_password(piece))
-                        .map_err(|_| "Credential Manager refused the sign-in.")?;
-                }
-                for n in pieces.len()..previous {
-                    let _ = keyring::Entry::new(SERVICE, &piece_key(&key, n)).and_then(|e| e.delete_credential());
-                }
-                Ok(())
-            }).await.map_err(|_| "Credential Manager refused the sign-in.".to_string())?
-        })
+        Box::pin(on_worker(move || write_pieces(&CredentialManager, &key, &value)))
     }
-
     fn delete<'a>(&'a self, key: &'a str) -> Pending<'a, ()> {
         let key = key.to_owned();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || -> Result<(), String> {
-                let count = keyring::Entry::new(SERVICE, &key).ok().and_then(|e| e.get_password().ok())
-                    .and_then(|text| first_piece(&text).map(|(count, _)| count)).unwrap_or(1);
-                for n in 0..count {
-                    match keyring::Entry::new(SERVICE, &piece_key(&key, n)).and_then(|e| e.delete_credential()) {
-                        Ok(()) | Err(keyring::Error::NoEntry) => {}
-                        Err(_) => return Err("Credential Manager could not remove the sign-in.".into()),
-                    }
-                }
-                Ok(())
-            }).await.map_err(|_| "Credential Manager could not remove the sign-in.".to_string())?
-        })
+        Box::pin(on_worker(move || delete_pieces(&CredentialManager, &key)))
     }
 }
 
@@ -268,25 +419,31 @@ impl SecretStore for SystemStore {
 pub struct MemoryStore {
     pub items: std::sync::Mutex<std::collections::HashMap<String, String>>,
     pub broken: std::sync::atomic::AtomicBool,
+    /// Never answer, like a keychain waiting on an unlock prompt nobody sees.
+    pub hang: std::sync::atomic::AtomicBool,
+    pub calls: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg(test)]
 impl MemoryStore {
-    fn check(&self) -> Result<(), String> {
-        if self.broken.load(std::sync::atomic::Ordering::SeqCst) { Err("No Secret Service is available.".into()) } else { Ok(()) }
+    async fn check(&self) -> Result<(), String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.calls.fetch_add(1, SeqCst);
+        if self.hang.load(SeqCst) { std::future::pending::<()>().await; }
+        if self.broken.load(SeqCst) { Err("No Secret Service is available.".into()) } else { Ok(()) }
     }
 }
 
 #[cfg(test)]
 impl SecretStore for std::sync::Arc<MemoryStore> {
     fn get<'a>(&'a self, key: &'a str) -> Pending<'a, Option<String>> {
-        Box::pin(async move { self.check()?; Ok(self.items.lock().unwrap().get(key).cloned()) })
+        Box::pin(async move { self.check().await?; Ok(self.items.lock().unwrap().get(key).cloned()) })
     }
     fn set<'a>(&'a self, key: &'a str, value: &'a str) -> Pending<'a, ()> {
-        Box::pin(async move { self.check()?; self.items.lock().unwrap().insert(key.into(), value.into()); Ok(()) })
+        Box::pin(async move { self.check().await?; self.items.lock().unwrap().insert(key.into(), value.into()); Ok(()) })
     }
     fn delete<'a>(&'a self, key: &'a str) -> Pending<'a, ()> {
-        Box::pin(async move { self.check()?; self.items.lock().unwrap().remove(key); Ok(()) })
+        Box::pin(async move { self.check().await?; self.items.lock().unwrap().remove(key); Ok(()) })
     }
 }
 
@@ -294,19 +451,57 @@ impl SecretStore for std::sync::Arc<MemoryStore> {
 mod tests {
     use super::*;
 
+    /// Credential Manager stand-in; `writes_left` simulates the process stopping mid-write.
+    #[derive(Default)]
+    struct FakeManager {
+        items: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+        writes_left: std::cell::Cell<Option<usize>>,
+    }
+
+    impl Credentials for FakeManager {
+        fn read(&self, key: &str) -> Result<Option<String>, String> { Ok(self.items.borrow().get(key).cloned()) }
+        fn write(&self, key: &str, value: &str) -> Result<(), String> {
+            if let Some(left) = self.writes_left.get() {
+                if left == 0 { return Err("stopped".into()); }
+                self.writes_left.set(Some(left - 1));
+            }
+            assert!(value.len() <= PIECE, "a credential stays under Credential Manager's limit");
+            self.items.borrow_mut().insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, key: &str) -> Result<(), String> { self.items.borrow_mut().remove(key); Ok(()) }
+    }
+
     #[test]
-    fn long_tokens_are_split_into_credential_manager_sized_pieces() {
+    fn long_tokens_round_trip_through_credential_manager_pieces() {
+        let store = FakeManager::default();
         let token = "a".repeat(2500);
-        let pieces = split_pieces(&token);
-        assert_eq!(pieces.len(), 3);
-        assert!(pieces.iter().all(|piece| piece.len() <= PIECE + 3));
-        let (count, first) = first_piece(&pieces[0]).unwrap();
-        assert_eq!(count, 3);
-        assert_eq!([first, &pieces[1], &pieces[2]].concat(), token);
-        assert_eq!(piece_key("acct", 0), "acct");
-        assert_eq!(piece_key("acct", 2), "acct.2");
-        let short = split_pieces("x");
-        assert_eq!(short, ["1\nx"]);
-        assert!(first_piece("not a count").is_none());
+        write_pieces(&store, "acct", &token).unwrap();
+        assert_eq!(read_pieces(&store, "acct").unwrap().as_deref(), Some(token.as_str()));
+        assert_eq!(store.items.borrow().len(), 4, "head plus three pieces");
+        let shorter = "b".repeat(10);
+        write_pieces(&store, "acct", &shorter).unwrap();
+        assert_eq!(read_pieces(&store, "acct").unwrap().as_deref(), Some(shorter.as_str()));
+        assert_eq!(store.items.borrow().len(), 2, "the previous generation is removed");
+        delete_pieces(&store, "acct").unwrap();
+        assert!(store.items.borrow().is_empty());
+        assert_eq!(read_pieces(&store, "acct").unwrap(), None);
+    }
+
+    #[test]
+    fn an_interrupted_write_keeps_the_previous_complete_token() {
+        let store = FakeManager::default();
+        let old = "o".repeat(1500);
+        write_pieces(&store, "acct", &old).unwrap();
+        for stop_after in 0..3 {
+            store.writes_left.set(Some(stop_after));
+            assert!(write_pieces(&store, "acct", &"n".repeat(2500)).is_err());
+            store.writes_left.set(None);
+            assert_eq!(read_pieces(&store, "acct").unwrap().as_deref(), Some(old.as_str()), "stopped after {stop_after} writes");
+        }
+        assert!(parse_head("v2 7 3").is_some() && parse_head("3\nold").is_none() && parse_head("v2 1 999").is_none());
+        let oversized = "x".repeat(PIECE * MAX_PIECES + 1);
+        assert!(write_pieces(&store, "acct", &oversized).is_err());
+        assert_eq!(read_pieces(&store, "acct").unwrap().as_deref(), Some(old.as_str()), "nothing was written");
     }
 }
