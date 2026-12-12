@@ -3,6 +3,10 @@ mod failure_logs;
 mod library;
 mod updates;
 mod microsoft;
+mod errors;
+mod secrets;
+mod accounts;
+mod wardrobe;
 mod sisu;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -11,9 +15,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use twilight_core::models::{
-    AccountType, CrashDiagnosis, DatapackInstallTarget, FileNode, JavaRuntimeInfo,
+    CrashDiagnosis, DatapackInstallTarget, FileNode, JavaRuntimeInfo,
     LauncherSettings, LauncherStateSnapshot, ModLoaderKind, ModrinthContentKind,
-    Profile, ScreenshotItem, SkinVariant, WardrobeAssetKind, WardrobeItem, WindowLaunchAction,
+    Profile, ScreenshotItem, WindowLaunchAction,
 };
 use twilight_core::paths::LauncherPaths;
 
@@ -63,6 +67,27 @@ pub struct AppContext {
     pub skin_sync_lock: tokio::sync::Mutex<()>,
     pub skin_sync_seq: Mutex<std::collections::HashMap<String, u64>>,
     pub java_sessions: Mutex<HashMap<String, microsoft::CachedJavaSession>>,
+    pub secrets: Box<dyn secrets::SecretStore>,
+    /// Serializes keychain writes and deletions (src/secrets.rs).
+    pub keychain_lock: tokio::sync::Mutex<()>,
+    /// Messages for the user raised outside a command, collected by `take_launcher_notices`.
+    pub notices: Mutex<Vec<String>>,
+    pub app: std::sync::OnceLock<AppHandle>,
+}
+
+/// Queue a message for the user and tell the window to collect it.
+pub(crate) fn notify(ctx: &AppContext, message: String) {
+    if let Ok(mut notices) = ctx.notices.lock() { notices.push(message); }
+    if let Some(app) = ctx.app.get() { let _ = app.emit("twilight://notices", ()); }
+}
+
+pub(crate) fn notify_on_error(ctx: &AppContext, result: Result<(), secrets::Unsaved>) {
+    if let Err(problem) = result { notify(ctx, problem.message); }
+}
+
+#[tauri::command]
+fn take_launcher_notices(ctx: State<'_, AppContext>) -> Vec<String> {
+    ctx.notices.lock().map(|mut notices| std::mem::take(&mut *notices)).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -249,430 +274,6 @@ async fn fetch_loader_versions(
     twilight_core::loaders::list_loader_versions(&ctx.http, loader, &mc_version)
         .await
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn create_offline_account_cmd(
-    ctx: State<'_, AppContext>,
-    username: String,
-    external_yggdrasil_url: Option<String>,
-) -> Result<LauncherStateSnapshot, String> {
-    let mut acct = twilight_core::auth::create_offline_account(&username);
-    acct.external_yggdrasil_url = external_yggdrasil_url;
-
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    for a in &mut guard.accounts {
-        a.active = false;
-    }
-    guard.accounts.push(acct);
-    twilight_core::save_state(&ctx.paths, &guard).map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
-}
-
-#[tauri::command]
-fn set_active_account(
-    ctx: State<'_, AppContext>,
-    account_id: String,
-) -> Result<LauncherStateSnapshot, String> {
-    let mut attempt = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    if !guard.accounts.iter().any(|a| a.id == account_id) { return Err("Account removed.".into()); }
-    let mut next = guard.clone();
-    for acct in &mut next.accounts {
-        acct.active = acct.id == account_id;
-    }
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
-    *guard = next.clone();
-    attempt.take();
-    Ok(public_snapshot(next))
-}
-
-fn pending_horizon_sign_out(paths: &LauncherPaths) -> std::path::PathBuf {
-    paths.root.join("horizon-account").join("pending-sign-out")
-}
-
-fn write_pending_horizon_sign_out(paths: &LauncherPaths, uuid: &str) -> Result<(), String> {
-    let uuid = uuid::Uuid::parse_str(uuid).map_err(|_| "Invalid linked account ID")?.simple().to_string();
-    let path = pending_horizon_sign_out(paths);
-    let directory = path.parent().ok_or("Invalid Horizon account directory")?;
-    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
-    let mut pending = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(pending.as_file_mut(), uuid.as_bytes()).map_err(|e| e.to_string())?;
-    pending.persist(path).map_err(|e| e.error.to_string())?;
-    Ok(())
-}
-
-fn clear_pending_horizon_sign_out(paths: &LauncherPaths) {
-    let _ = std::fs::remove_file(pending_horizon_sign_out(paths));
-}
-
-async fn reconcile_pending_horizon_sign_out(app: AppHandle) {
-    let ctx = app.state::<AppContext>();
-    let path = pending_horizon_sign_out(&ctx.paths);
-    let Ok(uuid) = std::fs::read_to_string(&path) else { return };
-    let Ok(uuid) = uuid::Uuid::parse_str(uuid.trim()) else { return };
-    let uuid = uuid.simple().to_string();
-    let _skin_sync = ctx.skin_sync_lock.lock().await;
-    let _renewal = ctx.renewal.lock().await;
-    if twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await.is_err()
-        || twilight_core::horizon::sign_out(&ctx.paths, &uuid).await.is_err() { return; }
-    let id = format!("{}{uuid}", twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
-    microsoft::forget_java_session(&ctx, Some(&id));
-    let Ok(mut state) = ctx.state.lock() else { return };
-    let mut next = state.clone();
-    next.accounts.retain(|account| account.id != id);
-    if !next.accounts.iter().any(|account| account.active) {
-        if let Some(first) = next.accounts.first_mut() { first.active = true; }
-    }
-    if twilight_core::save_state(&ctx.paths, &next).is_ok() {
-        *state = next;
-        clear_pending_horizon_sign_out(&ctx.paths);
-    }
-}
-
-#[tauri::command]
-async fn remove_account(
-    ctx: State<'_, AppContext>,
-    account_id: String,
-) -> Result<LauncherStateSnapshot, String> {
-    let _skin_sync = ctx.skin_sync_lock.lock().await;
-    let _renewal = ctx.renewal.lock().await;
-    let linked_uuid = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
-    microsoft::forget_java_session(&ctx, Some(&account_id));
-    let (removed, removed_index, next) = {
-        let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
-        let removed_index = state.accounts.iter().position(|account| account.id == account_id)
-            .ok_or("Account removed.")?;
-        let removed = state.accounts[removed_index].clone();
-        if let Some(uuid) = linked_uuid { write_pending_horizon_sign_out(&ctx.paths, uuid)?; }
-        let mut next = state.clone();
-        next.accounts.retain(|account| account.id != account_id);
-        if !next.accounts.iter().any(|account| account.active) {
-            if let Some(first) = next.accounts.first_mut() {
-                first.active = true;
-            }
-        }
-        if let Err(error) = twilight_core::save_state(&ctx.paths, &next) {
-            if linked_uuid.is_some() { clear_pending_horizon_sign_out(&ctx.paths); }
-            return Err(error.to_string());
-        }
-        *state = next.clone();
-        (removed, removed_index, next)
-    };
-    if let Some(uuid) = linked_uuid {
-        if let Err(error) = twilight_core::horizon::sign_out(&ctx.paths, uuid).await {
-            let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
-            let mut restored = state.clone();
-            if !restored.accounts.iter().any(|account| account.id == removed.id) {
-                let mut removed = removed;
-                if restored.accounts.iter().any(|account| account.active) { removed.active = false; }
-                restored.accounts.insert(removed_index.min(restored.accounts.len()), removed);
-            }
-            twilight_core::save_state(&ctx.paths, &restored).map_err(|rollback| {
-                format!("Horizon sign-out failed ({error}); restoring the Twilight account also failed: {rollback}")
-            })?;
-            *state = restored;
-            clear_pending_horizon_sign_out(&ctx.paths);
-            return Err(format!("Horizon sign-out failed; the Twilight account was kept so you can retry: {error}"));
-        }
-        clear_pending_horizon_sign_out(&ctx.paths);
-    }
-    Ok(public_snapshot(next))
-}
-
-#[tauri::command]
-async fn import_and_equip_wardrobe_png(
-    ctx: State<'_, AppContext>,
-    account_id: String,
-    name: String,
-    base64_png: String,
-    kind: WardrobeAssetKind,
-    variant: SkinVariant,
-) -> Result<LauncherStateSnapshot, String> {
-    let _serial = ctx.skin_sync_lock.lock().await;
-    let clean_b64 = base64_png
-        .split(',')
-        .last()
-        .unwrap_or(&base64_png);
-    let png_bytes = base64::engine::general_purpose::STANDARD
-        .decode(clean_b64)
-        .map_err(|e| format!("Invalid base64 PNG: {e}"))?;
-
-    let sync_seq = {
-        let _fs_guard = ctx.wardrobe_fs_lock.lock().await;
-
-        let mut item: WardrobeItem = twilight_core::auth::import_png_to_wardrobe(
-            &ctx.paths,
-            &png_bytes,
-            &name,
-            kind,
-            variant,
-        )
-        .map_err(|e| e.to_string())?;
-
-        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        let mut staged = guard.clone();
-        if let Some(existing) = staged
-            .wardrobe
-            .iter_mut()
-            .find(|w| w.sha256 == item.sha256 && w.kind == item.kind)
-        {
-            if kind == WardrobeAssetKind::Skin {
-                existing.variant = variant;
-            }
-        } else {
-            if kind == WardrobeAssetKind::Skin {
-                let next = staged.wardrobe.iter().filter(|item| item.kind == WardrobeAssetKind::Skin)
-                    .filter_map(|item| item.name.strip_prefix("Skin ")?.parse::<u32>().ok())
-                    .max().unwrap_or(0).saturating_add(1);
-                item.name = format!("Skin {next}");
-            }
-            staged.wardrobe.insert(0, item.clone());
-        }
-        let mut needs_sync = false;
-        if let Some(acct) = staged.accounts.iter_mut().find(|a| a.id == account_id) {
-            match kind {
-                WardrobeAssetKind::Skin => {
-                    acct.skin_sha256 = Some(item.sha256.clone());
-                    acct.skin_variant = variant;
-                    if acct.account_type == AccountType::Microsoft {
-                        acct.pending_skin_upload = true;
-                        needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
-                    }
-                }
-                WardrobeAssetKind::Cape => {
-                    acct.custom_cape_sha256 = Some(item.sha256.clone());
-                }
-            }
-        }
-        twilight_core::save_state(&ctx.paths, &staged).map_err(|e| e.to_string())?;
-        *guard = staged;
-        if needs_sync {
-            let mut seq_map = ctx.skin_sync_seq.lock().map_err(|e| e.to_string())?;
-            let entry = seq_map.entry(account_id.clone()).or_insert(0);
-            *entry += 1;
-            Some(*entry)
-        } else {
-            None
-        }
-    };
-
-    if let Some(my_seq) = sync_seq {
-        sync_latest_premium_skin(&ctx, &account_id, my_seq).await?;
-    }
-
-    let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
-}
-
-async fn sync_latest_premium_skin(
-    ctx: &AppContext,
-    account_id: &str,
-    my_seq: u64,
-) -> Result<(), String> {
-    let upload_info = {
-        let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        let seq_map = ctx.skin_sync_seq.lock().map_err(|e| e.to_string())?;
-        let latest_seq = seq_map.get(account_id).copied().unwrap_or(0);
-        if latest_seq != my_seq {
-            return Ok(());
-        }
-        guard
-            .accounts
-            .iter()
-            .find(|a| a.id == account_id && a.account_type == AccountType::Microsoft)
-            .and_then(|acct| {
-                let sha = acct.skin_sha256.clone()?;
-                if sha.is_empty() {
-                    return None;
-                }
-                Some((
-                    ctx.paths.wardrobe_skins_dir().join(format!("{sha}.png")),
-                    acct.skin_variant,
-                ))
-            })
-    };
-
-    if let Some((skin_path, active_variant)) = upload_info {
-        let png_bytes = std::fs::read(&skin_path).map_err(|err| {
-            format!(
-                "Skin selected locally, but reading local PNG for Mojang sync failed (select again to retry): {err}"
-            )
-        })?;
-        microsoft::with_java_session(ctx, account_id, "mojang_skin_upload", "uploading your skin", |token| {
-            let http = ctx.http.clone();
-            let png = png_bytes.clone();
-            async move { twilight_core::auth::upload_skin_to_mojang_premium(&http, &token, png, active_variant).await }
-        })
-        .await
-        .map_err(|err| format!("Skin saved locally, but it was not applied to Minecraft yet. {err}"))?;
-        let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
-        let mut next = state.clone();
-        if let Some(a) = next.accounts.iter_mut().find(|a| a.id == account_id) {
-            a.pending_skin_upload = false;
-            twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
-            *state = next;
-        }
-    }
-    Ok(())
-}
-
-#[tauri::command]
-async fn equip_existing_wardrobe_item(
-    ctx: State<'_, AppContext>,
-    account_id: String,
-    sha256: String,
-    kind: WardrobeAssetKind,
-    variant: SkinVariant,
-) -> Result<LauncherStateSnapshot, String> {
-    let _serial = ctx.skin_sync_lock.lock().await;
-    if !sha256.is_empty() && !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid wardrobe asset hash".to_string());
-    }
-    let sync_seq = {
-        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        let mut staged = guard.clone();
-        let mut needs_sync = false;
-        if let Some(acct) = staged.accounts.iter_mut().find(|a| a.id == account_id) {
-            match kind {
-                WardrobeAssetKind::Skin => {
-                    if let Some(skin) = staged
-                        .wardrobe
-                        .iter_mut()
-                        .find(|w| w.kind == WardrobeAssetKind::Skin && w.sha256 == sha256)
-                    {
-                        skin.variant = variant;
-                    }
-                    acct.skin_sha256 = if sha256.is_empty() {
-                        acct.pending_skin_upload = false;
-                        None
-                    } else {
-                        if acct.account_type == AccountType::Microsoft {
-                            acct.pending_skin_upload = true;
-                            needs_sync = acct.access_token.is_some() || acct.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
-                        }
-                        Some(sha256)
-                    };
-                    acct.skin_variant = variant;
-                }
-                WardrobeAssetKind::Cape => {
-                    acct.custom_cape_sha256 = if sha256.is_empty() {
-                        None
-                    } else {
-                        Some(sha256)
-                    };
-                }
-            }
-        }
-        twilight_core::save_state(&ctx.paths, &staged).map_err(|e| e.to_string())?;
-        *guard = staged;
-        if needs_sync {
-            let mut seq_map = ctx.skin_sync_seq.lock().map_err(|e| e.to_string())?;
-            let entry = seq_map.entry(account_id.clone()).or_insert(0);
-            *entry += 1;
-            Some(*entry)
-        } else {
-            None
-        }
-    };
-
-    if let Some(my_seq) = sync_seq {
-        sync_latest_premium_skin(&ctx, &account_id, my_seq).await?;
-    }
-
-    let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    Ok(public_snapshot(guard.clone()))
-}
-
-#[tauri::command]
-async fn rename_wardrobe_skin(ctx: State<'_, AppContext>, sha256: String, name: String) -> Result<LauncherStateSnapshot, String> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
-        return Err("Enter a skin name of 1 to 64 characters.".into());
-    }
-    let _fs = ctx.wardrobe_fs_lock.lock().await;
-    let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
-    let mut next = state.clone();
-    let skin = next.wardrobe.iter_mut().find(|item| item.kind == WardrobeAssetKind::Skin && item.sha256 == sha256)
-        .ok_or("Skin not found")?;
-    skin.name = name.to_owned();
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
-    *state = next;
-    Ok(public_snapshot(state.clone()))
-}
-
-#[tauri::command]
-async fn remove_wardrobe_item(
-    ctx: State<'_, AppContext>,
-    sha256: String,
-    kind: WardrobeAssetKind,
-) -> Result<LauncherStateSnapshot, String> {
-    let _serial = ctx.skin_sync_lock.lock().await;
-    if sha256.is_empty() || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid wardrobe asset hash".to_string());
-    }
-    let _fs_guard = ctx.wardrobe_fs_lock.lock().await;
-    let asset_path = match kind {
-        WardrobeAssetKind::Skin => ctx.paths.wardrobe_skins_dir().join(format!("{sha256}.png")),
-        WardrobeAssetKind::Cape => ctx.paths.wardrobe_capes_dir().join(format!("{sha256}.png")),
-    };
-
-    let committed = {
-        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        let mut staged = guard.clone();
-        staged
-            .wardrobe
-            .retain(|w| !(w.sha256 == sha256 && w.kind == kind));
-        for acct in &mut staged.accounts {
-            match kind {
-                WardrobeAssetKind::Skin => {
-                    if acct.skin_sha256.as_deref() == Some(sha256.as_str()) {
-                        acct.skin_sha256 = None;
-                        acct.pending_skin_upload = false;
-                    }
-                }
-                WardrobeAssetKind::Cape => {
-                    if acct.custom_cape_sha256.as_deref() == Some(sha256.as_str()) {
-                        acct.custom_cape_sha256 = None;
-                    }
-                }
-            }
-        }
-        twilight_core::save_state(&ctx.paths, &staged).map_err(|e| e.to_string())?;
-        *guard = staged.clone();
-        staged
-    };
-
-    if asset_path.exists() {
-        let _ = std::fs::remove_file(asset_path);
-    }
-    Ok(public_snapshot(committed))
-}
-
-#[tauri::command]
-async fn select_official_cape_cmd(
-    ctx: State<'_, AppContext>,
-    account_id: String,
-    cape_id: Option<String>,
-) -> Result<LauncherStateSnapshot, String> {
-    let _serial = ctx.skin_sync_lock.lock().await;
-    let action = if cape_id.is_some() { "changing your cape" } else { "hiding your cape" };
-    microsoft::with_java_session(&ctx, &account_id, "mojang_cape", action, |token| {
-        let http = ctx.http.clone();
-        let cape = cape_id.clone();
-        async move { twilight_core::auth::select_official_mojang_cape(&http, &token, cape.as_deref()).await }
-    })
-    .await?;
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    let mut next = guard.clone();
-    let acct = next.accounts.iter_mut().find(|a| a.id == account_id).ok_or("Account removed.")?;
-    for cape in &mut acct.official_capes {
-        cape.state = if cape_id.as_deref() == Some(cape.id.as_str()) { "ACTIVE" } else { "INACTIVE" }.into();
-    }
-    acct.official_cape_id = cape_id;
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| format!("Cape updated on Minecraft. Could not save the local selection: {e}"))?;
-    *guard = next.clone();
-    Ok(public_snapshot(next))
 }
 
 #[tauri::command]
@@ -1143,11 +744,20 @@ pub fn run() {
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),
             java_sessions: Mutex::new(HashMap::new()),
+            secrets: secrets::system(),
+            keychain_lock: tokio::sync::Mutex::new(()),
+            notices: Mutex::new(Vec::new()),
+            app: std::sync::OnceLock::new(),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .setup(|app| {
             let handle = app.handle().clone();
-            tauri::async_runtime::spawn(reconcile_pending_horizon_sign_out(handle));
+            tauri::async_runtime::spawn(accounts::reconcile_pending_horizon_sign_out(handle.clone()));
+            let _ = app.state::<AppContext>().app.set(handle.clone());
+            tauri::async_runtime::spawn(async move {
+                let ctx = handle.state::<AppContext>();
+                for notice in secrets::startup(&ctx).await { notify(&ctx, notice); }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1163,6 +773,7 @@ pub fn run() {
             library::import_pack,
             library::export_pack,
             get_launcher_state,
+            take_launcher_notices,
             play_history,
             updates::check_update,
             updates::install_update,
@@ -1179,17 +790,17 @@ pub fn run() {
             delete_profile,
             fetch_mc_versions,
             fetch_loader_versions,
-            create_offline_account_cmd,
+            accounts::create_offline_account_cmd,
             microsoft::sign_in_microsoft,
             microsoft::refresh_wardrobe,
             microsoft::cancel_microsoft,
-            set_active_account,
-            remove_account,
-            import_and_equip_wardrobe_png,
-            equip_existing_wardrobe_item,
-            remove_wardrobe_item,
-            rename_wardrobe_skin,
-            select_official_cape_cmd,
+            accounts::set_active_account,
+            accounts::remove_account,
+            wardrobe::import_and_equip_wardrobe_png,
+            wardrobe::equip_existing_wardrobe_item,
+            wardrobe::remove_wardrobe_item,
+            wardrobe::rename_wardrobe_skin,
+            wardrobe::select_official_cape_cmd,
             search_modrinth_cmd,
             install_modrinth_to_profile_cmd,
             install_modpack_new_profile_cmd,

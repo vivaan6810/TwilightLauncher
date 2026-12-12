@@ -104,6 +104,8 @@ pub fn create_offline_account(username: &str) -> Account {
         official_cape_id: None,
         official_capes: Vec::new(),
         external_yggdrasil_url: None,
+        skin_texture_url: None,
+        secrets_in_keychain: false,
     }
 }
 

@@ -230,12 +230,19 @@ pub struct Account {
     pub active: bool,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
+    /// The tokens above are kept in the OS keychain, so `save_state` leaves them out of the file.
+    #[serde(default)]
+    pub secrets_in_keychain: bool,
     #[serde(default)]
     pub microsoft_token_client_id: Option<String>,
     #[serde(default)]
     pub sisu_redirect_uri: Option<String>,
     pub access_expires_at: Option<i64>,
     pub skin_sha256: Option<String>,
+    /// Minecraft texture URL that `skin_sha256` was imported from. Texture URLs are
+    /// content-addressed, so an unchanged URL means the saved skin is still current.
+    #[serde(default)]
+    pub skin_texture_url: Option<String>,
     #[serde(default)]
     pub pending_skin_upload: bool,
     pub skin_variant: SkinVariant,

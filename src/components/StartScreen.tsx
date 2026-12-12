@@ -13,7 +13,12 @@ import {
   X,
 } from "lucide-react";
 import {
-  ELASTIC_SPRING,
+  PRESS_TAP,
+  PRESS_TRANSITION,
+  MODAL_IN,
+  MODAL_SHOWN,
+  MODAL_OUT,
+  MODAL_TRANSITION,
   type MinecraftVersionEntry,
   type ModLoaderKind,
   type Profile,
@@ -120,9 +125,8 @@ export const StartScreen: React.FC<Props> = ({
         <div className="flex items-center gap-2">
           <motion.button
             type="button"
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.94 }}
-            transition={ELASTIC_SPRING}
+            whileTap={PRESS_TAP}
+            transition={PRESS_TRANSITION}
             onClick={onOpenUniversalModrinth}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface border border-border text-xs font-medium hover:border-fg/40"
           >
@@ -131,9 +135,8 @@ export const StartScreen: React.FC<Props> = ({
 
           <motion.button
             type="button"
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.94 }}
-            transition={ELASTIC_SPRING}
+            whileTap={PRESS_TAP}
+            transition={PRESS_TRANSITION}
             onClick={() => setCreating(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-semibold"
           >
@@ -148,7 +151,7 @@ export const StartScreen: React.FC<Props> = ({
               key={prof.id}
               layout
               whileHover={{ y: -2 }}
-              transition={ELASTIC_SPRING}
+              transition={PRESS_TRANSITION}
               style={prof.banner_screenshot ? { backgroundImage: `linear-gradient(#101113b8, #101113df), url("${prof.banner_screenshot}")`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}
               onClick={() => onSelectProfile(prof, "overview")}
               className="cursor-pointer rounded-2xl bg-surface hover:bg-elevated p-4 flex flex-col justify-between gap-4 transition-colors"
@@ -204,8 +207,8 @@ export const StartScreen: React.FC<Props> = ({
 
                 <motion.button
                   type="button"
-                  whileHover={{ scale: 1.04 }}
-                  whileTap={{ scale: 0.93 }}
+                  whileTap={PRESS_TAP}
+                  transition={PRESS_TRANSITION}
                   onClick={(e) => {
                     e.stopPropagation();
                     onLaunchProfile(prof);
@@ -231,10 +234,10 @@ export const StartScreen: React.FC<Props> = ({
                 className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-md flex items-center justify-center p-4"
               >
                 <motion.div
-                  initial={{ opacity: 0, scale: 0.92, y: 12 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.94, y: 8 }}
-                  transition={ELASTIC_SPRING}
+                  initial={MODAL_IN}
+                  animate={MODAL_SHOWN}
+                  exit={MODAL_OUT}
+                  transition={MODAL_TRANSITION}
                   onClick={(e) => e.stopPropagation()}
                   className="w-full max-w-md bg-surface border border-border rounded-2xl p-5 shadow-2xl space-y-4"
                 >
@@ -255,6 +258,7 @@ export const StartScreen: React.FC<Props> = ({
                       <label className="text-xs text-muted">Name</label>
                       <input
                         autoFocus
+                        aria-label="Profile name"
                         value={newName}
                         onChange={(e) => setNewName(e.target.value)}
                         placeholder={`Minecraft ${newVersion}`}
@@ -284,6 +288,7 @@ export const StartScreen: React.FC<Props> = ({
                         </div>
                       )}
                       <select
+                        aria-label="Minecraft version"
                         value={newVersion}
                         disabled={releaseVersions.length === 0}
                         onChange={(e) => setNewVersion(e.target.value)}

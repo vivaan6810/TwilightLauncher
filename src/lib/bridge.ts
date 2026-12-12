@@ -20,6 +20,33 @@ import type {
 
 export const MODRINTH_PAGE_SIZE = 20;
 
+/** A command failure with a stable code the UI can act on; it prints as its message. */
+export class LauncherError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+    this.name = "LauncherError";
+  }
+
+  override toString(): string {
+    return this.message;
+  }
+}
+
+/** Error codes that mean the account has to be signed in again. */
+export const RECONNECT_CODES = new Set(["sign_in_required", "session_rejected", "ownership_required"]);
+
+/** Invoke a command whose errors are `{ code, message }`. */
+export async function invokeCommand<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && "message" in error) {
+      throw new LauncherError(String(error.code), String(error.message));
+    }
+    throw error;
+  }
+}
+
 export function isTauriDesktop(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -474,7 +501,7 @@ export const LauncherBridge = {
 
   async createOfflineAccount(username: string, externalYggdrasilUrl: string | null): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
-      return invoke("create_offline_account_cmd", { username, externalYggdrasilUrl });
+      return invokeCommand("create_offline_account_cmd", { username, externalYggdrasilUrl });
     }
     const s = getInitialWebState();
     s.accounts.forEach((a) => (a.active = false));
@@ -496,7 +523,7 @@ export const LauncherBridge = {
   },
 
   async setActiveAccount(accountId: string): Promise<LauncherStateSnapshot> {
-    if (isTauriDesktop()) return invoke("set_active_account", { accountId });
+    if (isTauriDesktop()) return invokeCommand("set_active_account", { accountId });
     const s = getInitialWebState();
     s.accounts.forEach((a) => (a.active = a.id === accountId));
     saveWebState(s);
@@ -504,7 +531,7 @@ export const LauncherBridge = {
   },
 
   async removeAccount(accountId: string): Promise<LauncherStateSnapshot> {
-    if (isTauriDesktop()) return invoke("remove_account", { accountId });
+    if (isTauriDesktop()) return invokeCommand("remove_account", { accountId });
     const s = getInitialWebState();
     s.accounts = s.accounts.filter((a) => a.id !== accountId);
     if (s.accounts.length > 0 && !s.accounts.some((a) => a.active)) {
@@ -522,7 +549,7 @@ export const LauncherBridge = {
     variant: SkinVariant
   ): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
-      return invoke("import_and_equip_wardrobe_png", {
+      return invokeCommand("import_and_equip_wardrobe_png", {
         accountId,
         name,
         base64Png,
@@ -577,7 +604,7 @@ export const LauncherBridge = {
     variant: SkinVariant
   ): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
-      return invoke("equip_existing_wardrobe_item", { accountId, sha256, kind, variant });
+      return invokeCommand("equip_existing_wardrobe_item", { accountId, sha256, kind, variant });
     }
     const s = getInitialWebState();
     const acct = s.accounts.find((a) => a.id === accountId);
@@ -600,7 +627,7 @@ export const LauncherBridge = {
     if (!trimmed || [...trimmed].length > 64 || /[\x00-\x1f\x7f-\x9f]/.test(trimmed)) {
       throw new Error("Enter a skin name of 1 to 64 characters.");
     }
-    if (isTauriDesktop()) return invoke("rename_wardrobe_skin", { sha256, name: trimmed });
+    if (isTauriDesktop()) return invokeCommand("rename_wardrobe_skin", { sha256, name: trimmed });
     const state = getInitialWebState();
     const skin = state.wardrobe.find(item => item.kind === "skin" && item.sha256 === sha256);
     if (!skin) throw new Error("Skin not found");
@@ -614,7 +641,7 @@ export const LauncherBridge = {
     kind: WardrobeAssetKind
   ): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
-      return invoke("remove_wardrobe_item", { sha256, kind });
+      return invokeCommand("remove_wardrobe_item", { sha256, kind });
     }
     const s = getInitialWebState();
     s.wardrobe = s.wardrobe.filter((w) => !(w.sha256 === sha256 && w.kind === kind));
@@ -627,7 +654,7 @@ export const LauncherBridge = {
   },
 
   async selectOfficialCape(accountId: string, capeId: string | null): Promise<LauncherStateSnapshot> {
-    if (isTauriDesktop()) return invoke("select_official_cape_cmd", { accountId, capeId });
+    if (isTauriDesktop()) return invokeCommand("select_official_cape_cmd", { accountId, capeId });
     const s = getInitialWebState();
     const acct = s.accounts.find((a) => a.id === accountId);
     if (acct) acct.official_cape_id = capeId;

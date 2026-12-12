@@ -50,7 +50,17 @@ pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot
 pub fn save_state(paths: &LauncherPaths, snapshot: &LauncherStateSnapshot) -> Result<()> {
     let state_path = paths.state_file();
     let mut pending = tempfile::NamedTempFile::new_in(paths.root_path())?;
-    serde_json::to_writer_pretty(&mut pending, snapshot)?;
+    if snapshot.accounts.iter().any(|account| account.secrets_in_keychain) {
+        // Tokens kept in the keychain stay in memory only.
+        let mut stored = snapshot.clone();
+        for account in stored.accounts.iter_mut().filter(|account| account.secrets_in_keychain) {
+            account.access_token = None;
+            account.refresh_token = None;
+        }
+        serde_json::to_writer_pretty(&mut pending, &stored)?;
+    } else {
+        serde_json::to_writer_pretty(&mut pending, snapshot)?;
+    }
     pending.flush()?;
     pending.as_file().sync_all()?;
     pending.persist(state_path)?;
@@ -97,6 +107,27 @@ mod tests {
         fresh.settings.default_memory_mb = 8192;
         save_state(&paths, &fresh).unwrap();
         assert_eq!(load_or_init_state(&paths).unwrap().settings.default_memory_mb, 8192);
+    }
+
+    #[test]
+    fn keychain_tokens_never_reach_the_state_file() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(root.path().to_path_buf()).unwrap();
+        let mut state = load_or_init_state(&paths).unwrap();
+        let mut kept = auth::create_offline_account("Kept");
+        kept.access_token = Some("file-token".into());
+        let mut secured = auth::create_offline_account("Secured");
+        secured.access_token = Some("keychain-access".into());
+        secured.refresh_token = Some("keychain-refresh".into());
+        secured.secrets_in_keychain = true;
+        state.accounts = vec![kept, secured];
+        save_state(&paths, &state).unwrap();
+        let text = std::fs::read_to_string(paths.state_file()).unwrap();
+        assert!(text.contains("file-token"));
+        assert!(!text.contains("keychain-access") && !text.contains("keychain-refresh"));
+        assert_eq!(state.accounts[1].access_token.as_deref(), Some("keychain-access"), "memory keeps them");
+        let loaded = load_or_init_state(&paths).unwrap();
+        assert!(loaded.accounts[1].secrets_in_keychain && loaded.accounts[1].access_token.is_none());
     }
 
     #[test]

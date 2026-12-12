@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauriDesktop } from "../lib/bridge";
+import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 
 type Update = { version: string; previous_failure: boolean; pending: boolean; size: number; changelog: string };
 
@@ -8,6 +8,7 @@ export function UpdatePrompt() {
   const [update, setUpdate] = useState<Update | null>(null);
   const [restore, setRestore] = useState(false);
   const [canRestore, setCanRestore] = useState(false);
+  const [keychainAccounts, setKeychainAccounts] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
@@ -42,7 +43,12 @@ export function UpdatePrompt() {
   }
   if (!update && !restore) return canRestore ? <button type="button"
     className="fixed bottom-3 right-4 z-30 rounded-lg border border-border bg-surface px-3 py-2 text-xs"
-    onClick={() => setRestore(true)}>Restore previous version</button> : null;
+    onClick={() => {
+      setRestore(true);
+      void LauncherBridge.getState()
+        .then(state => setKeychainAccounts(state.accounts.some(account => account.secrets_in_keychain)))
+        .catch(() => setKeychainAccounts(false));
+    }}>Restore previous version</button> : null;
 
   async function apply() {
     setBusy(true);
@@ -67,7 +73,9 @@ export function UpdatePrompt() {
     <p role="status" className="my-4 whitespace-pre-wrap text-sm text-muted">{error || (busy ? restore
       ? "Restoring the previous AppImage…" : "Downloading and verifying the update…"
       : done ? restore ? "Previous version restored. Reopen Twilight." : "Update verified. Finish any installer, then reopen Twilight."
-      : restore ? "Replace this AppImage with the previous copy?" : update && `Twilight Launcher ${update.version} · ${(update.size / 1_000_000).toFixed(1)} MB`)}</p>
+      : restore ? `Replace this AppImage with the previous copy?${keychainAccounts
+        ? "\n\nJava-only Microsoft accounts now keep their sign-in in the system keychain, which the previous version cannot read. Sign in to those accounts again after restoring."
+        : ""}` : update && `Twilight Launcher ${update.version} · ${(update.size / 1_000_000).toFixed(1)} MB`)}</p>
     {!restore && update?.changelog && <details className="mb-4 text-sm">
       <summary className="cursor-pointer">Changelog</summary>
       <div className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-muted">{update.changelog}</div>

@@ -29,8 +29,13 @@ import { ProfileContent } from "./ProfileContent";
 import { InstanceTools } from "./InstanceTools";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
-  BOUNCE_SPRING,
-  ELASTIC_SPRING,
+  PRESS_TAP,
+  PRESS_TRANSITION,
+  MODAL_IN,
+  MODAL_SHOWN,
+  MODAL_OUT,
+  MODAL_TRANSITION,
+  INDICATOR_SPRING,
   type CrashDiagnosis,
   type FileNode,
   type LoaderVersionOption,
@@ -303,9 +308,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
           <div className="flex items-center gap-3">
             <motion.button
               type="button"
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.92 }}
+              whileTap={PRESS_TAP}
+              transition={PRESS_TRANSITION}
               onClick={onBack}
+              aria-label="Back to profiles"
               className="p-2 rounded-xl bg-elevated border border-border"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -335,8 +341,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
             </button>
             <motion.button
               type="button"
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.93 }}
+              whileTap={PRESS_TAP}
+              transition={PRESS_TRANSITION}
               disabled={phase === "preparing" || phase === "stopping"}
               onClick={() => phase === "running" ? onStop() : onLaunch(profile)}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-accent-fg text-xs font-semibold"
@@ -364,7 +370,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 {active && (
                   <motion.div
                     layoutId="profileDetailSubtab"
-                    transition={BOUNCE_SPRING}
+                    transition={INDICATOR_SPRING}
                     className="absolute inset-0 bg-elevated rounded-xl"
                   />
                 )}
@@ -421,6 +427,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
           <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-xs font-medium">Name</span>
             <input
+              aria-label="Profile name"
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
               onBlur={commitNameDraft}
@@ -447,6 +454,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               </label>
             </div>
             <select
+              aria-label="Minecraft version"
               value={profile.mc_version}
               onChange={(e) =>
                 void saveGeneral({ ...profile, mc_version: e.target.value })
@@ -494,6 +502,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <span className="text-xs font-medium">Loader Version</span>
                 <select
+                  aria-label="Loader version"
                   value={profile.loader_version}
                   onChange={(e) =>
                     void saveGeneral({
@@ -760,6 +769,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 </div>
               </div>
               <textarea
+                aria-label="File contents"
                 value={editingContent}
                 readOnly={editingReadOnly}
                 onChange={(e) => {
@@ -826,10 +836,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
                     className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-md flex items-center justify-center p-6"
                   >
                     <motion.div
-                      initial={{ scale: 0.92, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0.94, opacity: 0 }}
-                      transition={ELASTIC_SPRING}
+                      initial={MODAL_IN}
+                      animate={MODAL_SHOWN}
+                      exit={MODAL_OUT}
+                      transition={MODAL_TRANSITION}
                       onClick={(e) => e.stopPropagation()}
                       className="max-w-4xl w-full bg-surface border border-border rounded-2xl overflow-hidden shadow-2xl"
                     >
@@ -888,6 +898,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <Stethoscope className="w-4 h-4" /> Crash Analyzer
             </span>
             <textarea
+              aria-label="Crash log"
               value={crashInput}
               onChange={(e) => {
                 const next = e.target.value;
