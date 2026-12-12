@@ -1,4 +1,12 @@
 {
+  "1.2.0": {
+    "added": [
+      "Choose from a larger set of built-in Minecraft-themed profile icons, or keep using a custom upload.",
+      "Recognizable icons from the SVG collection now appear throughout launcher navigation, profiles, content and pack actions."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.1.9": {
     "added": [
       "The wardrobe shows a Reconnect account button when your account needs to be signed in again.",
