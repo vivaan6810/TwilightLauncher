@@ -69,7 +69,7 @@ pub fn save(
     let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
     {
         let mut zip = ZipWriter::new(tmp.as_file_mut());
-        zip.set_comment(serde_json::to_string(&info)?);
+        zip.set_comment(serde_json::to_string(&info)?)?;
         for item in walkdir::WalkDir::new(&source).min_depth(1) {
             let item = item?;
             let rel = item.path().strip_prefix(&source)?;

@@ -36,7 +36,7 @@ pub async fn sign_in_for_twilight(ctx: State<'_, AppContext>, output: Channel<St
             access_token: None, refresh_token: None, microsoft_token_client_id: None,
             sisu_redirect_uri: None, access_expires_at: None, skin_sha256: None,
             pending_skin_upload: false, skin_variant: SkinVariant::Classic, custom_cape_sha256: None,
-            official_cape_id: None, official_capes: Vec::new(), external_yggdrasil_url: None,
+            official_cape_id: None, official_capes: Vec::new(), external_yggdrasil_url: None, skin_texture_url: None, secrets_in_keychain: false,
         });
     }
     twilight_core::save_state(&ctx.paths, &next).map_err(|error| error.to_string())?;

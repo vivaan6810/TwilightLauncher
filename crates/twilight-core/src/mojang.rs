@@ -247,8 +247,7 @@ async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, bud
             if let Some(remaining) = budget {
                 written += data.len() as u64;
                 anyhow::ensure!(written <= crate::library::MAX_LOCAL_PACK_BYTES, "Pack file exceeds 512 MiB");
-                remaining.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(data.len() as u64))
-                    .map_err(|_| anyhow::anyhow!("Pack downloads exceed the unpacked size limit"))?;
+                take_budget(remaining, data.len() as u64)?;
             }
             hasher.update(&data);
             file.write_all(&data).await?;
@@ -397,4 +396,32 @@ pub fn maven_coord_to_path(coord: &str) -> String {
     let artifact = parts[1];
     let version = parts[2];
     format!("{group}/{artifact}/{version}/{artifact}-{version}.jar")
+}
+
+/// Reserve `amount` bytes from a shared download budget, failing once it would go below zero.
+fn take_budget(remaining: &std::sync::atomic::AtomicU64, amount: u64) -> anyhow::Result<()> {
+    let mut current = remaining.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_sub(amount)
+            .ok_or_else(|| anyhow::anyhow!("Pack downloads exceed the unpacked size limit"))?;
+        match remaining.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(()),
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::take_budget;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn a_download_budget_never_goes_below_zero() {
+        let budget = AtomicU64::new(10);
+        take_budget(&budget, 4).unwrap();
+        take_budget(&budget, 6).unwrap();
+        assert!(take_budget(&budget, 1).is_err());
+        assert_eq!(budget.load(Ordering::Relaxed), 0);
+    }
 }

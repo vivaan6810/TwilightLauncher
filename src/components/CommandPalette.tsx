@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   Box,
   Compass,
@@ -12,7 +11,10 @@ import {
   SunMoon,
   User,
 } from "lucide-react";
-import { ELASTIC_SPRING, type Account, type Profile } from "../types/launcher";
+import { type Account, type MonotoneTheme, type Profile } from "../types/launcher";
+
+const THEME_ORDER: MonotoneTheme[] = ["dark", "light", "oled"];
+const THEME_NAMES: Record<MonotoneTheme, string> = { dark: "Dark", light: "Light", oled: "OLED" };
 
 interface CommandItem {
   id: string;
@@ -31,7 +33,9 @@ interface Props {
   onOpenProfileTab: (profile: Profile, tab: string) => void;
   onNavigate: (screen: string) => void;
   onSwitchAccount: (accountId: string) => void;
-  onToggleTheme: () => void;
+  theme: MonotoneTheme;
+  customBackground: boolean;
+  onSetTheme: (theme: MonotoneTheme) => void;
 }
 
 export const CommandPalette: React.FC<Props> = ({
@@ -43,7 +47,9 @@ export const CommandPalette: React.FC<Props> = ({
   onOpenProfileTab,
   onNavigate,
   onSwitchAccount,
-  onToggleTheme,
+  theme,
+  customBackground,
+  onSetTheme,
 }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -86,14 +92,25 @@ export const CommandPalette: React.FC<Props> = ({
         icon: <Settings className="w-4 h-4" />,
         run: () => onNavigate("settings"),
       },
-      {
-        id: "toggle-theme",
-        label: "Toggle Theme",
-        hint: "Dark / Light",
-        icon: <SunMoon className="w-4 h-4" />,
-        run: () => onToggleTheme(),
-      },
     ];
+    const current = customBackground ? null : theme;
+    const next = current ? THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length] : "dark";
+    items.push({
+      id: "toggle-theme",
+      label: "Toggle Theme",
+      hint: `${current ? THEME_NAMES[current] : "Custom"} → ${THEME_NAMES[next]}`,
+      icon: <SunMoon className="w-4 h-4" />,
+      run: () => onSetTheme(next),
+    });
+    for (const option of THEME_ORDER) {
+      items.push({
+        id: `theme-${option}`,
+        label: `${THEME_NAMES[option]} theme`,
+        hint: option === current ? "Current" : "Theme",
+        icon: <SunMoon className="w-4 h-4" />,
+        run: () => onSetTheme(option),
+      });
+    }
 
     for (const p of profiles) {
       items.push({
@@ -136,7 +153,9 @@ export const CommandPalette: React.FC<Props> = ({
     onOpenProfileTab,
     onNavigate,
     onSwitchAccount,
-    onToggleTheme,
+    theme,
+    customBackground,
+    onSetTheme,
   ]);
 
   useEffect(() => {
@@ -164,20 +183,15 @@ export const CommandPalette: React.FC<Props> = ({
   if (typeof document === "undefined") return null;
 
   return createPortal(
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+    open && (
+        <div
           onClick={onClose}
           className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-md flex items-start justify-center pt-24 px-4"
         >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.92, y: -12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: -8 }}
-            transition={ELASTIC_SPRING}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Command palette"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg bg-surface border border-border rounded-2xl shadow-2xl overflow-hidden"
           >
@@ -191,6 +205,7 @@ export const CommandPalette: React.FC<Props> = ({
                   setSelectedIndex(0);
                 }}
                 placeholder="Search..."
+                aria-label="Search commands"
                 className="w-full bg-transparent text-xs text-fg placeholder:text-muted focus:outline-none"
               />
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-elevated text-muted border border-border">
@@ -233,10 +248,9 @@ export const CommandPalette: React.FC<Props> = ({
                 })
               )}
             </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>,
+          </div>
+        </div>
+      ),
     document.body
   );
 };

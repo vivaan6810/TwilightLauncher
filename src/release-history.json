@@ -1,4 +1,17 @@
 {
+  "1.1.9": {
+    "added": [
+      "The wardrobe shows a Reconnect account button when your account needs to be signed in again.",
+      "Ctrl+K can switch straight to the Dark, Light or OLED theme, and Toggle Theme now includes OLED."
+    ],
+    "changed": [
+      "Microsoft sign-ins for Java-only accounts are kept in your system keychain instead of the launcher’s settings file.",
+      "Opening the wardrobe no longer downloads your current skin again when it hasn’t changed.",
+      "The command palette opens instantly, dialogs open without a bounce, and button presses are subtler.",
+      "Back buttons, search fields, version pickers and editors have screen-reader labels."
+    ],
+    "removed": []
+  },
   "1.1.8": {
     "added": [
       "The wardrobe shows “Applying to Minecraft…” while a skin or cape change is in progress."

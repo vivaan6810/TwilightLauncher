@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 :root,
 [data-theme="dark"] {
   --tw-bg: rgb(var(--tw-bg-rgb));
@@ -94,7 +98,7 @@
 }
 
 .launcher-view {
-  animation: launcher-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: launcher-enter 180ms var(--ease-out);
 }
 
 @keyframes launcher-enter {
@@ -105,7 +109,7 @@
 .launcher-shell button {
   transition-property: color, background-color, border-color, box-shadow, translate;
   transition-duration: 180ms;
-  transition-timing-function: ease-out;
+  transition-timing-function: var(--ease-out);
 }
 
 :root :focus-visible {
@@ -117,7 +121,7 @@
   display: grid;
   justify-items: center;
   gap: 0.85rem;
-  animation: launcher-enter 260ms ease-out both;
+  animation: launcher-enter 260ms var(--ease-out) both;
 }
 
 .startup-track {

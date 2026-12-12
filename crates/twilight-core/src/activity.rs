@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -50,7 +50,8 @@ impl Session {
         {
             return;
         }
-        let last = self.visits.last_mut().unwrap();
+        // `new` seeds one visit and visits are only ever appended.
+        let Some(last) = self.visits.last_mut() else { return };
         let address_value;
         let next = if let Some(name) = message
             .strip_prefix("Connecting to a realm ")
@@ -118,9 +119,9 @@ impl Session {
     }
 
     pub fn checkpoint(&mut self, now: i64) -> Result<()> {
-        let last = self.visits.last_mut().unwrap();
+        let Some(last) = self.visits.last_mut() else { return Ok(()) };
         last.end = now.max(last.start);
-        let dir = self.file.parent().unwrap();
+        let dir = self.file.parent().context("Activity file has no parent directory")?;
         fs::create_dir_all(dir)?;
         let file = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer(file.as_file(), &self.visits)?;

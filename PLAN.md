@@ -48,6 +48,46 @@
 
 ## 9. Release Status
 - **v1.1.7:** profile icons (presets + upload), Home card → profile Content tab, Dark/Light/OLED/Custom backgrounds with accent top line, cropped official cape thumbnails.
-- **v1.1.8 (in progress):** linked Java session reuse, classified wardrobe errors, and an "Applying to Minecraft…" status.
+- **v1.1.8:** linked Java session reuse, classified wardrobe errors, and an "Applying to Minecraft…" status.
 - **Root cause (confirmed in code):** every wardrobe open, skin/cape change, and Java launch for a linked account asked Horizon for a new session, which forces a full renewal (~6 s each). Any temporary Horizon `retry` reply (network, rate limit, busy lock) was shown as "Sign in again", which looked like an invalidated session even though Horizon still reported the account as ready.
 - **Still needs a live check:** with a linked account, apply a skin, equip and hide a cape, then launch Java and Rust Edition; confirm the `[wardrobe]` timings and that no "sign in again" appears while Horizon reports `ready`.
+
+## 10. v1.1.9 — Bug-fix and leftover release
+Goal: close ~99% of known bugs and leftovers so v2 starts clean. Findings come from a full review with `code-reviewer` (Rust + TypeScript rules), `review-animations` and `improve-animations` (Emil Kowalski's motion bar), and `impeccable audit` (rendered scan of the start view: 0 detector findings; other views audited in code).
+
+### Engineering (code-reviewer)
+- [x] Store Java-only Microsoft tokens in the OS keychain instead of `state.json` (oo7 / Secret Service on Linux, Credential Manager in 1000-byte pieces on Windows, 15 s limit per call); existing tokens migrate at startup; with no keychain they stay in `state.json` as before. Windows path verified only by CI build so far.
+- [x] Structured `{ code, message }` errors for account and wardrobe commands so the UI can offer Reconnect / Retry instead of matching text. (Wardrobe now shows a "Reconnect account" button.)
+- [x] Cache the Minecraft skin by texture URL so opening the wardrobe does not download and re-import an unchanged skin.
+- [x] Split account and wardrobe commands out of `src-tauri/src/lib.rs` into their own modules.
+- [x] `snapshots.rs`: handle the `set_comment` result (world-save metadata can silently go missing).
+- [x] `mojang.rs`: replace the deprecated `AtomicU64::fetch_update`.
+- [x] `activity.rs`: replace bare `unwrap()` calls with documented invariants or errors.
+- [ ] Horizon upstream: request a non-forcing `account session` (or token-if-fresh) so Twilight can drop its session cache (tracked; needs upstream).
+
+### Motion (review-animations verdict: Block)
+- [x] Command palette (Ctrl+K) opens and closes without animation — keyboard-initiated, 100+/day.
+- [x] Modals: no-bounce entrance (scale 0.96 + opacity, 200ms `cubic-bezier(0.23, 1, 0.32, 1)`); the shared spring overshoots.
+- [x] Press feedback `scale(0.97)` instead of 0.92–0.94; drop hover scale on frequently used buttons.
+- [x] Replace `transition-all` in the Modrinth project list with explicit properties.
+- [x] Gate hover motion to real pointers (`hoverOnlyWhenSupported`).
+- [x] Use a strong custom ease-out instead of built-in `ease-out` in shared CSS transitions.
+
+### Reported
+- [x] Ctrl+K: OLED was unreachable — Toggle Theme now cycles Dark → Light → OLED, with direct Dark / Light / OLED theme commands.
+
+### Accessibility (impeccable audit)
+- [x] Label icon-only Back buttons (Modrinth, Profile workspace).
+- [x] Give every input, select and textarea an accessible name (placeholder-only or unassociated labels today).
+
+## 11. v2 Roadmap — "perfect launcher"
+- Horizon: adopt a non-forcing session API; remove Twilight's session cache.
+- Typed errors (`{ code, message }`) across every Tauri command, with matching UI actions.
+- All secrets in the OS keychain; nothing sensitive in `state.json`.
+- Product and design docs: `PRODUCT.md` and `DESIGN.md` (impeccable `init` + `document`), then a full rendered audit of every view.
+- WCAG AA across the app: keyboard navigation, focus order, contrast in all four background modes.
+- Performance: lazy-load the 3D skin viewer (Wardrobe chunk is ~520 kB); measure startup.
+- Automated UI checks: rendered smoke tests of each view and a live-account wardrobe test plan.
+- CI: move GitHub Actions off the deprecated Node 20 runtime.
+- Updater: smooth upgrade path from builds released before the repository rename.
+

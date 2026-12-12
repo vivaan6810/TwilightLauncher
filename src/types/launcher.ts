@@ -191,20 +191,25 @@ export interface IslandActivity {
   startedAtMs?: number | null;
 }
 
-/** Shared GPU-friendly stretch & bounce spring curves */
-export const ELASTIC_SPRING = {
-  type: "spring" as const,
-  stiffness: 420,
-  damping: 26,
-  mass: 0.75,
-};
+/** Shared motion tokens (review-animations standards). */
+/** Strong ease-out for UI that enters or responds (Emil Kowalski's --ease-out). */
+export const EASE_OUT = [0.23, 1, 0.32, 1] as const;
 
-export const BOUNCE_SPRING = {
-  type: "spring" as const,
-  stiffness: 500,
-  damping: 24,
-  mass: 0.65,
-};
+/** Press feedback: subtle and quick, interruptible because it is a transition. */
+export const PRESS_TAP = { scale: 0.97 };
+export const PRESS_TRANSITION = { duration: 0.16, ease: EASE_OUT };
+
+/** Modals open without overshoot from just below full size and close a little faster. */
+export const MODAL_IN = { opacity: 0, scale: 0.96 };
+export const MODAL_SHOWN = { opacity: 1, scale: 1 };
+export const MODAL_OUT = { opacity: 0, scale: 0.97, transition: { duration: 0.15, ease: EASE_OUT } };
+export const MODAL_TRANSITION = { duration: 0.2, ease: EASE_OUT };
+
+/** Panels that resize settle without overshoot. */
+export const PANEL_TRANSITION = { duration: 0.25, ease: EASE_OUT };
+
+/** Sliding active indicators keep a little spring without visible wobble. */
+export const INDICATOR_SPRING = { type: "spring" as const, duration: 0.3, bounce: 0.15 };
 
 export const ISLAND_SPRING = {
   type: "spring" as const,

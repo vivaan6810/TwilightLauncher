@@ -18,8 +18,13 @@ import {
 } from "lucide-react";
 import { LauncherBridge, MODRINTH_PAGE_SIZE } from "../lib/bridge";
 import {
-  BOUNCE_SPRING,
-  ELASTIC_SPRING,
+  PRESS_TAP,
+  PRESS_TRANSITION,
+  MODAL_IN,
+  MODAL_SHOWN,
+  MODAL_OUT,
+  MODAL_TRANSITION,
+  INDICATOR_SPRING,
   type DatapackInstallTarget,
   type ModLoaderKind,
   type ModrinthContentKind,
@@ -284,9 +289,10 @@ export const ModrinthBrowser: React.FC<Props> = ({
         {onBack && (
           <motion.button
             type="button"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.92 }}
+            whileTap={PRESS_TAP}
+            transition={PRESS_TRANSITION}
             onClick={onBack}
+            aria-label="Back"
             className="p-2 rounded-xl bg-surface border border-border hover:bg-elevated"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -319,7 +325,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                 {active && (
                   <motion.div
                     layoutId={scopedProfile ? "modrinthTabScoped" : "modrinthTabGlobal"}
-                    transition={BOUNCE_SPRING}
+                    transition={INDICATOR_SPRING}
                     className="absolute inset-0 bg-elevated rounded-xl"
                   />
                 )}
@@ -340,6 +346,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
               setQuery(e.target.value);
             }}
             placeholder="Search..."
+            aria-label="Search Modrinth"
             className="w-full pl-9 pr-4 py-2 text-xs rounded-xl bg-surface border border-border text-fg placeholder:text-muted focus:outline-none focus:border-fg"
           />
         </div>
@@ -405,8 +412,8 @@ export const ModrinthBrowser: React.FC<Props> = ({
 
               <motion.button
                 type="button"
-                whileHover={{ scale: 1.04 }}
-                whileTap={{ scale: 0.93 }}
+                whileTap={PRESS_TAP}
+                transition={PRESS_TRANSITION}
                 disabled={installingId === hit.project_id}
                 onClick={() => void handleClickInstall(hit)}
                 className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium disabled:opacity-50"
@@ -439,10 +446,10 @@ export const ModrinthBrowser: React.FC<Props> = ({
               >
                 <motion.div
                   layout
-                  initial={{ opacity: 0, scale: 0.92, y: 12 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.94, y: 8 }}
-                  transition={ELASTIC_SPRING}
+                  initial={MODAL_IN}
+                  animate={MODAL_SHOWN}
+                  exit={MODAL_OUT}
+                  transition={MODAL_TRANSITION}
                   onClick={(e) => e.stopPropagation()}
                   className="w-full max-w-md bg-surface border border-border rounded-2xl p-5 shadow-2xl space-y-4"
                 >
@@ -476,6 +483,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                       <label className="text-xs text-muted">Profile Name</label>
                       <input
                         autoFocus
+                        aria-label="Profile name"
                         value={newModpackName}
                         onChange={(e) => setNewModpackName(e.target.value)}
                         className="w-full px-3.5 py-2 text-xs rounded-xl bg-elevated border border-border text-fg focus:outline-none focus:border-fg"
@@ -522,7 +530,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                                         await loadWorldsForProfile(p.id);
                                       }
                                     }}
-                                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left text-xs transition-all ${
+                                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left text-xs transition-colors ${
                                       selected
                                         ? "bg-fg text-bg border-fg"
                                         : "bg-elevated/60 border-border hover:border-fg/40"
@@ -628,8 +636,8 @@ export const ModrinthBrowser: React.FC<Props> = ({
                     </button>
                     <motion.button
                       type="button"
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.94 }}
+                      whileTap={PRESS_TAP}
+                      transition={PRESS_TRANSITION}
                       disabled={
                         Boolean(installingId) ||
                         (kind !== "modpack" && !selectedProfileId)

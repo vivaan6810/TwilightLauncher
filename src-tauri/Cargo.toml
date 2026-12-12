@@ -30,3 +30,10 @@ tempfile = "3.12"
 
 uuid.workspace = true
 ring = "0.17"
+
+# Microsoft tokens of Java-only accounts in the OS keychain (src/secrets.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }

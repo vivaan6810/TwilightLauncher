@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
-import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
+import { invokeCommand, isTauriDesktop, LauncherBridge, LauncherError, RECONNECT_CODES } from "../lib/bridge";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import {
-  ELASTIC_SPRING,
+  PANEL_TRANSITION,
   type LauncherStateSnapshot,
   type SkinVariant,
   type WardrobeAssetKind,
@@ -19,9 +18,10 @@ interface Props {
   onStateChange: (next: LauncherStateSnapshot) => void;
   onToast: (msg: string) => void;
   onRefresh: (accountId: string, next: LauncherStateSnapshot) => void;
+  onReconnect: () => void;
 }
 
-export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, onRefresh }) => {
+export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, onRefresh, onReconnect }) => {
   const [rename, setRename] = useState<{ sha256: string; name: string } | null>(null);
   const [savingName, setSavingName] = useState(false);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -39,6 +39,11 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const activeAccount =
     state.accounts.find((a) => a.active) ?? state.accounts[0];
   const isMicrosoft = activeAccount?.account_type === "microsoft";
+
+  const [reconnectFor, setReconnectFor] = useState<string | null>(null);
+  const noteError = (accountId: string, error: unknown) => {
+    if (error instanceof LauncherError && RECONNECT_CODES.has(error.code)) setReconnectFor(accountId);
+  };
 
   useEffect(() => {
     setPendingSkinSyncRetry(false);
@@ -60,16 +65,25 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     }
   };
   const applyingHere = activeAccount ? (applying[activeAccount.id] ?? 0) > 0 : false;
-  const callbacks = useRef({onRefresh, onToast});
-  callbacks.current = {onRefresh, onToast};
+  const callbacks = useRef({onRefresh, onToast, noteError});
+  callbacks.current = {onRefresh, onToast, noteError};
   useEffect(() => {
     if (!activeAccount || !isMicrosoft || !isTauriDesktop()) return;
     let current = true;
     const seq = wardrobeReqSeqRef.current;
     setLoadingAppearance(true);
-    invoke<LauncherStateSnapshot>("refresh_wardrobe", {accountId: activeAccount.id})
-      .then(next => { if (current && seq === wardrobeReqSeqRef.current) callbacks.current.onRefresh(activeAccount.id, next); })
-      .catch(error => { if (current) callbacks.current.onToast(String(error)); })
+    const accountId = activeAccount.id;
+    invokeCommand<LauncherStateSnapshot>("refresh_wardrobe", {accountId})
+      .then(next => {
+        if (!current) return;
+        setReconnectFor(id => id === accountId ? null : id);
+        if (seq === wardrobeReqSeqRef.current) callbacks.current.onRefresh(accountId, next);
+      })
+      .catch(error => {
+        if (!current) return;
+        callbacks.current.noteError(accountId, error);
+        callbacks.current.onToast(String(error));
+      })
       .finally(() => { if (current) setLoadingAppearance(false); });
     return () => { current = false; };
   }, [activeAccount?.id, isMicrosoft]);
@@ -119,6 +133,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot, equippedSkin = false) => {
     if (wardrobeReqSeqRef.current === reqId) {
       onStateChange(next);
+      if (activeAccount) setReconnectFor(id => id === activeAccount.id ? null : id);
       if (equippedSkin && activeAccount) {
         setPendingSkinSyncRetry(false);
         setWave({ accountId: activeAccount.id, request: reqId });
@@ -132,6 +147,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     markSkinRetry = false
   ) => {
     const message = String(err);
+    if (activeAccount) noteError(activeAccount.id, err);
     onToast(message);
     if (markSkinRetry && isMicrosoft) {
       setPendingSkinSyncRetry(true);
@@ -344,7 +360,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           width: leftCollapsed ? "0%" : "50%",
           opacity: leftCollapsed ? 0 : 1,
         }}
-        transition={ELASTIC_SPRING}
+        transition={PANEL_TRANSITION}
         onAnimationComplete={() => {
           if (leftCollapsed) {
             setRenderLeftContent(false);
@@ -644,6 +660,15 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
               <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
               Applying to Minecraft…
             </span>
+          )}
+          {isMicrosoft && activeAccount && reconnectFor === activeAccount.id && (
+            <button
+              type="button"
+              onClick={onReconnect}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-accent-fg shadow-sm"
+            >
+              Reconnect account
+            </button>
           )}
           {isMicrosoft && (pendingSkinSyncRetry || activeAccount?.pending_skin_upload) && (
             <button

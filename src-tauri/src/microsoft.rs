@@ -9,6 +9,7 @@ use tauri::State;
 use tokio::time::timeout;
 
 use crate::AppContext;
+use crate::errors::CommandError;
 use twilight_core::models::{Account, AccountType, LauncherStateSnapshot, SkinVariant};
 
 const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
@@ -172,6 +173,8 @@ pub async fn sign_in_microsoft(
         _ = cancelled => return Err("Sign-in cancelled.".into()),
         result = fetch => result,
     };
+    // The locks are held only for this block: the keychain write below awaits.
+    let signed_in = {
     let mut active = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
     if !active.as_ref().is_some_and(|(id, _)| id == &attempt) {
         return Err("Sign-in cancelled.".into());
@@ -221,11 +224,20 @@ pub async fn sign_in_microsoft(
             official_cape_id: cape,
             official_capes: capes,
             external_yggdrasil_url: None,
+            skin_texture_url: None,
+            secrets_in_keychain: false,
         });
     }
+    let signed_in = next.accounts.iter().find(|a| a.active).map(|a| a.id.clone());
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
-    *state = next.clone();
-    Ok(crate::public_snapshot(next))
+    *state = next;
+    signed_in
+    };
+    if let Some(account_id) = signed_in {
+        crate::secrets::secure(&ctx, &account_id).await;
+    }
+    let state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.clone();
+    Ok(crate::public_snapshot(state))
 }
 
 fn update_session(
@@ -289,7 +301,7 @@ fn forget_rejected_session(ctx: &AppContext, account_id: &str, token: &str) {
 /// session (about six seconds), so the token is reused until Horizon itself would renew it.
 /// Returns the token and whether it was reused. The caller holds `ctx.renewal`, so a sign-in,
 /// sign-out or removal cannot interleave.
-async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<(String, bool), String> {
+async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<(String, bool), CommandError> {
     let started = std::time::Instant::now();
     let now = chrono::Utc::now().timestamp();
     let cached = ctx.java_sessions.lock().map_err(|_| "Accounts unavailable.")?.get(&account.id)
@@ -301,13 +313,13 @@ async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<(Strin
     }
     if let Err(error) = twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await {
         stage("horizon_session", started, "helper_unavailable");
-        return Err(format!("The Horizon helper is unavailable: {error}"));
+        return Err(CommandError::new("helper_error", format!("The Horizon helper is unavailable: {error}")));
     }
     let session = match twilight_core::horizon::java_session(&ctx.paths, &account.uuid).await {
         Ok(session) => session,
         Err(error) => {
             stage("horizon_session", started, error.category());
-            return Err(error.to_string());
+            return Err(error.into());
         }
     };
     let mut sessions = ctx.java_sessions.lock().map_err(|_| "Accounts unavailable.")?;
@@ -327,17 +339,17 @@ async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<(Strin
 }
 
 /// Turns a Mojang request failure into a safe message for `action` ("changing your cape").
-pub(crate) fn mojang_error(action: &str, error: &twilight_core::anyhow::Error) -> String {
+pub(crate) fn mojang_error(action: &str, error: &twilight_core::anyhow::Error) -> CommandError {
     let request = error.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>());
     match request.and_then(reqwest::Error::status).map(|status| status.as_u16()) {
-        Some(401) => format!("Minecraft rejected the Java session while {action}. Try again; if it keeps failing, sign in again in Twilight Accounts."),
-        Some(403) => format!("Minecraft did not allow {action} for this account (HTTP 403)."),
-        Some(429) => format!("Minecraft is limiting requests while {action}. Wait a minute and try again."),
-        Some(400) if action.contains("skin") => format!("Minecraft refused the image while {action} (HTTP 400). Use a 64×64 or 64×32 PNG skin."),
-        Some(400) => format!("Minecraft refused the request while {action} (HTTP 400)."),
-        Some(code) => format!("Minecraft could not finish {action} (HTTP {code}). Try again."),
-        None if request.is_some_and(reqwest::Error::is_timeout) => format!("Minecraft took too long to respond while {action}. Try again."),
-        None => format!("Could not reach Minecraft services while {action}."),
+        Some(401) => CommandError::new("session_rejected", format!("Minecraft rejected the Java session while {action}. Try again; if it keeps failing, sign in again in Twilight Accounts.")),
+        Some(403) => CommandError::new("forbidden", format!("Minecraft did not allow {action} for this account (HTTP 403).")),
+        Some(429) => CommandError::new("rate_limited", format!("Minecraft is limiting requests while {action}. Wait a minute and try again.")),
+        Some(400) if action.contains("skin") => CommandError::new("bad_request", format!("Minecraft refused the image while {action} (HTTP 400). Use a 64×64 or 64×32 PNG skin.")),
+        Some(400) => CommandError::new("bad_request", format!("Minecraft refused the request while {action} (HTTP 400).")),
+        Some(code) => CommandError::new("service_error", format!("Minecraft could not finish {action} (HTTP {code}). Try again.")),
+        None if request.is_some_and(reqwest::Error::is_timeout) => CommandError::new("timeout", format!("Minecraft took too long to respond while {action}. Try again.")),
+        None => CommandError::new("offline", format!("Could not reach Minecraft services while {action}.")),
     }
 }
 
@@ -358,7 +370,7 @@ fn unauthorized(error: &twilight_core::anyhow::Error) -> bool {
 /// Runs one Minecraft Services request with the account's Java session. A linked account whose
 /// reused token is rejected (401) asks Horizon for a fresh session once, then reports the error.
 pub(crate) async fn with_java_session<T, F, Fut>(ctx: &AppContext, account_id: &str, name: &str, action: &str, request: F)
-    -> Result<(Account, T), String>
+    -> Result<(Account, T), CommandError>
 where
     F: Fn(String) -> Fut,
     Fut: std::future::Future<Output = twilight_core::anyhow::Result<T>>,
@@ -366,7 +378,8 @@ where
     let mut retried = false;
     loop {
         let (account, reused) = account_session(ctx, account_id).await?;
-        let token = account.access_token.clone().ok_or("Microsoft session unavailable. Sign in again in Twilight Accounts.")?;
+        let token = account.access_token.clone()
+            .ok_or_else(|| CommandError::new("sign_in_required", "Microsoft session unavailable. Sign in again in Twilight Accounts."))?;
         let started = std::time::Instant::now();
         match request(token.clone()).await {
             Ok(value) => {
@@ -390,13 +403,14 @@ where
     }
 }
 
-pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, String> {
+pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, CommandError> {
     account_session(ctx, id).await.map(|(account, _)| account)
 }
 
 /// The account with a usable session, and whether a linked account's Java token was reused.
-async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), String> {
+async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), CommandError> {
     let _guard = ctx.renewal.lock().await;
+    load_keychain_tokens(ctx, id).await?;
     let mut account = ctx
         .state
         .lock()
@@ -419,13 +433,13 @@ async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), 
     {
         return Ok((account, false));
     }
-    let reconnect = "Microsoft session expired. Sign in again in Settings.";
-    let refresh = account.refresh_token.as_deref().ok_or(reconnect)?;
+    let reconnect = || CommandError::new("sign_in_required", "Microsoft session expired. Sign in again in Settings.");
+    let refresh = account.refresh_token.as_deref().ok_or_else(reconnect)?;
     let registration = match &account.microsoft_token_client_id {
         Some(id) => id.clone(),
         None => {
             let configured = ctx.state.lock().map_err(|_| "Settings unavailable.")?.settings.microsoft_client_id.clone();
-            client_id(configured).map_err(|_| reconnect)?
+            client_id(configured).map_err(|_| reconnect())?
         }
     };
     let mut form = vec![("grant_type","refresh_token"), ("client_id",registration.as_str()), ("refresh_token",refresh)];
@@ -448,7 +462,8 @@ async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), 
                 a.refresh_token = None;
                 a.access_token = None;
             })?;
-            return Err(reconnect.into());
+            crate::secrets::secure(ctx, &account.id).await;
+            return Err(reconnect());
         }
         return Err("Microsoft could not renew the session. Try again.".into());
     }
@@ -463,16 +478,39 @@ async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), 
     let (token, expiry) = if account.sisu_redirect_uri.is_some() {
         crate::sisu::Device::new(&ctx.http).await?.minecraft(&ctx.http,&registration,ms,None).await?
     } else { minecraft_session(&ctx.http, ms).await? };
-    update_session(ctx, &account, |a| {
+    let account = update_session(ctx, &account, |a| {
         a.access_token = Some(token);
         a.access_expires_at = Some(expiry);
-    }).map(|account| (account, false))
+    })?;
+    crate::secrets::secure(ctx, &account.id).await;
+    Ok((account, false))
+}
+
+/// Load a Java-only account's tokens from the keychain into memory before they are needed.
+async fn load_keychain_tokens(ctx: &AppContext, id: &str) -> Result<(), CommandError> {
+    match crate::secrets::hydrate(ctx, id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(CommandError::new("sign_in_required",
+            "Your saved Microsoft sign-in is no longer in the system keychain. Sign in again in Settings.")),
+        Err(reason) => Err(CommandError::new("keychain_unavailable", format!(
+            "Twilight could not read your saved sign-in from the system keychain ({reason}). Unlock the keychain and try again."))),
+    }
+}
+
+/// The live skin's variant when its texture URL matches the one the saved skin was imported
+/// from and that file still exists, so the wardrobe can skip downloading it again.
+fn reusable_skin(account: &Account, skin: Option<&(String, SkinVariant)>, skins_dir: &std::path::Path) -> Option<SkinVariant> {
+    let (url, variant) = skin?;
+    let sha = account.skin_sha256.as_deref()?;
+    (account.skin_texture_url.as_deref() == Some(url.as_str())
+        && skins_dir.join(format!("{sha}.png")).is_file()).then_some(*variant)
 }
 
 #[tauri::command]
-pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) -> Result<LauncherStateSnapshot, String> {
+pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) -> Result<LauncherStateSnapshot, CommandError> {
     use twilight_core::models::WardrobeAssetKind;
     let _serial = ctx.skin_sync_lock.lock().await;
+    load_keychain_tokens(&ctx, &account_id).await?;
     // This background read must not rotate credentials after an account switch.
     let account = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
         .find(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft)
@@ -480,9 +518,10 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     let linked = account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
     if !linked {
         if account.access_expires_at.is_some_and(|expires| expires <= chrono::Utc::now().timestamp()) {
-            return Err("Reconnect your Microsoft account to refresh its wardrobe.".into());
+            return Err(CommandError::new("sign_in_required", "Reconnect your Microsoft account to refresh its wardrobe."));
         }
-        account.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
+        account.access_token.as_deref()
+            .ok_or_else(|| CommandError::new("sign_in_required", "Reconnect your Microsoft account."))?;
     }
     let read = |token: String| { let http = ctx.http.clone(); async move {
         twilight_core::auth::fetch_mojang_premium_profile(&http, &token).await
@@ -496,10 +535,17 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
         stage("mojang_profile", started, result.as_ref().map_or_else(outcome, |_| "ok".into()).as_str());
         result.map_err(|error| mojang_error("loading your Minecraft profile", &error))?
     };
-    if uuid != account.uuid { return Err("The Minecraft profile changed. Reconnect your account.".into()); }
+    if uuid != account.uuid {
+        return Err(CommandError::new("sign_in_required", "The Minecraft profile changed. Reconnect your account."));
+    }
     let mut texture = None;
-    if let Some((url, variant)) = skin.filter(|_| !account.pending_skin_upload) {
-        let mut url = reqwest::Url::parse(&url).map_err(|_| "Invalid Minecraft texture URL.")?;
+    let mut unchanged_variant = None;
+    let skin = skin.filter(|_| !account.pending_skin_upload);
+    if let Some(variant) = reusable_skin(&account, skin.as_ref(), &ctx.paths.wardrobe_skins_dir()) {
+        stage("mojang_texture", std::time::Instant::now(), "reused");
+        unchanged_variant = Some(variant);
+    } else if let Some((source, variant)) = skin.clone() {
+        let mut url = reqwest::Url::parse(&source).map_err(|_| "Invalid Minecraft texture URL.")?;
         if url.host_str() != Some("textures.minecraft.net") || !url.path().starts_with("/texture/") {
             return Err("Unexpected Minecraft texture address.".into());
         }
@@ -518,7 +564,7 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
             bytes.extend_from_slice(&chunk);
         }
         stage("mojang_texture", started, "ok");
-        texture = Some((bytes, variant));
+        texture = Some((bytes, variant, source));
     }
     let _fs = ctx.wardrobe_fs_lock.lock().await;
     let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
@@ -529,11 +575,21 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     }
     a.official_cape_id = capes.iter().find(|c| c.state.eq_ignore_ascii_case("ACTIVE")).map(|c| c.id.clone());
     a.official_capes = capes;
-    if !a.pending_skin_upload { a.skin_sha256 = None; }
-    if let Some((bytes, variant)) = texture {
+    if let Some(variant) = unchanged_variant {
+        a.skin_variant = variant;
+        if let Some(existing) = next.wardrobe.iter_mut()
+            .find(|w| Some(&w.sha256) == account.skin_sha256.as_ref() && w.kind == WardrobeAssetKind::Skin) {
+            existing.variant = variant;
+        }
+    } else if !a.pending_skin_upload {
+        a.skin_sha256 = None;
+        a.skin_texture_url = None;
+    }
+    if let Some((bytes, variant, source)) = texture {
         let item = twilight_core::auth::import_png_to_wardrobe(&ctx.paths, &bytes, &account.username, WardrobeAssetKind::Skin, variant)
             .map_err(|e| e.to_string())?;
         a.skin_sha256 = Some(item.sha256.clone());
+        a.skin_texture_url = Some(source);
         a.skin_variant = variant;
         if let Some(existing) = next.wardrobe.iter_mut().find(|w| w.sha256 == item.sha256 && w.kind == item.kind) {
             existing.variant = variant;
@@ -587,10 +643,10 @@ esac
         let mut state = twilight_core::load_or_init_state(&paths).unwrap();
         state.accounts = vec![Account {
             id: ID.into(), username: "Player".into(), uuid: UUID.into(), account_type: AccountType::Microsoft,
-            active: true, access_token: None, refresh_token: None, microsoft_token_client_id: None,
+            active: true, access_token: None, refresh_token: None, secrets_in_keychain: false, microsoft_token_client_id: None,
             sisu_redirect_uri: None, access_expires_at: None, skin_sha256: None, pending_skin_upload: false,
             skin_variant: SkinVariant::Classic, custom_cape_sha256: None, official_cape_id: None,
-            official_capes: Vec::new(), external_yggdrasil_url: None,
+            official_capes: Vec::new(), external_yggdrasil_url: None, skin_texture_url: None,
         }];
         let ctx = AppContext {
             paths, http: reqwest::Client::new(), state: Mutex::new(state),
@@ -598,6 +654,7 @@ esac
             active_games: Mutex::new(HashMap::new()), profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()), skin_sync_lock: tokio::sync::Mutex::new(()),
             java_sessions: Mutex::new(HashMap::new()), skin_sync_seq: Mutex::new(HashMap::new()),
+            secrets: Box::new(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
         };
         (root, ctx)
     }
@@ -625,7 +682,7 @@ esac
         address
     }
 
-    async fn call(ctx: &AppContext, url: &str, seen: &Mutex<Vec<String>>) -> Result<(), String> {
+    async fn call(ctx: &AppContext, url: &str, seen: &Mutex<Vec<String>>) -> Result<(), CommandError> {
         with_java_session(ctx, ID, "test", "changing your cape", |token| {
             seen.lock().unwrap().push(token.clone());
             let request = ctx.http.get(url).bearer_auth(token).send();
@@ -671,6 +728,8 @@ esac
         let seen = Mutex::new(Vec::new());
         current_account(&ctx, ID).await.unwrap();
         let error = call(&ctx, &url, &seen).await.unwrap_err();
+        assert_eq!(error.code, "session_rejected");
+        let error = error.message;
         assert!(error.starts_with("Minecraft rejected the Java session while changing your cape"), "{error}");
         assert_eq!(*seen.lock().unwrap(), ["token-1", "token-2"]);
         assert_eq!(helper_calls(&root), 2);
@@ -683,7 +742,7 @@ esac
         let (root, ctx) = context();
         let url = mojang(&["token-1"]).await;
         let seen = Mutex::new(Vec::new());
-        let error = call(&ctx, &url, &seen).await.unwrap_err();
+        let error = call(&ctx, &url, &seen).await.unwrap_err().message;
         assert!(error.starts_with("Minecraft rejected the Java session"), "{error}");
         assert_eq!(*seen.lock().unwrap(), ["token-1"]);
         assert_eq!(helper_calls(&root), 1);
@@ -706,6 +765,8 @@ esac
         let (root, ctx) = context();
         std::fs::write(root.path().join("horizon-account/mode"), "retry").unwrap();
         let error = current_account(&ctx, ID).await.unwrap_err();
+        assert_eq!(error.code, "retry");
+        let error = error.message;
         assert!(error.contains("Could not reach Xbox Live") && error.contains("still signed in"), "{error}");
         assert!(!error.contains("Sign in again"));
         assert!(ctx.java_sessions.lock().unwrap().is_empty());
@@ -721,13 +782,87 @@ esac
         ctx.java_sessions.lock().unwrap().get_mut(ID).unwrap().uuid = "00000000000000000000000000000002".into();
         assert_eq!(current_account(&ctx, ID).await.unwrap().access_token.as_deref(), Some("token-3"));
         ctx.state.lock().unwrap().accounts.clear();
-        assert_eq!(current_account(&ctx, ID).await.unwrap_err(), "Account unavailable.");
+        assert_eq!(current_account(&ctx, ID).await.unwrap_err().message, "Account unavailable.");
         assert_eq!(helper_calls(&root), 3);
+    }
+
+    fn java_account(ctx: &mut AppContext) -> std::sync::Arc<crate::secrets::MemoryStore> {
+        let store = std::sync::Arc::new(crate::secrets::MemoryStore::default());
+        ctx.secrets = Box::new(store.clone());
+        let mut state = ctx.state.lock().unwrap();
+        let mut account = state.accounts[0].clone();
+        account.id = "java-1".into();
+        account.uuid = "00000000000000000000000000000007".into();
+        account.access_token = Some("secret-access".into());
+        account.refresh_token = Some("secret-refresh".into());
+        state.accounts.push(account);
+        twilight_core::save_state(&ctx.paths, &state).unwrap();
+        store
+    }
+
+    #[tokio::test]
+    async fn java_tokens_move_into_the_keychain_and_return_after_a_restart() {
+        let (_root, mut ctx) = context();
+        let store = java_account(&mut ctx);
+        crate::secrets::startup(&ctx).await;
+        let file = std::fs::read_to_string(ctx.paths.state_file()).unwrap();
+        assert!(!file.contains("secret-access") && !file.contains("secret-refresh"));
+        assert!(store.items.lock().unwrap().get("java-1").unwrap().contains("secret-refresh"));
+        assert!(ctx.state.lock().unwrap().accounts[1].secrets_in_keychain);
+        *ctx.state.lock().unwrap() = twilight_core::load_or_init_state(&ctx.paths).unwrap();
+        assert_eq!(ctx.state.lock().unwrap().accounts[1].access_token, None);
+        let account = current_account(&ctx, "java-1").await.unwrap();
+        assert_eq!(account.access_token.as_deref(), Some("secret-access"));
+        assert_eq!(account.refresh_token.as_deref(), Some("secret-refresh"));
+    }
+
+    #[tokio::test]
+    async fn without_a_keychain_tokens_stay_in_the_state_file() {
+        let (_root, mut ctx) = context();
+        let store = java_account(&mut ctx);
+        store.broken.store(true, std::sync::atomic::Ordering::SeqCst);
+        crate::secrets::startup(&ctx).await;
+        assert!(!ctx.state.lock().unwrap().accounts[1].secrets_in_keychain);
+        assert!(std::fs::read_to_string(ctx.paths.state_file()).unwrap().contains("secret-refresh"));
+        assert_eq!(current_account(&ctx, "java-1").await.unwrap().access_token.as_deref(), Some("secret-access"));
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_locked_keychain_entry_is_reported_by_code() {
+        let (_root, mut ctx) = context();
+        let store = java_account(&mut ctx);
+        crate::secrets::startup(&ctx).await;
+        *ctx.state.lock().unwrap() = twilight_core::load_or_init_state(&ctx.paths).unwrap();
+        store.broken.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(current_account(&ctx, "java-1").await.unwrap_err().code, "keychain_unavailable");
+        store.broken.store(false, std::sync::atomic::Ordering::SeqCst);
+        store.items.lock().unwrap().clear();
+        assert_eq!(current_account(&ctx, "java-1").await.unwrap_err().code, "sign_in_required");
+    }
+
+    #[test]
+    fn an_unchanged_skin_texture_is_not_downloaded_again() {
+        let (root, ctx) = context();
+        let dir = root.path().join("skins");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut account = ctx.state.lock().unwrap().accounts[0].clone();
+        let url = "https://textures.minecraft.net/texture/abc".to_owned();
+        let live = (url.clone(), SkinVariant::Slim);
+        account.skin_sha256 = Some("f00".into());
+        account.skin_texture_url = Some(url.clone());
+        assert_eq!(reusable_skin(&account, Some(&live), &dir), None, "the saved file is missing");
+        std::fs::write(dir.join("f00.png"), b"png").unwrap();
+        assert_eq!(reusable_skin(&account, Some(&live), &dir), Some(SkinVariant::Slim));
+        let changed = ("https://textures.minecraft.net/texture/def".to_owned(), SkinVariant::Slim);
+        assert_eq!(reusable_skin(&account, Some(&changed), &dir), None, "a new texture URL is downloaded");
+        account.skin_texture_url = None;
+        assert_eq!(reusable_skin(&account, Some(&live), &dir), None, "a locally chosen skin is not assumed current");
     }
 
     #[test]
     fn mojang_failures_have_distinct_safe_messages() {
         let error = twilight_core::anyhow::anyhow!("offline");
-        assert_eq!(mojang_error("hiding your cape", &error), "Could not reach Minecraft services while hiding your cape.");
+        assert_eq!(mojang_error("hiding your cape", &error),
+            CommandError::new("offline", "Could not reach Minecraft services while hiding your cape."));
     }
 }

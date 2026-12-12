@@ -2,7 +2,26 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.1.8 (unreleased)
+## 1.1.9 (unreleased)
+
+### Added
+- Wardrobe shows a "Reconnect account" button when Minecraft or Horizon needs the account signed in again.
+- Ctrl+K offers Dark, Light and OLED theme commands; Toggle Theme cycles through all three.
+- Microsoft tokens of Java-only accounts are stored in the system keychain (Secret Service on Linux, Credential Manager on Windows) instead of `state.json`. Existing tokens move there at startup. Without a keychain they stay in `state.json`, and a locked or missing keychain entry reports `keychain_unavailable` or `sign_in_required`.
+
+### Changed
+- Account and wardrobe commands return `{ code, message }` errors (`sign_in_required`, `retry`, `session_rejected`, `rate_limited`, `forbidden`, `timeout`, `offline`, ...), so the UI acts on the code instead of the wording.
+- Opening the wardrobe reuses the saved skin when Minecraft's texture URL is unchanged instead of downloading and re-importing it.
+- Motion follows the review-animations bar: the command palette opens instantly; modals use a 200 ms no-bounce ease-out from 0.96; presses scale to 0.97; sliding indicators have a subtle spring; hover effects apply only to real pointers; shared CSS easing is `cubic-bezier(0.23, 1, 0.32, 1)`; the Modrinth profile list no longer uses `transition-all`.
+- Account and wardrobe commands moved from `src-tauri/src/lib.rs` into `accounts.rs` and `wardrobe.rs`.
+
+### Fixed
+- World saves check the result of writing their metadata comment.
+- Pack downloads no longer use the deprecated `AtomicU64::fetch_update`.
+- Playtime tracking no longer panics if its visit list or activity folder is ever missing.
+- Back buttons, search fields, version pickers, editors and the command palette have accessible names.
+
+## 1.1.8
 
 ### Added
 - Wardrobe shows "Applying to Minecraft…" while a skin or cape change is in progress.

@@ -181,6 +181,7 @@ export const SettingsView: React.FC<Props> = ({
             <span className="text-xs font-medium">Offline Account</span>
             <div className="flex items-center gap-2">
               <input
+                aria-label="Offline account username"
                 value={offlineName}
                 disabled={addingOffline}
                 onChange={(e) => setOfflineName(e.target.value)}

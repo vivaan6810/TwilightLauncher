@@ -18,8 +18,7 @@ import {
 import { accentRgb, readableAccentText } from "./lib/accent";
 import { isTauriDesktop, LauncherBridge } from "./lib/bridge";
 import {
-  BOUNCE_SPRING,
-  ELASTIC_SPRING,
+  INDICATOR_SPRING,
   type LauncherSettings,
   type LauncherStateSnapshot,
   type MinecraftVersionEntry,
@@ -286,7 +285,7 @@ export const App: React.FC = () => {
                   {active && (
                     <motion.div
                       layoutId="sidebarActivePill"
-                      transition={BOUNCE_SPRING}
+                      transition={INDICATOR_SPRING}
                       className="absolute inset-0 bg-elevated rounded-xl"
                     />
                   )}
@@ -347,6 +346,7 @@ export const App: React.FC = () => {
                   } : a)};
                 })}
                 onToast={showToast}
+                onReconnect={() => setScreen("settings")}
               />
             </Suspense>
           ) : (
@@ -509,10 +509,12 @@ export const App: React.FC = () => {
             showToast(String(err));
           }
         }}
-        onToggleTheme={() =>
+        theme={state.settings.theme}
+        customBackground={(state.settings.custom_background_enabled ?? Boolean(state.settings.background_image)) && Boolean(state.settings.background_image)}
+        onSetTheme={(theme) =>
           void handleSaveSettings({
             ...state.settings,
-            theme: state.settings.theme === "light" ? "dark" : "light",
+            theme,
             custom_background_enabled: false,
           })
         }
