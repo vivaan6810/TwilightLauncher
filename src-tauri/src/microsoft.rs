@@ -17,49 +17,55 @@ use twilight_core::models::{
 
 const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 
-async fn cache_mojang_capes(ctx: &AppContext, capes: &[OfficialMojangCape]) -> Vec<WardrobeItem> {
+struct CapeDownloads {
+    assets: Vec<(String, Vec<u8>)>,
+    failures: usize,
+}
+
+async fn download_mojang_capes(capes: &[OfficialMojangCape], http: &Client) -> CapeDownloads {
     let mut downloads = tokio::task::JoinSet::new();
+    let mut failures = capes.len().saturating_sub(32);
     for cape in capes.iter().take(32) {
-        let Ok(url) = reqwest::Url::parse(&cape.url) else { continue };
+        let Ok(url) = reqwest::Url::parse(&cape.url) else {
+            failures += 1;
+            continue;
+        };
         if url.scheme() != "https"
             || url.host_str() != Some("textures.minecraft.net")
             || !url.path().starts_with("/texture/")
         {
+            failures += 1;
             continue;
         }
-        let client = ctx.http.clone();
+        let client = http.clone();
         let name = cape.alias.trim().chars().take(64).collect::<String>();
         downloads.spawn(async move {
-            let mut response = client.get(url).timeout(Duration::from_secs(12)).send().await.ok()?
-                .error_for_status().ok()?;
+            let mut response = client.get(url).timeout(Duration::from_secs(12)).send().await
+                .map_err(|_| ())?.error_for_status().map_err(|_| ())?;
             if response.url().scheme() != "https"
                 || response.url().host_str() != Some("textures.minecraft.net")
             {
-                return None;
+                return Err(());
             }
             let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.ok()? {
+            while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
                 if bytes.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
-                    return None;
+                    return Err(());
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            (!bytes.is_empty()).then_some((name, bytes))
+            if bytes.is_empty() { return Err(()); }
+            Ok((name, bytes))
         });
     }
     let mut assets = Vec::new();
     while let Some(result) = downloads.join_next().await {
-        if let Ok(Some(asset)) = result { assets.push(asset); }
+        match result {
+            Ok(Ok(asset)) => assets.push(asset),
+            _ => failures += 1,
+        }
     }
-    if assets.is_empty() { return Vec::new(); }
-
-    let _fs = ctx.wardrobe_fs_lock.lock().await;
-    assets.into_iter().filter_map(|(name, bytes)| {
-        let name = if name.is_empty() { "Mojang Cape" } else { &name };
-        twilight_core::auth::import_png_to_wardrobe(
-            &ctx.paths, &bytes, name, WardrobeAssetKind::Cape, SkinVariant::Classic,
-        ).ok()
-    }).collect()
+    CapeDownloads { assets, failures }
 }
 
 fn merge_cached_capes(wardrobe: &mut Vec<WardrobeItem>, cached: Vec<WardrobeItem>) {
@@ -72,16 +78,36 @@ fn merge_cached_capes(wardrobe: &mut Vec<WardrobeItem>, cached: Vec<WardrobeItem
     }
 }
 
-fn save_cached_capes(ctx: &AppContext, cached: Vec<WardrobeItem>) -> Result<(), String> {
-    if cached.is_empty() { return Ok(()); }
+async fn save_cached_capes(ctx: &AppContext, downloads: CapeDownloads) -> Result<(usize, usize), String> {
+    let _fs = ctx.wardrobe_fs_lock.lock().await;
+    let mut failures = downloads.failures;
+    let mut cached = Vec::new();
+    for (name, bytes) in downloads.assets {
+        let name = if name.is_empty() { "Mojang Cape" } else { &name };
+        match twilight_core::auth::import_png_to_wardrobe(
+            &ctx.paths, &bytes, name, WardrobeAssetKind::Cape, SkinVariant::Classic,
+        ) {
+            Ok(item) => cached.push(item),
+            Err(_) => failures += 1,
+        }
+    }
+    if cached.is_empty() { return Ok((0, failures)); }
     let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
     let mut next = state.clone();
     let old_len = next.wardrobe.len();
+    let cached_count = cached.len();
     merge_cached_capes(&mut next.wardrobe, cached);
-    if next.wardrobe.len() == old_len { return Ok(()); }
-    twilight_core::save_state(&ctx.paths, &next).map_err(|error| error.to_string())?;
-    *state = next;
-    Ok(())
+    if next.wardrobe.len() != old_len {
+        twilight_core::save_state(&ctx.paths, &next).map_err(|error| error.to_string())?;
+        *state = next;
+    }
+    Ok((cached_count, failures))
+}
+
+fn report_cape_cache_failures(ctx: &AppContext, failures: usize) {
+    if failures > 0 {
+        crate::notify(ctx, format!("Could not save {failures} Minecraft cape(s) to the local Wardrobe."));
+    }
 }
 
 pub(crate) fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -312,9 +338,10 @@ pub async fn sign_in_microsoft(
             result => crate::notify_on_error(&ctx, result),
         }
     }
-    let cached_capes = cache_mojang_capes(&ctx, &capes_to_cache).await;
-    if let Err(error) = save_cached_capes(&ctx, cached_capes) {
-        crate::notify(&ctx, format!("Could not save Minecraft capes to the Wardrobe: {error}"));
+    let downloaded_capes = download_mojang_capes(&capes_to_cache, &ctx.http).await;
+    match save_cached_capes(&ctx, downloaded_capes).await {
+        Ok((_, failures)) => report_cape_cache_failures(&ctx, failures),
+        Err(error) => crate::notify(&ctx, format!("Could not save Minecraft capes to the local Wardrobe: {error}")),
     }
     let state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.clone();
     Ok(crate::public_snapshot(state))
@@ -622,7 +649,10 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     if uuid != account.uuid {
         return Err(CommandError::new("sign_in_required", "The Minecraft profile changed. Reconnect your account."));
     }
-    let cached_capes = cache_mojang_capes(&ctx, &capes).await;
+    let downloaded_capes = download_mojang_capes(&capes, &ctx.http).await;
+    let (_, failures) = save_cached_capes(&ctx, downloaded_capes).await
+        .map_err(|error| CommandError::new("wardrobe_unavailable", error))?;
+    report_cape_cache_failures(&ctx, failures);
     let mut texture = None;
     let mut unchanged_variant = None;
     let skin = skin.filter(|_| !account.pending_skin_upload);
@@ -654,7 +684,6 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     let _fs = ctx.wardrobe_fs_lock.lock().await;
     let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
     let mut next = state.clone();
-    merge_cached_capes(&mut next.wardrobe, cached_capes);
     let a = next.accounts.iter_mut().find(|a| a.id == account_id && a.active).ok_or("Account changed.")?;
     if a.skin_sha256 != account.skin_sha256 || a.skin_variant != account.skin_variant || a.official_cape_id != account.official_cape_id {
         return Ok(crate::public_snapshot(next));

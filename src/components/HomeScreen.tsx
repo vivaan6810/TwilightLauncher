@@ -74,7 +74,7 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
             <div className="absolute inset-0 bg-gradient-to-b from-[#101113b8] to-[#101113df]" />
           </div>}
           <button type="button" aria-label={`Open ${profile.name}`} onClick={() => openProfile(profile)}
-            className="absolute inset-0 z-10 rounded-xl focus-visible:ring-2 focus-visible:ring-accent" />
+            className="absolute inset-0 z-10 rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
           <div className="pointer-events-none relative z-10 flex items-center gap-2">
             <ProfileIcon icon={profile.icon} />
             <span className="min-w-0 flex-1">
