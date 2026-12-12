@@ -1,4 +1,9 @@
 {
+  "1.2.8": {
+    "added": ["Check Java profile content for direct Modrinth updates and install available updates from the row's download button."],
+    "changed": [],
+    "removed": []
+  },
   "1.2.7": {
     "added": ["Linked modpack version pickers recommend a newer release on the installed channel."],
     "changed": ["Modpack recommendations and installations use the same archive selection."],

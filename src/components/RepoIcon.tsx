@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 
 export type RepoIconName =
   | "archive" | "blocks" | "chart-column-big" | "compass" | "core-shaders"
-  | "datapack" | "fabric" | "folder-open" | "forge" | "game" | "home" | "image"
+  | "datapack" | "download" | "fabric" | "folder-open" | "forge" | "game" | "home" | "image"
   | "minecraft" | "modded" | "modloader" | "mrpack" | "neoforge" | "package"
   | "package-open" | "quilt" | "server" | "settings" | "terminal" | "user"
   | "vanilla" | "world";

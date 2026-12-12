@@ -12,6 +12,59 @@ use crate::paths::LauncherPaths;
 
 const MODRINTH_API_V2: &str = "https://api.modrinth.com/v2";
 
+pub async fn content_updates(
+    client: &reqwest::Client,
+    profile: &Profile,
+    hashes: &[String],
+    loader: &str,
+) -> Result<std::collections::HashMap<String, ModrinthProjectVersion>> {
+    let result = client.post(format!("{MODRINTH_API_V2}/version_files/update"))
+        .timeout(std::time::Duration::from_secs(20))
+        .json(&serde_json::json!({
+            "hashes": hashes, "algorithm": "sha1", "loaders": [loader],
+            "game_versions": [&profile.mc_version], "version_types": ["release"]
+        }))
+        .send().await?.error_for_status()?.json().await?;
+    Ok(result)
+}
+
+pub async fn replace_content_archive(
+    destination: &std::path::Path, file: &ModrinthVersionFile, old_hash: &str,
+) -> Result<()> {
+    let expected = file.hashes.sha1.as_ref().filter(|hash| hash.len() == 40
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).context("Missing archive checksum")?;
+    let parent = destination.parent().context("Missing content directory")?;
+    anyhow::ensure!(parent.canonicalize()? == parent, "Content directory moved; check again");
+    let stage = tempfile::tempdir_in(parent)?;
+    let candidate = stage.path().join("replacement");
+    let url = reqwest::Url::parse(&file.url)?;
+    anyhow::ensure!(supported_pack_url(&url), "Unsupported content download URL");
+    let tasks = vec![DownloadTask { url: url.to_string(), destination: candidate.clone(),
+        expected_sha1: Some(expected.clone()), label: file.filename.clone() }];
+    let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_LOCAL_PACK_BYTES);
+    crate::mojang::download_batch(&pack_client()?, tasks, 1, Some(&budget), |_, _, _| {}).await?;
+    let mut replacement = tempfile::NamedTempFile::new_in(stage.path())?;
+    std::io::copy(&mut std::fs::File::open(candidate)?, replacement.as_file_mut())?;
+    replacement.as_file().sync_all()?;
+    anyhow::ensure!(parent.canonicalize()? == parent, "Content directory moved; check again");
+    let metadata = std::fs::symlink_metadata(destination)?;
+    anyhow::ensure!(metadata.is_file() && content_sha1(destination)? == old_hash, "Installed file changed; check again");
+    let current = std::fs::symlink_metadata(destination)?;
+    anyhow::ensure!(current.is_file() && current.len() == metadata.len()
+        && current.modified()? == metadata.modified()?, "Installed file changed; check again");
+    replacement.persist(destination).map_err(|error| error.error)?;
+    Ok(())
+}
+
+pub fn content_sha1(path: &std::path::Path) -> Result<String> {
+    use sha1::{Digest, Sha1};
+    let mut file = std::fs::File::open(path)?;
+    anyhow::ensure!(file.metadata()?.len() <= crate::library::MAX_LOCAL_PACK_BYTES, "Content file is too large");
+    let mut hash = Sha1::new();
+    std::io::copy(&mut file, &mut hash)?;
+    Ok(hex::encode(hash.finalize()))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ModrinthSearchResponse {
     pub hits: Vec<ModrinthSearchHit>,
