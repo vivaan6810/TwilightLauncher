@@ -275,21 +275,34 @@ pub fn forget_java_session(ctx: &AppContext, account_id: Option<&str>) {
     }
 }
 
+/// Forget a reused Java session only if it still holds `token`. A late 401 for an older token
+/// must not evict a newer session that another request cached meanwhile.
+fn forget_rejected_session(ctx: &AppContext, account_id: &str, token: &str) {
+    if let Ok(mut sessions) = ctx.java_sessions.lock() {
+        if sessions.get(account_id).is_some_and(|session| session.token == token) {
+            sessions.remove(account_id);
+        }
+    }
+}
+
 /// Horizon renews the whole Microsoft, Xbox and Minecraft chain every time it hands over a
 /// session (about six seconds), so the token is reused until Horizon itself would renew it.
-/// The caller holds `ctx.renewal`, so a sign-in, sign-out or removal cannot interleave.
-async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<String, String> {
+/// Returns the token and whether it was reused. The caller holds `ctx.renewal`, so a sign-in,
+/// sign-out or removal cannot interleave.
+async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<(String, bool), String> {
+    let started = std::time::Instant::now();
     let now = chrono::Utc::now().timestamp();
     let cached = ctx.java_sessions.lock().map_err(|_| "Accounts unavailable.")?.get(&account.id)
         .filter(|session| session.uuid == account.uuid && session.reuse_until > now)
         .map(|session| session.token.clone());
     if let Some(token) = cached {
-        eprintln!("[wardrobe] horizon_session: reused");
-        return Ok(token);
+        stage("horizon_session", started, "reused");
+        return Ok((token, true));
     }
-    let started = std::time::Instant::now();
-    twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await
-        .map_err(|error| format!("The Horizon helper is unavailable: {error}"))?;
+    if let Err(error) = twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await {
+        stage("horizon_session", started, "helper_unavailable");
+        return Err(format!("The Horizon helper is unavailable: {error}"));
+    }
     let session = match twilight_core::horizon::java_session(&ctx.paths, &account.uuid).await {
         Ok(session) => session,
         Err(error) => {
@@ -297,24 +310,28 @@ async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<String
             return Err(error.to_string());
         }
     };
-    stage("horizon_session", started, "ok");
     let mut sessions = ctx.java_sessions.lock().map_err(|_| "Accounts unavailable.")?;
     match session.reuse_until.filter(|until| *until > now) {
         Some(reuse_until) => {
+            stage("horizon_session", started, "ok");
             sessions.insert(account.id.clone(), CachedJavaSession {
                 uuid: account.uuid.clone(), token: session.access_token.clone(), reuse_until,
             });
         }
-        None => { sessions.remove(&account.id); }
+        None => {
+            stage("horizon_session", started, "ok_not_reusable_no_expiry");
+            sessions.remove(&account.id);
+        }
     }
-    Ok(session.access_token)
+    Ok((session.access_token, false))
 }
 
 /// Turns a Mojang request failure into a safe message for `action` ("changing your cape").
 pub(crate) fn mojang_error(action: &str, error: &twilight_core::anyhow::Error) -> String {
     let request = error.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>());
     match request.and_then(reqwest::Error::status).map(|status| status.as_u16()) {
-        Some(401 | 403) => format!("Minecraft rejected the Java session while {action}. Try again; if it keeps failing, sign in again in Twilight Accounts."),
+        Some(401) => format!("Minecraft rejected the Java session while {action}. Try again; if it keeps failing, sign in again in Twilight Accounts."),
+        Some(403) => format!("Minecraft did not allow {action} for this account (HTTP 403)."),
         Some(429) => format!("Minecraft is limiting requests while {action}. Wait a minute and try again."),
         Some(400) if action.contains("skin") => format!("Minecraft refused the image while {action} (HTTP 400). Use a 64×64 or 64×32 PNG skin."),
         Some(400) => format!("Minecraft refused the request while {action} (HTTP 400)."),
@@ -348,21 +365,24 @@ where
 {
     let mut retried = false;
     loop {
-        let account = current_account(ctx, account_id).await?;
+        let (account, reused) = account_session(ctx, account_id).await?;
         let token = account.access_token.clone().ok_or("Microsoft session unavailable. Sign in again in Twilight Accounts.")?;
         let started = std::time::Instant::now();
-        match request(token).await {
+        match request(token.clone()).await {
             Ok(value) => {
                 stage(name, started, "ok");
                 return Ok((account, value));
             }
             Err(error) => {
                 stage(name, started, &outcome(&error));
-                let linked = account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
-                if linked && !retried && unauthorized(&error) {
-                    forget_java_session(ctx, Some(account_id));
-                    retried = true;
-                    continue;
+                if unauthorized(&error) {
+                    // A rejected token is never reused, even after the retry below fails too.
+                    forget_rejected_session(ctx, account_id, &token);
+                    // Only a reused token can have gone stale; a fresh one is reported as is.
+                    if reused && !retried {
+                        retried = true;
+                        continue;
+                    }
                 }
                 return Err(mojang_error(action, &error));
             }
@@ -371,6 +391,11 @@ where
 }
 
 pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, String> {
+    account_session(ctx, id).await.map(|(account, _)| account)
+}
+
+/// The account with a usable session, and whether a linked account's Java token was reused.
+async fn account_session(ctx: &AppContext, id: &str) -> Result<(Account, bool), String> {
     let _guard = ctx.renewal.lock().await;
     let mut account = ctx
         .state
@@ -382,8 +407,9 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
         .cloned()
         .ok_or("Account unavailable.")?;
     if account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
-        account.access_token = Some(linked_java_token(ctx, &account).await?);
-        return Ok(account);
+        let (token, reused) = linked_java_token(ctx, &account).await?;
+        account.access_token = Some(token);
+        return Ok((account, reused));
     }
     if account.account_type == AccountType::Offline
         || (account.access_token.is_some()
@@ -391,7 +417,7 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
                 .access_expires_at
                 .is_none_or(|expiry| expiry > chrono::Utc::now().timestamp() + 120))
     {
-        return Ok(account);
+        return Ok((account, false));
     }
     let reconnect = "Microsoft session expired. Sign in again in Settings.";
     let refresh = account.refresh_token.as_deref().ok_or(reconnect)?;
@@ -440,7 +466,7 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
     update_session(ctx, &account, |a| {
         a.access_token = Some(token);
         a.access_expires_at = Some(expiry);
-    })
+    }).map(|account| (account, false))
 }
 
 #[tauri::command]
@@ -632,6 +658,7 @@ esac
         let (root, ctx) = context();
         let url = mojang(&["token-1"]).await;
         let seen = Mutex::new(Vec::new());
+        current_account(&ctx, ID).await.unwrap();
         call(&ctx, &url, &seen).await.unwrap();
         assert_eq!(*seen.lock().unwrap(), ["token-1", "token-2"]);
         assert_eq!(helper_calls(&root), 2);
@@ -642,10 +669,36 @@ esac
         let (root, ctx) = context();
         let url = mojang(&["token-1", "token-2", "token-3"]).await;
         let seen = Mutex::new(Vec::new());
+        current_account(&ctx, ID).await.unwrap();
         let error = call(&ctx, &url, &seen).await.unwrap_err();
         assert!(error.starts_with("Minecraft rejected the Java session while changing your cape"), "{error}");
+        assert_eq!(*seen.lock().unwrap(), ["token-1", "token-2"]);
         assert_eq!(helper_calls(&root), 2);
         assert!(!error.contains("token-"));
+        assert!(ctx.java_sessions.lock().unwrap().is_empty(), "the second rejected token is not kept for a Java launch");
+    }
+
+    #[tokio::test]
+    async fn a_freshly_fetched_session_is_not_renewed_again_after_a_401() {
+        let (root, ctx) = context();
+        let url = mojang(&["token-1"]).await;
+        let seen = Mutex::new(Vec::new());
+        let error = call(&ctx, &url, &seen).await.unwrap_err();
+        assert!(error.starts_with("Minecraft rejected the Java session"), "{error}");
+        assert_eq!(*seen.lock().unwrap(), ["token-1"]);
+        assert_eq!(helper_calls(&root), 1);
+        assert!(ctx.java_sessions.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_late_401_for_an_older_token_keeps_the_newer_session() {
+        let (_root, ctx) = context();
+        current_account(&ctx, ID).await.unwrap();
+        ctx.java_sessions.lock().unwrap().get_mut(ID).unwrap().token = "token-newer".into();
+        forget_rejected_session(&ctx, ID, "token-1");
+        assert_eq!(ctx.java_sessions.lock().unwrap().get(ID).unwrap().token, "token-newer");
+        forget_rejected_session(&ctx, ID, "token-newer");
+        assert!(ctx.java_sessions.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

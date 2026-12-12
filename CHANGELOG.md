@@ -15,6 +15,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 
 ### Fixed
 - A temporary Horizon renewal failure after a skin or cape change was reported as "Sign in again in Twilight Accounts", which made the linked session look invalid.
+- Review fixes (Sourcery, CodeRabbit): Horizon helper stderr is never shown in errors; unknown Horizon sign-in states are no longer reported as "retry"; a 401 renews only a reused token and always evicts the rejected one (never a newer session); 403 has its own message; every session stage is timed, including reuse and "not reusable"; a rejected session-file entry is removed without touching its target; the cape selection is saved before it is shown; "Applying to Minecraft…" is tracked per account.
 
 ## 1.1.7
 

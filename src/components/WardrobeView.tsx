@@ -45,15 +45,21 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   }, [activeAccount?.id]);
 
   const [loadingAppearance, setLoadingAppearance] = useState(false);
-  const [applying, setApplying] = useState(0);
-  const remote = async <T,>(request: Promise<T>): Promise<T> => {
-    setApplying(count => count + 1);
+  const [applying, setApplying] = useState<Record<string, number>>({});
+  const remote = async <T,>(accountId: string, request: Promise<T>): Promise<T> => {
+    const step = (delta: number) => setApplying(counts => {
+      const next = { ...counts, [accountId]: (counts[accountId] ?? 0) + delta };
+      if (next[accountId] <= 0) delete next[accountId];
+      return next;
+    });
+    step(1);
     try {
       return await request;
     } finally {
-      setApplying(count => count - 1);
+      step(-1);
     }
   };
+  const applyingHere = activeAccount ? (applying[activeAccount.id] ?? 0) > 0 : false;
   const callbacks = useRef({onRefresh, onToast});
   callbacks.current = {onRefresh, onToast};
   useEffect(() => {
@@ -169,7 +175,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       try {
         const b64 = String(reader.result || "");
         const cleanName = file.name.replace(/\.png$/i, "");
-        const next = await remote(LauncherBridge.importAndEquipWardrobePng(
+        const next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
           activeAccount.id,
           cleanName,
           b64,
@@ -193,7 +199,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     if (!activeAccount) return;
     const reqId = ++wardrobeReqSeqRef.current;
     try {
-      const next = await remote(LauncherBridge.importAndEquipWardrobePng(
+      const next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
         activeAccount.id,
         "Steve",
         steveDataUrl,
@@ -210,7 +216,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     if (!activeAccount) return;
     const reqId = ++wardrobeReqSeqRef.current;
     try {
-      const next = await remote(LauncherBridge.equipExistingWardrobeItem(
+      const next = await remote(activeAccount.id, LauncherBridge.equipExistingWardrobeItem(
         activeAccount.id,
         sha256,
         "skin",
@@ -489,7 +495,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           );
                         }
                         if (hasOfficialCape) {
-                          next = await remote(LauncherBridge.selectOfficialCape(
+                          next = await remote(activeAccount.id, LauncherBridge.selectOfficialCape(
                             activeAccount.id,
                             null
                           ));
@@ -523,7 +529,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           onClick={async () => {
                             const reqId = ++wardrobeReqSeqRef.current;
                             try {
-                              const next = await remote(LauncherBridge.selectOfficialCape(
+                              const next = await remote(activeAccount.id, LauncherBridge.selectOfficialCape(
                                 activeAccount.id,
                                 cape.id
                               ));
@@ -633,7 +639,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         </button>
 
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-xl p-1.5">
-          {isMicrosoft && applying > 0 && (
+          {isMicrosoft && applyingHere && (
             <span role="status" className="inline-flex items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1.5 text-xs font-medium text-muted shadow-sm">
               <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
               Applying to Minecraft…

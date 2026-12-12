@@ -131,10 +131,12 @@ fn session_reply(response: &serde_json::Value) -> Result<PathBuf, SessionError> 
         return Err(SessionError::Helper("unexpected session response".into()));
     }
     let message = safe_text(status["message"].as_str().unwrap_or_default());
-    Err(match status["state"].as_str().unwrap_or_default() {
+    let state = status["state"].as_str().unwrap_or_default();
+    Err(match state {
         "sign_in_required" => SessionError::SignInRequired,
         "ownership_required" => SessionError::OwnershipRequired,
-        _ => SessionError::Retry(message),
+        "retry" | "needs_refresh" | "ready" => SessionError::Retry(message),
+        _ => SessionError::Helper(format!("Horizon reported an unrecognized sign-in state ({})", safe_text(state))),
     })
 }
 
@@ -142,10 +144,22 @@ fn read_session_file(home: &std::path::Path, path: PathBuf, uuid: uuid::Uuid) ->
     use std::io::Read;
     let helper = |reason: &str| SessionError::Helper(reason.into());
     let directory = home.join("sessions").canonicalize().map_err(|_| helper("session folder missing"))?;
-    let path = path.canonicalize().map_err(|_| helper("session file missing"))?;
-    if path.parent() != Some(directory.as_path()) || !path.is_file() {
-        return Err(helper("unexpected session location"));
+    // An entry named directly inside the sessions folder is removed even when it is rejected
+    // (for example a link pointing elsewhere); removing it never touches what it points to.
+    let listed = path.file_name().is_some()
+        && path.parent().and_then(|parent| parent.canonicalize().ok()).as_deref() == Some(directory.as_path());
+    let reject = |reason: &str| {
+        if listed { let _ = std::fs::remove_file(&path); }
+        helper(reason)
+    };
+    let resolved = match path.canonicalize() {
+        Ok(resolved) => resolved,
+        Err(_) => return Err(reject("session file missing")),
+    };
+    if resolved.parent() != Some(directory.as_path()) || !resolved.is_file() {
+        return Err(reject("unexpected session location"));
     }
+    let path = resolved;
     let file = std::fs::File::open(&path).map_err(|_| helper("could not open the session file"));
     let session = file.and_then(|file| serde_json::from_reader::<_, serde_json::Value>(file.take(16 * 1024))
         .map_err(|_| helper("invalid session file")));
@@ -166,9 +180,18 @@ pub async fn java_session(paths: &LauncherPaths, uuid: &str) -> Result<JavaSessi
     let uuid = uuid::Uuid::parse_str(uuid).map_err(|_| SessionError::Helper("invalid account ID".into()))?;
     let id = uuid.simple().to_string();
     let home = account_home(paths);
-    let command = helper_command(paths, home.clone()).map_err(|error| SessionError::Helper(safe_text(&error.to_string())))?;
-    let response = command_json(command, &["account", "session", &id]).await
-        .map_err(|error| SessionError::Helper(safe_text(&error.to_string())))?;
+    // Helper stderr is never shown: a failing helper could print secrets before exiting.
+    let command = helper_command(paths, home.clone())
+        .map_err(|_| SessionError::Helper("the helper could not be started".into()))?;
+    let response = command_json(command, &["account", "session", &id]).await.map_err(|error| {
+        SessionError::Helper(if error.downcast_ref::<tokio::time::error::Elapsed>().is_some() {
+            "the helper timed out".into()
+        } else if error.downcast_ref::<serde_json::Error>().is_some() {
+            "the helper returned unreadable output".into()
+        } else {
+            "the helper exited with an error".into()
+        })
+    })?;
     let access_token = read_session_file(&home, session_reply(&response)?, uuid)?;
     // Public status only: expiry, never tokens. A failure here only disables reuse.
     let reuse_until = match helper_command(paths, home) {
@@ -177,6 +200,12 @@ pub async fn java_session(paths: &LauncherPaths, uuid: &str) -> Result<JavaSessi
         Err(_) => None,
     };
     Ok(JavaSession { access_token, reuse_until })
+}
+
+/// The Java access token alone, without reuse information.
+#[deprecated(note = "use java_session, which also reports how long the token may be reused")]
+pub async fn java_access_token(paths: &LauncherPaths, uuid: &str) -> Result<String> {
+    Ok(java_session(paths, uuid).await?.access_token)
 }
 
 fn session_expiry(accounts: &serde_json::Value, uuid: uuid::Uuid) -> Option<i64> {
@@ -430,7 +459,8 @@ case "$mode" in
   retry) echo '{"authentication":{"state":"retry","expires_at":null,"message":"Minecraft rate limit\u0007."}}' ;;
   sign_in) echo '{"authentication":{"state":"sign_in_required","expires_at":null,"message":"Sign in again in your browser."}}' ;;
   owner) echo '{"authentication":{"state":"ownership_required","expires_at":null,"message":"Check ownership."}}' ;;
-  crash) echo "helper broke" >&2; exit 3 ;;
+  crash) echo "helper broke secret-token" >&2; exit 3 ;;
+  unknown) echo '{"authentication":{"state":"paused","expires_at":null,"message":"Paused."}}' ;;
   garbage) echo '{"unexpected":true}' ;;
   other)
     case "$*" in
@@ -445,11 +475,12 @@ esac
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
         std::fs::create_dir_all(account_home(&paths))?;
         let uuid = "00000000000000000000000000000001";
-        let cases: [(&str, fn(&SessionError) -> bool); 6] = [
+        let cases: [(&str, fn(&SessionError) -> bool); 7] = [
             ("retry", |e| matches!(e, SessionError::Retry(reason) if reason == "Minecraft rate limit")),
             ("sign_in", |e| *e == SessionError::SignInRequired),
             ("owner", |e| *e == SessionError::OwnershipRequired),
-            ("crash", |e| matches!(e, SessionError::Helper(reason) if reason.contains("helper broke"))),
+            ("crash", |e| matches!(e, SessionError::Helper(reason) if reason == "the helper exited with an error")),
+            ("unknown", |e| matches!(e, SessionError::Helper(reason) if reason.contains("unrecognized sign-in state (paused)"))),
             ("garbage", |e| matches!(e, SessionError::Helper(_))),
             ("other", |e| matches!(e, SessionError::Helper(reason) if reason.contains("different account"))),
         ];
@@ -460,6 +491,14 @@ esac
             assert!(!error.to_string().contains("secret-token"));
         }
         assert!(!account_home(&paths).join("sessions/s.json").exists(), "the read-once file is removed even when rejected");
+        let outside = root.path().join("outside.json");
+        std::fs::write(&outside, r#"{"uuid":"00000000000000000000000000000001","access_token":"secret-token"}"#)?;
+        let link = account_home(&paths).join("sessions/link.json");
+        std::os::unix::fs::symlink(&outside, &link)?;
+        let error = read_session_file(&account_home(&paths), link.clone(), uuid::Uuid::parse_str(uuid)?).unwrap_err();
+        assert_eq!(error, SessionError::Helper("unexpected session location".into()));
+        assert!(std::fs::symlink_metadata(&link).is_err(), "the rejected link is removed");
+        assert!(outside.exists(), "its target is left alone");
         assert!(SessionError::Retry("x".into()).to_string().contains("still signed in"));
         assert!(SessionError::SignInRequired.to_string().contains("Sign in again"));
         Ok(())

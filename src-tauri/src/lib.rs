@@ -670,8 +670,8 @@ async fn select_official_cape_cmd(
         cape.state = if cape_id.as_deref() == Some(cape.id.as_str()) { "ACTIVE" } else { "INACTIVE" }.into();
     }
     acct.official_cape_id = cape_id;
-    *guard = next.clone();
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| format!("Cape updated on Minecraft. Could not save the local selection: {e}"))?;
+    *guard = next.clone();
     Ok(public_snapshot(next))
 }
 
