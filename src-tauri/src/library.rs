@@ -115,15 +115,25 @@ pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids
 }
 
 #[derive(serde::Serialize)]
-pub struct PackRelease { id: String, label: String }
+pub struct PackRelease { id: String, label: String, recommended: bool }
 
 #[tauri::command]
 pub async fn linked_versions(ctx: State<'_, AppContext>, profile_id: String) -> Result<Vec<PackRelease>, String> {
-    let project = snapshot_profile(&ctx, &profile_id)?.linked_modpack_id.ok_or("No linked project")?;
-    let releases = twilight_core::modrinth::fetch_compatible_versions(&ctx.http, &project, None, None)
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let project = profile.linked_modpack_id.ok_or("No linked project")?;
+    let releases = twilight_core::modrinth::fetch_pack_releases(&ctx.http, &project)
         .await.map_err(|e| e.to_string())?;
-    Ok(releases.into_iter().filter(|v| v.files.iter().any(|f| f.filename.ends_with(".mrpack")))
-        .map(|v| PackRelease { id: v.id, label: v.version_number }).collect())
+    let recommended = releases.iter()
+        .find(|release| Some(release.version.id.as_str()) == profile.linked_version_id.as_deref())
+        .and_then(|installed| twilight_core::modrinth::recommended_pack_release(&releases, installed))
+        .map(|release| release.id.clone());
+    Ok(releases.into_iter().map(|release| release.version)
+        .filter(|v| v.files.iter().any(|f| f.filename.ends_with(".mrpack")))
+        .map(|v| PackRelease {
+            recommended: recommended.as_ref() == Some(&v.id),
+            id: v.id,
+            label: v.version_number,
+        }).collect())
 }
 
 #[tauri::command]

@@ -1,4 +1,9 @@
 {
+  "1.2.7": {
+    "added": ["Linked modpack version pickers recommend a newer release on the installed channel."],
+    "changed": ["Modpack recommendations and installations use the same archive selection."],
+    "removed": []
+  },
   "1.2.6": {
     "added": [],
     "changed": [

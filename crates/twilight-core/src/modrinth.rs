@@ -126,6 +126,21 @@ pub async fn search_modrinth(
     Ok(resp)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct PackReleaseMetadata {
+    #[serde(flatten)]
+    pub version: ModrinthProjectVersion,
+    #[serde(default)]
+    version_type: String,
+    #[serde(default)]
+    date_published: String,
+}
+
+pub async fn fetch_pack_releases(client: &reqwest::Client, project_id: &str) -> Result<Vec<PackReleaseMetadata>> {
+    Ok(client.get(format!("{MODRINTH_API_V2}/project/{project_id}/version"))
+        .send().await?.error_for_status()?.json().await?)
+}
+
 pub async fn fetch_compatible_versions(
     client: &reqwest::Client,
     project_id: &str,
@@ -146,6 +161,79 @@ pub async fn fetch_compatible_versions(
 
     let versions: Vec<ModrinthProjectVersion> = req.send().await?.error_for_status()?.json().await?;
     Ok(versions)
+}
+
+/// Recommend a newer release of the same pack, starting from the installed
+/// archive's published hash and keeping the installed release channel.
+fn pack_archive(version: &ModrinthProjectVersion) -> Option<&ModrinthVersionFile> {
+    let mut archives = version.files.iter().filter(|file| file.filename.ends_with(".mrpack"));
+    let first = archives.next()?;
+    if first.primary { return Some(first); }
+    archives.find(|file| file.primary).or(Some(first))
+}
+
+pub fn recommended_pack_release<'a>(
+    releases: &'a [PackReleaseMetadata],
+    installed: &PackReleaseMetadata,
+) -> Option<&'a ModrinthProjectVersion> {
+    fn archive_hash(release: &PackReleaseMetadata) -> Option<&str> {
+        pack_archive(&release.version)?.hashes.sha1.as_deref()
+    }
+    fn published(release: &PackReleaseMetadata) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        chrono::DateTime::parse_from_rfc3339(&release.date_published).ok()
+    }
+    let installed_hash = archive_hash(installed)?;
+    let installed_date = published(installed)?;
+    releases.iter().filter_map(|release| {
+        let date = published(release)?;
+        (release.version.project_id == installed.version.project_id
+            && release.version_type == installed.version_type
+            && archive_hash(release).is_some_and(|hash| !hash.eq_ignore_ascii_case(installed_hash))
+            && date > installed_date).then_some((date, release))
+    }).max_by_key(|(date, _)| *date).map(|(_, release)| &release.version)
+}
+
+#[cfg(test)]
+#[test]
+fn recommends_only_newer_pack_archives_on_the_installed_channel() {
+    let release = |id: &str, hash: &str, day: u8, channel: &str| PackReleaseMetadata {
+        version_type: channel.into(),
+        date_published: format!("2026-01-{day:02}T00:00:00Z"),
+        version: ModrinthProjectVersion {
+        id: id.into(),
+        project_id: "pack".into(),
+        name: id.into(),
+        version_number: id.into(),
+        game_versions: vec![],
+        loaders: vec![],
+        dependencies: vec![],
+        files: vec![ModrinthVersionFile {
+            url: String::new(),
+            filename: "pack.mrpack".into(),
+            primary: true,
+            size: 0,
+            hashes: ModrinthHashes { sha1: Some(hash.into()), sha512: None },
+        }],
+        },
+    };
+    let installed = release("installed", "a", 2, "release");
+    let mut primary_later = release("primary later", "a", 6, "release");
+    let mut alternate = primary_later.version.files[0].clone();
+    alternate.primary = false;
+    alternate.hashes.sha1 = Some("other".into());
+    primary_later.version.files.insert(0, alternate.clone());
+    let mut no_primary = release("no primary", "a", 7, "release");
+    no_primary.version.files[0].primary = false;
+    no_primary.version.files.push(alternate);
+    let candidates = [
+        release("older", "b", 1, "release"),
+        release("newer", "c", 3, "release"),
+        release("same archive", "a", 4, "release"),
+        release("beta", "d", 5, "beta"),
+        primary_later,
+        no_primary,
+    ];
+    assert_eq!(recommended_pack_release(&candidates, &installed).unwrap().id, "newer");
 }
 
 /// Installs a Mod, Resource Pack, Shader Pack, or Data Pack into the target profile.
@@ -363,10 +451,7 @@ pub async fn install_pack_version(
     client: &reqwest::Client, paths: &LauncherPaths, version: &ModrinthProjectVersion,
     custom_profile_name: Option<String>, default_ram_mb: u32,
 ) -> Result<Profile> {
-    let mrpack_file = version
-        .files
-        .iter()
-        .find(|f| f.filename.ends_with(".mrpack"))
+    let mrpack_file = pack_archive(version)
         .context("No .mrpack archive found in Modrinth release")?;
 
     let pack_http = pack_client()?;
