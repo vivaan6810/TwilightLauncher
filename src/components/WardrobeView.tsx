@@ -21,6 +21,28 @@ interface Props {
   onReconnect: () => void;
 }
 
+const CapeThumbnail: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
+  const [textureAtlas, setTextureAtlas] = useState(false);
+  return (
+    <div className="relative aspect-[10/16] w-14 shrink-0 overflow-hidden rounded-md bg-elevated">
+      <img
+        key={src}
+        src={src}
+        alt={alt}
+        onLoad={event => {
+          const image = event.currentTarget;
+          setTextureAtlas(image.naturalWidth >= 32 && image.naturalHeight >= 16
+            && image.naturalWidth === image.naturalHeight * 2);
+        }}
+        className={textureAtlas
+          ? "absolute left-[-10%] top-[-6.25%] max-w-none [image-rendering:pixelated]"
+          : "h-full w-full object-contain [image-rendering:pixelated]"}
+        style={textureAtlas ? { width: "640%", height: "200%" } : undefined}
+      />
+    </div>
+  );
+};
+
 export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, onRefresh, onReconnect }) => {
   const [rename, setRename] = useState<{ sha256: string; name: string } | null>(null);
   const [savingName, setSavingName] = useState(false);
@@ -523,7 +545,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                         await refreshLatestStateAfterSyncError(reqId, err);
                       }
                     }}
-                    className={`p-2.5 rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 min-h-[84px] ${
+                    className={`p-2.5 rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 min-h-[158px] ${
                       (isMicrosoft || !activeAccount?.custom_cape_sha256) &&
                       !activeAccount?.official_cape_id
                         ? "border-fg bg-elevated"
@@ -554,26 +576,17 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                               await refreshLatestStateAfterSyncError(reqId, err);
                             }
                           }}
-                          className={`p-2.5 rounded-xl border transition-colors flex flex-col items-center gap-2 ${
+                          className={`min-h-[158px] p-2.5 rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 ${
                             selected
                               ? "border-accent bg-elevated"
                               : "border-border bg-surface hover:border-fg/40"
                           }`}
                         >
-                          <div className="relative aspect-[10/16] w-14 overflow-hidden rounded-md bg-elevated">
-                            {cape.url ? (
-                              <img
-                                src={cape.url}
-                                alt={cape.alias}
-                                className="absolute max-w-none [image-rendering:pixelated]"
-                                style={{ width: "640%", height: "200%", left: "-10%", top: "-6.25%" }}
-                              />
-                            ) : (
-                              <span className="text-[10px] font-mono text-muted">
-                                CAPE
-                              </span>
-                            )}
-                          </div>
+                          {cape.url ? <CapeThumbnail src={cape.url} alt={cape.alias} /> : (
+                            <div className="flex aspect-[10/16] w-14 items-center justify-center rounded-md bg-elevated">
+                              <span className="text-[10px] font-mono text-muted">CAPE</span>
+                            </div>
+                          )}
                           <span className="text-[11px] font-medium truncate w-full text-center">
                             {cape.alias}
                           </span>
@@ -600,9 +613,9 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                               void handleEquipCape(cape.sha256);
                             }
                           }}
-                          className={`group relative cursor-pointer p-2.5 rounded-xl border transition-colors flex flex-col items-center gap-2 ${
+                          className={`group relative min-h-[158px] cursor-pointer p-2.5 rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 ${
                             selected
-                              ? "border-fg bg-elevated"
+                              ? "border-accent bg-elevated"
                               : "border-border bg-surface hover:border-fg/40"
                           }`}
                         >
@@ -617,17 +630,11 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                             <Trash2 className="w-3 h-3" />
                           </button>
 
-                          <div className="w-12 h-12 rounded-lg overflow-hidden bg-elevated border border-border flex items-center justify-center">
-                            <img
-                              src={cape.preview_data_url}
-                              alt={cape.name}
-                              className="w-12 h-12 object-contain"
-                              style={{ imageRendering: "pixelated" }}
-                            />
-                          </div>
+                          <CapeThumbnail src={cape.preview_data_url} alt={cape.name} />
                           <span className="text-[11px] font-medium truncate w-full text-center">
                             {cape.name}
                           </span>
+                          {selected && <span className="text-[10px] font-semibold text-green-500">Equipped</span>}
                         </div>
                       );
                     })}

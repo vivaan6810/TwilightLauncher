@@ -1,4 +1,11 @@
 {
+  "1.2.6": {
+    "added": [],
+    "changed": [
+      "Downloaded Minecraft capes display as large cape portraits in the Wardrobe, with the equipped cape labeled."
+    ],
+    "removed": []
+  },
   "1.2.5": {
     "added": [
       "Settings offers uninstall options to keep launcher data or remove it with saved sign-ins."

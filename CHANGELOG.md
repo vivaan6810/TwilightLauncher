@@ -2,7 +2,12 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.5 (unreleased)
+## 1.2.6 (unreleased)
+
+### Fixed
+- Downloaded Minecraft cape textures now use large portrait previews in the Wardrobe, and the equipped cape is labeled.
+
+## 1.2.5
 
 ### Added
 - Settings offers uninstall options to retain launcher data or delete it along with saved sign-ins.
