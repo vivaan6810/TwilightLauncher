@@ -35,18 +35,22 @@ function summarize(visits: Visit[], now: Date) {
     instances.set(visit.profile, (instances.get(visit.profile) ?? 0) + seconds);
 
     const placeKey = JSON.stringify([visit.profile, visit.kind, visit.name]);
-    const place = places.get(placeKey) ?? { profile: visit.profile, kind: visit.kind, name: visit.name, seconds: 0 };
-    place.seconds += seconds;
-    places.set(placeKey, place);
+    if (visit.kind !== "other") {
+      const place = places.get(placeKey) ?? { profile: visit.profile, kind: visit.kind, name: visit.name, seconds: 0 };
+      place.seconds += seconds;
+      places.set(placeKey, place);
+    }
 
     for (const day of days) {
       const overlap = Math.max(0, Math.min(day.to, visit.end) - Math.max(day.from, visit.start));
       if (!overlap) continue;
       day.seconds += overlap;
       day.instances.set(visit.profile, (day.instances.get(visit.profile) ?? 0) + overlap);
-      const dayPlace = day.places.get(placeKey) ?? { profile: visit.profile, kind: visit.kind, name: visit.name, seconds: 0 };
-      dayPlace.seconds += overlap;
-      day.places.set(placeKey, dayPlace);
+      if (visit.kind !== "other") {
+        const dayPlace = day.places.get(placeKey) ?? { profile: visit.profile, kind: visit.kind, name: visit.name, seconds: 0 };
+        dayPlace.seconds += overlap;
+        day.places.set(placeKey, dayPlace);
+      }
     }
   }
 

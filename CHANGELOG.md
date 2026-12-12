@@ -2,7 +2,7 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.1 (unreleased)
+## 1.2.2 (unreleased)
 
 ### Added
 - Home profile cards show saved banners, Minecraft versions and loaders.

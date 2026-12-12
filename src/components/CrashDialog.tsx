@@ -8,6 +8,7 @@ export interface LaunchFailure {
   title: string;
   profile: string;
   profileId: string;
+  detail: string;
   logId?: string;
   logError?: string;
   diagnosis?: CrashDiagnosis;
@@ -58,6 +59,7 @@ export function CrashDialog({ failure, dismiss }: { failure: LaunchFailure; dism
       className="absolute right-3 top-3 rounded-lg p-2"><X size={16}/></button>
     <p className="pr-8 text-xs text-muted">{failure.profile}</p>
     <h2 id="failure-title" className="my-2 text-lg font-semibold">{failure.title}</h2>
+    {failure.detail && <p className="max-h-24 overflow-auto break-words text-sm text-muted">{failure.detail}</p>}
     <div className="mt-4 flex flex-wrap gap-2">
       <button type="button" disabled={!failure.logId} onClick={() => void downloadLogs()}
         className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-fg disabled:opacity-50">

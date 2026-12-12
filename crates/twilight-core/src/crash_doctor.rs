@@ -29,12 +29,16 @@ pub fn sanitize_log_privacy(raw_log: &str) -> String {
 pub fn analyze_crash_log(raw_log: &str) -> CrashDiagnosis {
     let sanitized = sanitize_log_privacy(raw_log);
     let lower = sanitized.to_ascii_lowercase();
+    let excerpt: String = sanitized.lines().rev().take(35).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
 
     if lower.contains("outofmemoryerror") || lower.contains("java heap space") {
         return CrashDiagnosis {
             title: "Out of Allocated RAM".to_string(),
             summary: "Minecraft ran out of JVM heap memory while loading worlds, mods, or high-res textures.".to_string(),
             suggested_fix: "Increase this profile's allocated RAM (e.g., from 4096 MB to 6144 MB or 8192 MB).".to_string(),
+            root_cause: "java.lang.OutOfMemoryError: Java heap space".to_string(),
+            fix_action_code: Some("bump_ram_2048".to_string()),
+            sanitized_log_excerpt: excerpt.clone(),
         };
     }
 
@@ -43,6 +47,9 @@ pub fn analyze_crash_log(raw_log: &str) -> CrashDiagnosis {
             title: "Incompatible Java Runtime Version".to_string(),
             summary: "A mod or Minecraft itself was compiled for a newer Java version than the one used to launch.".to_string(),
             suggested_fix: "Switch to TwilightLauncher's Automatic Portable Java Manager so Java 21 / 17 / 8 is matched automatically.".to_string(),
+            root_cause: "java.lang.UnsupportedClassVersionError".to_string(),
+            fix_action_code: Some("auto_repair_java".to_string()),
+            sanitized_log_excerpt: excerpt.clone(),
         };
     }
 
@@ -51,6 +58,9 @@ pub fn analyze_crash_log(raw_log: &str) -> CrashDiagnosis {
             title: "Missing Required Dependency: Fabric API".to_string(),
             summary: "One or more installed Fabric mods require Fabric API, which is missing from /mods.".to_string(),
             suggested_fix: "Install the matching Fabric API build from Modrinth into this profile.".to_string(),
+            root_cause: "Unmet mod dependency: fabric-api / fabric".to_string(),
+            fix_action_code: Some("install_fabric_api".to_string()),
+            sanitized_log_excerpt: excerpt.clone(),
         };
     }
 
@@ -59,6 +69,9 @@ pub fn analyze_crash_log(raw_log: &str) -> CrashDiagnosis {
             title: "Mod Mixin Conflict Detected".to_string(),
             summary: "Two mods tried to patch the same Minecraft class incompatibility, or a mod is built for a different Minecraft version.".to_string(),
             suggested_fix: "Open Profile Mods or File Explorer (/mods) and disable mods built for another Minecraft version.".to_string(),
+            root_cause: "org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError".to_string(),
+            fix_action_code: Some("open_mods_folder".to_string()),
+            sanitized_log_excerpt: excerpt.clone(),
         };
     }
 
@@ -67,12 +80,18 @@ pub fn analyze_crash_log(raw_log: &str) -> CrashDiagnosis {
             title: "Graphics / Display Driver Initialization Error".to_string(),
             summary: "LWJGL/GLFW could not create an OpenGL window on your GPU or display session.".to_string(),
             suggested_fix: "On Linux, try toggling Native Wayland GLFW or Discrete GPU (DRI_PRIME) in Settings.".to_string(),
+            root_cause: "GLFW window creation / OpenGL context error".to_string(),
+            fix_action_code: Some("open_linux_gpu_settings".to_string()),
+            sanitized_log_excerpt: excerpt.clone(),
         };
     }
 
     CrashDiagnosis {
-        title: "Unexpected Game Exit".to_string(),
-        summary: "Minecraft exited with a non-zero status code, but no specific cause was recognized in its output.".to_string(),
-        suggested_fix: "Check recently added mods or configs. Download the logs or open this profile’s log folder for more detail.".to_string(),
+        title: "Unexpected Exit".to_string(),
+        summary: "The process exited with a non-zero status code, but no specific cause was recognized in its output.".to_string(),
+        suggested_fix: "Review the latest application logs and any recently changed content or configuration.".to_string(),
+        root_cause: "Unhandled exception during client execution".to_string(),
+        fix_action_code: None,
+        sanitized_log_excerpt: excerpt.clone(),
     }
 }

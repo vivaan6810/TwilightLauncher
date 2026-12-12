@@ -79,8 +79,8 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
           <div className="flex items-center gap-2">
             <ProfileIcon icon={profile.icon} />
             <span className="min-w-0 flex-1">
-              <h3 className="truncate text-sm font-semibold">{profile.name}</h3>
-              <span className="block truncate text-xs text-muted capitalize">
+              <h3 className={`truncate text-sm font-semibold ${profile.banner_screenshot ? "text-white" : "text-fg"}`}>{profile.name}</h3>
+              <span className={`block truncate text-xs capitalize ${profile.banner_screenshot ? "text-white/80" : "text-muted"}`}>
                 {profile.mc_version} · {profile.horizon ? "Rust Edition" : profile.loader === "none" ? "Vanilla" : profile.loader}
               </span>
             </span>

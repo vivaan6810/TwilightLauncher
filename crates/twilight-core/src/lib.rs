@@ -207,13 +207,44 @@ mod tests {
 
     #[test]
     fn crash_doctor_identifies_oom_and_missing_fabric_api() {
-        let oom = crash_doctor::analyze_crash_log("java.lang.OutOfMemoryError: Java heap space");
+        let oom_log = "java.lang.OutOfMemoryError: Java heap space\n--accessToken secret-session-token";
+        let oom = crash_doctor::analyze_crash_log(oom_log);
         assert_eq!(oom.title, "Out of Allocated RAM");
+        assert_eq!(oom.root_cause, "java.lang.OutOfMemoryError: Java heap space");
+        assert_eq!(oom.fix_action_code.as_deref(), Some("bump_ram_2048"));
         assert!(oom.suggested_fix.contains("allocated RAM"));
+        assert!(oom.sanitized_log_excerpt.contains("OutOfMemoryError"));
+        assert!(!oom.sanitized_log_excerpt.contains("secret-session-token"));
+        let serialized = serde_json::to_value(&oom).unwrap();
+        assert!(serialized.get("root_cause").is_none());
+        assert!(serialized.get("sanitized_log_excerpt").is_none());
+        let legacy: models::CrashDiagnosis = serde_json::from_value(serde_json::json!({
+            "title": "Legacy diagnosis",
+            "summary": "Legacy summary",
+            "suggested_fix": "Legacy fix"
+        })).unwrap();
+        assert_eq!(legacy.root_cause, "");
+        assert_eq!(legacy.fix_action_code, None);
+        assert_eq!(legacy.sanitized_log_excerpt, "");
 
         let fab = crash_doctor::analyze_crash_log("Mod sodium requires fabric-api 0.100.0 or later (missing)");
         assert_eq!(fab.title, "Missing Required Dependency: Fabric API");
+        assert_eq!(fab.root_cause, "Unmet mod dependency: fabric-api / fabric");
+        assert_eq!(fab.fix_action_code.as_deref(), Some("install_fabric_api"));
+        assert!(fab.sanitized_log_excerpt.contains("fabric-api"));
         assert!(fab.suggested_fix.contains("Fabric API"));
+    }
+
+    #[test]
+    fn crash_doctor_fallback_is_edition_neutral_and_keeps_diagnostics() {
+        let diagnosis = crash_doctor::analyze_crash_log("Rust Edition failed while initializing");
+        assert_eq!(diagnosis.title, "Unexpected Exit");
+        assert_eq!(diagnosis.root_cause, "Unhandled exception during client execution");
+        assert_eq!(diagnosis.fix_action_code, None);
+        assert_eq!(diagnosis.sanitized_log_excerpt, "Rust Edition failed while initializing");
+        assert!(!diagnosis.summary.to_ascii_lowercase().contains("minecraft"));
+        assert!(!diagnosis.suggested_fix.to_ascii_lowercase().contains("mods"));
+        assert!(!diagnosis.suggested_fix.to_ascii_lowercase().contains("minecraft"));
     }
 
     #[test]
