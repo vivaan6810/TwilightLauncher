@@ -67,6 +67,8 @@ export function ProfileIcon({ icon }: { icon: string }) {
       {LegacySymbol ? <LegacySymbol size={23} aria-hidden="true" /> : <img
         src={custom ? icon : builtin ? `/profile-icons/${icon}.png` : "/grass-block.png"}
         alt=""
+        loading={custom ? "eager" : "lazy"}
+        decoding="async"
         className={custom ? "size-full object-cover" : "size-full object-contain"}
       />}
     </span>

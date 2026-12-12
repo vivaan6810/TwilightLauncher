@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AccountPicker } from "./components/AccountPicker";
 import React, { Suspense, useEffect, useRef, useState } from "react";
-import { ToastStack } from "./components/ToastStack";
+import type { ToastStack } from "./components/ToastStack";
+// Register the custom element; ToastStack above is only referenced as a type.
 import "./components/ToastStack";
 import { motion } from "framer-motion";
 import { Bell, X, Command } from "lucide-react";
