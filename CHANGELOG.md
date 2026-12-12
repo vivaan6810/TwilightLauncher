@@ -2,10 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.5 (unreleased)
+## 1.2.6 (unreleased)
 
 ### Added
 - Settings offers uninstall options to retain launcher data or delete it along with saved sign-ins.
+
+### Fixed
+- Cape texture URLs from Mojang are normalized to HTTPS before caching in the local Wardrobe.
+- Uninstall is blocked while a game, sign-in, account, profile/file, Wardrobe, or update operation is active.
+- Hardened uninstall safety checks, keychain cleanup rollback, and Windows uninstall script handling.
+- Improved keyboard focus handling in the uninstall dialog.
 
 ## 1.2.4
 

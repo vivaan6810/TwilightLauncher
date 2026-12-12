@@ -1,9 +1,13 @@
 {
-  "1.2.5": {
+  "1.2.6": {
     "added": [
       "Settings offers uninstall options to keep launcher data or remove it with saved sign-ins."
     ],
-    "changed": [],
+    "changed": [
+      "Uninstall is blocked while a game, sign-in, account, profile/file, Wardrobe or update operation is active.",
+      "Cape texture URLs are normalized to HTTPS before saving artwork in the local Wardrobe.",
+      "Uninstall safety checks and the uninstall dialog’s keyboard focus handling are improved."
+    ],
     "removed": []
   },
   "1.2.4": {
