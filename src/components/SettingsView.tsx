@@ -125,7 +125,8 @@ export const SettingsView: React.FC<Props> = ({
 
       {/* ACCOUNTS (Vertical Line Format) */}
       <AccentSettings color={settings.accent_color} onSave={onSaveAccent} />
-      <BackgroundSettings settings={settings} onSave={onSaveBackground} />
+      <BackgroundSettings settings={settings} onSave={onSaveBackground} onModeChange={mode =>
+        onSaveSettings({ ...settings, theme: mode === "custom" ? "dark" : mode, custom_background_enabled: mode === "custom" })} />
 
       <section className="space-y-2">
         <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
@@ -230,16 +231,6 @@ export const SettingsView: React.FC<Props> = ({
           Window & Launch
         </h3>
         <div className="rounded-2xl bg-surface divide-y divide-border/40">
-          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-            <span className="text-xs font-medium">Theme</span>
-            <RubberSegment
-              label="Theme"
-              items={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]}
-              value={settings.theme}
-              onChange={(value) => void onSaveSettings({ ...settings, theme: value })}
-            />
-          </div>
-
           <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium">On Launch</span>
             <RubberSegment

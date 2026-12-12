@@ -37,6 +37,23 @@
   --tw-spotlight: rgb(113 110 98 / 0.10);
 }
 
+[data-theme="oled"] {
+  --tw-bg-rgb: 0 0 0;
+  --tw-surface-rgb: 14 14 14;
+  --tw-elevated-rgb: 24 24 24;
+  --tw-border-rgb: 46 46 46;
+  --tw-spotlight: transparent;
+}
+
+.launcher-accent-line {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--tw-accent);
+  z-index: 60;
+  pointer-events: none;
+}
+
 * {
   box-sizing: border-box;
 }

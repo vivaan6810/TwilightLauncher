@@ -1,4 +1,15 @@
 {
+  "1.1.7": {
+    "added": [
+      "Choose a built-in icon or upload a custom image when creating a profile, and change it later in profile settings.",
+      "Choose Dark, Light, OLED, or Custom in Backgrounds. The launcher’s top edge follows your accent color."
+    ],
+    "changed": [
+      "Click a recent profile card on Home to open the profile. The Play button still launches it directly.",
+      "Official cape thumbnails show the back of the cape at its original aspect ratio."
+    ],
+    "removed": []
+  },
   "1.1.6": {
     "added": [
       "A startup reveal brings the title bar, sidebar and main view in from the window edges.",

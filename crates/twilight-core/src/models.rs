@@ -21,6 +21,7 @@ impl Default for WindowLaunchAction {
 pub enum MonotoneTheme {
     Dark,
     Light,
+    Oled,
 }
 
 impl Default for MonotoneTheme {
@@ -49,10 +50,11 @@ pub struct LauncherSettings {
     pub auto_fullscreen: bool,
     /// Restore launcher window when the Minecraft process exits.
     pub restore_on_game_close: bool,
-    /// Strict monotone theme (Pure Dark or Crisp Paper Light).
+    /// Palette used by the launcher.
     pub theme: MonotoneTheme,
     pub accent_color: Option<String>,
     pub background_image: Option<String>,
+    pub custom_background_enabled: Option<bool>,
     pub background_blur: u8,
     /// Default memory allocation for newly created profiles (MB).
     pub default_memory_mb: u32,
@@ -74,6 +76,7 @@ impl Default for LauncherSettings {
             theme: MonotoneTheme::Dark,
             accent_color: None,
             background_image: None,
+            custom_background_enabled: None,
             background_blur: 0,
             default_memory_mb: 4096,
             concurrent_downloads: 24,

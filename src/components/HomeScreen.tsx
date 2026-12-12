@@ -8,11 +8,12 @@ import { loadShelves } from "./InstanceLibrary";
 
 type Destination = { profile: string; kind: "world" | "server"; name: string; target: string; icon?: string | null };
 
-export function HomeScreen({ profiles, playing, play, openProfiles }: {
+export function HomeScreen({ profiles, playing, play, openProfiles, openProfile }: {
   profiles: Profile[];
   playing: boolean;
   play: (profile: Profile, world?: string, server?: string) => void;
   openProfiles: () => void;
+  openProfile: (profile: Profile) => void;
 }) {
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [error, setError] = useState("");
@@ -67,13 +68,15 @@ export function HomeScreen({ profiles, playing, play, openProfiles }: {
       </div>
       {!recent.length && <p className="text-sm text-muted">Profiles you play will appear here.</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {recent.map(profile => <article key={profile.id} className="rounded-xl border border-border bg-surface p-4">
+        {recent.map(profile => <article key={profile.id} className="relative rounded-xl border border-border bg-surface p-4 hover:bg-elevated">
+          <button type="button" aria-label={`Open ${profile.name}`} onClick={() => openProfile(profile)}
+            className="absolute inset-0 rounded-xl focus-visible:ring-2 focus-visible:ring-accent" />
           <div className="flex items-center gap-2">
             <ProfileIcon icon={profile.icon} />
             <h3 className="truncate text-sm font-semibold">{profile.name}</h3>
           </div>
           <button type="button" aria-label={`Play ${profile.name}`} onClick={() => play(profile)}
-            className="mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-fg">Play</button>
+            className="relative mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-fg">Play</button>
         </article>)}
       </div>
     </section>

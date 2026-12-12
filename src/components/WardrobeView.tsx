@@ -510,6 +510,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                         <button
                           key={cape.id}
                           type="button"
+                          aria-pressed={selected}
                           onClick={async () => {
                             const reqId = ++wardrobeReqSeqRef.current;
                             try {
@@ -524,17 +525,17 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           }}
                           className={`p-2.5 rounded-xl border transition-colors flex flex-col items-center gap-2 ${
                             selected
-                              ? "border-fg bg-elevated"
+                              ? "border-accent bg-elevated"
                               : "border-border bg-surface hover:border-fg/40"
                           }`}
                         >
-                          <div className="w-12 h-12 rounded-lg overflow-hidden bg-elevated border border-border flex items-center justify-center">
+                          <div className="relative aspect-[10/16] w-14 overflow-hidden rounded-md bg-elevated">
                             {cape.url ? (
                               <img
                                 src={cape.url}
                                 alt={cape.alias}
-                                className="w-12 h-12 object-contain"
-                                style={{ imageRendering: "pixelated" }}
+                                className="absolute max-w-none [image-rendering:pixelated]"
+                                style={{ width: "640%", height: "200%", left: "-10%", top: "-6.25%" }}
                               />
                             ) : (
                               <span className="text-[10px] font-mono text-muted">
