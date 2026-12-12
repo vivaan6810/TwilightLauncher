@@ -325,12 +325,13 @@ pub struct CrashDiagnosis {
     pub title: String,
     pub summary: String,
     pub suggested_fix: String,
-    // Keep these public Rust fields for compatibility while withholding raw diagnostics from the UI.
-    #[serde(skip_serializing, default)]
+}
+
+/// Optional structured diagnostics kept separate so CrashDiagnosis struct literals remain compatible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrashDiagnosisDetails {
     pub root_cause: String,
-    #[serde(skip_serializing, default)]
     pub fix_action_code: Option<String>,
-    #[serde(skip_serializing, default)]
     pub sanitized_log_excerpt: String,
 }
 
