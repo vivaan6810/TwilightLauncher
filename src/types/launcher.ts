@@ -4,7 +4,7 @@ export type WindowLaunchAction =
   | "minimize_to_tray"
   | "close";
 
-export type MonotoneTheme = "dark" | "light";
+export type MonotoneTheme = "dark" | "light" | "oled";
 
 export type ModLoaderKind = "none" | "fabric" | "quilt" | "neoforge" | "forge";
 
@@ -38,6 +38,7 @@ export interface LauncherSettings {
   accent_color?: string | null;
   background_image?: string | null;
   background_blur?: number;
+  custom_background_enabled?: boolean | null;
   default_memory_mb: number;
   concurrent_downloads: number;
   global_jvm_args: string[];

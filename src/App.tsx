@@ -249,7 +249,8 @@ export const App: React.FC = () => {
 
   return (
     <div className="launcher-shell launcher-reveal relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
-      {state.settings.background_image && (
+      <div aria-hidden="true" className="launcher-accent-line" />
+      {(state.settings.custom_background_enabled ?? Boolean(state.settings.background_image)) && state.settings.background_image && (
         <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" aria-hidden="true">
           <img src={state.settings.background_image} alt="" className="h-full w-full object-cover"
             style={{ filter: `blur(${Math.min(32, Math.max(0, state.settings.background_blur ?? 0))}px)`, transform: "scale(1.12)" }} />
@@ -352,7 +353,12 @@ export const App: React.FC = () => {
             <Suspense fallback={<span role="status">Loading…</span>}><div className="max-w-5xl mx-auto">
               {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
                 play={(profile, world, server) => void handleLaunch(profile, world, server)}
-                openProfiles={() => setScreen("profiles")} />}
+                openProfiles={() => setScreen("profiles")}
+                openProfile={profile => {
+                  setSelectedProfileId(profile.id);
+                  setProfileInitialTab("overview");
+                  setScreen("profile");
+                }} />}
               {screen === "profiles" && (
                 <StartScreen
                   profiles={state.profiles}
@@ -506,7 +512,8 @@ export const App: React.FC = () => {
         onToggleTheme={() =>
           void handleSaveSettings({
             ...state.settings,
-            theme: state.settings.theme === "dark" ? "light" : "dark",
+            theme: state.settings.theme === "light" ? "dark" : "light",
+            custom_background_enabled: false,
           })
         }
       />

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { readProfileImage } from "../lib/profileImage";
 import type { Profile } from "../types/launcher";
+import { ProfileIconPicker } from "./ProfileIconPicker";
 
 export function ProfileArtwork({ profile, onSave }: {
   profile: Profile;
@@ -10,28 +11,25 @@ export function ProfileArtwork({ profile, onSave }: {
   latest.current = profile;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function update(field: "icon" | "banner_screenshot", file?: File) {
+  async function update(file?: File) {
     setBusy(true);
     setError("");
     try {
-      const value = file ? await readProfileImage(file, field === "icon" ? 128 : 1600) : field === "icon" ? "cube" : null;
-      await onSave({ ...latest.current, [field]: value });
+      const value = file ? await readProfileImage(file, 1600) : null;
+      await onSave({ ...latest.current, banner_screenshot: value });
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
   return <div className="space-y-3 p-4">
-    {(["icon", "banner_screenshot"] as const).map(field => {
-      const label = field === "icon" ? "Profile icon" : "Profile banner";
-      const custom = field === "icon" ? profile.icon.startsWith("data:image/") : !!profile.banner_screenshot;
-      return <div key={field} className="flex flex-wrap items-center gap-3 text-xs">
-        <label className="flex flex-wrap items-center gap-3">{label}
+    <ProfileIconPicker icon={profile.icon} disabled={busy} onChange={icon => onSave({ ...latest.current, icon })} />
+    <div className="flex flex-wrap items-center gap-3 text-xs">
+        <label className="flex flex-wrap items-center gap-3">Profile banner
           <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
             className="max-w-full file:rounded-lg file:bg-elevated file:px-3 file:py-2 file:text-fg"
-            onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void update(field, file); }} />
+            onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void update(file); }} />
         </label>
-        {custom && <button type="button" disabled={busy} onClick={() => void update(field)}>Reset {field === "icon" ? "icon" : "banner"}</button>}
-      </div>;
-    })}
+        {profile.banner_screenshot && <button type="button" disabled={busy} onClick={() => void update()}>Reset banner</button>}
+    </div>
     {error && <p role="alert" className="text-xs">{error}</p>}
   </div>;
 }

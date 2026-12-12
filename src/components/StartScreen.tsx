@@ -1,5 +1,6 @@
 import { InstanceLibrary } from "./InstanceLibrary";
 import { ProfileIcon } from "./ProfileIcon";
+import { ProfileIconPicker } from "./ProfileIconPicker";
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -60,6 +61,7 @@ export const StartScreen: React.FC<Props> = ({
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const [newIcon, setNewIcon] = useState("cube");
   const [newVersion, setNewVersion] = useState(releaseVersions[0]?.id ?? "");
   const [newLoader, setNewLoader] = useState<ModLoaderKind | "horizon">("none");
 
@@ -82,7 +84,7 @@ export const StartScreen: React.FC<Props> = ({
     const created: Profile = {
       id: `prof-${Date.now()}`,
       name: newName.trim() || (newLoader === "horizon" ? "Horizon Rust Edition" : `Minecraft ${newVersion}`),
-      icon: "cube",
+      icon: newIcon,
       banner_screenshot: null,
       mc_version: newLoader === "horizon" ? "Horizon" : newVersion,
       horizon: newLoader === "horizon",
@@ -101,6 +103,7 @@ export const StartScreen: React.FC<Props> = ({
       await onCreateProfile(created);
       setCreating(false);
       setNewName("");
+      setNewIcon("cube");
       setNewLoader("none");
     } catch (err) {
       setCreateError(String(err));
@@ -259,6 +262,7 @@ export const StartScreen: React.FC<Props> = ({
                       />
                     </div>
 
+                    <ProfileIconPicker icon={newIcon} disabled={submitting} onChange={setNewIcon} />
                     {newLoader !== "horizon" && <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <label className="text-xs text-muted">Version</label>
