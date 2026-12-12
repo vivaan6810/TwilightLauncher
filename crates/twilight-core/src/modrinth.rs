@@ -463,7 +463,7 @@ pub async fn import_archive(
     Ok(Profile {
         id: profile_id,
         name: custom_profile_name.unwrap_or(index.name),
-        icon: "layers".to_string(),
+        icon: "crafting-table".to_string(),
         banner_screenshot: None,
         mc_version,
         loader,

@@ -208,10 +208,12 @@ mod tests {
     #[test]
     fn crash_doctor_identifies_oom_and_missing_fabric_api() {
         let oom = crash_doctor::analyze_crash_log("java.lang.OutOfMemoryError: Java heap space");
-        assert_eq!(oom.fix_action_code.as_deref(), Some("bump_ram_2048"));
+        assert_eq!(oom.title, "Out of Allocated RAM");
+        assert!(oom.suggested_fix.contains("allocated RAM"));
 
         let fab = crash_doctor::analyze_crash_log("Mod sodium requires fabric-api 0.100.0 or later (missing)");
-        assert_eq!(fab.fix_action_code.as_deref(), Some("install_fabric_api"));
+        assert_eq!(fab.title, "Missing Required Dependency: Fabric API");
+        assert!(fab.suggested_fix.contains("Fabric API"));
     }
 
     #[test]

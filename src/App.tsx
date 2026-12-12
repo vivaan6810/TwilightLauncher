@@ -171,12 +171,15 @@ export const App: React.FC = () => {
     };
 
     const report = async (title: string, detail: string) => {
-      const failure: LaunchFailure = { title, profile: profile.name, detail };
+      const failure: LaunchFailure = { id: crypto.randomUUID(), title, profile: profile.name, profileId: profile.id };
       try {
         failure.logId = await invoke<string>("save_failure_log", {
           content: [new Date().toISOString(), profile.name, ...tail, detail].join("\n")
         });
       } catch (err) { failure.logError = "Could not save the local log: " + String(err); }
+      try {
+        failure.diagnosis = await LauncherBridge.diagnoseCrash([...tail, detail].join("\n"));
+      } catch { /* Keep the crash dialog useful when analysis is unavailable. */ }
       setFailures(previous => [...previous, failure]);
     };
     try {
@@ -188,7 +191,7 @@ export const App: React.FC = () => {
       appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
         if (exitCode === null) showToast(`${profile.name} stopped`);
-        else if (exitCode !== 0) await report("Minecraft crashed", `The game exited unexpectedly (code ${exitCode}).`);
+        else if (exitCode !== 0) await report(profile.horizon ? "Rust Edition has crashed" : "Minecraft has crashed", `The game exited unexpectedly (code ${exitCode}).`);
         else showToast(`${profile.name} exited`);
         try {
           const latest = await LauncherBridge.getState();
@@ -197,7 +200,7 @@ export const App: React.FC = () => {
       }
     } catch (err) {
       appendLog(`Launch failed: ${err}`);
-      if (isTauriDesktop()) await report("Minecraft failed to launch", String(err));
+      if (isTauriDesktop()) await report(profile.horizon ? "Rust Edition failed to launch" : "Minecraft failed to launch", String(err));
       else showToast(String(err));
     } finally {
       launchingProfiles.current.delete(profile.id);
@@ -462,7 +465,7 @@ export const App: React.FC = () => {
                 />
               )}
 
-              {screen === "statistics" && <Statistics />}
+              {screen === "statistics" && <Statistics profiles={state.profiles} />}
               {screen === "saves" && <SavesView profiles={state.profiles} />}
               {screen === "settings" && (
                 <SettingsView
@@ -488,7 +491,7 @@ export const App: React.FC = () => {
       </div>
 
       {changelogOpen && <Changelog onClose={() => setChangelogOpen(false)} />}
-      {failures[0] && <CrashDialog key={failures[0].logId ?? failures[0].detail}
+      {failures[0] && <CrashDialog key={failures[0].id}
         failure={failures[0]} dismiss={() => setFailures(previous => previous.slice(1))}/>}
       {/* Command Palette */}
       <CommandPalette

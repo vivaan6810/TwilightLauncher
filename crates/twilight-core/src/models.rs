@@ -324,10 +324,7 @@ pub struct JavaRuntimeInfo {
 pub struct CrashDiagnosis {
     pub title: String,
     pub summary: String,
-    pub root_cause: String,
     pub suggested_fix: String,
-    pub fix_action_code: Option<String>,
-    pub sanitized_log_excerpt: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

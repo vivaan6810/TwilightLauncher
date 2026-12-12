@@ -136,6 +136,7 @@ mod tests {
         assert_eq!(fs::read(imported_dir.join("config/options.txt")).unwrap(), b"example");
         assert!(!imported_dir.join("saves/World").exists());
         assert_eq!(imported.mc_version, profile.mc_version);
+        assert_eq!(imported.icon, "crafting-table");
     }
 }
 

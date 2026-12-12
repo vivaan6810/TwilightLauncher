@@ -68,12 +68,22 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
       </div>
       {!recent.length && <p className="text-sm text-muted">Profiles you play will appear here.</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {recent.map(profile => <article key={profile.id} className="relative rounded-xl border border-border bg-surface p-4 hover:bg-elevated">
+        {recent.map(profile => <article key={profile.id} className="relative rounded-xl border border-border bg-surface p-4 hover:bg-elevated"
+          style={profile.banner_screenshot ? {
+            backgroundImage: `linear-gradient(#101113b8, #101113df), url("${profile.banner_screenshot}")`,
+            backgroundSize: "cover",
+            backgroundPosition: "center",
+          } : undefined}>
           <button type="button" aria-label={`Open ${profile.name}`} onClick={() => openProfile(profile)}
             className="absolute inset-0 rounded-xl focus-visible:ring-2 focus-visible:ring-accent" />
           <div className="flex items-center gap-2">
             <ProfileIcon icon={profile.icon} />
-            <h3 className="truncate text-sm font-semibold">{profile.name}</h3>
+            <span className="min-w-0 flex-1">
+              <h3 className="truncate text-sm font-semibold">{profile.name}</h3>
+              <span className="block truncate text-xs text-muted capitalize">
+                {profile.mc_version} · {profile.horizon ? "Rust Edition" : profile.loader === "none" ? "Vanilla" : profile.loader}
+              </span>
+            </span>
           </div>
           <button type="button" aria-label={`Play ${profile.name}`} onClick={() => play(profile)}
             className="relative mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-fg">Play</button>

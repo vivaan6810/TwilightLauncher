@@ -151,6 +151,16 @@ fn open_world_saves_folder(ctx: State<'_, AppContext>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn open_profile_logs_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let dir = ctx.paths.profile_dir(&profile.id).map_err(|e| e.to_string())?.join("logs");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot {
     for account in &mut snapshot.accounts {
         account.access_token = None;
@@ -350,6 +360,17 @@ async fn install_modrinth_to_profile_cmd(
     Ok(res)
 }
 
+const BUILTIN_PROFILE_ICONS: &[&str] = &[
+    "backpack", "beacon", "blue-shark", "bookshelf", "brown-bear", "cake", "campfire",
+    "chest", "cogwheel", "command-block", "cooking-pot", "couch", "crafting-table",
+    "creeper", "enchanting-table", "ender-chest", "ender-dragon", "engine", "fabric",
+    "forge", "image-2", "image-3", "image-4", "image-5", "image-6", "image-7",
+    "image-8", "image-9", "image-10", "image-11", "image-12", "image-13", "image-14",
+    "image-15", "image-16", "image-17", "image-18", "image-19", "image-20", "image-21",
+    "mr-pack", "quilt", "redstone-block", "sculk-sensor", "space-helmet", "sticky-piston",
+    "terminal", "tiny-potato", "zombie",
+];
+
 #[tauri::command]
 async fn install_modpack_new_profile_cmd(
     app: AppHandle,
@@ -382,7 +403,12 @@ async fn install_modpack_new_profile_cmd(
     .await
     .map_err(|e| e.to_string())?;
 
-    if let Some(icon) = icon.filter(|v| v.len() <= 2_000_000 && v.starts_with("data:image/")) { new_profile.icon = icon; }
+    if let Some(icon) = icon.filter(|value| {
+        value.len() <= 2_000_000
+            && (value.starts_with("data:image/") || BUILTIN_PROFILE_ICONS.contains(&value.as_str()))
+    }) {
+        new_profile.icon = icon;
+    }
     let new_profile = library::register(&ctx, new_profile)?;
 
     let _ = app.emit(
@@ -564,16 +590,6 @@ async fn install_portable_java_cmd(
 #[tauri::command]
 fn diagnose_crash_cmd(raw_log: String) -> CrashDiagnosis {
     twilight_core::crash_doctor::analyze_crash_log(&raw_log)
-}
-
-#[tauri::command]
-async fn share_crash_log_cmd(
-    ctx: State<'_, AppContext>,
-    raw_log: String,
-) -> Result<String, String> {
-    twilight_core::crash_doctor::upload_sanitized_log_to_mclogs(&ctx.http, &raw_log)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -762,7 +778,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             failure_logs::save_failure_log,
-            failure_logs::open_failure_log,
+            failure_logs::read_failure_log,
+            open_profile_logs_directory,
             horizon::horizon_action,
             horizon::sign_in_for_twilight,
             horizon::open_horizon_sign_in_page,
@@ -818,7 +835,6 @@ pub fn run() {
             list_available_java_majors_cmd,
             install_portable_java_cmd,
             diagnose_crash_cmd,
-            share_crash_log_cmd,
             stop_profile,
             launch_profile_cmd,
         ])
