@@ -18,6 +18,7 @@ pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn sign_in_for_twilight(ctx: State<'_, AppContext>, output: Channel<String>) -> Result<twilight_core::models::LauncherStateSnapshot, String> {
+    let _lifecycle = ctx.activity_guard()?;
     use twilight_core::models::{Account, AccountType, SkinVariant};
     let _guard = ctx.renewal.try_lock().map_err(|_| "Another Microsoft account request is in progress")?;
     let log = |line| { let _ = output.send(line); };
@@ -47,6 +48,7 @@ pub async fn sign_in_for_twilight(ctx: State<'_, AppContext>, output: Channel<St
 #[tauri::command]
 pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, action: Action,
     value: String, kind: String, world: Option<String>, output: Channel<String>) -> Result<serde_json::Value, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _lock = reserve_profile(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     if !profile.horizon { return Err("Select a Rust Edition profile".into()); }

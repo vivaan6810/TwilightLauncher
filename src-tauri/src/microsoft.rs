@@ -22,21 +22,26 @@ struct CapeDownloads {
     failures: usize,
 }
 
+fn validated_cape_texture_url(raw: &str) -> Option<reqwest::Url> {
+    let mut url = reqwest::Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str() != Some("textures.minecraft.net")
+        || !url.path().starts_with("/texture/")
+        || url.set_scheme("https").is_err()
+    {
+        return None;
+    }
+    Some(url)
+}
+
 async fn download_mojang_capes(capes: &[OfficialMojangCape], http: &Client) -> CapeDownloads {
     let mut downloads = tokio::task::JoinSet::new();
     let mut failures = capes.len().saturating_sub(32);
     for cape in capes.iter().take(32) {
-        let Ok(url) = reqwest::Url::parse(&cape.url) else {
+        let Some(url) = validated_cape_texture_url(&cape.url) else {
             failures += 1;
             continue;
         };
-        if url.scheme() != "https"
-            || url.host_str() != Some("textures.minecraft.net")
-            || !url.path().starts_with("/texture/")
-        {
-            failures += 1;
-            continue;
-        }
         let client = http.clone();
         let name = cape.alias.trim().chars().take(64).collect::<String>();
         downloads.spawn(async move {
@@ -246,6 +251,7 @@ pub async fn sign_in_microsoft(
     ctx: State<'_, AppContext>,
     attempt: String,
 ) -> Result<LauncherStateSnapshot, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let id = client_id(ctx.state.lock().map_err(|_| "Settings unavailable.")?.settings.microsoft_client_id.clone())?;
     let (sender, cancelled) = tokio::sync::oneshot::channel();
     *ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")? = Some((attempt.clone(), sender));
@@ -620,6 +626,7 @@ fn reusable_skin(account: &Account, skin: Option<&(String, SkinVariant)>, skins_
 #[tauri::command]
 pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) -> Result<LauncherStateSnapshot, CommandError> {
     use twilight_core::models::WardrobeAssetKind;
+    let _lifecycle = ctx.activity_guard().map_err(|error| CommandError::new("uninstall_in_progress", error))?;
     let _serial = ctx.skin_sync_lock.lock().await;
     load_keychain_tokens(&ctx, &account_id).await?;
     // This background read must not rotate credentials after an account switch.
@@ -720,6 +727,15 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cape_texture_urls_are_normalized_to_https_and_host_checked() {
+        let normalized = validated_cape_texture_url("http://textures.minecraft.net/texture/abc")
+            .unwrap();
+        assert_eq!(normalized.as_str(), "https://textures.minecraft.net/texture/abc");
+        assert!(validated_cape_texture_url("https://example.com/texture/abc").is_none());
+        assert!(validated_cape_texture_url("ftp://textures.minecraft.net/texture/abc").is_none());
+    }
     use std::collections::HashMap;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
@@ -765,7 +781,7 @@ esac
         }];
         let ctx = AppContext {
             paths, http: reqwest::Client::new(), state: Mutex::new(state),
-            updating: Default::default(), microsoft: Mutex::new(None), renewal: tokio::sync::Mutex::new(()),
+            updating: Default::default(), lifecycle: Default::default(), uninstalling: std::sync::atomic::AtomicBool::new(false), microsoft: Mutex::new(None), renewal: tokio::sync::Mutex::new(()),
             active_games: Mutex::new(HashMap::new()), profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()), skin_sync_lock: tokio::sync::Mutex::new(()),
             java_sessions: Mutex::new(HashMap::new()), skin_sync_seq: Mutex::new(HashMap::new()),

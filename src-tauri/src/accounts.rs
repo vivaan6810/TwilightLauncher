@@ -12,6 +12,7 @@ pub(crate) fn create_offline_account_cmd(
     username: String,
     external_yggdrasil_url: Option<String>,
 ) -> Result<LauncherStateSnapshot, CommandError> {
+    let _lifecycle = ctx.activity_guard().map_err(|error| CommandError::new("uninstall_in_progress", error))?;
     let mut acct = twilight_core::auth::create_offline_account(&username);
     acct.external_yggdrasil_url = external_yggdrasil_url;
 
@@ -29,6 +30,7 @@ pub(crate) fn set_active_account(
     ctx: State<'_, AppContext>,
     account_id: String,
 ) -> Result<LauncherStateSnapshot, CommandError> {
+    let _lifecycle = ctx.activity_guard().map_err(|error| CommandError::new("uninstall_in_progress", error))?;
     let mut attempt = ctx.microsoft.lock().map_err(|_| "Sign-in unavailable.")?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     if !guard.accounts.iter().any(|a| a.id == account_id) { return Err(CommandError::account_removed()); }
@@ -90,6 +92,7 @@ pub(crate) async fn remove_account(
     ctx: State<'_, AppContext>,
     account_id: String,
 ) -> Result<LauncherStateSnapshot, CommandError> {
+    let _lifecycle = ctx.activity_guard().map_err(|error| CommandError::new("uninstall_in_progress", error))?;
     let _skin_sync = ctx.skin_sync_lock.lock().await;
     let _renewal = ctx.renewal.lock().await;
     let linked_uuid = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);

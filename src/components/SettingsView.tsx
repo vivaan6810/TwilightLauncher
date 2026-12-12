@@ -8,6 +8,7 @@ import { BackgroundSettings } from "./BackgroundSettings";
 import { RubberSegment } from "./RubberSegment";
 import { SquishSwitch } from "./SquishSwitch";
 import { Check, Download, Plus, Trash2 } from "lucide-react";
+import { UninstallDialog } from "./UninstallDialog";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
   type Account,
@@ -48,6 +49,7 @@ export const SettingsView: React.FC<Props> = ({
     if (!isTauriDesktop()) return;
     let active = true;
     void invoke<string>("launcher_platform").then(value => { if (active) setPlatform(value); }).catch(() => {});
+    void invoke<boolean>("can_uninstall_launcher").then(value => { if (active) setCanUninstall(value); }).catch(() => {});
     return () => { active = false; };
   }, []);
   const [javas, setJavas] = useState<JavaRuntimeInfo[]>([]);
@@ -60,6 +62,9 @@ export const SettingsView: React.FC<Props> = ({
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
   const [canRestorePreviousVersion, setCanRestorePreviousVersion] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const [canUninstall, setCanUninstall] = useState(false);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
+  const [uninstallBusy, setUninstallBusy] = useState(false);
   const restoreAvailabilityRevision = useRef(0);
 
   useEffect(() => {
@@ -144,6 +149,21 @@ export const SettingsView: React.FC<Props> = ({
       try { onStateChange(await LauncherBridge.getState()); } catch { /* Retain the last known state. */ }
     } finally {
       setBusyAccountId(null);
+    }
+  };
+
+  const handleUninstall = async (deleteData: boolean) => {
+    if (uninstallBusy) return;
+    setUninstallBusy(true);
+    try {
+      await invoke("uninstall_launcher", { deleteData });
+      if (deleteData) {
+        try { localStorage.clear(); sessionStorage.clear(); } catch { /* Browser storage may be unavailable. */ }
+      }
+      onToast(deleteData ? "Uninstall started. Launcher data will be removed." : "Uninstall started. Launcher data will be kept.");
+    } catch (error) {
+      onToast(String(error));
+      setUninstallBusy(false);
     }
   };
 
@@ -410,6 +430,17 @@ export const SettingsView: React.FC<Props> = ({
           </div>}
         </div>
       </section>
+      {canUninstall && <section className="space-y-2">
+        <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Uninstall</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-5 py-4">
+          <span className="text-xs text-muted">Remove TwilightLauncher from this device.</span>
+          <button type="button" onClick={() => setUninstallOpen(true)}
+            className="rounded-lg border border-red-500/40 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/10">
+            Uninstall TwilightLauncher
+          </button>
+        </div>
+      </section>}
+      {uninstallOpen && <UninstallDialog busy={uninstallBusy} onClose={() => setUninstallOpen(false)} onConfirm={deleteData => void handleUninstall(deleteData)} />}
       {changelogOpen && <Changelog onClose={() => setChangelogOpen(false)} />}
     </div>
   );

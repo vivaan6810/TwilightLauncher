@@ -9,7 +9,7 @@ mod accounts;
 mod wardrobe;
 mod sisu;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak};
 use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -23,6 +23,21 @@ use twilight_core::paths::LauncherPaths;
 
 #[tauri::command]
 fn launcher_platform() -> &'static str { std::env::consts::OS }
+
+#[tauri::command]
+fn can_uninstall_launcher() -> bool { updates::can_uninstall_launcher() }
+
+#[tauri::command]
+async fn uninstall_launcher(ctx: State<'_, AppContext>, delete_data: bool) -> Result<(), String> {
+    updates::uninstall_launcher(&ctx, delete_data).await?;
+    if let Some(app) = ctx.app.get().cloned() {
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            app.exit(0);
+        });
+    }
+    Ok(())
+}
 
 #[tauri::command]
 async fn system_memory_mb() -> Option<u64> {
@@ -60,6 +75,9 @@ pub struct AppContext {
     pub state: Mutex<LauncherStateSnapshot>,
     renewal: tokio::sync::Mutex<()>,
     updating: tokio::sync::Mutex<()>,
+    /// Launches and update operations hold a read guard; uninstall takes exclusive access.
+    lifecycle: tokio::sync::RwLock<()>,
+    uninstalling: AtomicBool,
     microsoft: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
     active_games: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
@@ -73,6 +91,20 @@ pub struct AppContext {
     /// Messages for the user raised outside a command, collected by `take_launcher_notices`.
     pub notices: Mutex<Vec<String>>,
     pub app: std::sync::OnceLock<AppHandle>,
+}
+
+impl AppContext {
+    /// Reserve activity against uninstall and reject new work after uninstall has been scheduled.
+    pub(crate) fn activity_guard(&self) -> Result<tokio::sync::RwLockReadGuard<'_, ()>, String> {
+        if self.uninstalling.load(Ordering::Acquire) {
+            return Err("Uninstall is in progress.".into());
+        }
+        let guard = self.lifecycle.try_read().map_err(|_| "Uninstall is in progress.")?;
+        if self.uninstalling.load(Ordering::Acquire) {
+            return Err("Uninstall is in progress.".into());
+        }
+        Ok(guard)
+    }
 }
 
 /// Queue a message for the user and tell the window to collect it.
@@ -113,6 +145,7 @@ fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
 
 #[tauri::command]
 async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let activity = reserve_profile(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
@@ -132,6 +165,7 @@ async fn list_world_saves(ctx: State<'_, AppContext>) -> Result<Vec<twilight_cor
 
 #[tauri::command]
 async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let activity = reserve_profile(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
@@ -208,6 +242,7 @@ fn update_launcher_settings(
     settings: LauncherSettings,
     previous: Option<LauncherSettings>,
 ) -> Result<LauncherSettings, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     let mut next = guard.clone();
     next.settings = if let Some(previous) = previous {
@@ -226,6 +261,7 @@ fn upsert_profile(
     ctx: State<'_, AppContext>,
     profile: Profile,
 ) -> Result<Vec<Profile>, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile.id)?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     twilight_core::library::validate_settings_source(&profile, &guard.profiles).map_err(|e| e.to_string())?;
@@ -246,6 +282,7 @@ fn delete_profile(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<Vec<Profile>, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     if !guard.profiles.iter().any(|profile| profile.id == profile_id) {
@@ -317,6 +354,7 @@ async fn install_modrinth_to_profile_cmd(
     kind: ModrinthContentKind,
     datapack_target: Option<DatapackInstallTarget>,
 ) -> Result<Vec<String>, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let profile = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -379,6 +417,7 @@ async fn install_modpack_new_profile_cmd(
     custom_name: Option<String>,
     icon: Option<String>,
 ) -> Result<Profile, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let default_ram = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         guard.settings.default_memory_mb
@@ -441,6 +480,7 @@ fn explorer_create_dir(
     profile_id: String,
     relative_dir: String,
 ) -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::create_profile_subfolder(&ctx.paths, &profile_id, &relative_dir)
         .map_err(|e| e.to_string())
@@ -454,6 +494,7 @@ fn explorer_upload_file(
     file_name: String,
     base64_bytes: String,
 ) -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
     let bytes = base64::engine::general_purpose::STANDARD
@@ -476,6 +517,7 @@ fn explorer_extract_archive(
     profile_id: String,
     archive_relative_path: String,
 ) -> Result<usize, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::extract_archive_inside_profile(
         &ctx.paths,
@@ -493,6 +535,7 @@ fn explorer_rename_or_move(
     from_rel: String,
     to_rel: String,
 ) -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::rename_or_move_profile_entry(&ctx.paths, &profile_id, &from_rel, &to_rel)
         .map_err(|e| e.to_string())
@@ -504,6 +547,7 @@ fn explorer_delete_entry(
     profile_id: String,
     relative_path: String,
 ) -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::delete_profile_entry(&ctx.paths, &profile_id, &relative_path)
         .map_err(|e| e.to_string())
@@ -526,6 +570,7 @@ fn config_write_text(
     relative_path: String,
     content: String,
 ) -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     twilight_core::files::write_profile_text_file(&ctx.paths, &profile_id, &relative_path, &content)
         .map_err(|e| e.to_string())
@@ -564,6 +609,7 @@ async fn install_portable_java_cmd(
     ctx: State<'_, AppContext>,
     major_version: u32,
 ) -> Result<JavaRuntimeInfo, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _ = app.emit(
         "twilight://island",
         IslandEventPayload {
@@ -610,6 +656,7 @@ async fn launch_profile_cmd(
     world: Option<String>,
     server: Option<String>,
 ) -> Result<Option<i32>, String> {
+    let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -753,6 +800,8 @@ pub fn run() {
             http,
             state: Mutex::new(initial_state),
             updating: Default::default(),
+            lifecycle: Default::default(),
+            uninstalling: AtomicBool::new(false),
             microsoft: Mutex::new(None),
             renewal: tokio::sync::Mutex::new(()),
             active_games: Mutex::new(HashMap::new()),
@@ -796,6 +845,8 @@ pub fn run() {
             updates::install_update,
             updates::can_restore_appimage,
             updates::restore_appimage,
+            can_uninstall_launcher,
+            uninstall_launcher,
             system_memory_mb,
             launcher_platform,
             save_world,

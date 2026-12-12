@@ -127,6 +127,63 @@ pub async fn remove(ctx: &AppContext, account_id: &str) {
     }
 }
 
+/// Remove every keychain entry owned by this installation before its data directory is deleted.
+pub async fn forget_all(ctx: &AppContext) -> Result<Vec<(String, Tokens)>, String> {
+    // Serialize the account snapshot, key reads and deletions with sign-in/token migration so no
+    // credential can be created after the list of keys to clear has been collected.
+    let _keychain = ctx.keychain_lock.lock().await;
+    let mut ids: std::collections::HashSet<String> = ctx.state.lock()
+        .map_err(|_| "Accounts unavailable.")?
+        .accounts.iter()
+        .filter(|account| eligible(account))
+        .map(|account| account.id.clone())
+        .collect();
+    ids.extend(pending_cleanup(ctx));
+
+    // Read all entries before deleting any. If a later delete fails, restore prior entries so the
+    // launcher never keeps account rows whose credentials were partially erased.
+    let mut saved = Vec::new();
+    for id in ids {
+        if let Some(tokens) = load(ctx.secrets.as_ref(), &id).await? {
+            saved.push((id, tokens));
+        }
+    }
+    let mut removed: Vec<(String, Tokens)> = Vec::new();
+    for (id, tokens) in saved {
+        match forget(ctx.secrets.as_ref(), &id).await {
+            Ok(()) => removed.push((id, tokens)),
+            Err(error) => {
+                let mut rollback_error = None;
+                for (key, value) in &removed {
+                    if let Err(reason) = save(ctx.secrets.as_ref(), key, value).await {
+                        rollback_error.get_or_insert(reason);
+                    }
+                }
+                let detail = rollback_error.map(|reason| format!(" Credential rollback also failed: {reason}"))
+                    .unwrap_or_default();
+                return Err(format!("Could not clear saved sign-ins from the system keychain: {error}.{detail}"));
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// Restore entries removed by `forget_all` when uninstall could not be scheduled.
+pub async fn restore_all(ctx: &AppContext, entries: &[(String, Tokens)]) -> Result<(), String> {
+    let _keychain = ctx.keychain_lock.lock().await;
+    let mut failures = Vec::new();
+    for (id, tokens) in entries {
+        if let Err(error) = save(ctx.secrets.as_ref(), id, tokens).await {
+            failures.push(format!("{id}: {error}"));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Could not restore every saved sign-in: {}", failures.join("; ")))
+    }
+}
+
 fn cleanup_file(ctx: &AppContext) -> std::path::PathBuf {
     ctx.paths.root.join("keychain-cleanup")
 }
