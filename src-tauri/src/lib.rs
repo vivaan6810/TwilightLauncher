@@ -25,6 +25,21 @@ use twilight_core::paths::LauncherPaths;
 fn launcher_platform() -> &'static str { std::env::consts::OS }
 
 #[tauri::command]
+fn can_uninstall_launcher() -> bool { updates::can_uninstall_launcher() }
+
+#[tauri::command]
+async fn uninstall_launcher(ctx: State<'_, AppContext>, delete_data: bool) -> Result<(), String> {
+    updates::uninstall_launcher(&ctx, delete_data).await?;
+    if let Some(app) = ctx.app.get().cloned() {
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            app.exit(0);
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn system_memory_mb() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
@@ -796,6 +811,8 @@ pub fn run() {
             updates::install_update,
             updates::can_restore_appimage,
             updates::restore_appimage,
+            can_uninstall_launcher,
+            uninstall_launcher,
             system_memory_mb,
             launcher_platform,
             save_world,

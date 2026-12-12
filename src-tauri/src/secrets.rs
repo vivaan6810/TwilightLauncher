@@ -127,6 +127,23 @@ pub async fn remove(ctx: &AppContext, account_id: &str) {
     }
 }
 
+/// Remove every keychain entry owned by this installation before its data directory is deleted.
+pub async fn forget_all(ctx: &AppContext) -> Result<(), String> {
+    let mut ids: std::collections::HashSet<String> = ctx.state.lock()
+        .map_err(|_| "Accounts unavailable.")?
+        .accounts.iter()
+        .filter(|account| account.secrets_in_keychain)
+        .map(|account| account.id.clone())
+        .collect();
+    ids.extend(pending_cleanup(ctx));
+    let _keychain = ctx.keychain_lock.lock().await;
+    for id in ids {
+        forget(ctx.secrets.as_ref(), &id).await
+            .map_err(|error| format!("Could not clear a saved sign-in from the system keychain: {error}"))?;
+    }
+    Ok(())
+}
+
 fn cleanup_file(ctx: &AppContext) -> std::path::PathBuf {
     ctx.paths.root.join("keychain-cleanup")
 }

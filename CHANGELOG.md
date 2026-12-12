@@ -6,6 +6,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 
 ### Added
 - Microsoft cape artwork is saved to the local Wardrobe for manual use on offline accounts.
+- Settings offers uninstall options to retain launcher data or delete it along with saved sign-ins.
 
 ### Fixed
 - Offline cape and skin launches always use TwilightLauncher’s embedded Yggdrasil server.

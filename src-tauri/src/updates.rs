@@ -3,7 +3,7 @@ use reqwest::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{io::{Read, Write}, path::{Path, PathBuf}, time::Duration};
+use std::{io::{Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 use tauri::{
     utils::{config::BundleType, platform::bundle_type},
     State,
@@ -61,6 +61,131 @@ fn installed() -> Option<Package> {
 fn image_path() -> Option<PathBuf> {
     let path = PathBuf::from(std::env::var_os("APPIMAGE")?);
     (path.is_absolute() && path.is_file()).then_some(path)
+}
+
+pub fn can_uninstall_launcher() -> bool {
+    installed().is_some()
+}
+
+fn validated_data_root(root: &Path) -> Result<PathBuf, String> {
+    let metadata = std::fs::symlink_metadata(root)
+        .map_err(|error| format!("Could not inspect launcher data: {error}"))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("The launcher data directory is not a safe directory to remove.".into());
+    }
+    let name = root.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    if !name.eq_ignore_ascii_case("TwilightLauncher") || root.parent().is_none() {
+        return Err("The launcher data directory failed its safety check; nothing was deleted.".into());
+    }
+    root.canonicalize().map_err(|error| format!("Could not resolve launcher data: {error}"))
+}
+
+fn launch_detached(mut command: Command) -> Result<(), String> {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command.spawn().map(|_| ()).map_err(|error| format!("Could not start the system uninstaller: {error}"))
+}
+
+#[cfg(target_os = "linux")]
+fn schedule_linux_uninstall(package: Package, delete_data: bool, data: &Path) -> Result<(), String> {
+    let erase = if delete_data { "1" } else { "0" };
+    let data = data.to_string_lossy().into_owned();
+    match package {
+        Package::Image => {
+            let image = image_path().ok_or("Could not locate the AppImage file.")?;
+            let backup = previous_image(&image).to_string_lossy().into_owned();
+            let lock = image_sidecar(&image, ".update-lock").to_string_lossy().into_owned();
+            let script = "pid=$1; image=$2; backup=$3; lock=$4; erase=$5; data=$6\nwhile kill -0 \"$pid\" 2>/dev/null; do sleep 1; done\nrm -f -- \"$image\" \"$backup\" \"$lock\" || exit 1\nif [ \"$erase\" = 1 ]; then rm -rf -- \"$data\"; fi";
+            let pid = std::process::id().to_string();
+            let image = image.to_string_lossy().into_owned();
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c").arg(script).arg("twilight-uninstall").arg(pid)
+                .arg(image).arg(backup).arg(lock).arg(erase).arg(data);
+            launch_detached(command)
+        }
+        Package::Deb | Package::Rpm => {
+            let remove = match package {
+                Package::Deb => "pkexec dpkg --remove twilight-launcher",
+                Package::Rpm => "pkexec rpm -e twilight-launcher",
+                _ => unreachable!(),
+            };
+            let script = format!("{remove}\nstatus=$?\n[ $status -eq 0 ] || exit $status\nif [ \"$1\" = 1 ]; then rm -rf -- \"$2\"; fi");
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c").arg(script).arg("twilight-uninstall").arg(erase).arg(data);
+            launch_detached(command)
+        }
+        _ => Err("This Linux installation type is not supported by the uninstaller.".into()),
+    }
+}
+
+#[cfg(windows)]
+fn powershell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+#[cfg(windows)]
+fn schedule_windows_uninstall(package: Package, delete_data: bool, data: &Path) -> Result<(), String> {
+    let pid = std::process::id();
+    let data_cleanup = if delete_data {
+        format!("Remove-Item -LiteralPath {} -Recurse -Force", powershell_quote(&data.to_string_lossy()))
+    } else { String::new() };
+    let script = match package {
+        Package::Portable => {
+            let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+            r#"$ErrorActionPreference='Stop'
+while (Get-Process -Id __PID__ -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }
+Remove-Item -LiteralPath __TARGET__ -Force
+__DATA_CLEANUP__"#
+                .replace("__PID__", &pid.to_string())
+                .replace("__TARGET__", &powershell_quote(&exe.to_string_lossy()))
+                .replace("__DATA_CLEANUP__", &data_cleanup)
+        }
+        Package::Nsis => {
+            let dir = std::env::current_exe().map_err(|error| error.to_string())?.parent()
+                .ok_or("Could not locate the installed launcher directory.")?.to_path_buf();
+            let uninstaller = ["uninstall.exe", "unins000.exe"].iter().map(|name| dir.join(name))
+                .find(|path| path.is_file()).ok_or("Could not locate the NSIS uninstaller.")?;
+            r#"$ErrorActionPreference='Stop'
+while (Get-Process -Id __PID__ -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }
+$p=Start-Process -FilePath __TARGET__ -ArgumentList '/S' -PassThru -Wait
+if ($p.ExitCode -eq 0) { __DATA_CLEANUP__ }"#
+                .replace("__PID__", &pid.to_string())
+                .replace("__TARGET__", &powershell_quote(&uninstaller.to_string_lossy()))
+                .replace("__DATA_CLEANUP__", &data_cleanup)
+        }
+        Package::Msi => {
+            r#"$ErrorActionPreference='Stop'
+while (Get-Process -Id __PID__ -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }
+$roots=@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+$entry=Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'TwilightLauncher' } | Select-Object -First 1
+$id=$entry.PSChildName
+if ($id -notmatch '^\{[0-9A-Fa-f-]{36}\}$') { exit 2 }
+$p=Start-Process -FilePath 'msiexec.exe' -Verb RunAs -ArgumentList @('/x',$id,'/qn','/norestart') -PassThru -Wait
+if ($p.ExitCode -in @(0,3010)) { __DATA_CLEANUP__ }"#
+                .replace("__PID__", &pid.to_string())
+                .replace("__DATA_CLEANUP__", &data_cleanup)
+        }
+        _ => return Err("This Windows installation type is not supported by the uninstaller.".into()),
+    };
+    let mut command = Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"])
+        .arg(script);
+    launch_detached(command)
+}
+
+pub async fn uninstall_launcher(ctx: &AppContext, delete_data: bool) -> Result<(), String> {
+    let package = installed().ok_or("Could not detect a supported installed launcher package.")?;
+    if !ctx.active_games.lock().map_err(|_| "Could not inspect running games.")?.is_empty() {
+        return Err("Close Minecraft before uninstalling TwilightLauncher.".into());
+    }
+    let data = if delete_data { validated_data_root(&ctx.paths.root)? } else { ctx.paths.root.clone() };
+    if delete_data { crate::secrets::forget_all(ctx).await?; }
+
+    #[cfg(target_os = "linux")]
+    { schedule_linux_uninstall(package, delete_data, &data) }
+    #[cfg(windows)]
+    { schedule_windows_uninstall(package, delete_data, &data) }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    { let _ = (package, delete_data, data); Err("Uninstall is not supported on this platform.".into()) }
 }
 
 fn matches_asset(name: &str, package: Package, arch: &str) -> bool {
@@ -369,6 +494,19 @@ mod tests {
         assert!(lock_image(&image).is_err());
         drop(first);
         assert!(lock_image(&image).is_ok());
+    }
+
+    #[test]
+    fn data_deletion_only_accepts_the_launcher_data_directory() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("TwilightLauncher");
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(validated_data_root(&root).unwrap(), root.canonicalize().unwrap());
+
+        let unrelated = parent.path().join("Minecraft");
+        std::fs::create_dir(&unrelated).unwrap();
+        assert!(validated_data_root(&unrelated).is_err());
+        assert!(validated_data_root(parent.path()).is_err());
     }
 
     #[test]
