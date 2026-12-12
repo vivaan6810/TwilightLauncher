@@ -1,4 +1,5 @@
 import { TwilightSignIn } from "./TwilightSignIn";
+import { Changelog } from "./Changelog";
 import { invoke } from "@tauri-apps/api/core";
 import { MicrosoftSignIn } from "./MicrosoftSignIn";
 import React, { useEffect, useState } from "react";
@@ -57,6 +58,26 @@ export const SettingsView: React.FC<Props> = ({
   const [offlineName, setOfflineName] = useState("");
   const [addingOffline, setAddingOffline] = useState(false);
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
+  const [canRestorePreviousVersion, setCanRestorePreviousVersion] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let active = true;
+    const updateAvailability = (event: Event) => {
+      if (event instanceof CustomEvent && typeof event.detail === "boolean") {
+        setCanRestorePreviousVersion(event.detail);
+      }
+    };
+    window.addEventListener("twilight:restore-availability", updateAvailability);
+    void invoke<boolean>("can_restore_appimage")
+      .then(value => { if (active) setCanRestorePreviousVersion(value); })
+      .catch(() => {});
+    return () => {
+      active = false;
+      window.removeEventListener("twilight:restore-availability", updateAvailability);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -360,6 +381,29 @@ export const SettingsView: React.FC<Props> = ({
           ))}
         </div>
       </section>}
+
+      <section className="space-y-2">
+        <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
+          Updates & Release Notes
+        </h3>
+        <div className="rounded-2xl bg-surface divide-y divide-border/40">
+          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-medium">Release notes</span>
+            <button type="button" onClick={() => setChangelogOpen(true)}
+              className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">
+              View changelog
+            </button>
+          </div>
+          {isTauriDesktop() && canRestorePreviousVersion && <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-medium">Previous AppImage backup available</span>
+            <button type="button" onClick={() => window.dispatchEvent(new Event("twilight:restore-previous-version"))}
+              className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">
+              Restore previous version
+            </button>
+          </div>}
+        </div>
+      </section>
+      {changelogOpen && <Changelog onClose={() => setChangelogOpen(false)} />}
     </div>
   );
 };

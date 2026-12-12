@@ -41,14 +41,22 @@ export function UpdatePrompt() {
     setDone(false);
     setError("");
   }
-  if (!update && !restore) return canRestore ? <button type="button"
-    className="fixed bottom-3 right-4 z-30 rounded-lg border border-border bg-surface px-3 py-2 text-xs"
-    onClick={() => {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("twilight:restore-availability", { detail: canRestore }));
+  }, [canRestore]);
+  useEffect(() => {
+    const openRestore = () => {
+      if (!canRestore) return;
       setRestore(true);
       void LauncherBridge.getState()
         .then(state => setKeychainAccounts(state.accounts.some(account => account.secrets_in_keychain)))
         .catch(() => setKeychainAccounts(false));
-    }}>Restore previous version</button> : null;
+    };
+    window.addEventListener("twilight:restore-previous-version", openRestore);
+    return () => window.removeEventListener("twilight:restore-previous-version", openRestore);
+  }, [canRestore]);
+
+  if (!update && !restore) return null;
 
   async function apply() {
     setBusy(true);
