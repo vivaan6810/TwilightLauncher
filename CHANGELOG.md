@@ -2,7 +2,7 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.6 (unreleased)
+## 1.2.5 (unreleased)
 
 ### Added
 - Settings offers uninstall options to retain launcher data or delete it along with saved sign-ins.
