@@ -1,8 +1,14 @@
 {
+  "1.2.5": {
+    "added": [
+      "Settings offers uninstall options to keep launcher data or remove it with saved sign-ins."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.2.4": {
     "added": [
-      "Microsoft cape artwork is saved to the local Wardrobe so offline accounts can select it later.",
-      "Settings offers uninstall options to keep launcher data or remove it with saved sign-ins."
+      "Microsoft cape artwork is saved to the local Wardrobe so offline accounts can select it later."
     ],
     "changed": [
       "Offline cape launches use TwilightLauncher’s embedded Yggdrasil server.",

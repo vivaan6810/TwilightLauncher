@@ -108,9 +108,10 @@ fn schedule_linux_uninstall(package: Package, delete_data: bool, data: &Path) ->
                 Package::Rpm => "pkexec rpm -e twilight-launcher",
                 _ => unreachable!(),
             };
-            let script = format!("{remove}\nstatus=$?\n[ $status -eq 0 ] || exit $status\nif [ \"$1\" = 1 ]; then rm -rf -- \"$2\"; fi");
+            let script = format!("pid=$1; erase=$2; data=$3\nwhile kill -0 \"$pid\" 2>/dev/null; do sleep 1; done\n{remove}\nstatus=$?\n[ $status -eq 0 ] || exit $status\nif [ \"$erase\" = 1 ]; then rm -rf -- \"$data\"; fi");
+            let pid = std::process::id().to_string();
             let mut command = Command::new("/bin/sh");
-            command.arg("-c").arg(script).arg("twilight-uninstall").arg(erase).arg(data);
+            command.arg("-c").arg(script).arg("twilight-uninstall").arg(pid).arg(erase).arg(data);
             launch_detached(command)
         }
         _ => Err("This Linux installation type is not supported by the uninstaller.".into()),

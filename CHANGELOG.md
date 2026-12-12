@@ -2,11 +2,15 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.2.4 (unreleased)
+## 1.2.5 (unreleased)
+
+### Added
+- Settings offers uninstall options to retain launcher data or delete it along with saved sign-ins.
+
+## 1.2.4
 
 ### Added
 - Microsoft cape artwork is saved to the local Wardrobe for manual use on offline accounts.
-- Settings offers uninstall options to retain launcher data or delete it along with saved sign-ins.
 
 ### Fixed
 - Offline cape and skin launches always use TwilightLauncher’s embedded Yggdrasil server.
