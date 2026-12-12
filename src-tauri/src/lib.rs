@@ -62,6 +62,7 @@ pub struct AppContext {
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
     pub skin_sync_lock: tokio::sync::Mutex<()>,
     pub skin_sync_seq: Mutex<std::collections::HashMap<String, u64>>,
+    pub java_sessions: Mutex<HashMap<String, microsoft::CachedJavaSession>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -315,9 +316,10 @@ async fn reconcile_pending_horizon_sign_out(app: AppHandle) {
     let _renewal = ctx.renewal.lock().await;
     if twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await.is_err()
         || twilight_core::horizon::sign_out(&ctx.paths, &uuid).await.is_err() { return; }
+    let id = format!("{}{uuid}", twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+    microsoft::forget_java_session(&ctx, Some(&id));
     let Ok(mut state) = ctx.state.lock() else { return };
     let mut next = state.clone();
-    let id = format!("{}{uuid}", twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
     next.accounts.retain(|account| account.id != id);
     if !next.accounts.iter().any(|account| account.active) {
         if let Some(first) = next.accounts.first_mut() { first.active = true; }
@@ -336,6 +338,7 @@ async fn remove_account(
     let _skin_sync = ctx.skin_sync_lock.lock().await;
     let _renewal = ctx.renewal.lock().await;
     let linked_uuid = account_id.strip_prefix(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+    microsoft::forget_java_session(&ctx, Some(&account_id));
     let (removed, removed_index, next) = {
         let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
         let removed_index = state.accounts.iter().position(|account| account.id == account_id)
@@ -467,9 +470,6 @@ async fn sync_latest_premium_skin(
     account_id: &str,
     my_seq: u64,
 ) -> Result<(), String> {
-    let account = microsoft::current_account(ctx, account_id).await?;
-    let token = account.access_token.ok_or("Reconnect your Microsoft account.")?;
-
     let upload_info = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let seq_map = ctx.skin_sync_seq.lock().map_err(|e| e.to_string())?;
@@ -499,18 +499,13 @@ async fn sync_latest_premium_skin(
                 "Skin selected locally, but reading local PNG for Mojang sync failed (select again to retry): {err}"
             )
         })?;
-        twilight_core::auth::upload_skin_to_mojang_premium(
-            &ctx.http,
-            &token,
-            png_bytes,
-            active_variant,
-        )
+        microsoft::with_java_session(ctx, account_id, "mojang_skin_upload", "uploading your skin", |token| {
+            let http = ctx.http.clone();
+            let png = png_bytes.clone();
+            async move { twilight_core::auth::upload_skin_to_mojang_premium(&http, &token, png, active_variant).await }
+        })
         .await
-        .map_err(|err| {
-            format!(
-                "Skin selected locally, but Mojang sync failed (select again to retry): {err}"
-            )
-        })?;
+        .map_err(|err| format!("Skin saved locally, but it was not applied to Minecraft yet. {err}"))?;
         let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
         let mut next = state.clone();
         if let Some(a) = next.accounts.iter_mut().find(|a| a.id == account_id) {
@@ -661,13 +656,19 @@ async fn select_official_cape_cmd(
     cape_id: Option<String>,
 ) -> Result<LauncherStateSnapshot, String> {
     let _serial = ctx.skin_sync_lock.lock().await;
-    let account = microsoft::current_account(&ctx, &account_id).await?;
-    let token = account.access_token.as_deref().ok_or("Microsoft session unavailable.")?;
-    twilight_core::auth::select_official_mojang_cape(&ctx.http, token, cape_id.as_deref())
-        .await.map_err(|e| e.to_string())?;
+    let action = if cape_id.is_some() { "changing your cape" } else { "hiding your cape" };
+    microsoft::with_java_session(&ctx, &account_id, "mojang_cape", action, |token| {
+        let http = ctx.http.clone();
+        let cape = cape_id.clone();
+        async move { twilight_core::auth::select_official_mojang_cape(&http, &token, cape.as_deref()).await }
+    })
+    .await?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     let mut next = guard.clone();
     let acct = next.accounts.iter_mut().find(|a| a.id == account_id).ok_or("Account removed.")?;
+    for cape in &mut acct.official_capes {
+        cape.state = if cape_id.as_deref() == Some(cape.id.as_str()) { "ACTIVE" } else { "INACTIVE" }.into();
+    }
     acct.official_cape_id = cape_id;
     *guard = next.clone();
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| format!("Cape updated on Minecraft. Could not save the local selection: {e}"))?;
@@ -1141,6 +1142,7 @@ pub fn run() {
             profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()),
             skin_sync_lock: tokio::sync::Mutex::new(()),
+            java_sessions: Mutex::new(HashMap::new()),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .setup(|app| {

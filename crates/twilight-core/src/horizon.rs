@@ -65,23 +65,126 @@ pub async fn sign_out(paths: &LauncherPaths, uuid: &str) -> Result<()> {
     command_task(helper_command(paths, account_home(paths))?, &["account", "sign-out", &uuid], &|_| {}).await
 }
 
-pub async fn java_access_token(paths: &LauncherPaths, uuid: &str) -> Result<String> {
+/// Why Horizon could not hand Twilight a Java session. Every message is safe to show:
+/// it never contains a token, a device code, or session-file contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionError {
+    /// Horizon needs a browser sign-in (Microsoft refused the saved sign-in).
+    SignInRequired,
+    /// Horizon could not confirm Java Edition ownership.
+    OwnershipRequired,
+    /// The sign-in is still saved, but this renewal failed (network, rate limit, busy).
+    Retry(String),
+    /// The helper itself failed or answered something Twilight does not understand.
+    Helper(String),
+}
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SignInRequired => f.write_str("Your linked Microsoft sign-in expired. Sign in again in Twilight Accounts."),
+            Self::OwnershipRequired => f.write_str("Horizon could not confirm Java Edition ownership for this account. Check it at minecraft.net, then try again."),
+            Self::Retry(reason) => write!(f, "Horizon could not renew the Java session right now ({reason}). Your linked account is still signed in; try again in a moment."),
+            Self::Helper(reason) => write!(f, "The Horizon helper could not provide a Java session: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+impl SessionError {
+    /// A short category for timing logs.
+    pub fn category(&self) -> &'static str {
+        match self {
+            Self::SignInRequired => "sign_in_required",
+            Self::OwnershipRequired => "ownership_required",
+            Self::Retry(_) => "retry",
+            Self::Helper(_) => "helper_error",
+        }
+    }
+}
+
+/// A Java access token handed over by Horizon, plus how long Twilight may reuse it.
+pub struct JavaSession {
+    pub access_token: String,
+    /// Unix seconds after which Twilight asks Horizon again. `None`: do not reuse.
+    pub reuse_until: Option<i64>,
+}
+
+/// Horizon renews its own token when less than an hour remains; reuse ends at the same point.
+const RENEW_BEFORE: i64 = 3600;
+
+fn safe_text(value: &str) -> String {
+    let clean: String = value.chars().filter(|c| !c.is_control()).take(200).collect();
+    let clean = clean.trim().trim_end_matches('.').to_owned();
+    if clean.is_empty() { "no reason given".into() } else { clean }
+}
+
+/// Reads `account session --json`: `{"session_file"}` on success, or `{"authentication": status}`
+/// when Horizon could not renew. Only the second carries a reason; it is public status text.
+fn session_reply(response: &serde_json::Value) -> Result<PathBuf, SessionError> {
+    if let Some(file) = response["session_file"].as_str().filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(file));
+    }
+    let status = &response["authentication"];
+    if !status.is_object() {
+        return Err(SessionError::Helper("unexpected session response".into()));
+    }
+    let message = safe_text(status["message"].as_str().unwrap_or_default());
+    Err(match status["state"].as_str().unwrap_or_default() {
+        "sign_in_required" => SessionError::SignInRequired,
+        "ownership_required" => SessionError::OwnershipRequired,
+        _ => SessionError::Retry(message),
+    })
+}
+
+fn read_session_file(home: &std::path::Path, path: PathBuf, uuid: uuid::Uuid) -> Result<String, SessionError> {
     use std::io::Read;
-    let uuid = uuid::Uuid::parse_str(uuid)?;
-    let home = account_home(paths);
-    let response = command_json(helper_command(paths, home.clone())?, &["account", "session", &uuid.simple().to_string()]).await?;
-    let path = PathBuf::from(response["session_file"].as_str()
-        .context("Horizon session unavailable. Sign in again in Twilight Accounts.")?);
-    let directory = home.join("sessions").canonicalize()?;
-    let path = path.canonicalize()?;
-    ensure!(path.parent() == Some(directory.as_path()) && path.is_file(), "Unexpected Horizon session location");
-    let file = std::fs::File::open(&path)?;
-    let session = serde_json::from_reader::<_, serde_json::Value>(file.take(16 * 1024));
-    std::fs::remove_file(&path)?;
-    let session = session.context("Invalid Horizon session file")?;
+    let helper = |reason: &str| SessionError::Helper(reason.into());
+    let directory = home.join("sessions").canonicalize().map_err(|_| helper("session folder missing"))?;
+    let path = path.canonicalize().map_err(|_| helper("session file missing"))?;
+    if path.parent() != Some(directory.as_path()) || !path.is_file() {
+        return Err(helper("unexpected session location"));
+    }
+    let file = std::fs::File::open(&path).map_err(|_| helper("could not open the session file"));
+    let session = file.and_then(|file| serde_json::from_reader::<_, serde_json::Value>(file.take(16 * 1024))
+        .map_err(|_| helper("invalid session file")));
+    let removed = std::fs::remove_file(&path);
+    let session = session?;
+    removed.map_err(|_| helper("could not remove the read-once session file"))?;
     let identity = session["uuid"].as_str().and_then(|value| uuid::Uuid::parse_str(value).ok());
-    ensure!(identity == Some(uuid), "Horizon returned a different account");
-    Ok(session["access_token"].as_str().filter(|value| !value.is_empty()).context("Horizon did not supply a Java session")?.to_owned())
+    if identity != Some(uuid) {
+        return Err(helper("Horizon returned a different account"));
+    }
+    session["access_token"].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
+        .ok_or_else(|| helper("the session did not include a Java token"))
+}
+
+/// Asks Horizon for a Java session. Horizon renews the account on every call (several Microsoft,
+/// Xbox and Minecraft requests), so callers should reuse the result until `reuse_until`.
+pub async fn java_session(paths: &LauncherPaths, uuid: &str) -> Result<JavaSession, SessionError> {
+    let uuid = uuid::Uuid::parse_str(uuid).map_err(|_| SessionError::Helper("invalid account ID".into()))?;
+    let id = uuid.simple().to_string();
+    let home = account_home(paths);
+    let command = helper_command(paths, home.clone()).map_err(|error| SessionError::Helper(safe_text(&error.to_string())))?;
+    let response = command_json(command, &["account", "session", &id]).await
+        .map_err(|error| SessionError::Helper(safe_text(&error.to_string())))?;
+    let access_token = read_session_file(&home, session_reply(&response)?, uuid)?;
+    // Public status only: expiry, never tokens. A failure here only disables reuse.
+    let reuse_until = match helper_command(paths, home) {
+        Ok(command) => command_json(command, &["account", "list"]).await.ok()
+            .and_then(|accounts| session_expiry(&accounts, uuid)).map(|expires| expires - RENEW_BEFORE),
+        Err(_) => None,
+    };
+    Ok(JavaSession { access_token, reuse_until })
+}
+
+fn session_expiry(accounts: &serde_json::Value, uuid: uuid::Uuid) -> Option<i64> {
+    let row = accounts["accounts"].as_array()?.iter().find(|row| {
+        row["uuid"].as_str().and_then(|value| uuid::Uuid::parse_str(value).ok()) == Some(uuid)
+    })?;
+    let status = &row["authentication"];
+    (status["state"] == "ready").then(|| status["expires_at"].as_i64()).flatten()
 }
 
 fn command(paths: &LauncherPaths, profile: &Profile) -> Result<Command> {
@@ -291,7 +394,7 @@ mod tests {
 set -eu
 case "$*" in
   "account sign-in") touch "$HORIZON_LAUNCHER_HOME/signed-in"; exit 0 ;;
-  "--json account list") test -f "$HORIZON_LAUNCHER_HOME/signed-in"; echo '{"owner":true,"accounts":[{"uuid":"00000000000000000000000000000001","name":"Player","selected":true}]}' ;;
+  "--json account list") test -f "$HORIZON_LAUNCHER_HOME/signed-in"; echo '{"owner":true,"accounts":[{"uuid":"00000000000000000000000000000001","name":"Player","selected":true,"authentication":{"state":"ready","expires_at":2000000000,"message":"Ready for online play"}}]}' ;;
   "--json account session "*)
     mkdir -p "$HORIZON_HOME/sessions"
     printf '{"uuid":"%s","access_token":"fixture-token"}' "$4" > "$HORIZON_HOME/sessions/test.json"
@@ -306,8 +409,59 @@ esac
         let profile = Profile { horizon: true, ..Profile::default() };
         paths.ensure_profile_layout(&profile.id)?;
         assert_eq!(json(&paths, &profile, &["account", "list"]).await?["owner"], true);
-        assert_eq!(java_access_token(&paths, &uuid).await?, "fixture-token");
+        let session = java_session(&paths, &uuid).await?;
+        assert_eq!(session.access_token, "fixture-token");
+        assert_eq!(session.reuse_until, Some(2_000_000_000 - RENEW_BEFORE));
         assert!(!account_home(&paths).join("sessions/test.json").exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn session_replies_are_classified_without_exposing_secrets() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().into())?;
+        let helpers = paths.tools_dir().join("horizon");
+        std::fs::create_dir_all(&helpers)?;
+        let helper = helpers.join("horizon-launcher");
+        std::fs::write(&helper, r#"#!/bin/sh
+set -eu
+mode="$(cat "$HORIZON_HOME/mode")"
+case "$mode" in
+  retry) echo '{"authentication":{"state":"retry","expires_at":null,"message":"Minecraft rate limit\u0007."}}' ;;
+  sign_in) echo '{"authentication":{"state":"sign_in_required","expires_at":null,"message":"Sign in again in your browser."}}' ;;
+  owner) echo '{"authentication":{"state":"ownership_required","expires_at":null,"message":"Check ownership."}}' ;;
+  crash) echo "helper broke" >&2; exit 3 ;;
+  garbage) echo '{"unexpected":true}' ;;
+  other)
+    case "$*" in
+      "--json account session "*)
+        mkdir -p "$HORIZON_HOME/sessions"
+        printf '{"uuid":"00000000000000000000000000000009","access_token":"secret-token"}' > "$HORIZON_HOME/sessions/s.json"
+        printf '{"session_file":"%s/sessions/s.json"}\n' "$HORIZON_HOME" ;;
+      *) echo '{"accounts":[]}' ;;
+    esac ;;
+esac
+"#)?;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::create_dir_all(account_home(&paths))?;
+        let uuid = "00000000000000000000000000000001";
+        let cases: [(&str, fn(&SessionError) -> bool); 6] = [
+            ("retry", |e| matches!(e, SessionError::Retry(reason) if reason == "Minecraft rate limit")),
+            ("sign_in", |e| *e == SessionError::SignInRequired),
+            ("owner", |e| *e == SessionError::OwnershipRequired),
+            ("crash", |e| matches!(e, SessionError::Helper(reason) if reason.contains("helper broke"))),
+            ("garbage", |e| matches!(e, SessionError::Helper(_))),
+            ("other", |e| matches!(e, SessionError::Helper(reason) if reason.contains("different account"))),
+        ];
+        for (mode, expected) in cases {
+            std::fs::write(account_home(&paths).join("mode"), mode)?;
+            let error = java_session(&paths, uuid).await.err().context("expected a session error")?;
+            assert!(expected(&error), "{mode}: {error:?}");
+            assert!(!error.to_string().contains("secret-token"));
+        }
+        assert!(!account_home(&paths).join("sessions/s.json").exists(), "the read-once file is removed even when rejected");
+        assert!(SessionError::Retry("x".into()).to_string().contains("still signed in"));
+        assert!(SessionError::SignInRequired.to_string().contains("Sign in again"));
         Ok(())
     }
 

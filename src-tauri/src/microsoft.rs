@@ -252,6 +252,124 @@ fn update_session(
     Ok(updated)
 }
 
+/// A Java token Horizon handed over for a linked account. Memory only: never saved to disk.
+pub struct CachedJavaSession {
+    uuid: String,
+    token: String,
+    reuse_until: i64,
+}
+
+/// Records how long one wardrobe stage took. Names and outcomes are fixed categories or HTTP
+/// statuses only: never tokens, session files, device codes, or response bodies.
+pub(crate) fn stage(name: &str, started: std::time::Instant, outcome: &str) {
+    eprintln!("[wardrobe] {name}: {outcome} in {} ms", started.elapsed().as_millis());
+}
+
+/// Forget the reusable Java session of one linked account (or all of them with `None`).
+pub fn forget_java_session(ctx: &AppContext, account_id: Option<&str>) {
+    if let Ok(mut sessions) = ctx.java_sessions.lock() {
+        match account_id {
+            Some(id) => { sessions.remove(id); }
+            None => sessions.clear(),
+        }
+    }
+}
+
+/// Horizon renews the whole Microsoft, Xbox and Minecraft chain every time it hands over a
+/// session (about six seconds), so the token is reused until Horizon itself would renew it.
+/// The caller holds `ctx.renewal`, so a sign-in, sign-out or removal cannot interleave.
+async fn linked_java_token(ctx: &AppContext, account: &Account) -> Result<String, String> {
+    let now = chrono::Utc::now().timestamp();
+    let cached = ctx.java_sessions.lock().map_err(|_| "Accounts unavailable.")?.get(&account.id)
+        .filter(|session| session.uuid == account.uuid && session.reuse_until > now)
+        .map(|session| session.token.clone());
+    if let Some(token) = cached {
+        eprintln!("[wardrobe] horizon_session: reused");
+        return Ok(token);
+    }
+    let started = std::time::Instant::now();
+    twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await
+        .map_err(|error| format!("The Horizon helper is unavailable: {error}"))?;
+    let session = match twilight_core::horizon::java_session(&ctx.paths, &account.uuid).await {
+        Ok(session) => session,
+        Err(error) => {
+            stage("horizon_session", started, error.category());
+            return Err(error.to_string());
+        }
+    };
+    stage("horizon_session", started, "ok");
+    let mut sessions = ctx.java_sessions.lock().map_err(|_| "Accounts unavailable.")?;
+    match session.reuse_until.filter(|until| *until > now) {
+        Some(reuse_until) => {
+            sessions.insert(account.id.clone(), CachedJavaSession {
+                uuid: account.uuid.clone(), token: session.access_token.clone(), reuse_until,
+            });
+        }
+        None => { sessions.remove(&account.id); }
+    }
+    Ok(session.access_token)
+}
+
+/// Turns a Mojang request failure into a safe message for `action` ("changing your cape").
+pub(crate) fn mojang_error(action: &str, error: &twilight_core::anyhow::Error) -> String {
+    let request = error.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>());
+    match request.and_then(reqwest::Error::status).map(|status| status.as_u16()) {
+        Some(401 | 403) => format!("Minecraft rejected the Java session while {action}. Try again; if it keeps failing, sign in again in Twilight Accounts."),
+        Some(429) => format!("Minecraft is limiting requests while {action}. Wait a minute and try again."),
+        Some(400) if action.contains("skin") => format!("Minecraft refused the image while {action} (HTTP 400). Use a 64×64 or 64×32 PNG skin."),
+        Some(400) => format!("Minecraft refused the request while {action} (HTTP 400)."),
+        Some(code) => format!("Minecraft could not finish {action} (HTTP {code}). Try again."),
+        None if request.is_some_and(reqwest::Error::is_timeout) => format!("Minecraft took too long to respond while {action}. Try again."),
+        None => format!("Could not reach Minecraft services while {action}."),
+    }
+}
+
+fn outcome(error: &twilight_core::anyhow::Error) -> String {
+    let request = error.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>());
+    match request.and_then(reqwest::Error::status) {
+        Some(status) => format!("http_{}", status.as_u16()),
+        None if request.is_some_and(reqwest::Error::is_timeout) => "timeout".into(),
+        None => "network_error".into(),
+    }
+}
+
+fn unauthorized(error: &twilight_core::anyhow::Error) -> bool {
+    error.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>())
+        .and_then(reqwest::Error::status).is_some_and(|status| status.as_u16() == 401)
+}
+
+/// Runs one Minecraft Services request with the account's Java session. A linked account whose
+/// reused token is rejected (401) asks Horizon for a fresh session once, then reports the error.
+pub(crate) async fn with_java_session<T, F, Fut>(ctx: &AppContext, account_id: &str, name: &str, action: &str, request: F)
+    -> Result<(Account, T), String>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = twilight_core::anyhow::Result<T>>,
+{
+    let mut retried = false;
+    loop {
+        let account = current_account(ctx, account_id).await?;
+        let token = account.access_token.clone().ok_or("Microsoft session unavailable. Sign in again in Twilight Accounts.")?;
+        let started = std::time::Instant::now();
+        match request(token).await {
+            Ok(value) => {
+                stage(name, started, "ok");
+                return Ok((account, value));
+            }
+            Err(error) => {
+                stage(name, started, &outcome(&error));
+                let linked = account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
+                if linked && !retried && unauthorized(&error) {
+                    forget_java_session(ctx, Some(account_id));
+                    retried = true;
+                    continue;
+                }
+                return Err(mojang_error(action, &error));
+            }
+        }
+    }
+}
+
 pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, String> {
     let _guard = ctx.renewal.lock().await;
     let mut account = ctx
@@ -264,9 +382,7 @@ pub async fn current_account(ctx: &AppContext, id: &str) -> Result<Account, Stri
         .cloned()
         .ok_or("Account unavailable.")?;
     if account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX) {
-        twilight_core::horizon::ensure_helper(&ctx.http, &ctx.paths, &|_| {}).await.map_err(|error| error.to_string())?;
-        account.access_token = Some(twilight_core::horizon::java_access_token(&ctx.paths, &account.uuid)
-            .await.map_err(|error| error.to_string())?);
+        account.access_token = Some(linked_java_token(ctx, &account).await?);
         return Ok(account);
     }
     if account.account_type == AccountType::Offline
@@ -336,14 +452,24 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
         .find(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft)
         .cloned().ok_or("Select an active Microsoft account.")?;
     let linked = account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
-    let linked_account = if linked { Some(current_account(&ctx, &account_id).await?) } else { None };
-    let session = linked_account.as_ref().unwrap_or(&account);
-    if session.access_expires_at.is_some_and(|expires| expires <= chrono::Utc::now().timestamp()) {
-        return Err("Reconnect your Microsoft account to refresh its wardrobe.".into());
+    if !linked {
+        if account.access_expires_at.is_some_and(|expires| expires <= chrono::Utc::now().timestamp()) {
+            return Err("Reconnect your Microsoft account to refresh its wardrobe.".into());
+        }
+        account.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
     }
-    let token = session.access_token.as_deref().ok_or("Reconnect your Microsoft account.")?;
-    let (uuid, _, capes, skin) = twilight_core::auth::fetch_mojang_premium_profile(&ctx.http, token)
-        .await.map_err(|_| "Could not refresh the Minecraft wardrobe.")?;
+    let read = |token: String| { let http = ctx.http.clone(); async move {
+        twilight_core::auth::fetch_mojang_premium_profile(&http, &token).await
+    } };
+    let (uuid, _, capes, skin) = if linked {
+        with_java_session(&ctx, &account_id, "mojang_profile", "loading your Minecraft profile", read).await?.1
+    } else {
+        let started = std::time::Instant::now();
+        let token = account.access_token.clone().unwrap_or_default();
+        let result = read(token).await;
+        stage("mojang_profile", started, result.as_ref().map_or_else(outcome, |_| "ok".into()).as_str());
+        result.map_err(|error| mojang_error("loading your Minecraft profile", &error))?
+    };
     if uuid != account.uuid { return Err("The Minecraft profile changed. Reconnect your account.".into()); }
     let mut texture = None;
     if let Some((url, variant)) = skin.filter(|_| !account.pending_skin_upload) {
@@ -352,13 +478,20 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
             return Err("Unexpected Minecraft texture address.".into());
         }
         url.set_scheme("https").map_err(|_| "Invalid texture address.")?;
-        let mut response = ctx.http.get(url).timeout(Duration::from_secs(15)).send().await
-            .and_then(|r| r.error_for_status()).map_err(|_| "Could not download the Minecraft skin.")?;
+        let started = std::time::Instant::now();
+        let mut response = match ctx.http.get(url).timeout(Duration::from_secs(15)).send().await.and_then(|r| r.error_for_status()) {
+            Ok(response) => response,
+            Err(error) => {
+                stage("mojang_texture", started, &outcome(&error.into()));
+                return Err("Could not download the Minecraft skin.".into());
+            }
+        };
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| "Incomplete Minecraft skin.")? {
             if bytes.len() + chunk.len() > 1024 * 1024 { return Err("Minecraft skin is too large.".into()); }
             bytes.extend_from_slice(&chunk);
         }
+        stage("mojang_texture", started, "ok");
         texture = Some((bytes, variant));
     }
     let _fs = ctx.wardrobe_fs_lock.lock().await;
@@ -385,4 +518,163 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *state = next.clone();
     Ok(crate::public_snapshot(next))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+    use twilight_core::paths::LauncherPaths;
+
+    const UUID: &str = "00000000000000000000000000000001";
+    const ID: &str = "horizon:00000000000000000000000000000001";
+
+    /// Each `account session` call hands over a new token (`token-1`, `token-2`, ...) after a short
+    /// delay, like Horizon's forced renewal. `HORIZON_HOME/mode` switches to a retry reply.
+    fn context() -> (tempfile::TempDir, AppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(root.path().into()).unwrap();
+        let helpers = paths.tools_dir().join("horizon");
+        std::fs::create_dir_all(&helpers).unwrap();
+        let helper = helpers.join("horizon-launcher");
+        std::fs::write(&helper, r#"#!/bin/sh
+set -eu
+case "$*" in
+  "--json account session "*)
+    if [ "$(cat "$HORIZON_HOME/mode" 2>/dev/null)" = retry ]; then
+      echo '{"authentication":{"state":"retry","expires_at":null,"message":"Could not reach Xbox Live."}}'; exit 0
+    fi
+    sleep 0.3
+    n=$(( $(cat "$HORIZON_HOME/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$HORIZON_HOME/calls"
+    mkdir -p "$HORIZON_HOME/sessions"
+    printf '{"uuid":"%s","access_token":"token-%s"}' "$4" "$n" > "$HORIZON_HOME/sessions/s$n.json"
+    printf '{"session_file":"%s/sessions/s%s.json"}\n' "$HORIZON_HOME" "$n" ;;
+  "--json account list")
+    echo '{"owner":true,"accounts":[{"uuid":"00000000000000000000000000000001","selected":true,"authentication":{"state":"ready","expires_at":4000000000,"message":"Ready"}}]}' ;;
+  *) exit 12 ;;
+esac
+"#).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(root.path().join("horizon-account")).unwrap();
+        let mut state = twilight_core::load_or_init_state(&paths).unwrap();
+        state.accounts = vec![Account {
+            id: ID.into(), username: "Player".into(), uuid: UUID.into(), account_type: AccountType::Microsoft,
+            active: true, access_token: None, refresh_token: None, microsoft_token_client_id: None,
+            sisu_redirect_uri: None, access_expires_at: None, skin_sha256: None, pending_skin_upload: false,
+            skin_variant: SkinVariant::Classic, custom_cape_sha256: None, official_cape_id: None,
+            official_capes: Vec::new(), external_yggdrasil_url: None,
+        }];
+        let ctx = AppContext {
+            paths, http: reqwest::Client::new(), state: Mutex::new(state),
+            updating: Default::default(), microsoft: Mutex::new(None), renewal: tokio::sync::Mutex::new(()),
+            active_games: Mutex::new(HashMap::new()), profile_activity: Mutex::new(HashMap::new()),
+            wardrobe_fs_lock: tokio::sync::Mutex::new(()), skin_sync_lock: tokio::sync::Mutex::new(()),
+            java_sessions: Mutex::new(HashMap::new()), skin_sync_seq: Mutex::new(HashMap::new()),
+        };
+        (root, ctx)
+    }
+
+    fn helper_calls(root: &tempfile::TempDir) -> u32 {
+        std::fs::read_to_string(root.path().join("horizon-account/calls")).map_or(0, |n| n.trim().parse().unwrap())
+    }
+
+    /// A stand-in for Minecraft Services: 401 for any token listed in `rejected`, else 200.
+    async fn mojang(rejected: &'static [&'static str]) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/profile", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { return };
+                let mut buffer = vec![0; 4096];
+                let read = stream.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let denied = rejected.iter().any(|token| request.contains(&format!("Bearer {token}\r")));
+                let status = if denied { "401 Unauthorized" } else { "200 OK" };
+                let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+            }
+        });
+        address
+    }
+
+    async fn call(ctx: &AppContext, url: &str, seen: &Mutex<Vec<String>>) -> Result<(), String> {
+        with_java_session(ctx, ID, "test", "changing your cape", |token| {
+            seen.lock().unwrap().push(token.clone());
+            let request = ctx.http.get(url).bearer_auth(token).send();
+            async move { request.await?.error_for_status()?; Ok(()) }
+        }).await.map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn a_linked_session_is_reused_instead_of_renewed_for_every_change() {
+        let (root, ctx) = context();
+        let url = mojang(&[]).await;
+        let seen = Mutex::new(Vec::new());
+        let cold = std::time::Instant::now();
+        call(&ctx, &url, &seen).await.unwrap();
+        let cold = cold.elapsed();
+        let warm = std::time::Instant::now();
+        call(&ctx, &url, &seen).await.unwrap();
+        call(&ctx, &url, &seen).await.unwrap();
+        let warm = warm.elapsed();
+        assert_eq!(helper_calls(&root), 1, "open + two changes share one Horizon renewal");
+        assert_eq!(*seen.lock().unwrap(), ["token-1", "token-1", "token-1"]);
+        assert!(warm < cold, "warm {warm:?} should beat cold {cold:?}");
+        // Launching Java uses the same session.
+        assert_eq!(current_account(&ctx, ID).await.unwrap().access_token.as_deref(), Some("token-1"));
+        assert_eq!(helper_calls(&root), 1);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_reused_session_is_renewed_once() {
+        let (root, ctx) = context();
+        let url = mojang(&["token-1"]).await;
+        let seen = Mutex::new(Vec::new());
+        call(&ctx, &url, &seen).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["token-1", "token-2"]);
+        assert_eq!(helper_calls(&root), 2);
+    }
+
+    #[tokio::test]
+    async fn a_session_mojang_keeps_rejecting_is_reported_without_looping() {
+        let (root, ctx) = context();
+        let url = mojang(&["token-1", "token-2", "token-3"]).await;
+        let seen = Mutex::new(Vec::new());
+        let error = call(&ctx, &url, &seen).await.unwrap_err();
+        assert!(error.starts_with("Minecraft rejected the Java session while changing your cape"), "{error}");
+        assert_eq!(helper_calls(&root), 2);
+        assert!(!error.contains("token-"));
+    }
+
+    #[tokio::test]
+    async fn horizon_retry_is_not_reported_as_an_expired_sign_in() {
+        let (root, ctx) = context();
+        std::fs::write(root.path().join("horizon-account/mode"), "retry").unwrap();
+        let error = current_account(&ctx, ID).await.unwrap_err();
+        assert!(error.contains("Could not reach Xbox Live") && error.contains("still signed in"), "{error}");
+        assert!(!error.contains("Sign in again"));
+        assert!(ctx.java_sessions.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn removing_or_relinking_an_account_drops_its_session() {
+        let (root, ctx) = context();
+        current_account(&ctx, ID).await.unwrap();
+        forget_java_session(&ctx, Some(ID));
+        assert_eq!(current_account(&ctx, ID).await.unwrap().access_token.as_deref(), Some("token-2"));
+        // A different Minecraft profile under the same row never receives the old token.
+        ctx.java_sessions.lock().unwrap().get_mut(ID).unwrap().uuid = "00000000000000000000000000000002".into();
+        assert_eq!(current_account(&ctx, ID).await.unwrap().access_token.as_deref(), Some("token-3"));
+        ctx.state.lock().unwrap().accounts.clear();
+        assert_eq!(current_account(&ctx, ID).await.unwrap_err(), "Account unavailable.");
+        assert_eq!(helper_calls(&root), 3);
+    }
+
+    #[test]
+    fn mojang_failures_have_distinct_safe_messages() {
+        let error = twilight_core::anyhow::anyhow!("offline");
+        assert_eq!(mojang_error("hiding your cape", &error), "Could not reach Minecraft services while hiding your cape.");
+    }
 }
