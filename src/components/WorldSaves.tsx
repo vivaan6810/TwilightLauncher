@@ -1,5 +1,5 @@
 import { activity, notify } from "../lib/notifications";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop, LauncherBridge, type WorldSave, type ProfileWorld } from "../lib/bridge";
 
@@ -127,9 +127,34 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("");
+  const [pending, setPending] = useState<WorldSave | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    LauncherBridge.listWorldSaves().then(items => { setSaves(items); setReady(true); }).catch(e => setMessage(String(e)));
+    let active = true;
+    LauncherBridge.listWorldSaves().then(items => {
+      if (active) { setSaves(items); setReady(true); }
+    }).catch(e => { if (active) setMessage(String(e)); });
+    return () => { active = false; };
   }, []);
+  useEffect(() => {
+    if (pending) dialog.current?.showModal();
+  }, [pending]);
+
+  async function deleteBackup() {
+    if (!pending || busy) return;
+    setBusy(true);
+    try {
+      await LauncherBridge.deleteWorldSave(pending.id);
+      setSaves(items => items.filter(item => item.id !== pending.id));
+      setMessage("Deleted the backup of " + pending.world + ".");
+    } catch (error) {
+      setMessage("Could not delete backup. " + String(error));
+    } finally {
+      dialog.current?.close();
+      setBusy(false);
+    }
+  }
+
   // The restore target is a profile of the moment: keep it valid when that
   // profile gets deleted while Saves is open.
   useEffect(() => {
@@ -154,8 +179,30 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
     {saves.map(save => <article key={save.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
       <div className="min-w-0 max-w-full space-y-1 break-words"><h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
         {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}</div>
-      <button disabled={!target || busy} className={button} onClick={() => void restore(save.id)}>Restore as copy</button>
+      <div className="flex flex-wrap gap-2">
+        <button disabled={!target || busy} className={button} onClick={() => void restore(save.id)}>Restore as copy</button>
+        <button disabled={busy} aria-label={"Delete backup of " + save.world}
+          className={button + " inline-flex items-center gap-2 text-red-400 hover:bg-red-500/10"}
+          onClick={() => { setMessage(""); setPending(save); }}>
+          <RepoIcon name="trash" className="size-4" />Delete
+        </button>
+      </div>
     </article>)}
+    <dialog ref={dialog} aria-labelledby="delete-backup-title" aria-describedby="delete-backup-detail"
+      className="m-auto w-[min(92vw,26rem)] rounded-2xl border border-border bg-surface p-5 text-fg backdrop:bg-black/70"
+      onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => setPending(null)}>
+      <h2 id="delete-backup-title" className="font-semibold">Delete backup?</h2>
+      {pending && <p id="delete-backup-detail" className="my-4 break-words text-sm">
+        Permanently delete the backup of <strong>{pending.world}</strong> from {pending.profile} created on {new Date(pending.created_at).toLocaleString()}?
+        Your playable world and other backups will stay intact.
+      </p>}
+      <div className="flex justify-end gap-2">
+        <button className={button} disabled={busy} onClick={() => dialog.current?.close()}>Cancel</button>
+        <button className={button + " bg-red-700 text-white"} disabled={busy} onClick={() => void deleteBackup()}>
+          {busy ? "Deleting…" : "Delete permanently"}
+        </button>
+      </div>
+    </dialog>
     <p role="status" className="text-sm text-muted">{message}</p>
   </section>;
 }

@@ -1,4 +1,15 @@
 {
+  "1.3.8": {
+    "added": [
+      "Saves now lets you delete a single backup without affecting your playable world or other backups."
+    ],
+    "changed": [
+      "Accent colour, backgrounds and seasonal details now have their own Appearance page in Settings."
+    ],
+    "removed": [
+      "Right-clicking in the launcher no longer opens the browser navigation menu."
+    ]
+  },
   "1.3.7": {
     "added": [],
     "changed": [

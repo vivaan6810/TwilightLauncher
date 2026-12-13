@@ -1065,6 +1065,17 @@ export const LauncherBridge = {
     return previewSaves().map(({ id, world, profile, created_at }) => ({ id, world, profile, created_at }));
   },
 
+  async deleteWorldSave(id: string): Promise<void> {
+    if (isTauriDesktop()) return invoke("delete_world_save", { id });
+    return withStorageLock(previewSaveKey, () => {
+      const saves = previewSaves();
+      const index = saves.findIndex(save => save.id === id);
+      if (index < 0) throw new Error("This backup is no longer available.");
+      saves.splice(index, 1);
+      localStorage.setItem(previewSaveKey, JSON.stringify(saves));
+    });
+  },
+
   async restoreWorldSave(profileId: string, id: string): Promise<string> {
     if (isTauriDesktop()) return invoke("restore_world_save", { profileId, id });
     const save = previewSaves().find(s => s.id === id);

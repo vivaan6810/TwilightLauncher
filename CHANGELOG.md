@@ -2,6 +2,13 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.3.8
+
+- Group accent colour, backgrounds and all six seasonal controls under Settings → Appearance. Restore keyboard focus when returning to Settings.
+- Add confirmation before deleting a single backup from Saves. Validate the archive ID on desktop and lock the backup list during deletion in the browser preview.
+- Suppress the embedded browser context menu across the launcher.
+- Cover settings persistence, cancellation, deletion, restoration of a remaining copy and context menu suppression in regression tests.
+
 ## 1.3.7
 
 - Lock the preview backup list during each read and prepend, after compression.

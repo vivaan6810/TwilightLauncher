@@ -300,6 +300,20 @@ pub fn list(paths: &LauncherPaths) -> Result<Vec<WorldSave>> {
     Ok(saves)
 }
 
+pub fn delete_backup(paths: &LauncherPaths, id: Uuid) -> Result<()> {
+    let dir = directory(paths)?;
+    ensure!(fs::symlink_metadata(&dir)?.is_dir(), "Invalid backup directory");
+    let path = dir.join(format!("{id}.zip"));
+    ensure!(fs::symlink_metadata(&path)?.is_file(), "Invalid backup file");
+    {
+        let archive = ZipArchive::new(File::open(&path)?)?;
+        let save: WorldSave = serde_json::from_slice(archive.comment())?;
+        ensure!(save.id == id, "Snapshot ID mismatch");
+    }
+    fs::remove_file(path)?;
+    Ok(())
+}
+
 pub fn restore(paths: &LauncherPaths, profile: &str, id: Uuid) -> Result<String> {
     let mut zip = ZipArchive::new(File::open(directory(paths)?.join(format!("{id}.zip")))?)?;
     let info: WorldSave = serde_json::from_slice(zip.comment())?;
@@ -491,6 +505,25 @@ mod tests {
         assert!(worlds(&paths, "demo")?.is_empty());
         assert!(delete_world(&paths, "demo", "Demo", "linked", false).is_err());
         assert!(external.path().join("level.dat").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_one_backup_keeps_the_world_and_other_copies() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().to_owned())?;
+        let world = paths.ensure_profile_layout("demo")?.join("saves/Survival");
+        fs::create_dir_all(&world)?;
+        fs::write(world.join("level.dat"), b"original")?;
+        let first = save(&paths, "demo", "Demo", "Survival")?;
+        let second = save(&paths, "demo", "Demo", "Survival")?;
+        delete_backup(&paths, first.id)?;
+        assert!(delete_backup(&paths, first.id).is_err());
+        assert_eq!(fs::read(world.join("level.dat"))?, b"original");
+        let remaining = list(&paths)?;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, second.id);
+        restore(&paths, "demo", second.id)?;
         Ok(())
     }
 
