@@ -185,6 +185,15 @@ async fn list_world_saves(ctx: State<'_, AppContext>) -> Result<Vec<twilight_cor
 }
 
 #[tauri::command]
+async fn delete_world_save(ctx: State<'_, AppContext>, id: String) -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let paths = ctx.paths.clone();
+    let id = id.parse().map_err(|_| "Invalid snapshot ID".to_string())?;
+    tokio::task::spawn_blocking(move || twilight_core::snapshots::delete_backup(&paths, id))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
     let _lifecycle = ctx.activity_guard()?;
     let activity = reserve_profile(&ctx, &profile_id)?;
@@ -903,6 +912,7 @@ pub fn run() {
             delete_world,
             save_world,
             list_world_saves,
+            delete_world_save,
             restore_world_save,
             open_world_saves_folder,
             update_launcher_settings,
