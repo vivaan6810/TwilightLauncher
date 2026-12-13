@@ -41,6 +41,7 @@ export function SweepGround({ kind, bot, pieces }: Props) {
       seed = 0,
       items: Piece[] = [];
     let last = -1,
+      settleUntil = 0,
       prevBlade = 0,
       frame = 0,
       timer = 0;
@@ -170,12 +171,15 @@ export function SweepGround({ kind, bot, pieces }: Props) {
       }
     }
     function foliage(t: number, edge: number, jump: boolean) {
-      if (jump) rebuild(t, edge);
-      else {
+      if (jump) {
+        rebuild(t, edge);
+        settleUntil = t + 0.48;
+      } else {
         for (const a of items)
           if (!a.live && a.born <= t) {
             a.live = true;
             a.y += a.r * 2;
+            settleUntil = t + 0.48;
           }
         const n = Math.min(12, Math.max(1, Math.ceil((t - last) * 65)));
         for (let i = 1; i <= n; i++)
@@ -296,10 +300,24 @@ export function SweepGround({ kind, bot, pieces }: Props) {
       const edge = width * (1.2 * clamp((progress - 0.81) / 0.15, 0, 1) - 0.1) - 2;
       const sweeping = edge >= -40 && edge <= width;
       if (dirty || t !== last) {
+        const jump = last < 0 || t <= last || t - last > 2.5;
+        // Keep the settled strip until a new piece lands or the brush approaches.
+        const settled =
+          kind !== "rain" &&
+          !jump &&
+          !dirty &&
+          edge < -40 &&
+          t > settleUntil &&
+          !items.some((a) => !a.live && a.born <= t);
+        const offscreen = edge > width + 64;
+        if (!settled && (!offscreen || prevBlade <= width + 64)) {
+          ctx.clearRect(0, 0, width, 64);
+          if (!offscreen) {
+            if (kind === "rain") rain(t, edge);
+            else if (atlas.length) foliage(t, edge, jump);
+          }
+        }
         dirty = false;
-        ctx.clearRect(0, 0, width, 64);
-        if (kind === "rain") rain(t, edge);
-        else if (atlas.length) foliage(t, edge, last < 0 || t <= last || t - last > 2.5);
         prevBlade = edge;
         last = t;
       }
