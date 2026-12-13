@@ -248,6 +248,18 @@ async fn command_json(mut command: Command, args: &[&str]) -> Result<serde_json:
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+// Horizon's update --check emits plain text even with --json.
+pub async fn update_available(paths: &LauncherPaths, profile: &Profile, project: &str) -> Result<bool> {
+    let output = tokio::time::timeout(std::time::Duration::from_secs(60),
+        command(paths, profile)?.args(["mods", "update", "--check", "--instance", "horizon", "--", project]).output())
+        .await.context("Horizon update check timed out")??;
+    ensure!(output.status.success(), "Horizon update check failed");
+    let report = std::str::from_utf8(&output.stdout)?.trim_end();
+    if report.ends_with(" is available.") { return Ok(true); }
+    ensure!(report.ends_with(": up to date."), "Unknown Horizon update status");
+    Ok(false)
+}
+
 pub async fn task(paths: &LauncherPaths, profile: &Profile, args: &[&str], log: &impl Fn(String)) -> Result<()> {
     command_task(command(paths, profile)?, args, log).await
 }
