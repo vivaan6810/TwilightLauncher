@@ -93,16 +93,20 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         # Rust has no local toolchain on every machine that opens this pull
         # request, and the run log is not always downloadable, so a failure also
-        # reposts the compiler's own lines as check annotations.
+        # reposts cargo's own diagnosis as one check annotation. A failing test
+        # must still fail the job: this only makes the reason readable.
         run: |
           set +e
-          cargo test --locked -p twilight-core 2>&1 | tee /tmp/twilight-core-tests.log
+          log=/tmp/twilight-core-tests.log
+          cargo test --locked -p twilight-core 2>&1 | tee "$log"
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            grep -E "^error|^ *-->|panicked at|^failures:|^test .* FAILED|left:|right:" /tmp/twilight-core-tests.log \
-              | head -20 | while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')"
-              done
+            {
+              grep -E "^error(\[|:)|^ *-->|panicked at|^test result:" "$log" | head -12
+              sed -n '/^failures:$/,/^test result:/p' "$log" | head -16
+            } | awk '!seen[$0]++' > /tmp/twilight-core-summary.txt
+            body=$(sed 's/%/%25/g; s/\r//g' /tmp/twilight-core-summary.txt | awk 'BEGIN{ORS="%0A"} {print}')
+            echo "::error title=twilight-core tests failed::$body"
             exit "$status"
           fi
 
