@@ -84,6 +84,7 @@ function makeMonotoneScreenshotSvgDataUrl(title: string, seed: number): string {
 }
 
 interface WebVfsEntry {
+  modrinthId?: string;
   isDir: boolean;
   content?: string;
   binary?: string;
@@ -92,6 +93,15 @@ interface WebVfsEntry {
 }
 
 type WebVfsMap = Record<string, Record<string, WebVfsEntry>>;
+
+function previewWorld(files: Record<string, WebVfsEntry>, path: string) {
+  if (!/^saves\/[^/\\]+$/.test(path) || !files[path]?.isDir || ["saves/.", "saves/.."].includes(path)) return false;
+  return ["level.dat", "level.dat_old"].some(name => files[path + "/" + name]?.isDir === false);
+}
+
+function previewFilename(slug: string, kind: ModrinthContentKind) {
+  return slug.toLowerCase().replace(/\s+/g, "-") + (kind === "mod" ? ".jar" : ".zip");
+}
 
 function loadWebVfs(profiles: Profile[]): WebVfsMap {
   try {
@@ -118,7 +128,9 @@ function loadWebVfs(profiles: Profile[]): WebVfsMap {
       shaderpacks: { isDir: true, size: 0, modifiedAt: now },
       saves: { isDir: true, size: 0, modifiedAt: now },
       "saves/Twilight Survival": { isDir: true, size: 0, modifiedAt: now },
+      "saves/Twilight Survival/level.dat": { isDir: false, size: 0, modifiedAt: now },
       "saves/Creative Redstone Lab": { isDir: true, size: 0, modifiedAt: now },
+      "saves/Creative Redstone Lab/level.dat": { isDir: false, size: 0, modifiedAt: now },
       screenshots: { isDir: true, size: 0, modifiedAt: now },
       logs: { isDir: true, size: 0, modifiedAt: now },
       datapacks_global: { isDir: true, size: 0, modifiedAt: now },
@@ -210,6 +222,12 @@ function saveWebState(next: LauncherStateSnapshot) {
 // ============================================================================
 // UNIFIED LAUNCHER API (Native Rust Tauri IPC + Live Web Preview Fallback)
 // ============================================================================
+
+export interface ProfileWorld {
+  name: string;
+  modified_at: string | null;
+  icon: string | null;
+}
 
 export interface WorldSave {
   id: string;
@@ -699,6 +717,38 @@ export const LauncherBridge = {
     return { hits, total_hits: hits.length };
   },
 
+  async modrinthInventory(profileId: string, folder: string, projectId: string | null, hits: ModrinthSearchHit[] = []):
+    Promise<Record<string, { name: string; version: string; update: { id: string; hash: string; label: string } | null }>> {
+    if (isTauriDesktop()) return invoke("modrinth_inventory", { profileId, folder, projectId });
+    const vfs = loadWebVfs(getInitialWebState().profiles);
+    const files = vfs[profileId] ?? {};
+    // Old previews stored simulated installs by slug and fixed size, without a project ID.
+    // Match only that exact format, never uploaded archives or similarly named projects.
+    const kind = folder === "mods" ? "mod" : folder === "resourcepacks" ? "resourcepack" : "shader";
+    const size = { mod: 842_000, resourcepack: 4_120_000, shader: 1_950_000 }[kind];
+    let migrated = false;
+    for (const hit of [...FALLBACK_MODRINTH_CATALOG, ...hits]) {
+      if (hit.project_type !== kind || (projectId && projectId !== hit.project_id)) continue;
+      const path = folder + "/" + previewFilename(hit.slug || hit.title, kind);
+      for (const file of [files[path], files[path + ".disabled"]]) {
+        if (!file || file.isDir || file.modrinthId || file.size !== size ||
+            file.binary !== undefined || file.content !== undefined) continue;
+        file.modrinthId = hit.project_id;
+        migrated = true;
+      }
+    }
+    if (migrated) saveWebVfs(vfs);
+    return Object.fromEntries(Object.entries(files).flatMap(([path, file]) => {
+      const [dir, name, ...rest] = path.split("/");
+      if (rest.length || dir !== folder || file.isDir || !file.modrinthId || (projectId && projectId !== file.modrinthId)) return [];
+      return [[file.modrinthId, { name, version: "", update: null }]];
+    }));
+  },
+
+  async updateModrinthProject(profileId: string, folder: string, selection: { name: string; hash: string; id: string }) {
+    return invoke<number>("apply_content_updates", { profileId, folder, selections: [selection] });
+  },
+
   async installModrinthToProfile(
     profileId: string,
     projectId: string,
@@ -718,20 +768,19 @@ export const LauncherBridge = {
     const vfs = loadWebVfs(s.profiles);
     const pMap = (vfs[profileId] = vfs[profileId] || {});
     const now = new Date().toISOString();
-    const ext = kind === "mod" ? "jar" : "zip";
-    const fileName = `${titleSlug.toLowerCase().replace(/\s+/g, "-")}.${ext}`;
+    const fileName = previewFilename(titleSlug, kind);
 
     if (kind === "mod") {
-      pMap[`mods/${fileName}`] = { isDir: false, size: 842_000, modifiedAt: now };
+      pMap[`mods/${fileName}`] = { isDir: false, modrinthId: projectId, size: 842_000, modifiedAt: now };
     } else if (kind === "resourcepack") {
-      pMap[`resourcepacks/${fileName}`] = { isDir: false, size: 4_120_000, modifiedAt: now };
+      pMap[`resourcepacks/${fileName}`] = { isDir: false, modrinthId: projectId, size: 4_120_000, modifiedAt: now };
     } else if (kind === "shader") {
-      pMap[`shaderpacks/${fileName}`] = { isDir: false, size: 1_950_000, modifiedAt: now };
+      pMap[`shaderpacks/${fileName}`] = { isDir: false, modrinthId: projectId, size: 1_950_000, modifiedAt: now };
     } else if (kind === "datapack") {
       if (!datapackTarget || datapackTarget.mode === "all_worlds") {
         pMap[`datapacks_global/${fileName}`] = { isDir: false, size: 320_000, modifiedAt: now };
         for (const k of Object.keys(pMap)) {
-          if (k.startsWith("saves/") && k.split("/").length === 2 && pMap[k].isDir) {
+          if (previewWorld(pMap, k)) {
             pMap[`${k}/datapacks`] = { isDir: true, size: 0, modifiedAt: now };
             pMap[`${k}/datapacks/${fileName}`] = { isDir: false, size: 320_000, modifiedAt: now };
           }
@@ -918,12 +967,27 @@ export const LauncherBridge = {
     saveWebVfs(vfs);
   },
 
+  async profileWorlds(profileId: string): Promise<ProfileWorld[]> {
+    if (isTauriDesktop()) return invoke("profile_worlds", { profileId });
+    const files = loadWebVfs(getInitialWebState().profiles)[profileId] || {};
+    return (await LauncherBridge.listProfileWorlds(profileId)).map(name => ({
+      name, icon: null, modified_at: files["saves/" + name]?.modifiedAt ?? null,
+    }));
+  },
+
+  async deleteWorld(profile: Profile, world: string, backup: boolean): Promise<void> {
+    if (isTauriDesktop()) return invoke("delete_world", { profileId: profile.id, world, backup });
+    if (!(await LauncherBridge.listProfileWorlds(profile.id)).includes(world)) throw new Error("World unavailable");
+    if (backup) await LauncherBridge.saveWorld(profile, world);
+    await LauncherBridge.deleteEntry(profile.id, "saves/" + world);
+  },
+
   async saveWorld(profile: Profile, world: string): Promise<WorldSave> {
     if (isTauriDesktop()) return invoke("save_world", { profileId: profile.id, world });
     const { zipSync } = await import("fflate");
     const files = loadWebVfs([profile])[profile.id];
     const folder = "saves/" + world;
-    if (!files?.[folder]?.isDir) throw new Error("World folder unavailable");
+    if (!files || !previewWorld(files, folder)) throw new Error("World folder unavailable");
     const contents: Record<string, Uint8Array> = Object.create(null);
     for (const [path, entry] of Object.entries(files)) {
       if (!path.startsWith(folder + "/")) continue;
@@ -989,9 +1053,7 @@ export const LauncherBridge = {
     if (isTauriDesktop()) return invoke("list_profile_worlds_cmd", { profileId });
     const s = getInitialWebState();
     const vfs = loadWebVfs(s.profiles)[profileId] || {};
-    return Object.entries(vfs)
-      .filter(([k, v]) => v.isDir && k.startsWith("saves/") && k.split("/").length === 2)
-      .map(([k]) => k.slice("saves/".length));
+    return Object.keys(vfs).filter(path => previewWorld(vfs, path)).map(path => path.slice("saves/".length));
   },
 
   async listProfileScreenshots(profileId: string): Promise<ScreenshotItem[]> {

@@ -2,11 +2,11 @@ import type { CSSProperties } from "react";
 
 export type RepoIconName =
   | "arrow-left-right" | "trash" | "more-vertical"
-  | "archive" | "blocks" | "chart-column-big" | "compass" | "core-shaders"
+  | "archive" | "blocks" | "boxes" | "chart-column-big" | "compass" | "core-shaders"
   | "datapack" | "download" | "fabric" | "folder-open" | "forge" | "game" | "home" | "image"
   | "minecraft" | "modded" | "modloader" | "mrpack" | "neoforge" | "package"
   | "package-open" | "quilt" | "server" | "settings" | "terminal" | "user"
-  | "vanilla" | "world";
+  | "save" | "vanilla" | "world";
 
 export function RepoIcon({ name, className = "" }: { name: RepoIconName; className?: string }) {
   const url = `/launcher-icons/${name}.svg`;

@@ -1,6 +1,6 @@
 use crate::{reserve_profile, snapshot_profile, AppContext};
 use tauri::State;
-use twilight_core::modrinth::content::{Choice, Edit, Folder, Row, Selection};
+use twilight_core::modrinth::content::{BrowserEntry, Choice, Edit, Folder, Row, Selection};
 
 pub(crate) fn recover(ctx: &AppContext, profile_id: &str) -> Result<(), String> {
     let root = ctx
@@ -17,6 +17,37 @@ fn open(ctx: &AppContext, profile_id: &str, folder: &str) -> Result<Folder, Stri
         .profile_dir(profile_id)
         .map_err(|e| e.to_string())?;
     Folder::open(&root, &profile, folder).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn modrinth_inventory(
+    ctx: State<'_, AppContext>,
+    profile_id: String,
+    folder: String,
+    project_id: Option<String>,
+) -> Result<std::collections::HashMap<String, BrowserEntry>, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let inventory = {
+        let _activity = reserve_profile(&ctx, &profile_id)?;
+        let root = ctx
+            .paths
+            .profile_dir(&profile_id)
+            .map_err(|e| e.to_string())?;
+        if !matches!(folder.as_str(), "mods" | "resourcepacks" | "shaderpacks") {
+            return Err("Unsupported inventory folder".into());
+        }
+        if !root.join(&folder).try_exists().map_err(|e| e.to_string())? {
+            return Ok(Default::default());
+        }
+        open(&ctx, &profile_id, &folder)?
+            .browser_inventory()
+            .await
+            .map_err(|e| e.to_string())?
+    };
+    inventory
+        .projects(&ctx.http, project_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
