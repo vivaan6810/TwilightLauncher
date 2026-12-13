@@ -2,6 +2,12 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.0
+
+- Simulate petal and leaf collisions in a bounded ground strip, with a shallow parabolic profile ahead of the brush.
+- Render a low wave, ripples and spray in front of the rain squeegee. Keep the existing winter snowplough.
+- Drive the ground effects from the robot animation so they follow the same sweep, collision and repair timing. Respect reduced motion, window visibility and game mode.
+
 ## 1.3.9
 
 - Use sidebar navigation for Rust Edition Content and Add Content.
