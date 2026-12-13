@@ -531,6 +531,11 @@ fn explorer_upload_file(
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
+    // The whole upload arrives as one string, so refuse it before decoding rather
+    // than letting a multi-gigabyte pick exhaust memory.
+    if raw_b64.len() > 180_000_000 {
+        return Err("That file is larger than the 128 MiB upload limit.".into());
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw_b64)
         .map_err(|e| e.to_string())?;

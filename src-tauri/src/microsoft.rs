@@ -165,6 +165,7 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
     let port = listener.local_addr().map_err(|_| "Callback unavailable.")?.port();
     let ipv6 = tokio::net::TcpListener::bind(("::1", port)).await.ok();
     let redirect = format!("http://localhost:{port}/");
+    let redirect_url = reqwest::Url::parse(&redirect).map_err(|_| "Callback unavailable.")?;
     let state = uuid::Uuid::new_v4().simple().to_string();
     let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -182,7 +183,7 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
             let mut parts = line.split_whitespace();
             if parts.next() != Some("GET") { continue; }
             let Some(target) = parts.next().and_then(|p| p.strip_prefix("/?")) else { continue };
-            let mut callback = reqwest::Url::parse(&redirect).unwrap();
+            let mut callback = redirect_url.clone();
             callback.set_query(Some(target));
             let params: std::collections::HashMap<_,_> = callback.query_pairs().into_owned().collect();
             if params.get("state") != Some(&state) { continue; }

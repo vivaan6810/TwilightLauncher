@@ -142,7 +142,10 @@ pub fn extract_archive_inside_profile(
 
     let file = std::fs::File::open(&archive_path)?;
     let mut zip = zip::ZipArchive::new(file)?;
+    anyhow::ensure!(zip.len() <= crate::library::MAX_PACK_ENTRIES, "Too many archive entries");
     let mut extracted_count = 0usize;
+    // Without a budget a zip bomb extracts until the disk fills up.
+    let mut expanded: u64 = 0;
 
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
@@ -156,8 +159,14 @@ pub fn extract_archive_inside_profile(
             if let Some(p) = out_path.parent() {
                 std::fs::create_dir_all(p)?;
             }
+            let size = entry.size();
+            expanded = expanded.saturating_add(size);
+            anyhow::ensure!(expanded <= crate::library::MAX_EXPANDED_BYTES, "Archive expands beyond 8 GiB");
             let mut out = std::fs::File::create(&out_path)?;
-            std::io::copy(&mut entry, &mut out)?;
+            anyhow::ensure!(
+                std::io::copy(&mut entry.take(size + 1), &mut out)? == size,
+                "Invalid archive entry size"
+            );
             extracted_count += 1;
         }
     }
