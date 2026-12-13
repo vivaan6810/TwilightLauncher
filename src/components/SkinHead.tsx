@@ -10,12 +10,10 @@ const faces = [
 ];
 
 const normalizedSkinCache = new Map<string, string>();
+const pendingSkinTextures = new Map<string, Promise<string>>();
 const MAX_NORMALIZED_CACHE = 128;
 
 async function normalizeSkinHeadTexture(src: string): Promise<string> {
-  const cached = normalizedSkinCache.get(src);
-  if (cached) return cached;
-
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.src = src;
@@ -68,7 +66,13 @@ export function SkinHead({ skinUrl }: { skinUrl: string }) {
     }
     setResolvedUrl(skinUrl);
     let active = true;
-    void normalizeSkinHeadTexture(skinUrl)
+    // Heads mounted together share one decode and canvas export. Allow failed loads to retry.
+    let texture = pendingSkinTextures.get(skinUrl);
+    if (!texture) {
+      texture = normalizeSkinHeadTexture(skinUrl).finally(() => pendingSkinTextures.delete(skinUrl));
+      pendingSkinTextures.set(skinUrl, texture);
+    }
+    void texture
       .then((url) => {
         if (active) setResolvedUrl(url);
       })
