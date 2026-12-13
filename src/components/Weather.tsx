@@ -291,7 +291,7 @@ export function Weather({ date, settings }: { date?: Date; settings?: LauncherSe
             );
         }
       })}
-      <WeatherGround key={cycle} kind={kind} phase={phase} pile={pile} settings={settings} />
+      <WeatherGround pieces={pieces} key={cycle} kind={kind} phase={phase} pile={pile} settings={settings} />
     </div>
   );
 }

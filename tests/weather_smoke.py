@@ -1,0 +1,56 @@
+"""Check the built launcher's sweep against the CSS blade, including its random start phase."""
+import os
+import shutil
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+from playwright.sync_api import expect, sync_playwright
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory="dist"))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROME_BIN") or shutil.which("google-chrome"))
+    page = browser.new_page(viewport={"width": 1100, "height": 700})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    url = f"http://127.0.0.1:{server.server_port}/?weather="
+    canvas = page.locator(".weather-sweep-ground")
+    for kind in ("petals", "leaves", "rain"):
+        page.goto(url + kind)
+        page.wait_for_function("localStorage.getItem('twilight_launcher_web_state_v1')")
+        expect(page.get_by_role("heading", name="Welcome to Twilight Launcher")).to_be_visible()
+        expect(canvas).to_be_visible()
+        # Freeze the robot at two points in its pass and read the painted strip.
+        for seconds in (222, 237):
+            page.evaluate("""seconds => {
+                const bot = document.querySelector('.weather-sweeper');
+                const sweep = bot.getAnimations().find(a => a.animationName === 'sweep');
+                sweep.pause();
+                const timing = sweep.effect.getTiming();
+                sweep.currentTime = seconds * 1000 + timing.delay + timing.duration;
+            }""", seconds)
+            page.wait_for_function("""() => {
+                const canvas = document.querySelector('.weather-sweep-ground');
+                const edge = Math.round(document.querySelector('.weather-sweeper').getBoundingClientRect().right);
+                const ctx = canvas.getContext('2d');
+                const painted = (x, y, w, h) => ctx.getImageData(x,y,w,h).data.some(v => v);
+                return edge > 50 && !painted(0,0,edge-24,64) &&
+                    painted(edge,40,48,24) && !painted(edge,0,80,32);
+            }""", timeout=4000)
+        page.emulate_media(reduced_motion="reduce")
+        expect(canvas).to_be_hidden()
+        page.emulate_media(reduced_motion="no-preference")
+        expect(canvas).to_be_visible()
+        page.evaluate("document.documentElement.dataset.gameMode = ''")
+        expect(canvas).to_be_hidden()
+        page.evaluate("delete document.documentElement.dataset.gameMode")
+        expect(canvas).to_be_visible()
+    page.goto(url + "snow")
+    expect(page.get_by_role("heading", name="Welcome to Twilight Launcher")).to_be_visible()
+    expect(page.locator(".ploughed-snow")).to_have_count(1)
+    expect(canvas).to_have_count(0)
+    assert not errors, errors
+    browser.close()
+server.shutdown()
+print("PASS low sweep profile, reduced motion, game mode and snow")

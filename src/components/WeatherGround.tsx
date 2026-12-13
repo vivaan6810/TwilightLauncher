@@ -1,3 +1,4 @@
+import { SweepGround } from "./SweepGround";
 import { trees, sprite } from "./SeasonalArt";
 import type { LauncherSettings } from "../types/launcher";
 import { useEffect, useRef, type CSSProperties } from "react";
@@ -121,11 +122,12 @@ function useSweeper(enabled: boolean) {
   return ref;
 }
 
-export function WeatherGround({ kind, phase, pile, settings }: {
-  kind: WeatherKind; phase: number; pile: React.RefObject<HTMLDivElement>; settings?: LauncherSettings;
+export function WeatherGround({ kind, phase, pile, settings, pieces }: {
+  pieces: CSSProperties[]; kind: WeatherKind; phase: number; pile: React.RefObject<HTMLDivElement>; settings?: LauncherSettings;
 }) {
   const robot = settings?.weather_robot ?? true;
   const bot = useSweeper(robot && (settings?.weather_interactions ?? true));
+  const sweep = robot && kind !== "snow" && (kind === "rain" || settings?.weather_particles !== false);
   const tree = settings?.weather_tree ?? true;
   const house = settings?.weather_cottage ?? true;
   return <div className="weather-cycle" data-tree={tree || undefined} data-idle={!robot || undefined}
@@ -133,7 +135,8 @@ export function WeatherGround({ kind, phase, pile, settings }: {
     {tree && <div className="weather-tree" style={{ backgroundImage: trees[kind] }}
       data-bloom={(kind === "petals" && settings?.weather_particles !== false) || undefined} />}
     {house && <div className="weather-cottage" style={{ backgroundImage: kind === "snow" ? darkOak : oak }} />}
-    {settings?.weather_ground !== false && <div className="weather-pile"
+    {settings?.weather_ground !== false && sweep && <SweepGround kind={kind} bot={bot} pieces={pieces} />}
+    {settings?.weather_ground !== false && !sweep && <div className="weather-pile"
       ref={pile} onAnimationIteration={event => {
         if (event.target === event.currentTarget && (kind === "leaves" || kind === "petals")) {
           event.currentTarget.replaceChildren();
