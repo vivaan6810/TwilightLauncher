@@ -1,0 +1,39 @@
+name: Rust diagnostics
+
+# Temporary: the run logs of the build workflow cannot be downloaded from this
+# environment, so this job reposts cargo's own output as check annotations,
+# which are readable over the GitHub API. Remove once the build is green.
+on:
+  workflow_dispatch:
+
+jobs:
+  core:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+      - name: Compile twilight-core tests
+        run: |
+          set +e
+          cargo test --locked -p twilight-core --no-run 2>&1 | tee /tmp/build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "^error|^ *-->|^\s+\|" /tmp/build.log | head -30 | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')"
+            done
+            exit "$status"
+          fi
+      - name: Run twilight-core tests
+        run: |
+          set +e
+          cargo test --locked -p twilight-core 2>&1 | tee /tmp/test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "panicked at|^failures:|^test .* FAILED|left:|right:|assertion" /tmp/test.log | head -30 | while IFS= read -r line; do
+              echo "::error::$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')"
+            done
+            exit "$status"
+          fi
