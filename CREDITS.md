@@ -42,7 +42,7 @@ other people. The original effects are credited here and above each port in
 
 ## Seasonal scenery and housekeeping
 
-The landscapes, cottage, cherry tree, ground textures and cleaning robot are original artwork for Twilight Launcher.
+The landscapes, cottage, seasonal trees, ground textures and cleaning robot are original artwork for Twilight Launcher.
 
 ## Winter snow
 

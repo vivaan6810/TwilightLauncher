@@ -1,4 +1,4 @@
-import { cherry, sprite } from "./SeasonalArt";
+import { trees, sprite } from "./SeasonalArt";
 import type { LauncherSettings } from "../types/launcher";
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { WeatherKind } from "./Weather";
@@ -126,12 +126,12 @@ export function WeatherGround({ kind, phase, scatter, settings }: {
 }) {
   const robot = settings?.weather_robot ?? true;
   const bot = useSweeper(robot && (settings?.weather_interactions ?? true));
-  const tree = kind === "petals" && (settings?.weather_tree ?? true);
+  const tree = settings?.weather_tree ?? true;
   const house = settings?.weather_cottage ?? true;
   return <div className="weather-cycle" data-tree={tree || undefined} data-idle={!robot || undefined}
     style={{ "--phase": phase + "s" } as CSSProperties}>
-    {tree && <div className="weather-tree" style={{ backgroundImage: cherry }}
-      data-bloom={settings?.weather_particles !== false || undefined} />}
+    {tree && <div className="weather-tree" style={{ backgroundImage: trees[kind] }}
+      data-bloom={(kind === "petals" && settings?.weather_particles !== false) || undefined} />}
     {house && <div className="weather-cottage" style={{ backgroundImage: kind === "snow" ? darkOak : oak }} />}
     {settings?.weather_ground !== false && <div className="weather-pile"
       style={{ backgroundImage: scatter }} />}

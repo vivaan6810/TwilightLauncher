@@ -4,7 +4,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 
 ## 1.3.4
 
-- Added a Seasonal background, a 144 px cottage and a spring cherry tree.
+- Added a Seasonal background, a 144 px cottage and trees for all four seasons.
 - Added weather accumulation, an interactive sweeper and six saved appearance switches.
 
 ## 1.3.3

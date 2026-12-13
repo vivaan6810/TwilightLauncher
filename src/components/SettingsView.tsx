@@ -185,7 +185,7 @@ export const SettingsView: React.FC<Props> = ({
             ["weather_robot", "Cleaning robot"],
             ["weather_interactions", "Robot interactions"],
             ["weather_cottage", "Seasonal cottage"],
-            ["weather_tree", "Spring cherry tree"],
+            ["weather_tree", "Seasonal tree"],
           ] as const).map(([key, label]) => (
             <div key={key} className="flex items-center justify-between gap-3 px-5 py-3.5">
               <span className="text-xs font-medium">{label}</span>
