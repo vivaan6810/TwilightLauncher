@@ -757,7 +757,9 @@ async fn launch_profile_cmd(
                     active: true,
                 },
             );
-            if progress >= 1.0 {
+            // Applying the window action twice would hide the launcher again after
+            // the player already brought it back (or chose "Browse anyway").
+            if progress >= 1.0 && !*started_flag {
                 *started_flag = true;
                 let _ = started.send(true);
                 if let Some(win) = app_for_prog.get_webview_window("main") {
