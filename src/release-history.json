@@ -4,7 +4,7 @@
     "changed": [
       "World backups created at the same time in different preview tabs now both appear in Saves.",
       "The browser preview can save favorites, offline accounts and world backups over plain HTTP.",
-      "The command palette scrolls to keep your keyboard selection in view.",
+      "The command palette keeps your selection visible even when profiles or accounts change.",
       "If adding an offline account fails to save, your original account stays active.",
       "Account changes in one preview tab no longer undo changes in another."
     ],

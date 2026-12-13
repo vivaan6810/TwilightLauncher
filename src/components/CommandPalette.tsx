@@ -190,7 +190,7 @@ export const CommandPalette: React.FC<Props> = ({
   const activeButton = React.useRef<HTMLButtonElement>(null);
   React.useLayoutEffect(() => {
     activeButton.current?.scrollIntoView({ block: "nearest" });
-  }, [open, activeIndex, query]);
+  }, [open, activeIndex, query, commands]);
   if (typeof document === "undefined") return null;
 
   return createPortal(
