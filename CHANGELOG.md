@@ -17,6 +17,27 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 - Refuse a world whose `datapacks` folder resolves outside the world.
 - Serialize library shelf edits across tabs when Web Locks are unavailable, and pause animations
   while the window is hidden.
+- Commit a profile deletion to the library before its instance folder is removed, and answer
+  refused session lookups with real reason phrases.
+- Verify the portable JRE archive against its published checksum and unpack it through a temporary
+  directory, and replace a corrupt Mojang download instead of failing the launch.
+- Verify the authlib-injector digest, install it atomically, and bound vanilla file preparation.
+- Stream SHA-1 while hashing, validate library artifact paths, and fix the asset hash slice and its
+  path-escape check.
+- Bound file-explorer uploads (base64 ceiling) and archive extraction by entry count, expanded size
+  and per-entry copy length; keep the copy non-destructive with `entry.take(size + 1)`.
+- Keep ` (restored)` on a restored world folder and fall back to `World` when the sanitised name is
+  empty.
+- Fix the profile workspace: one RAM write per slider drag, keep the chosen release selectable,
+  shrink banners to 1600 px, and clamp the palette highlight.
+- Clamp `-Xms` to the allocated maximum, apply the window launch action once per start, and only
+  proxy the session lookups the game actually makes.
+- Ask before removing an account, treat a release note with a missing section as empty, and return
+  to the selected theme when a custom background is removed.
+- Share one storage lock between the preview state and the VFS, never run a storage task without the
+  lock, and surface a failed profile icon save.
+- Give a browser opener that exits non-zero a grace period before reporting it, and reap the opener.
+- Remove the unused `Profile::total_playtime_secs`; playtime comes from the activity history.
 
 ## 1.3.5
 

@@ -1,4 +1,5 @@
 import { readProfileImage } from "./profileImage";
+import { withStorageLock } from "./lock";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   CrashDiagnosis,
@@ -171,63 +172,81 @@ function saveWebVfs(vfs: WebVfsMap) {
 
 const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled", "seasonal"];
 
-/** The preview VFS is stored as one map, so two tabs saving at once would drop
- *  one another's work. Serialise the read-modify-write when the platform has
- *  Web Locks; fall back to running inline where it does not. */
-function withPreviewLock<T>(task: () => T): Promise<T> {
-  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  return locks ? locks.request("twilight-preview-vfs", () => task()) : Promise.resolve().then(task);
-}
+/** The preview VFS is stored as one map, so two windows saving at once would
+ *  drop one another's work; the shared storage lock serialises the write. */
+const withPreviewLock = <T,>(task: () => T) => withStorageLock("twilight-preview-vfs", task);
+
+const DEFAULT_WEB_SETTINGS: LauncherSettings = {
+  window_launch_action: "minimize", // Spec default: Minimize on launch
+  auto_fullscreen: false, // Spec default: Auto-Fullscreen OFF
+  restore_on_game_close: true,
+  theme: "dark",
+  default_memory_mb: 4096,
+  concurrent_downloads: 24,
+  global_jvm_args: [
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:+UseG1GC",
+    "-XX:MaxGCPauseMillis=50",
+  ],
+  linux_gaming: {
+    discrete_gpu_dri_prime: true,
+    nvidia_prime_offload: false,
+    wayland_native_glfw: false,
+    feral_gamemode: true,
+    mangohud: false,
+  },
+};
 
 function getInitialWebState(): LauncherStateSnapshot {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const stored = JSON.parse(raw) as LauncherStateSnapshot;
-      // `light` was removed in 1.3.3; drop it so an old preview state cannot
-      // hand an unsupported theme to the pickers or to `data-theme`.
-      if (stored?.settings && !SUPPORTED_THEMES.includes(stored.settings.theme)) {
-        stored.settings.theme = "dark";
+      const stored = JSON.parse(raw) as Partial<LauncherStateSnapshot> | null;
+      if (stored && typeof stored === "object") {
+        // Settings added since the preview state was written keep their default,
+        // so a picker never receives `undefined`.
+        const settings: LauncherSettings = {
+          ...DEFAULT_WEB_SETTINGS,
+          ...(stored.settings ?? {}),
+          linux_gaming: { ...DEFAULT_WEB_SETTINGS.linux_gaming, ...(stored.settings?.linux_gaming ?? {}) },
+        };
+        // `light` was removed in 1.3.3; drop it so an old preview state cannot
+        // hand an unsupported theme to the pickers or to `data-theme`.
+        if (!SUPPORTED_THEMES.includes(settings.theme)) settings.theme = "dark";
+        return {
+          settings,
+          profiles: Array.isArray(stored.profiles) ? stored.profiles : [],
+          accounts: Array.isArray(stored.accounts) ? stored.accounts : [],
+          wardrobe: Array.isArray(stored.wardrobe) ? stored.wardrobe : [],
+        };
       }
-      return stored;
     }
   } catch {
     // ignore
   }
 
   const initial: LauncherStateSnapshot = {
-    settings: {
-      window_launch_action: "minimize", // Spec default: Minimize on launch
-      auto_fullscreen: false, // Spec default: Auto-Fullscreen OFF
-      restore_on_game_close: true,
-      theme: "dark",
-      default_memory_mb: 4096,
-      concurrent_downloads: 24,
-      global_jvm_args: [
-        "-XX:+UnlockExperimentalVMOptions",
-        "-XX:+UseG1GC",
-        "-XX:MaxGCPauseMillis=50",
-      ],
-      linux_gaming: {
-        discrete_gpu_dri_prime: true,
-        nvidia_prime_offload: false,
-        wayland_native_glfw: false,
-        feral_gamemode: true,
-        mangohud: false,
-      },
-    },
+    settings: { ...DEFAULT_WEB_SETTINGS, linux_gaming: { ...DEFAULT_WEB_SETTINGS.linux_gaming } },
     profiles: [],
     accounts: [],
     wardrobe: [],
   };
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+  try { saveWebState(initial); } catch { /* A full storage must not stop the preview from opening. */ }
   loadWebVfs(initial.profiles);
   return initial;
 }
 
 function saveWebState(next: LauncherStateSnapshot) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // A large background image can exceed the preview's storage quota. Keep
+    // everything else instead of losing the whole preview state with it.
+    const trimmed = { ...next, settings: { ...next.settings, background_image: null } };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+    throw new Error("The preview browser storage is full, so the background image was not saved. Choose a smaller image.");
+  }
 }
 
 // ============================================================================
@@ -831,7 +850,6 @@ export const LauncherBridge = {
       custom_jvm_args: [],
       created_at: new Date().toISOString(),
       last_played: null,
-      total_playtime_secs: 0,
       linked_modpack_id: projectId,
     };
     await this.upsertProfile(created);

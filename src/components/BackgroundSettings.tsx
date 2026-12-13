@@ -57,7 +57,12 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
             }}
           />
           {image && <button type="button" className="rounded-lg bg-elevated px-3 py-2 text-xs" disabled={busy}
-            onClick={() => void update(async () => null, 0)}>Remove background</button>}
+            onClick={() => void update(async () => {
+              // Clearing the image alone left the launcher on a blank custom
+              // background instead of returning to the selected theme.
+              await onModeChange(settings.theme);
+              return null;
+            }, 0)}>Remove background</button>}
         </div>
         {image && <>
           <div className="h-24 overflow-hidden rounded-xl bg-bg">

@@ -21,7 +21,10 @@ export function ProfileArtwork({ profile, onSave }: {
     finally { setBusy(false); }
   }
   return <div className="space-y-3 p-4">
-    <ProfileIconPicker icon={profile.icon} disabled={busy} onChange={icon => onSave({ ...latest.current, icon })} />
+    <ProfileIconPicker icon={profile.icon} disabled={busy} onChange={icon => {
+      // A rejected save used to surface only as an unhandled rejection.
+      onSave({ ...latest.current, icon }).catch(e => setError(String(e)));
+    }} />
     <div className="flex flex-wrap items-center gap-3 text-xs">
         <label className="flex flex-wrap items-center gap-3">Profile banner
           <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}

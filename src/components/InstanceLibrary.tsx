@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RepoIcon } from "./RepoIcon";
 import { isTauriDesktop } from "../lib/bridge";
+import { withStorageLock } from "../lib/lock";
 import type { Profile } from "../types/launcher";
 
 type Shelf = { favorite?: boolean; hidden?: boolean; group?: string };
@@ -22,44 +23,9 @@ function markOps(ids: string[], fields: (keyof Shelf)[], op: number) {
   for (const id of ids) for (const field of fields) ops[id + ":" + field] = op;
   localStorage.setItem(opKey, JSON.stringify(ops));
 }
-// `navigator.locks` only exists in a secure context. A launcher serving the UI
-// from a custom protocol, or a browser preview over plain http, has no Web
-// Locks at all, and `navigator.locks.request` would throw and lose the edit.
-// Without them, edits are serialized through a short-lived record in
-// localStorage: two tabs that read the same shelves would otherwise write back
-// from the same base state and silently drop one tab's organization.
-const lockStampKey = key + ".lock";
-const lockTokenKey = lockStampKey + ".token";
-const lockStaleMs = 2000;
-function heldStamp(): number {
-  try { return Number(localStorage.getItem(lockStampKey) ?? 0) || 0; } catch { return 0; }
-}
-async function withFallbackLock<T>(task: () => T, attempt = 0): Promise<T> {
-  const token = crypto.randomUUID();
-  // Wait for the current holder to finish, or take over a record a closed tab
-  // left behind.
-  for (let waited = 0; waited < lockStaleMs; waited += 20) {
-    const held = heldStamp();
-    if (!held || Date.now() - held > lockStaleMs) break;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  localStorage.setItem(lockStampKey, String(Date.now()));
-  localStorage.setItem(lockTokenKey, token);
-  // A tab that wrote in the same instant may have overwritten the record: the
-  // later record wins and the loser retries against the winner's shelves.
-  await new Promise(resolve => setTimeout(resolve, 20));
-  if (localStorage.getItem(lockTokenKey) !== token) {
-    return attempt < 25 ? withFallbackLock(task, attempt + 1) : task();
-  }
-  try { return task(); }
-  finally {
-    if (localStorage.getItem(lockTokenKey) === token) localStorage.removeItem(lockStampKey);
-  }
-}
-function withShelfLock<T>(task: () => T): Promise<T> {
-  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  return locks ? locks.request(key, () => task()) : withFallbackLock(task);
-}
+// Shelf edits are a read-modify-write of localStorage, so two windows must not
+// interleave; see `withStorageLock` for how that is done without Web Locks.
+const withShelfLock = <T,>(task: () => T) => withStorageLock(key, task);
 const folders = ["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-xs hover:bg-elevated disabled:opacity-50";
 

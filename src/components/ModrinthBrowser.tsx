@@ -326,7 +326,6 @@ export const ModrinthBrowser: React.FC<Props> = ({
       custom_jvm_args: [],
       created_at: new Date().toISOString(),
       last_played: null,
-      total_playtime_secs: 0,
       linked_modpack_id: null,
     };
     try {

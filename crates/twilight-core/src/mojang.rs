@@ -149,16 +149,33 @@ pub fn current_mojang_os_name() -> &'static str {
     }
 }
 
+/// Mojang spells CPU architectures its own way (`x86`, `x86_64`, `arm64`).
+pub fn current_mojang_arch_name() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" | "amd64" => "x86_64",
+        "x86" | "i686" => "x86",
+        "aarch64" | "arm64" => "arm64",
+        other => other,
+    }
+}
+
 pub fn library_allowed_on_host(rules: &Option<Vec<OsRule>>) -> bool {
     let Some(rule_list) = rules else {
         return true;
     };
     let host_os = current_mojang_os_name();
+    let host_arch = current_mojang_arch_name();
     let mut allowed = false;
     for rule in rule_list {
         let os_matches = match &rule.os {
             None => true,
-            Some(os) => os.name.as_deref().map_or(true, |n| n == host_os),
+            Some(os) => {
+                let os_matches = os.name.as_deref().map_or(true, |n| n == host_os);
+                // Ignoring `arch` pulled in both the x86_64 and arm64 native sets on
+                // Apple Silicon, so a rule only counts when the arch matches too.
+                let arch_matches = os.arch.as_deref().map_or(true, |a| a == host_arch);
+                os_matches && arch_matches
+            }
         };
         if os_matches {
             allowed = rule.action == "allow";
@@ -168,9 +185,11 @@ pub fn library_allowed_on_host(rules: &Option<Vec<OsRule>>) -> bool {
 }
 
 pub fn compute_file_sha1(path: &Path) -> Result<String> {
-    let bytes = std::fs::read(path)?;
+    // Stream the file: these can be multi-hundred-megabyte pack files, so reading
+    // them whole just to hash them spiked memory for no reason.
+    let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha1::new();
-    hasher.update(&bytes);
+    std::io::copy(&mut file, &mut hasher)?;
     Ok(hex::encode(hasher.finalize()))
 }
 
@@ -266,6 +285,14 @@ async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, bud
             );
         }
 
+        // The only way a destination still exists here is a file whose checksum did
+        // not match. Windows refuses to rename onto an existing file, so a corrupt
+        // archive could never be repaired; drop it first.
+        if task.destination.try_exists()? {
+            tokio::fs::remove_file(&task.destination)
+                .await
+                .with_context(|| format!("Could not replace {}", task.label))?;
+        }
         tokio::fs::rename(&tmp_path, &task.destination).await?;
         Ok::<(), anyhow::Error>(())
     }
@@ -336,6 +363,11 @@ where
                     .path
                     .clone()
                     .unwrap_or_else(|| maven_coord_to_path(&lib.name));
+                anyhow::ensure!(
+                    is_safe_relative_path(&rel_path),
+                    "Library entry has an unsafe path: {}",
+                    lib.name
+                );
                 let dest = paths.shared_vanilla_libraries_dir().join(&rel_path);
                 classpath_jars.push(dest.clone());
                 tasks.push(DownloadTask {
@@ -369,7 +401,13 @@ where
     let asset_index_raw = tokio::fs::read_to_string(&index_dest).await?;
     let asset_index: AssetIndexFile = serde_json::from_str(&asset_index_raw)?;
     for (name, obj) in asset_index.objects {
-        let prefix = &obj.hash[0..2];
+        // Slicing an unvalidated hash panicked (`[0..2]`), and a hash containing
+        // separators would have escaped the asset folder.
+        anyhow::ensure!(
+            obj.hash.len() == 40 && obj.hash.bytes().all(|c| c.is_ascii_hexdigit()),
+            "Asset index contains an invalid object hash for {name}"
+        );
+        let prefix = &obj.hash[..2];
         let dest = paths
             .shared_assets_dir()
             .join("objects")
@@ -385,6 +423,16 @@ where
 
     download_verified_batch(client, tasks, concurrency, &mut on_progress).await?;
     Ok((detail, classpath_jars))
+}
+
+/// Rejects `..`, absolute and drive-qualified paths coming from remote manifests.
+pub fn is_safe_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains(['\\', ':'])
+        && path
+            .split('/')
+            .all(|segment| !matches!(segment, "" | "." | ".."))
 }
 
 pub fn maven_coord_to_path(coord: &str) -> String {

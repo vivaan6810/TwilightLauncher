@@ -165,6 +165,7 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
     let port = listener.local_addr().map_err(|_| "Callback unavailable.")?.port();
     let ipv6 = tokio::net::TcpListener::bind(("::1", port)).await.ok();
     let redirect = format!("http://localhost:{port}/");
+    let redirect_url = reqwest::Url::parse(&redirect).map_err(|_| "Callback unavailable.")?;
     let state = uuid::Uuid::new_v4().simple().to_string();
     let verifier = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -182,7 +183,7 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
             let mut parts = line.split_whitespace();
             if parts.next() != Some("GET") { continue; }
             let Some(target) = parts.next().and_then(|p| p.strip_prefix("/?")) else { continue };
-            let mut callback = reqwest::Url::parse(&redirect).unwrap();
+            let mut callback = redirect_url.clone();
             callback.set_query(Some(target));
             let params: std::collections::HashMap<_,_> = callback.query_pairs().into_owned().collect();
             if params.get("state") != Some(&state) { continue; }
@@ -195,11 +196,21 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
         result = &mut callback => result,
         outcome = child.wait() => {
             if !outcome.is_ok_and(|status| status.success()) {
-                return Err("Could not open the sign-in page. Set a default browser and try again.".into());
+                // Some openers exit non-zero after handing the URL to the browser
+                // anyway, so give the page a moment to finish before reporting
+                // the opener itself as the problem.
+                match timeout(Duration::from_secs(45), &mut callback).await {
+                    Ok(result) => result,
+                    Err(_) => return Err("Could not open the sign-in page. Set a default browser and try again.".into()),
+                }
+            } else {
+                callback.await
             }
-            callback.await
         }
     };
+    // The opener is only a launcher: reaping it in the background never delays
+    // the sign-in and leaves no zombie behind.
+    tokio::spawn(async move { let _ = child.wait().await; });
     let code = response.map_err(|_| "Sign-in expired. Try again.")??;
     let tokens = http.post(crate::sisu::TOKEN).timeout(Duration::from_secs(30)).form(&[
         ("grant_type", "authorization_code"), ("client_id", id), ("code", &code),

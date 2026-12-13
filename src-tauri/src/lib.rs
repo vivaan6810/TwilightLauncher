@@ -310,17 +310,22 @@ fn delete_profile(
         return Err("Profile not found".into());
     }
     let prof_dir = ctx.paths.profile_dir(&profile_id).map_err(|e| e.to_string())?;
-    match std::fs::remove_dir_all(prof_dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-        _ => {}
-    }
     let mut next = guard.clone();
     next.profiles.retain(|p| p.id != profile_id);
     for profile in &mut next.profiles {
         if profile.settings_source.as_ref() == Some(&profile_id) { profile.settings_source = None; }
     }
+    // Commit the deletion before touching the disk: if the state file cannot be
+    // written the profile must stay usable, and a leftover folder is better than
+    // an entry whose folder is already gone.
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *guard = next;
+    match std::fs::remove_dir_all(&prof_dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("[profiles] removed from the library, but {} was left behind: {e}", prof_dir.display());
+        }
+        _ => {}
+    }
     Ok(guard.profiles.clone())
 }
 
@@ -526,6 +531,11 @@ fn explorer_upload_file(
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
+    // The whole upload arrives as one string, so refuse it before decoding rather
+    // than letting a multi-gigabyte pick exhaust memory.
+    if raw_b64.len() > 180_000_000 {
+        return Err("That file is larger than the 128 MiB upload limit.".into());
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw_b64)
         .map_err(|e| e.to_string())?;
@@ -752,7 +762,9 @@ async fn launch_profile_cmd(
                     active: true,
                 },
             );
-            if progress >= 1.0 {
+            // Applying the window action twice would hide the launcher again after
+            // the player already brought it back (or chose "Browse anyway").
+            if progress >= 1.0 && !*started_flag {
                 *started_flag = true;
                 let _ = started.send(true);
                 if let Some(win) = app_for_prog.get_webview_window("main") {

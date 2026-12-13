@@ -141,6 +141,10 @@ export const SettingsView: React.FC<Props> = ({
 
   const handleRemoveAccount = async (accountId: string) => {
     if (busyAccountId) return;
+    // A single misclick used to drop the saved sign-in, and getting it back means
+    // going through the whole Microsoft flow again.
+    const name = accounts.find(account => account.id === accountId)?.username ?? "this account";
+    if (!window.confirm(`Remove ${name} from Twilight Launcher?`)) return;
     setBusyAccountId(accountId);
     try {
       const next = await LauncherBridge.removeAccount(accountId);

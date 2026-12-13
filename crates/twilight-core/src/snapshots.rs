@@ -319,7 +319,10 @@ pub fn restore(paths: &LauncherPaths, profile: &str, id: Uuid) -> Result<String>
     // Restored copies used to carry a UUID in the folder name, which reached the
     // world list verbatim. Name them plainly instead and number any repeat:
     // "Survival (restored)", "Survival (restored 2)", ...
-    let base = safe_name.trim();
+    // A world named only with characters the filter drops would otherwise restore
+    // to a folder called " (restored)".
+    let fallback = safe_name.trim();
+    let base = if fallback.is_empty() { "World" } else { fallback };
     let mut name = format!("{base} (restored)");
     let mut nth = 2;
     while worlds.join(&name).exists() {

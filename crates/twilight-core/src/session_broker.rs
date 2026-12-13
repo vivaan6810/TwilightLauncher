@@ -27,6 +27,26 @@ fn decode_chunked(mut body: &[u8]) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// The reason phrase for an upstream status. The numeric code is what authlib reads;
+/// sending "OK" beside every error only makes the local traffic confusing to debug.
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "Status",
+    }
+}
+
 pub struct VaultedSession {
     /// Random placeholder token given to `--accessToken` so the real token never enters JVM memory
     pub placeholder_token: String,
@@ -37,6 +57,18 @@ pub struct VaultedSession {
 
 impl Drop for VaultedSession {
     fn drop(&mut self) { self.listener.abort(); }
+}
+
+/// The broker only answers the two lookups the game performs. Forwarding every
+/// single-slash GET turned the launcher into a general proxy that any web page
+/// could reach on 127.0.0.1.
+fn read_only_session_lookup(path: &str) -> bool {
+    let path = path
+        .strip_prefix("/sessionserver")
+        .unwrap_or(path);
+    path.starts_with("/session/minecraft/profile/")
+        || path == "/session/minecraft/hasJoined"
+        || path.starts_with("/session/minecraft/hasJoined?")
 }
 
 /// Spawns a local 127.0.0.1 session-join broker in the launcher process.
@@ -146,7 +178,8 @@ pub async fn spawn_token_vault_broker(
                             if let Ok(resp) = upstream {
                                 let status = resp.status().as_u16();
                                 let header = format!(
-                                    "HTTP/1.1 {status} OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                    "HTTP/1.1 {status} {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                    reason(status)
                                 );
                                 let _ = stream.write_all(header.as_bytes()).await;
                             } else {
@@ -158,7 +191,7 @@ pub async fn spawn_token_vault_broker(
                     let _ = stream
                         .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                         .await;
-                } else if method == "GET" && path.starts_with('/') && !path.starts_with("//") {
+                } else if method == "GET" && read_only_session_lookup(path) {
                     // Forward read-only profile/hasJoined lookups transparently to Mojang
                     let upstream_url = format!("https://sessionserver.mojang.com{path}");
                     let profile = async {
@@ -167,7 +200,8 @@ pub async fn spawn_token_vault_broker(
                     };
                     if let Ok((status, bytes)) = profile.await {
                         let header = format!(
-                            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            reason(status),
                             bytes.len()
                         );
                         let _ = stream.write_all(header.as_bytes()).await;
@@ -196,6 +230,21 @@ pub async fn spawn_token_vault_broker(
 #[cfg(test)]
 mod tests {
     use super::decode_chunked;
+
+    #[test]
+    fn forwards_only_session_lookups() {
+        use super::read_only_session_lookup;
+        assert!(read_only_session_lookup("/session/minecraft/profile/abc"));
+        assert!(read_only_session_lookup(
+            "/sessionserver/session/minecraft/profile/abc"
+        ));
+        assert!(read_only_session_lookup(
+            "/session/minecraft/hasJoined?username=a&serverId=b"
+        ));
+        assert!(!read_only_session_lookup("/"));
+        assert!(!read_only_session_lookup("/session/minecraft/join"));
+        assert!(!read_only_session_lookup("/../etc/passwd"));
+    }
 
     #[test]
     fn decodes_complete_chunked_body() {

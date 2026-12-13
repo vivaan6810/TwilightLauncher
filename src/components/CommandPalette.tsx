@@ -174,9 +174,9 @@ export const CommandPalette: React.FC<Props> = ({
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setSelectedIndex((i) => Math.max(0, i - 1));
-      } else if (e.key === "Enter" && commands[selectedIndex]) {
+      } else if (e.key === "Enter" && commands[Math.min(selectedIndex, commands.length - 1)]) {
         e.preventDefault();
-        commands[selectedIndex].run();
+        commands[Math.min(selectedIndex, commands.length - 1)].run();
         onClose();
       }
     };
@@ -185,6 +185,9 @@ export const CommandPalette: React.FC<Props> = ({
   }, [open, commands, selectedIndex, onClose]);
 
   if (typeof document === "undefined") return null;
+  // Profiles or accounts can disappear while the palette is open, leaving the
+  // highlight past the end of the list with nothing marked as selected.
+  const activeIndex = Math.min(selectedIndex, commands.length - 1);
 
   return createPortal(
     open && (
@@ -222,7 +225,7 @@ export const CommandPalette: React.FC<Props> = ({
                 <div className="py-6 text-center text-xs text-muted">No results</div>
               ) : (
                 commands.map((cmd, idx) => {
-                  const active = idx === selectedIndex;
+                  const active = idx === activeIndex;
                   return (
                     <button
                       key={cmd.id}

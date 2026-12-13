@@ -30,8 +30,20 @@ pub async fn ensure_authlib_injector_jar(
     paths: &LauncherPaths,
 ) -> Result<PathBuf> {
     let jar_path = paths.authlib_injector_jar();
+    // The digest of the copy we installed lives beside it, so a jar truncated by a
+    // crash mid-download is noticed and replaced instead of failing every later launch.
+    let digest_path = jar_path.with_extension("jar.sha256");
     if jar_path.exists() {
-        return Ok(jar_path);
+        let expected = tokio::fs::read_to_string(&digest_path).await.ok();
+        if let Some(expected) = expected {
+            let existing = tokio::fs::read(&jar_path).await.unwrap_or_default();
+            use sha2::{Digest, Sha256};
+            let mut hasher = Sha256::new();
+            hasher.update(&existing);
+            if hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected.trim()) {
+                return Ok(jar_path);
+            }
+        }
     }
 
     let meta: AuthlibArtifactMeta = client
@@ -63,7 +75,17 @@ pub async fn ensure_authlib_injector_jar(
     if let Some(parent) = jar_path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tokio::fs::write(&jar_path, &bytes).await?;
+    // Stage the jar and rename it in, so two launches racing for the same file can
+    // never hand a half-written jar to a JVM.
+    let tmp_path = jar_path.with_extension("jar.download");
+    tokio::fs::write(&tmp_path, &bytes).await?;
+    if jar_path.try_exists()? {
+        tokio::fs::remove_file(&jar_path).await?;
+    }
+    tokio::fs::rename(&tmp_path, &jar_path)
+        .await
+        .context("Could not install authlib-injector")?;
+    tokio::fs::write(&digest_path, actual.as_bytes()).await.ok();
     Ok(jar_path)
 }
 
