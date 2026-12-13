@@ -4,6 +4,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 
 ## 1.3.7
 
+- Lock the preview backup list during each read and prepend, after compression.
 - Serialize preview state writes across tabs so stale snapshots cannot restore deleted accounts.
 - Scroll the highlighted command into view and ignore hover changes caused by scrolling under a stationary pointer.
 - Commit offline account creation to memory only after the state file is saved.

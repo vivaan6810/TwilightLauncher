@@ -1053,7 +1053,10 @@ export const LauncherBridge = {
       else throw new Error("This preview world contains simulated files without downloadable contents.");
     }
     const info = { id: randomId(), world, profile: profile.name, created_at: new Date().toISOString() };
-    localStorage.setItem(previewSaveKey, JSON.stringify([{ ...info, zip: encodeBytes(zipSync(contents)) }, ...previewSaves()]));
+    const zip = encodeBytes(zipSync(contents));
+    await withStorageLock(previewSaveKey, () => {
+      localStorage.setItem(previewSaveKey, JSON.stringify([{ ...info, zip }, ...previewSaves()]));
+    });
     return info;
   },
 
