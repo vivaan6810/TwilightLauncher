@@ -272,6 +272,8 @@ mod instance_tool_tests {
         let paths = LauncherPaths::from_root(temp.path().into())?;
         let (source, target) = (Profile::default(), Profile::default());
         let home = paths.ensure_profile_layout(&source.id)?;
+        // The version switch creates the new instance first, then moves worlds.
+        paths.ensure_profile_layout(&target.id)?;
         let world = home.join("instances/horizon/saves/Twilight Survival");
         fs::create_dir_all(&world)?;
         fs::write(world.join("level.dat"), b"world")?;
