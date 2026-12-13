@@ -1,4 +1,17 @@
 {
+  "1.3.2": {
+    "added": [
+      "Content reports when Modrinth details could not be loaded, so local files stay usable instead of failing silently."
+    ],
+    "changed": [
+      "Mod details are shown only for files that are unchanged since the check, and saved results are rechecked before they are reused.",
+      "Profiles without a mod loader no longer send file hashes to Modrinth.",
+      "Background launcher updates appear in Notifications once the update dialog is closed.",
+      "Restoring a previous version works even when the launcher cannot read the system keychain.",
+      "Undo in the library keeps newer profile changes instead of overwriting them."
+    ],
+    "removed": []
+  },
   "1.3.1": {
     "added": [
       "Track active tasks in Notifications and use shortcuts to undo library changes, view logs or open backups.",

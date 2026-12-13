@@ -867,6 +867,7 @@ pub fn run() {
             library::linked_versions,
             content::modrinth_inventory,
             content::check_content_updates,
+            content::content_fingerprint,
             content::apply_content_updates,
             content::content_versions,
             content::edit_content,

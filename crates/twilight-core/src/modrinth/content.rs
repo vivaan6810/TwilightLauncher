@@ -301,6 +301,7 @@ impl Folder {
     }
 
     async fn rows(&self, client: &Client, files: &[(String, String)]) -> Result<HashMap<String, Row>> {
+        ensure!(!self.loader.is_empty(), "Choose a mod loader first");
         let installed = self.identify(client, files).await?;
         let mut result = HashMap::new();
         for batch in installed.chunks(100) {
@@ -374,9 +375,42 @@ pub struct BrowserEntry {
     update: Option<Choice>,
 }
 
+#[derive(Serialize)]
+pub struct CheckResult {
+    pub rows: HashMap<String, Row>,
+    pub fingerprint: String,
+}
+
 impl BrowserInventory {
     pub async fn check(&self, client: &Client) -> Result<HashMap<String, Row>> {
-        self.folder.rows(client, &self.files).await
+        let rows = self.folder.rows(client, &self.files).await?;
+        // The profile reservation is released during the network lookup, so the
+        // files may have changed. Only return rows for the inventory still on disk.
+        let mut current = self.folder.fingerprints().await?;
+        let mut captured = self.files.clone();
+        current.sort();
+        captured.sort();
+        ensure!(
+            current == captured,
+            "Content changed during the check. Try again."
+        );
+        Ok(rows)
+    }
+
+    /// Fingerprint of the captured inventory. Changes when any file's content
+    /// changes, even if its name, size and modification time are preserved.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut files = self.files.clone();
+        files.sort();
+        let mut hasher = Sha256::new();
+        for (name, hash) in &files {
+            hasher.update(name.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(hash.as_bytes());
+            hasher.update(b"\0");
+        }
+        hex::encode(hasher.finalize())
     }
 
     pub async fn projects(
@@ -1119,6 +1153,52 @@ mod tests {
             .resolve(&client, &inventory, plan)
             .await?
             .contains_key("P7dR8mSH"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mods_folder_without_loader_refuses_automatic_lookup() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("mods"))?;
+        fs::write(root.path().join("mods/one.jar"), "one")?;
+        let profile = Profile {
+            loader: ModLoaderKind::None,
+            ..Default::default()
+        };
+        let inventory = Folder::open(root.path(), &profile, "mods")?
+            .browser_inventory()
+            .await?;
+        // The guard runs before any network request, so this works offline.
+        let error = inventory
+            .check(&Client::new())
+            .await
+            .err()
+            .expect("a loaderless folder must not query Modrinth");
+        assert_eq!(error.to_string(), "Choose a mod loader first");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fingerprint_tracks_file_content() -> Result<()> {
+        let mut fingerprints = Vec::new();
+        for content in ["aaaa", "bbbb", "bbbb"] {
+            let root = tempfile::tempdir()?;
+            fs::create_dir(root.path().join("mods"))?;
+            fs::write(root.path().join("mods/one.jar"), content)?;
+            let profile = Profile {
+                loader: ModLoaderKind::Fabric,
+                ..Default::default()
+            };
+            fingerprints.push(
+                Folder::open(root.path(), &profile, "mods")?
+                    .browser_inventory()
+                    .await?
+                    .fingerprint(),
+            );
+        }
+        // Same names and sizes, so only the bytes differ.
+        assert_eq!(fingerprints[1], fingerprints[2]);
+        assert_ne!(fingerprints[0], fingerprints[1]);
         Ok(())
     }
 }

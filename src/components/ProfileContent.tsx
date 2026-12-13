@@ -17,10 +17,10 @@ type Choice = { id: string; label: string; channel: string; hash: string };
 type Row = { title: string; icon: string | null; version: string; update: Choice | null };
 type Rows = Record<string, Row>;
 // Reuse a recent match only for an unchanged inventory in this profile and world.
-const recent = new Map<string, { rows: Rows; at: number }>();
-function remember(key: string, rows: Rows) {
+const recent = new Map<string, { rows: Rows; fingerprint: string; at: number }>();
+function remember(key: string, rows: Rows, fingerprint: string) {
   recent.delete(key);
-  recent.set(key, { rows, at: Date.now() });
+  recent.set(key, { rows, fingerprint, at: Date.now() });
   if (recent.size > 12) recent.delete(recent.keys().next().value!);
 }
 type Target = Choice & { name: string };
@@ -78,19 +78,35 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       items.filter(manageable).map(f => [f.name, f.size_bytes, f.modified_at])]);
   }
 
+  // Rows are only shown once they are proven to describe the files on disk.
+  const stale = () => new Error("Content changed while checking Modrinth. Try again.");
   async function identify(items: FileNode[], id: number, manual = false) {
     const key = inventoryKey(items);
     const cached = recent.get(key);
-    if (!manual && cached) {
-      setRows(cached.rows);
-      if (Date.now() - cached.at < 60000) return cached.rows;
+    if (!manual && cached && Date.now() - cached.at < 60000) {
+      // Verify before showing: a failed lookup must not leave update choices
+      // on screen for files that were replaced.
+      const fingerprint = await invoke<string>("content_fingerprint", args).catch(() => null);
+      if (id !== revision.current) throw stale();
+      if (fingerprint === cached.fingerprint) {
+        setRows(cached.rows);
+        return cached.rows;
+      }
+      // The files changed, so the cached choices no longer apply. Drop them
+      // before refreshing so a failed refresh cannot leave them actionable.
+      setRows({});
     }
-    const result = await invoke<Rows>("check_content_updates", args);
-    if (id === revision.current) {
-      remember(key, result);
-      setRows(result);
-    }
-    return result;
+    const result = await invoke<{ rows: Rows; fingerprint: string }>("check_content_updates", args);
+    if (id !== revision.current) throw stale();
+    // The profile, folder or files may have changed while the lookup ran.
+    // Require a successful read and unchanged contents before showing rows.
+    const current = await read();
+    const fingerprint = await invoke<string>("content_fingerprint", args);
+    if (id !== revision.current) throw stale();
+    if (inventoryKey(current) !== key || fingerprint !== result.fingerprint) throw stale();
+    remember(key, result.rows, result.fingerprint);
+    setRows(result.rows);
+    return result.rows;
   }
 
   useEffect(() => {
@@ -111,19 +127,21 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       fallback = window.setTimeout(() => {
         if (id === revision.current) setLoading(false);
       }, 600);
-      if (!desktop || !items.some(manageable)) return;
+      if (!desktop || !online || !items.some(manageable)) return;
       if (running) {
         setRows(recent.get(inventoryKey(items))?.rows ?? {});
         return;
       }
-      await identify(items, id).catch(() => {});
+      await identify(items, id).catch(cause => {
+        if (id === revision.current) setError("Could not check Modrinth for updates. Local files are still available. " + String(cause));
+      });
     }).catch(cause => { if (id === revision.current) setError(String(cause)); })
       .finally(() => {
         clearTimeout(fallback);
         if (id === revision.current) setLoading(false);
       });
     return () => { revision.current++; clearTimeout(fallback); };
-  }, [profile.id, profile.loader, profile.mc_version, folder, running]);
+  }, [profile.id, profile.loader, profile.mc_version, folder, running, online]);
 
   async function run(label: string, action: () => Promise<string>, task?: string) {
     if (busy || running) return;
@@ -189,7 +207,10 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       showDetails("");
       const items = await read();
       setEntries(items);
-      if (desktop && !Object.keys(rows).length && items.some(manageable)) void identify(items, id).catch(() => {});
+      if (online && !Object.keys(rows).length && items.some(manageable))
+        void identify(items, id).catch(cause => {
+          if (id === revision.current) setError("Could not check Modrinth for updates. Local files are still available. " + String(cause));
+        });
       setRows(previous => {
         const next = { ...previous };
         for (const name of files) {
