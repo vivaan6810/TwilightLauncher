@@ -118,6 +118,8 @@ struct AdoptiumBinary {
 
 #[derive(Debug, Deserialize)]
 struct AdoptiumPackage {
+    /// Plural SHA-256 of the archive, as published by Adoptium (`binary.package.checksum`).
+    checksum: Option<String>,
     link: String,
     name: String,
 }
@@ -244,7 +246,8 @@ pub async fn ensure_portable_java(
         format!("No portable OpenJDK {major_version} found for {adoptium_os}/{adoptium_arch}")
     })?;
 
-    tokio::fs::create_dir_all(&target_dir).await?;
+    let java_root = paths.shared_java_dir();
+    tokio::fs::create_dir_all(&java_root).await?;
     let archive_bytes = client
         .get(&first.binary.package.link)
         .send()
@@ -254,18 +257,46 @@ pub async fn ensure_portable_java(
         .await?;
 
     let pkg_name = first.binary.package.name.clone();
-    let dest_clone = target_dir.clone();
+    let expected = first.binary.package.checksum.clone();
+    let dest = target_dir.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
+        // This runtime is downloaded once and then executed, so check the digest
+        // Adoptium publishes before a single byte is unpacked.
+        match expected.as_deref().filter(|value| value.len() == 64) {
+            Some(expected) => {
+                use sha2::{Digest, Sha256};
+                anyhow::ensure!(
+                    hex::encode(Sha256::digest(&archive_bytes)).eq_ignore_ascii_case(expected.trim()),
+                    "Portable OpenJDK archive failed its SHA-256 check"
+                );
+            }
+            None => anyhow::bail!("Adoptium did not publish a checksum for portable OpenJDK"),
+        }
+        // Unpack beside the final folder and swap it in, so an interrupted
+        // extraction cannot leave a half-written runtime that looks usable.
+        let stage = tempfile::Builder::new().prefix(".temurin-").tempdir_in(&java_root)?;
+        let staging = stage.path().join("runtime");
+        std::fs::create_dir_all(&staging)?;
         if pkg_name.ends_with(".zip") {
             let cursor = std::io::Cursor::new(archive_bytes);
             let mut archive = zip::ZipArchive::new(cursor)?;
-            archive.extract(&dest_clone)?;
+            archive.extract(&staging)?;
         } else if pkg_name.ends_with(".tar.gz") || pkg_name.ends_with(".tgz") {
             let cursor = std::io::Cursor::new(archive_bytes);
             let gz = flate2::read::GzDecoder::new(cursor);
             let mut tar = tar::Archive::new(gz);
-            tar.unpack(&dest_clone)?;
+            tar.unpack(&staging)?;
+        } else {
+            anyhow::bail!("Unsupported portable OpenJDK archive");
         }
+        anyhow::ensure!(
+            find_java_executable_in_dir(&staging).is_some(),
+            "Extracted portable OpenJDK archive did not contain bin/java"
+        );
+        if dest.try_exists()? {
+            std::fs::remove_dir_all(&dest)?;
+        }
+        std::fs::rename(&staging, &dest)?;
         Ok(())
     })
     .await??;

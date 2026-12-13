@@ -266,6 +266,14 @@ async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, bud
             );
         }
 
+        // The only way a destination still exists here is a file whose checksum did
+        // not match. Windows refuses to rename onto an existing file, so a corrupt
+        // archive could never be repaired; drop it first.
+        if task.destination.try_exists()? {
+            tokio::fs::remove_file(&task.destination)
+                .await
+                .with_context(|| format!("Could not replace {}", task.label))?;
+        }
         tokio::fs::rename(&tmp_path, &task.destination).await?;
         Ok::<(), anyhow::Error>(())
     }
