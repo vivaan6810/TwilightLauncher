@@ -24,6 +24,7 @@ import { ProfileContent } from "./ProfileContent";
 import { InstanceTools } from "./InstanceTools";
 import { SquishSwitch } from "./SquishSwitch";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
+import { shrinkImageDataUrl } from "../lib/profileImage";
 import {
   PRESS_TAP,
   PRESS_TRANSITION,
@@ -97,10 +98,14 @@ export const ProfileWorkspace: React.FC<Props> = ({
       .then(total => { if (active) setSystemRam(total); }).catch(() => {});
     return () => { active = false; };
   }, []);
-  const ramLimit = systemRam ? Math.max(1024, Math.floor(systemRam * 0.8 / 512) * 512) : 16384;
-  const ramSliderMax = Math.max(ramLimit, profile.allocated_ram_mb);
-  const suggestedRam = systemRam ? Math.max(1024, Math.min(8192, Math.floor(systemRam / 1024) * 512)) : 4096;
   const [nameDraft, setNameDraft] = useState(profile.name);
+  // Dragging the memory slider fired one full state save per pixel of travel and
+  // out-of-order replies could leave the stored value behind the handle.
+  const [ramDraft, setRamDraft] = useState<number | null>(null);
+  const ramLimit = systemRam ? Math.max(1024, Math.floor(systemRam * 0.8 / 512) * 512) : 16384;
+  const allocatedRam = ramDraft ?? profile.allocated_ram_mb;
+  const ramSliderMax = Math.max(ramLimit, allocatedRam);
+  const suggestedRam = systemRam ? Math.max(1024, Math.min(8192, Math.floor(systemRam / 1024) * 512)) : 4096;
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [loaderOptions, setLoaderOptions] = useState<LoaderVersionOption[]>([]);
 
@@ -194,6 +199,12 @@ export const ProfileWorkspace: React.FC<Props> = ({
   const visibleVersions = mcVersions.filter(
     (v) => showSnapshots || v.type === "release"
   );
+  // An old profile's version falls outside the first 80 entries, which left the
+  // select showing a different version than the profile actually used.
+  const versionChoices = visibleVersions.slice(0, 80);
+  if (!versionChoices.some((v) => v.id === profile.mc_version)) {
+    versionChoices.unshift({ id: profile.mc_version, type: "release" } as MinecraftVersionEntry);
+  }
 
   const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -257,6 +268,14 @@ export const ProfileWorkspace: React.FC<Props> = ({
   };
 
   const saveGeneral = (updated: Profile) => onSaveProfile(updated).catch(err => onToast(String(err)));
+
+  const commitRam = () => {
+    const value = allocatedRam;
+    setRamDraft(null);
+    if (value !== profile.allocated_ram_mb) {
+      void saveGeneral({ ...profile, allocated_ram_mb: value });
+    }
+  };
 
   const commitNameDraft = () => {
     const trimmed = nameDraft.trim();
@@ -380,7 +399,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
               <div>
               <label htmlFor="profile-ram" className="text-xs font-medium">
-                Memory ({gb(profile.allocated_ram_mb)} GB)
+                Memory ({gb(allocatedRam)} GB)
               </label>
                 <p className="text-xs text-muted">{systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Safe max {gb(ramLimit)} GB · Suggested {gb(suggestedRam)} GB</p>
               </div>
@@ -390,17 +409,18 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 min={1024}
                 max={ramSliderMax}
                 step={512}
-                value={profile.allocated_ram_mb}
-                onChange={(e) =>
-                  void saveGeneral({
-                    ...profile,
-                    allocated_ram_mb: Number(e.target.value),
-                  })
-                }
+                value={allocatedRam}
+                onChange={(e) => setRamDraft(Number(e.target.value))}
+                onPointerUp={() => commitRam()}
+                onKeyUp={() => commitRam()}
+                onBlur={() => commitRam()}
                 className="w-56 max-w-[55%] accent-current"
               />
               <button type="button" className="rounded-lg bg-elevated px-3 py-2 text-xs"
-                onClick={() => void saveGeneral({ ...profile, allocated_ram_mb: suggestedRam })}>Use suggested</button>
+                onClick={() => {
+                  setRamDraft(null);
+                  void saveGeneral({ ...profile, allocated_ram_mb: suggestedRam });
+                }}>Use suggested</button>
             </div>
           )}
         </fieldset>
@@ -442,7 +462,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
               }
               className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono text-fg focus:outline-none"
             >
-              {visibleVersions.slice(0, 80).map((v) => (
+              {versionChoices.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.id}
                 </option>
@@ -822,12 +842,14 @@ export const ProfileWorkspace: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={async () => {
-                              await onSaveProfile({
-                                ...profile,
-                                banner_screenshot: lightboxShot.data_url,
-                              });
-                              onToast("Banner updated");
-                              setLightboxShot(null);
+                              try {
+                                const banner = await shrinkImageDataUrl(lightboxShot.data_url);
+                                await onSaveProfile({ ...profile, banner_screenshot: banner });
+                                onToast("Banner updated");
+                                setLightboxShot(null);
+                              } catch (err) {
+                                onToast(String(err));
+                              }
                             }}
                             className="px-3.5 py-2 rounded-xl bg-elevated border border-border text-xs font-medium"
                           >
