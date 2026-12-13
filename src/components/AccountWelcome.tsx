@@ -1,4 +1,5 @@
 import { TwilightSignIn } from "./TwilightSignIn";
+import { Weather } from "./Weather";
 import { useState } from "react";
 import { LauncherBridge } from "../lib/bridge";
 import type { LauncherStateSnapshot } from "../types/launcher";
@@ -14,14 +15,15 @@ export function AccountWelcome({ onAccount, onSkip }: {
   const [error, setError] = useState("");
 
   return (
-    <div className="launcher-shell flex h-screen w-screen flex-col overflow-hidden text-fg">
+    <div className="launcher-shell relative isolate flex h-screen w-screen flex-col overflow-hidden text-fg">
+      <Weather />
       <TitleBar />
       <div className="grid flex-1 min-h-0 place-items-center overflow-auto px-5">
         <section className="flex w-full max-w-lg flex-col items-center gap-7 text-center">
         <h1 className="launcher-heading text-3xl sm:text-4xl">Welcome to <span className="boot-word">Twilight</span> <span className="boot-word">Launcher</span></h1>
         {method === null ? (
           <div className="flex flex-wrap justify-center gap-3">
-            <TwilightSignIn onAccount={onAccount} />
+            <TwilightSignIn size="large" onAccount={onAccount} />
             <button type="button" className="rounded-xl bg-elevated px-6 py-3 text-sm font-semibold" onClick={() => setMethod("offline")}>Offline</button>
           </div>
         ) : (

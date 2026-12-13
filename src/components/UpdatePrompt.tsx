@@ -35,13 +35,19 @@ const secondary = "rounded-xl bg-elevated px-4 py-2 hover:bg-fg/10 disabled:opac
 export function LauncherStartup({ children }: { children: (starting: boolean) => React.ReactNode }) {
   const [elapsed, setElapsed] = useState(false);
   const [checked, setChecked] = useState(false);
-  const starting = isTauriDesktop() && !(elapsed && checked);
+  // The browser preview has no desktop backend, so the startup screen is only
+  // reachable through `?preview=startup`. Add `&hold=1` to keep it on screen.
+  const desktop = isTauriDesktop();
+  const query = new URLSearchParams(window.location.search);
+  const preview = !desktop && query.get("preview") === "startup";
+  const hold = preview && query.get("hold") === "1";
+  const starting = (desktop || preview) && !(elapsed && checked);
   useEffect(() => {
-    if (!isTauriDesktop()) return;
+    if (!desktop && (!preview || hold)) return;
     const minimum = window.setTimeout(() => setElapsed(true), 1200);
     const limit = window.setTimeout(() => setChecked(true), 2500);
     return () => { clearTimeout(minimum); clearTimeout(limit); };
-  }, []);
+  }, [desktop, preview, hold]);
   return <>{children(starting)}<UpdatePrompt starting={starting} onChecked={() => setChecked(true)} /></>;
 }
 

@@ -28,19 +28,6 @@
   --tw-spotlight: rgb(225 219 205 / 0.075);
 }
 
-[data-theme="light"] {
-  color-scheme: light;
-  --tw-bg-rgb: 246 243 230;
-  --tw-surface-rgb: 252 249 238;
-  --tw-elevated-rgb: 236 236 218;
-  --tw-border-rgb: 196 204 180;
-  --tw-fg-rgb: 38 59 44;
-  --tw-muted-rgb: 86 101 79;
-  --tw-accent-rgb: 69 97 65;
-  --tw-accent-fg-rgb: 255 251 237;
-  --tw-spotlight: rgb(113 110 98 / 0.10);
-}
-
 [data-theme="oled"] {
   --tw-bg-rgb: 0 0 0;
   --tw-surface-rgb: 14 14 14;
@@ -206,3 +193,256 @@
   }
 }
 .launcher-toast button.toast-action { margin-left: auto; white-space: nowrap; font-size: .75rem; font-weight: 600; padding: .5rem; border-radius: .5rem; background: var(--tw-surface); }
+
+/* Seasonal weather. Decorative only: the layer ignores pointer events and the
+   per-particle values (size, speed, drift, delay) come from inline CSS variables
+   so this stays one selector instead of dozens of generated rules. */
+.weather { contain: paint; }
+
+.weather-particle {
+  position: absolute;
+  top: -12vh;
+  left: var(--left);
+  width: var(--size);
+  height: var(--size);
+  background: rgb(233 238 242);
+  border-radius: 50%;
+  opacity: var(--opacity);
+  animation: weather-fall var(--speed) linear var(--delay) infinite;
+  will-change: transform;
+}
+
+@keyframes weather-fall {
+  from { transform: translate3d(var(--drift-in), 0, 0); }
+  to { transform: translate3d(var(--drift-out), 112vh, 0); }
+}
+
+.weather[data-kind="snow"] .weather-particle { filter: blur(.2px); }
+
+/* Spring petals. The look — soft pink, lopsided rounded shape — is adapted
+   from jquery-sakura by Timo Schäfer (MIT, © 2014), notice below; the falling
+   mechanic is our own. Three motions run at once on deliberately different
+   properties so they compose instead of overwriting each other: the track
+   falls and fades (`transform`), the petal floats side to side (`translate`)
+   and tumbles through 3D (`transform` on the inner element, which is a
+   different box so it pivots around the petal, not the track).
+
+   MIT notice for the adapted look:
+   Copyright (c) 2014 Timo Schäfer — https://github.com/sonht1109/sakura-petal-falling-css */
+.weather[data-kind="petals"] .petal {
+  position: absolute;
+  top: 0;
+  left: var(--left);
+  width: var(--size);
+  height: 100%;
+  pointer-events: none;
+  animation: petal-fall var(--fall) linear var(--fall-delay) infinite;
+  will-change: transform, opacity;
+}
+
+/* Travel is a percentage of the track, which is the layer's full height, so
+   petals reach the bottom of the window however tall the page is. */
+@keyframes petal-fall {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  6% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { transform: translate3d(var(--drift), 100%, 0); opacity: 0; }
+}
+
+.weather[data-kind="petals"] .petal > i {
+  display: block;
+  width: 100%;
+  height: calc(var(--size) * .92);
+  border-radius: 64% 8% 56% 12%;
+  background:
+    radial-gradient(120% 120% at 26% 14%, rgb(255 255 255 / .55), rgb(255 255 255 / 0) 58%),
+    linear-gradient(118deg, rgb(255 190 205 / .95), rgb(255 168 186 / .92) 62%, rgb(252 214 226 / .9));
+  box-shadow: inset -1px -1px 2px rgb(214 130 150 / .35);
+  animation:
+    petal-float var(--float-time) ease-in-out var(--float-delay) infinite alternate,
+    petal-tumble var(--spin-time) linear var(--fall-delay) infinite;
+  will-change: transform, translate;
+}
+
+/* Sideways flutter, independent of the tumble because it uses `translate`. */
+@keyframes petal-float {
+  from { translate: calc(-1 * var(--float)) 0; }
+  to { translate: var(--float) 0; }
+}
+
+/* Edge-on flipping. rotate3d on a tilted axis means each petal turns about a
+   different line, which is what stops twenty-two of them looking cloned. */
+@keyframes petal-tumble {
+  0% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 0deg); }
+  50% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 180deg); }
+  100% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 360deg); }
+}
+
+/* Summer rain: port of "CSS Rain Effect" by Aaron Rickard
+   (https://codepen.io/arickle/pen/XKjMZY), reimplemented for React. Licence
+   status and the full attribution list live in CREDITS.md. Each drop
+   is a full-height track that the animation slides down by its own height, so
+   the fall is measured against the weather layer rather than the viewport —
+   that is what lets the streaks reach the bottom of the app even when the page
+   is taller than the window. The streak sits at the track's leading edge, with
+   the splat just behind it, and every track stops 10px short of the bottom so
+   the splash is never clipped. */
+.rain-drop {
+  position: absolute;
+  top: -100%;
+  left: var(--left);
+  width: 15px;
+  height: 100%;
+  --shift: 0px;
+  pointer-events: none;
+  animation: rain-drop var(--dur) linear var(--delay) infinite;
+  will-change: transform;
+}
+
+.rain-drop[data-row="back"] {
+  --shift: 60px;
+  opacity: .5;
+}
+
+@keyframes rain-drop {
+  0% { transform: translateY(0); }
+  75%, 100% { transform: translateY(calc(100% - 10px - var(--shift))); }
+}
+
+.rain-stem {
+  position: absolute;
+  bottom: 12px;
+  left: 7px;
+  width: 1px;
+  height: 72px;
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0), rgb(255 255 255 / .25));
+  animation: rain-stem var(--dur) linear var(--delay) infinite;
+}
+
+@keyframes rain-stem {
+  0%, 65% { opacity: 1; }
+  75%, 100% { opacity: 0; }
+}
+
+.rain-splat {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 15px;
+  height: 10px;
+  border-top: 2px dotted rgb(255 255 255 / .5);
+  border-radius: 50%;
+  transform: scale(0);
+  animation: rain-splat var(--dur) linear var(--delay) infinite;
+}
+
+@keyframes rain-splat {
+  0%, 80% { opacity: 1; transform: scale(0); }
+  90% { opacity: .5; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.5); }
+}
+
+
+/* Autumn leaves: port of "CSS falling leaves" by uurrnn
+   (https://codepen.io/uurrnn/pen/WNLVdN); see CREDITS.md. Each leaf is an <i> with
+   a stem (::before) and a vein shade (::after). Those pseudo-elements are
+   absolutely positioned, and they only stay attached to their leaf because the
+   leaf's own transform makes it their containing block — so the transform must
+   stay on .leaves i, not move to a wrapper. */
+.leaves {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.leaves i {
+  display: block;
+  position: relative;
+  width: 30px;
+  height: 23px;
+  background: linear-gradient(to bottom right, #309900, #005600);
+  border: 1px solid #333;
+  border-radius: 5% 40% 70%;
+  box-shadow: inset 0 0 1px #222;
+  transform: rotate(180deg);
+  animation: falling 5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.leaves i::before {
+  position: absolute;
+  content: "";
+  top: 17px;
+  right: 1px;
+  width: 7px;
+  height: 5px;
+  transform: rotate(49deg);
+  border: 1px solid #222;
+  border-left: 0;
+  border-radius: 0 15% 15% 0;
+  background: linear-gradient(to right, rgb(0 100 0), #005600);
+}
+
+.leaves i::after {
+  position: absolute;
+  content: "";
+  top: 0;
+  left: 12px;
+  width: 2px;
+  height: 17px;
+  transform: rotate(125deg);
+  border-radius: 50%;
+  background: linear-gradient(to right, rgb(0 0 0 / .15), rgb(0 0 0 / 0));
+}
+
+/* Sizes, colours, opacities and delays follow the pen's nth-of-type rules —
+   later rules intentionally win over earlier ones. */
+.leaves i:nth-of-type(2n+1) { width: 16px; height: 11px; }
+.leaves i:nth-of-type(2n+1)::before { width: 4px; height: 3px; top: 7px; right: 0; }
+.leaves i:nth-of-type(2n+1)::after { width: 2px; height: 6px; left: 5px; top: 1px; }
+
+.leaves i:nth-of-type(3n+2) { width: 23px; height: 17px; }
+.leaves i:nth-of-type(3n+2)::before { width: 4px; height: 4px; top: 12px; right: 1px; }
+.leaves i:nth-of-type(3n+2)::after { width: 2px; height: 10px; top: 1px; left: 8px; }
+
+.leaves i:nth-of-type(2n) { animation-name: falling2; animation-delay: 3.9s; }
+.leaves i:nth-of-type(3n) { animation-name: falling3; animation-delay: 2.3s; }
+.leaves i:nth-of-type(4n) { animation-delay: 4.4s; }
+.leaves i:nth-of-type(5n) { animation-delay: 5s; }
+.leaves i:nth-of-type(6n) { animation-delay: 3.5s; }
+.leaves i:nth-of-type(7n) { animation-delay: 2.8s; }
+.leaves i:nth-of-type(8n) { animation-delay: 1.5s; }
+.leaves i:nth-of-type(9n) { animation-delay: 3.3s; }
+.leaves i:nth-of-type(10n) { animation-delay: 2.5s; }
+.leaves i:nth-of-type(11n) { animation-delay: 1.2s; }
+.leaves i:nth-of-type(12n) { animation-delay: 4.1s; }
+.leaves i:nth-of-type(13n) { animation-delay: 1s; }
+.leaves i:nth-of-type(14n) { animation-delay: 4.7s; }
+.leaves i:nth-of-type(15n) { animation-delay: 3s; }
+
+.leaves i:nth-of-type(2n+2) { background: linear-gradient(to bottom right, #5e9900, #2b5600); }
+.leaves i:nth-of-type(4n+1) { background: linear-gradient(to bottom right, #990, #564500); }
+
+.leaves i:nth-of-type(3n+1) { opacity: .5; }
+.leaves i:nth-of-type(3n+2) { opacity: .3; }
+
+@keyframes falling {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  to { transform: translate3d(-350px, 700px, 0) rotate(90deg); opacity: 0; }
+}
+
+@keyframes falling2 {
+  from { transform: translate3d(0, 0, 0) rotate(90deg); }
+  to { transform: translate3d(-400px, 680px, 0) rotate(0deg); opacity: 0; }
+}
+
+@keyframes falling3 {
+  from { transform: translate3d(0, 0, 0) rotate(-20deg); }
+  to { transform: translate3d(-230px, 640px, 0) rotate(-70deg); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather { display: none; }
+}

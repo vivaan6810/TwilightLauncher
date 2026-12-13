@@ -1,4 +1,17 @@
 {
+  "1.3.3": {
+    "added": [
+      "Seasonal weather behind the launcher: snow in winter, cherry-blossom petals in spring, rain in summer and falling leaves in autumn.",
+      "The weather follows your own clock and time zone, so December is summer in the southern hemisphere."
+    ],
+    "changed": [
+      "Rain keeps falling to the bottom of the window even when a page is taller than the screen.",
+      "Sign-in and Offline buttons match the height of the Offline button in the start window."
+    ],
+    "removed": [
+      "The light theme is gone; the launcher offers Dark, OLED and a custom background image instead."
+    ]
+  },
   "1.3.2": {
     "added": [
       "Content reports when Modrinth details could not be loaded, so local files stay usable instead of failing silently."
@@ -29,7 +42,9 @@
       "Manage worlds beside Screenshots in each profile. Save individual worlds or all worlds to Saves, and optionally back up a world before deleting it.",
       "See which mods, resource packs and shaders are installed in each profile and update them from the Modrinth browser or profile picker."
     ],
-    "changed": ["Moved world backups from profile settings to the Worlds tab."],
+    "changed": [
+      "Moved world backups from profile settings to the Worlds tab."
+    ],
     "removed": []
   },
   "1.2.9": {
@@ -38,17 +53,25 @@
       "Use Update All for the current category or world, with automatic installation of required dependencies.",
       "Manage individual files in linked modpacks or switch the entire pack from Content."
     ],
-    "changed": ["Disabled world data packs stay disabled when global packs sync."],
+    "changed": [
+      "Disabled world data packs stay disabled when global packs sync."
+    ],
     "removed": []
   },
   "1.2.8": {
-    "added": ["Check Java profile content for direct Modrinth updates and install available updates from the row's download button."],
+    "added": [
+      "Check Java profile content for direct Modrinth updates and install available updates from the row's download button."
+    ],
     "changed": [],
     "removed": []
   },
   "1.2.7": {
-    "added": ["Linked modpack version pickers recommend a newer release on the installed channel."],
-    "changed": ["Modpack recommendations and installations use the same archive selection."],
+    "added": [
+      "Linked modpack version pickers recommend a newer release on the installed channel."
+    ],
+    "changed": [
+      "Modpack recommendations and installations use the same archive selection."
+    ],
     "removed": []
   },
   "1.2.6": {
