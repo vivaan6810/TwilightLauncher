@@ -4,15 +4,20 @@ TwilightLauncher's seasonal weather layer reuses animation work published by
 other people. The original effects are credited here and above each port in
 `src/index.css` and `src/components/Weather.tsx`.
 
-## Spring petals — jquery-sakura
+## Spring petals — jquery-sakura (look only)
 
 - **Author:** Timo Schäfer (© 2014)
 - **Source:** <https://github.com/sonht1109/sakura-petal-falling-css>
-- **Licence:** MIT. The copyright notice is reproduced in `src/index.css` and
-  `src/components/Weather.tsx`, as the licence requires.
-- **Used for:** petal geometry, the fall/blow/sway timing constants and the
-  nine sway angle sets. The plugin's DOM spawning is not used; the launcher
-  renders a fixed pool of petals instead.
+- **Licence:** MIT. The copyright notice is reproduced above the petal rules in
+  `src/index.css`, as the licence requires.
+- **What is reused:** the petal's *appearance* — the soft pink palette and the
+  lopsided rounded silhouette, both adjusted for this launcher (an added
+  highlight, a sharper tip, a new corner radius).
+- **What is not reused:** the plugin's falling mechanic. Its fall/blow/sway
+  keyframes, its nine sway angle sets, its six wind directions and its DOM
+  spawning are all gone. The launcher's petals fall on a track sized to the
+  weather layer, fade at both ends, flutter with the `translate` property and
+  tumble on a per-petal 3D axis.
 
 ## Summer rain — "CSS Rain Effect"
 

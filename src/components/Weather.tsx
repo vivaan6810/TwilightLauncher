@@ -72,10 +72,10 @@ export function weatherKind(date: Date, search = typeof window === "undefined" ?
   return seasonFor(date);
 }
 
-// Petals are a React port of jquery-sakura by Timo Schäfer (MIT, © 2014):
-// https://github.com/sonht1109/sakura-petal-falling-css
-// Every ported effect is credited in CREDITS.md, including licence status.
-const blows = ["soft-left", "medium-left", "hard-left", "soft-right", "medium-right", "hard-right"];
+// Petal look adapted from jquery-sakura by Timo Schäfer (MIT, © 2014):
+// https://github.com/sonht1109/sakura-petal-falling-css — the fall mechanic
+// here is ours. Every adapted effect is credited in CREDITS.md.
+const TUMBLE_AXES = [[1, 0.15], [1, 0.45], [0.8, 1], [1, -0.35]] as const;
 
 type RainDrop = {
   id: number;
@@ -93,10 +93,14 @@ type Petal = {
   size: number;
   fall: number;
   fallDelay: number;
-  sway: number;
-  swayTime: number;
-  blow: string;
-  blowTime: number;
+  drift: number;
+  float: number;
+  floatTime: number;
+  floatDelay: number;
+  spinTime: number;
+  tilt: number;
+  axisX: number;
+  axisY: number;
 };
 
 type Snowflake = {
@@ -117,6 +121,9 @@ type Leaf = { id: number; kind: "leaves" };
 type Particle = RainDrop | Petal | Snowflake | Leaf;
 
 const LEAF_COUNT = 15;
+
+/** Two decimals is plenty for a decorative offset, and keeps the DOM small. */
+const round = (value: number) => Math.round(value * 100) / 100;
 
 // Deterministic per day, so the layout stays stable across renders but varies
 // from one day to the next.
@@ -170,20 +177,26 @@ function particles(kind: WeatherKind, day: number): Particle[] {
   }
 
   if (kind === "petals") {
-    // Sakura values: 9–14 px petals, 7–12 s fall, 2–4 s sway, slow lateral blow.
+    // Every petal gets its own slow fall, side-to-side flutter and tumble speed,
+    // so the field never falls into step the way a shared keyframe set does.
     return Array.from({ length: 22 }, (_, id) => {
-      const fall = between(7, 12);
+      const fall = between(9, 17);
+      const [axisX, axisY] = TUMBLE_AXES[Math.floor(random() * TUMBLE_AXES.length)];
       return {
         id,
         kind: "petal" as const,
         left: between(0, 100),
-        size: between(9, 14),
+        size: between(8, 15),
         fall,
         fallDelay: -between(0, fall),
-        sway: Math.floor(random() * 9),
-        swayTime: between(2, 4),
-        blow: blows[Math.floor(random() * blows.length)],
-        blowTime: between(18, 32),
+        drift: between(-20, 20),
+        float: between(4, 14),
+        floatTime: between(2.4, 5.2),
+        floatDelay: -between(0, 5),
+        spinTime: between(4.5, 11),
+        tilt: between(-35, 35),
+        axisX,
+        axisY,
       };
     });
   }
@@ -249,9 +262,9 @@ export function Weather({ date }: { date?: Date }) {
           case "rain":
             return (
               <div key={item.id} className="rain-drop" data-row={item.row} style={{
-                "--left": item.left + "%",
-                "--dur": item.duration + "s",
-                "--delay": item.delay + "s",
+                "--left": round(item.left) + "%",
+                "--dur": round(item.duration) + "s",
+                "--delay": round(item.delay) + "s",
               } as CSSProperties}>
                 <div className="rain-stem" />
                 <div className="rain-splat" />
@@ -260,29 +273,33 @@ export function Weather({ date }: { date?: Date }) {
           case "petal":
             return (
               <span key={item.id} className="petal" style={{
-                left: item.left + "vw",
-                "--size": item.size + "px",
-                "--fall": item.fall + "s",
-                "--fall-delay": item.fallDelay + "s",
+                left: round(item.left) + "vw",
+                "--size": round(item.size) + "px",
+                "--fall": round(item.fall) + "s",
+                "--fall-delay": round(item.fallDelay) + "s",
+                "--drift": round(item.drift) + "vw",
               } as CSSProperties}>
                 <i style={{
-                  "--blow": "petal-blow-" + item.blow,
-                  "--blow-time": item.blowTime + "s",
-                  "--sway": "petal-sway-" + item.sway,
-                  "--sway-time": item.swayTime + "s",
+                  "--float": round(item.float) + "px",
+                  "--float-time": round(item.floatTime) + "s",
+                  "--float-delay": round(item.floatDelay) + "s",
+                  "--spin-time": round(item.spinTime) + "s",
+                  "--tilt": round(item.tilt) + "deg",
+                  "--axis-x": String(item.axisX),
+                  "--axis-y": String(item.axisY),
                 } as CSSProperties} />
               </span>
             );
           case "snow":
             return (
               <span key={item.id} className="weather-particle" style={{
-                "--left": item.left + "vw",
-                "--size": item.size + "px",
-                "--speed": item.speed + "s",
-                "--delay": item.delay + "s",
-                "--drift-in": item.driftIn + "vw",
-                "--drift-out": item.driftOut + "vw",
-                "--opacity": String(item.opacity),
+                "--left": round(item.left) + "vw",
+                "--size": round(item.size) + "px",
+                "--speed": round(item.speed) + "s",
+                "--delay": round(item.delay) + "s",
+                "--drift-in": round(item.driftIn) + "vw",
+                "--drift-out": round(item.driftOut) + "vw",
+                "--opacity": String(round(item.opacity)),
               } as CSSProperties} />
             );
           default:

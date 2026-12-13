@@ -219,58 +219,64 @@
 
 .weather[data-kind="snow"] .weather-particle { filter: blur(.2px); }
 
-/* Spring petals: port of jquery-sakura by Timo Schäfer (MIT, © 2014),
-   https://github.com/sonht1109/sakura-petal-falling-css. Each petal runs three
-   independent animations: the outer element falls and fades, the inner one
-   drifts sideways (`translate`) while it sways (`transform: rotate`), so the
-   two never fight over the same property. */
+/* Spring petals. The look — soft pink, lopsided rounded shape — is adapted
+   from jquery-sakura by Timo Schäfer (MIT, © 2014), notice below; the falling
+   mechanic is our own. Three motions run at once on deliberately different
+   properties so they compose instead of overwriting each other: the track
+   falls and fades (`transform`), the petal floats side to side (`translate`)
+   and tumbles through 3D (`transform` on the inner element, which is a
+   different box so it pivots around the petal, not the track).
+
+   MIT notice for the adapted look:
+   Copyright (c) 2014 Timo Schäfer — https://github.com/sonht1109/sakura-petal-falling-css */
 .weather[data-kind="petals"] .petal {
   position: absolute;
-  top: -12vh;
+  top: 0;
   left: var(--left);
   width: var(--size);
-  height: var(--size);
-  border-radius: 12px 1px;
-  background: linear-gradient(120deg, rgb(255 183 197 / .9), rgb(255 197 208 / .9));
+  height: 100%;
+  pointer-events: none;
   animation: petal-fall var(--fall) linear var(--fall-delay) infinite;
   will-change: transform, opacity;
+}
+
+/* Travel is a percentage of the track, which is the layer's full height, so
+   petals reach the bottom of the window however tall the page is. */
+@keyframes petal-fall {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  6% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { transform: translate3d(var(--drift), 100%, 0); opacity: 0; }
 }
 
 .weather[data-kind="petals"] .petal > i {
   display: block;
   width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: inherit;
-  animation: var(--blow) var(--blow-time) linear infinite,
-             var(--sway) var(--sway-time) linear infinite;
-  will-change: transform;
+  height: calc(var(--size) * .92);
+  border-radius: 64% 8% 56% 12%;
+  background:
+    radial-gradient(120% 120% at 26% 14%, rgb(255 255 255 / .55), rgb(255 255 255 / 0) 58%),
+    linear-gradient(118deg, rgb(255 190 205 / .95), rgb(255 168 186 / .92) 62%, rgb(252 214 226 / .9));
+  box-shadow: inset -1px -1px 2px rgb(214 130 150 / .35);
+  animation:
+    petal-float var(--float-time) ease-in-out var(--float-delay) infinite alternate,
+    petal-tumble var(--spin-time) linear var(--fall-delay) infinite;
+  will-change: transform, translate;
 }
 
-@keyframes petal-fall {
-  from { transform: translate3d(0, 0, 0); opacity: .9; }
-  to { transform: translate3d(0, 124vh, 0); opacity: .2; }
+/* Sideways flutter, independent of the tumble because it uses `translate`. */
+@keyframes petal-float {
+  from { translate: calc(-1 * var(--float)) 0; }
+  to { translate: var(--float) 0; }
 }
 
-/* Lateral drift. Percentages in the original refer to the viewport width, so
-   they become vw here. */
-@keyframes petal-blow-soft-left { to { translate: -14vw 0; } }
-@keyframes petal-blow-medium-left { to { translate: -26vw 0; } }
-@keyframes petal-blow-hard-left { to { translate: -40vw 0; } }
-@keyframes petal-blow-soft-right { to { translate: 14vw 0; } }
-@keyframes petal-blow-medium-right { to { translate: 26vw 0; } }
-@keyframes petal-blow-hard-right { to { translate: 40vw 0; } }
-
-/* Rotation angles taken from the original sway-0 … sway-8 rules. */
-@keyframes petal-sway-0 { 0% { transform: rotate(-5deg); } 40% { transform: rotate(28deg); } 100% { transform: rotate(3deg); } }
-@keyframes petal-sway-1 { 0% { transform: rotate(10deg); } 40% { transform: rotate(43deg); } 100% { transform: rotate(15deg); } }
-@keyframes petal-sway-2 { 0% { transform: rotate(15deg); } 40% { transform: rotate(56deg); } 100% { transform: rotate(22deg); } }
-@keyframes petal-sway-3 { 0% { transform: rotate(25deg); } 40% { transform: rotate(74deg); } 100% { transform: rotate(37deg); } }
-@keyframes petal-sway-4 { 0% { transform: rotate(40deg); } 40% { transform: rotate(68deg); } 100% { transform: rotate(25deg); } }
-@keyframes petal-sway-5 { 0% { transform: rotate(50deg); } 40% { transform: rotate(78deg); } 100% { transform: rotate(40deg); } }
-@keyframes petal-sway-6 { 0% { transform: rotate(65deg); } 40% { transform: rotate(92deg); } 100% { transform: rotate(58deg); } }
-@keyframes petal-sway-7 { 0% { transform: rotate(72deg); } 40% { transform: rotate(118deg); } 100% { transform: rotate(68deg); } }
-@keyframes petal-sway-8 { 0% { transform: rotate(94deg); } 40% { transform: rotate(136deg); } 100% { transform: rotate(82deg); } }
+/* Edge-on flipping. rotate3d on a tilted axis means each petal turns about a
+   different line, which is what stops twenty-two of them looking cloned. */
+@keyframes petal-tumble {
+  0% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 0deg); }
+  50% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 180deg); }
+  100% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 360deg); }
+}
 
 /* Summer rain: port of "CSS Rain Effect" by Aaron Rickard
    (https://codepen.io/arickle/pen/XKjMZY), reimplemented for React. Licence
