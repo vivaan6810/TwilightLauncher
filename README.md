@@ -21,9 +21,18 @@ Download the asset for your system from the [latest release](https://github.com/
 | Platform | Files | Notes |
 | --- | --- | --- |
 | Windows | `TwilightLauncher-portable-x64.exe`, `*-setup.exe` (NSIS), `*.msi` | Portable build runs without installing. |
-| Linux | `*-Slim.AppImage`, `*.deb`, `*.rpm` | AppImage for any distro, DEB/RPM for package managers. |
+| Linux | `*-Slim.AppImage`, `*.deb`, `*.rpm` | AppImage for distros that ship WebKitGTK 4.1 and GTK 3; DEB/RPM for package managers. |
 
-The Slim AppImage stays under 30 MB by using your system's WebKitGTK 4.1 and GTK 3 libraries. On Arch or CachyOS install `webkit2gtk-4.1` if it is missing; on Ubuntu the runtime package is `libwebkit2gtk-4.1-0`. The DEB and RPM bundle what they need through the package manager.
+The Slim AppImage stays under 30 MB by using your system's WebKitGTK 4.1 and GTK 3 libraries, so it needs those installed. It checks them at startup and exits with the install command for your distro if either is missing — Arch and CachyOS want `webkit2gtk-4.1`, Ubuntu wants `libwebkit2gtk-4.1-0`, Fedora wants `webkit2gtk4.1`. The DEB and RPM pull those in through the package manager.
+
+A browser download usually drops the executable bit, so mark the AppImage executable before the first run:
+
+```bash
+chmod +x TwilightLauncher_*_amd64-Slim.AppImage
+./TwilightLauncher_*_amd64-Slim.AppImage
+```
+
+If you install the DEB or RPM, launch **TwilightLauncher** from your application menu.
 
 TwilightLauncher downloads its own portable Java runtimes, so a separate JDK is not required to play.
 
@@ -40,7 +49,7 @@ TwilightLauncher downloads its own portable Java runtimes, so a separate JDK is 
 - **Built-in directory explorer, config editor and screenshot lightbox:** add `.jar`s, extract `.zip` archives, create folders, rename, delete and edit `.toml` / `.json` / `.properties` / `.txt` files in the monotone config editor. Each profile gets a screenshot gallery with zoom lightbox, one-click copy to clipboard and set-as-banner.
 - **Portable Java manager, crash doctor and Linux gaming tools:**
   - Auto-downloads isolated portable Eclipse Temurin OpenJDK **8 / 17 / 21 / 25+** runtimes that match Mojang's `javaVersion` metadata per release.
-  - **Crash Doctor** translates JVM stack traces into plain English with one-click fixes and privacy-scrubbed `mclo.gs` sharing.
+  - **Crash Doctor** translates JVM stack traces into plain English, shows a suggested fix for the diagnosis it matched, and offers the log for download or its folder so you can share it however you prefer.
   - First-class **Linux gaming toggles:** `DRI_PRIME=1` dGPU, NVIDIA Prime Offload, native Wayland GLFW, Feral `gamemoderun` and `mangohud`.
 
 ## Supported Mod Loaders
@@ -74,7 +83,7 @@ TwilightLauncher avoids cross-profile config and mod collisions by only sharing 
 TwilightLauncherData/
 ├── shared/
 │   ├── assets/          # Common Mojang sound/lang objects (identical across all loaders)
-│   ├── java/            # Portable OpenJDK 8 / 17 / 21 runtimes (identical across all loaders)
+│   ├── java/            # Portable OpenJDK 8 / 17 / 21 / 25+ runtimes (identical across all loaders)
 │   └── vanilla/         # Untouched Mojang client.jar & pure Vanilla libraries
 ├── loaders/
 │   ├── fabric/          # Isolated Fabric loader JARs (never touches shared/vanilla)
@@ -104,6 +113,7 @@ TwilightLauncherData/
 
 - **Rust** (stable via `rustup`)
 - **Node.js** 20+ and `npm`
+- **Windows:** the **Microsoft C++ Build Tools** with the "Desktop development with C++" workload, plus the **WebView2** runtime (preinstalled on Windows 10/11; otherwise install the Evergreen runtime). Without the build tools the MSVC target fails to compile on the first `npm run tauri dev`.
 - **Linux system packages** (Ubuntu/Debian):
 
 ```bash
@@ -128,7 +138,13 @@ npm run tauri build
 
 ## Releases and CI
 
-The CI/CD workflow (`.github/workflows/build.yml`) runs on every push or merge to `main`, and can be started manually with **Run workflow**. It builds Windows and Linux installers in parallel with Rust and npm caching, runs the Rust test suites and a browser smoke test, then publishes the GitHub Release that matches `src-tauri/tauri.conf.json`:
+The CI/CD workflow (`.github/workflows/build.yml`) builds Windows and Linux installers in parallel with Rust and npm caching, and runs the Rust test suites and a browser smoke test.
+
+- **Pull requests into `main`** and **manual runs from any branch** build and upload the installers as workflow artifacts only. They never publish.
+- **Pushes and merges to `main`** additionally publish the GitHub Release that matches `src-tauri/tauri.conf.json`, so the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src/release-history.json` ships together.
+- A manual run can republish assets for an existing tag when **Run workflow** is started on that tag with `repair_release` enabled.
+
+Published assets per release:
 
 - **Windows (`windows-latest`):** portable `TwilightLauncher-portable-x64.exe`, NSIS `*-setup.exe` and WiX `*.msi`
 - **Linux (`ubuntu-22.04`):** `*-Slim.AppImage`, `*.deb` and `*.rpm`
@@ -141,14 +157,14 @@ Release notes come from `src/release-history.json` and are shown inside the app'
 Twilight starts Minecraft sign-in through Xbox SISU and opens the returned Microsoft page in the default browser with PKCE. Configure the decimal Xbox title ID for the same registration in `TWILIGHT_XBOX_TITLE_ID` at build time or runtime. Register a public client for personal Microsoft accounts, register `http://localhost` as a Mobile and desktop redirect URI, and obtain Minecraft Java API approval for the application's client ID. Set `TWILIGHT_MICROSOFT_CLIENT_ID` when building the desktop launcher, or in its environment when running it. For example, on Linux:
 
 ```sh
-TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher-Slim.AppImage
+TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher_<version>_amd64-Slim.AppImage
 ```
 
 The launcher opens Microsoft's account chooser in the default browser and receives the result on a temporary loopback port. Sign in with the account that has Java Edition access. Twilight renews the session before launching or syncing wardrobe changes. Accounts added before renewal support need one new sign-in to enable it. The client ID is public, and a client secret is unnecessary for this flow.
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `cargo test -p twilight-core`, `npx tsc --noEmit` and `npm run build` before opening a pull request; CI builds both platforms and publishes installers.
+Issues and pull requests are welcome. Run `cargo test -p twilight-core`, `npx tsc --noEmit` and `npm run build` before opening a pull request. CI then builds both platforms on your pull request and uploads installers as artifacts; releases are only published from `main`.
 
 ## License
 

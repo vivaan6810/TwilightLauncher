@@ -24,7 +24,9 @@ src/                    React + TypeScript UI
 
 `twilight-core` owns the launcher model: profiles, Mojang's `version_manifest_v2.json`, asset and library resolution, SHA-1 verification, Forge/NeoForge/Fabric/Quilt installation, Modrinth, world backups and the portable Java runtimes.
 
-`src-tauri` is a thin bridge. Every command is a plain async function that takes IDs — never URLs — and returns serializable data. That rule alone removed a class of security problems, because the UI cannot ask the backend to fetch an arbitrary address.
+`src-tauri` is a thin bridge. Most commands are async functions that take identifiers rather than addresses and return serializable data — the launcher resolves the actual download URLs from Mojang and Modrinth metadata itself, so the UI cannot ask the backend to fetch an arbitrary address.
+
+There are deliberate exceptions. `launcher_platform` is a synchronous command that only returns the OS name, and two commands do accept URLs because their whole purpose is opening a user-supplied destination: `open_horizon_sign_in_page` opens an external sign-in page, and `create_offline_account_cmd` stores an optional `external_yggdrasil_url` for the custom auth server. Both are validation points rather than free-form fetches, but they do mean the bridge contract is "IDs by default, URLs only where the feature is genuinely a URL", not an absolute rule.
 
 ## Things that were harder than expected
 
