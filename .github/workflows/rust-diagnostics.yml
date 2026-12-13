@@ -4,6 +4,8 @@ name: Rust diagnostics
 # environment, so this job reposts cargo's own output as check annotations,
 # which are readable over the GitHub API. Remove once the build is green.
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
