@@ -84,7 +84,9 @@ pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids
                     let name = entry.file_name().into_string().ok()?;
                     // Restored snapshots are library copies, not somewhere the
                     // player has been, so they never take a "recent" slot.
-                    if snapshots::is_restored(&name) { return None; }
+                    // Hidden folders are restore staging left behind by an
+                    // interrupted copy, not worlds.
+                    if name.starts_with('.') || snapshots::is_restored(&name) { return None; }
                     let time = library::world_timestamp(&saves, &name)?;
                     Some((name, time))
                 }).collect::<Vec<_>>();

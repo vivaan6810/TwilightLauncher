@@ -415,7 +415,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
               <span className="text-xs font-medium">Version</span>
               <span className="flex items-center gap-2 text-[11px] text-muted">
                 <SquishSwitch label="Show snapshots" checked={showSnapshots} onChange={setShowSnapshots} />
-                Snapshots
+                {/* The switch carries the accessible name, so the visible text is
+                    a pointer shortcut rather than a second control. */}
+                <span aria-hidden="true" className="cursor-pointer select-none"
+                  onClick={() => setShowSnapshots(!showSnapshots)}>Snapshots</span>
               </span>
             </div>
             <select
