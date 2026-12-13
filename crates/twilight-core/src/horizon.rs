@@ -242,7 +242,9 @@ async fn command_json(mut command: Command, args: &[&str]) -> Result<serde_json:
     let limit = if args.first() == Some(&"install") { 900 } else { 60 };
     let output = tokio::time::timeout(std::time::Duration::from_secs(limit),
         command.arg("--json").args(args).output()).await.context("Horizon command timed out")??;
-    ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
+    // Helper stderr can be long or noisy; keep it short in the message the UI shows.
+    let stderr: String = String::from_utf8_lossy(&output.stderr).trim().chars().take(400).collect();
+    ensure!(output.status.success(), "{stderr}");
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 

@@ -12,7 +12,7 @@ const sections = [
 export function Changelog({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState(releases.find(([version]) => version === manifest.version)?.[0] ?? releases[0][0]);
-  const notes = releases.find(([version]) => version === selected)?.[1] ?? releases[0][1];
+  const notes = releases.find(([version]) => version === selected)?.[1] ?? releases[0]?.[1] ?? {};
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -42,12 +42,16 @@ export function Changelog({ onClose }: { onClose: () => void }) {
       </div>
     </div>
     <div className="space-y-5 p-5" aria-live="polite">
-      {sections.map(({ key, label, empty }) => notes[key].length || empty ? <section key={key}>
-        <h2 className="mb-2 text-sm font-semibold">{label}</h2>
-        {notes[key].length ? <ul className="list-disc space-y-2 pl-5 text-sm text-muted">
-          {notes[key].map(note => <li key={note}>{note}</li>)}
-        </ul> : <p className="text-sm text-muted">{empty}</p>}
-      </section> : null)}
+      {sections.map(({ key, label, empty }) => {
+        // A release note may omit a section; one missing key used to blank the dialog.
+        const items = notes[key] ?? [];
+        return items.length || empty ? <section key={key}>
+          <h2 className="mb-2 text-sm font-semibold">{label}</h2>
+          {items.length ? <ul className="list-disc space-y-2 pl-5 text-sm text-muted">
+            {items.map(note => <li key={note}>{note}</li>)}
+          </ul> : <p className="text-sm text-muted">{empty}</p>}
+        </section> : null;
+      })}
     </div>
   </dialog>;
 }
