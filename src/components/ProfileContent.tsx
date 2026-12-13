@@ -165,7 +165,7 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
     </div>}
     <div className="flex flex-wrap gap-2">
       {categories.map(item => <button key={item.folder} disabled={busy || !!pending} aria-pressed={kind === item}
-        onClick={() => setKind(item)} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs ${kind === item ? "bg-accent text-accent-fg" : "bg-elevated text-muted"}`}><RepoIcon name={item.icon} className="size-3.5" />{item.title}</button>)}
+        onClick={() => setKind(item)} className={`rounded-lg px-3 py-2 text-xs ${kind === item ? "bg-accent text-accent-fg" : "bg-elevated text-muted"}`}>{item.title}</button>)}
       {kind.folder === "datapacks_global" && <select disabled={busy || !!pending} aria-label="World for data packs" className={button} value={world} onChange={event => setWorld(event.target.value)}>
         <option value="">All-worlds packs</option>
         {worlds.map(name => <option key={name}>{name}</option>)}

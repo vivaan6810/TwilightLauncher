@@ -216,11 +216,10 @@ impl Folder {
             .collect())
     }
 
-    async fn scan(&self, client: &Client) -> Result<Vec<Installed>> {
-        ensure!(!self.loader.is_empty(), "Choose a mod loader first");
+    async fn fingerprints(&self) -> Result<Vec<(String, String)>> {
         let dir = self.dir.clone();
         let ext = self.extension;
-        let files = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
+        tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
             let mut files = Vec::new();
             for entry in fs::read_dir(dir)? {
                 let entry = entry?;
@@ -240,7 +239,10 @@ impl Folder {
             }
             Ok(files)
         })
-        .await??;
+        .await?
+    }
+
+    async fn identify(client: &Client, files: &[(String, String)]) -> Result<Vec<Installed>> {
         let mut found = Vec::new();
         for batch in files.chunks(100) {
             let hashes = batch.iter().map(|(_, h)| h.as_str()).collect::<Vec<_>>();
@@ -258,21 +260,45 @@ impl Folder {
         Ok(found)
     }
 
+    async fn scan(&self, client: &Client) -> Result<Vec<Installed>> {
+        ensure!(!self.loader.is_empty(), "Choose a mod loader first");
+        Self::identify(client, &self.fingerprints().await?).await
+    }
+
+    async fn updates(
+        &self,
+        client: &Client,
+        batch: &[Installed],
+    ) -> Result<HashMap<String, Release>> {
+        if self.loader.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let hashes = batch.iter().map(|i| &i.hash).collect::<Vec<_>>();
+        Ok(client
+            .post(format!("{MODRINTH_API_V2}/version_files/update"))
+            .timeout(TIMEOUT)
+            .json(&serde_json::json!({"hashes":hashes,"algorithm":"sha1",
+                "loaders":[self.loader],"game_versions":[self.game],"version_types":["release"]}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
+    pub async fn browser_inventory(self) -> Result<BrowserInventory> {
+        let files = self.fingerprints().await?;
+        Ok(BrowserInventory {
+            folder: self,
+            files,
+        })
+    }
+
     pub async fn check(&self, client: &Client) -> Result<HashMap<String, Row>> {
         let installed = self.scan(client).await?;
         let mut result = HashMap::new();
         for batch in installed.chunks(100) {
-            let hashes = batch.iter().map(|i| &i.hash).collect::<Vec<_>>();
-            let updates: HashMap<String, Release> = client
-                .post(format!("{MODRINTH_API_V2}/version_files/update"))
-                .timeout(TIMEOUT)
-                .json(&serde_json::json!({"hashes":hashes,"algorithm":"sha1",
-                "loaders":[self.loader],"game_versions":[self.game],"version_types":["release"]}))
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
+            let updates = self.updates(client, batch).await?;
             let ids = batch
                 .iter()
                 .map(|i| &i.release.version.project_id)
@@ -326,6 +352,61 @@ impl Folder {
                 .files
                 .iter()
                 .any(|f| f.hashes.sha1.as_ref() == Some(&current.hash))
+    }
+}
+
+// Snapshot under the profile reservation, then release it before doing network I/O.
+pub struct BrowserInventory {
+    folder: Folder,
+    files: Vec<(String, String)>,
+}
+
+#[derive(Serialize)]
+pub struct BrowserEntry {
+    name: String,
+    version: String,
+    update: Option<Choice>,
+}
+
+impl BrowserInventory {
+    pub async fn projects(
+        self,
+        client: &Client,
+        project_id: Option<&str>,
+    ) -> Result<HashMap<String, BrowserEntry>> {
+        let mut installed = Folder::identify(client, &self.files).await?;
+        if let Some(id) = project_id {
+            installed.retain(|item| item.release.version.project_id == id);
+        }
+        let mut result = HashMap::new();
+        for batch in installed.chunks(100) {
+            let updates = self.folder.updates(client, batch).await?;
+            self.add_batch(&mut result, batch, &updates);
+        }
+        Ok(result)
+    }
+
+    fn add_batch(
+        &self,
+        result: &mut HashMap<String, BrowserEntry>,
+        batch: &[Installed],
+        updates: &HashMap<String, Release>,
+    ) {
+        for item in batch {
+            let current = &item.release.version;
+            let update = updates
+                .get(&item.hash)
+                .filter(|v| self.folder.newer(item, v))
+                .map(|v| Choice::new(v, &item.hash));
+            result
+                .entry(current.project_id.clone())
+                .and_modify(|entry: &mut BrowserEntry| entry.update = None)
+                .or_insert_with(|| BrowserEntry {
+                    name: item.name.clone(),
+                    version: current.version_number.clone(),
+                    update,
+                });
+        }
     }
 }
 
@@ -763,6 +844,42 @@ mod tests {
             "files":[{"primary":true,"filename":"test.jar","url":"","size":1,"hashes":{"sha1":id}}],
             "dependencies":[]
         })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn browser_scopes_disabled_mods_and_update_targets_to_one_profile() -> Result<()> {
+        let (_a, a) = fixture()?;
+        let (_b, b) = fixture()?;
+        let path = a.dir.join("renamed.jar.disabled");
+        fs::write(&path, "installed")?;
+        fs::write(a.dir.join("ignore.txt"), "other")?;
+        let hash = content_sha1(&path)?;
+        let inventory = a.browser_inventory().await?;
+        assert_eq!(
+            inventory.files,
+            vec![("renamed.jar.disabled".into(), hash.clone())]
+        );
+        assert!(b.browser_inventory().await?.files.is_empty());
+        let installed = Installed {
+            name: "renamed.jar.disabled".into(),
+            hash: hash.clone(),
+            release: release("1", "project", 1),
+        };
+        let newer = HashMap::from([(hash.clone(), release("2", "project", 2))]);
+        let mut result = HashMap::new();
+        inventory.add_batch(&mut result, std::slice::from_ref(&installed), &newer);
+        let row = &result["project"];
+        assert_eq!(row.name, "renamed.jar.disabled");
+        assert_eq!(row.version, "1");
+        let update = row.update.as_ref().unwrap();
+        assert_eq!(update.id, "2");
+        assert_eq!(update.hash, hash);
+        // Ambiguous duplicate copies must not offer an unsafe replacement.
+        inventory.add_batch(&mut result, &[installed], &newer);
+        assert!(result["project"].update.is_none());
+        fs::remove_file(path)?;
+        assert!(inventory.folder.browser_inventory().await?.files.is_empty());
+        Ok(())
     }
 
     #[test]

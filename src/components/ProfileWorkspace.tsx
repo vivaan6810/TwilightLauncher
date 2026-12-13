@@ -48,6 +48,7 @@ interface Props {
   logLines: readonly string[];
   initialTab?: string;
   mcVersions: MinecraftVersionEntry[];
+  onOpenSaves: () => void;
   onBack: () => void;
   onLaunch: (profile: Profile) => void;
   running: boolean;
@@ -63,10 +64,11 @@ interface Props {
 const gb = (mb: number) => (mb / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 const TABS = [
-  { id: "overview", label: "Content", icon: "modded" },
+  { id: "overview", label: "Content", icon: "boxes" },
   { id: "modrinth", label: "Modrinth", icon: "compass" },
   { id: "logs", label: "Live Logs", icon: "terminal" },
   { id: "files", label: "Files", icon: "folder-open" },
+  { id: "worlds", label: "Worlds", icon: "world" },
   { id: "screenshots", label: "Screenshots", icon: "image" },
 ] as const;
 
@@ -83,6 +85,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   onDeleteProfile,
   onProfilesChanged,
   accountSignal,
+  onOpenSaves,
   onToast,
 }) => {
   const [tab, setTab] = useState(initialTab);
@@ -389,7 +392,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </fieldset>
       )}
       {tab === "settings" && <>
-        <ProfileWorlds key={profile.id} profile={profile} running={running} />
         <fieldset disabled={running} className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
           <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-xs font-medium">Name</span>
@@ -731,6 +733,8 @@ export const ProfileWorkspace: React.FC<Props> = ({
       )}
 
       {/* SCREENSHOTS (Full Original Color + Portaled Fullscreen Blur Lightbox) */}
+      {tab === "worlds" && <ProfileWorlds key={profile.id} profile={profile} running={running} openSaves={onOpenSaves} />}
+
       {tab === "screenshots" && (
         <div className="space-y-4">
           {screenshots.length === 0 ? (

@@ -414,6 +414,7 @@ export const App: React.FC = () => {
                   allProfiles={state.profiles}
                   accountSignal={state.accounts.map(account => `${account.id}:${account.active}`).join("|")}
                   logLines={profileLogs[selectedProfile.id] ?? []}
+                  onOpenSaves={() => setScreen("saves")}
                   initialTab={profileInitialTab}
                   mcVersions={mcVersions}
                   onBack={() => setScreen("profiles")}

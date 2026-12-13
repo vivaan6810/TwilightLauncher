@@ -40,14 +40,10 @@ fn world_dir(paths: &LauncherPaths, profile: &str) -> Result<PathBuf> {
     Ok(saves)
 }
 
-pub fn save(
-    paths: &LauncherPaths,
-    profile_id: &str,
-    profile_name: &str,
-    world: &str,
-) -> Result<WorldSave> {
+fn world_path(paths: &LauncherPaths, profile_id: &str, world: &str) -> Result<PathBuf> {
     ensure!(
-        Path::new(world).components().count() == 1
+        !world.contains(['/', '\\'])
+            && Path::new(world).components().count() == 1
             && matches!(
                 Path::new(world).components().next(),
                 Some(Component::Normal(_))
@@ -59,6 +55,111 @@ pub fn save(
         source.is_dir() && source.canonicalize()? == source,
         "World folder unavailable"
     );
+    Ok(source)
+}
+
+#[derive(Serialize)]
+pub struct ProfileWorld {
+    name: String,
+    modified_at: Option<String>,
+    icon: Option<String>,
+}
+
+fn level_file(dir: &Path) -> Option<PathBuf> {
+    ["level.dat", "level.dat_old"]
+        .into_iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+}
+
+fn world_icon(dir: &Path) -> Option<String> {
+    use base64::Engine;
+    use std::io::Read;
+    let path = dir.join("icon.png");
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(131073)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 131072 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+pub fn worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<ProfileWorld>> {
+    if !paths.profile_dir(profile_id)?.join("saves").try_exists()? {
+        return Ok(vec![]);
+    }
+    let mut worlds = Vec::new();
+    for entry in fs::read_dir(world_dir(paths, profile_id)?)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(level) = level_file(&entry.path()) else {
+            continue;
+        };
+        let modified_at = level
+            .metadata()?
+            .modified()
+            .ok()
+            .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339());
+        worlds.push(ProfileWorld {
+            name,
+            modified_at,
+            icon: world_icon(&entry.path()),
+        });
+    }
+    worlds.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then(a.name.cmp(&b.name)));
+    Ok(worlds)
+}
+
+pub fn delete_world(
+    paths: &LauncherPaths,
+    profile_id: &str,
+    profile_name: &str,
+    world: &str,
+    backup: bool,
+) -> Result<()> {
+    let source = world_path(paths, profile_id, world)?;
+    ensure!(
+        level_file(&source).is_some(),
+        "This folder is not a Minecraft world."
+    );
+    if backup {
+        ensure!(
+            !directory(paths)?.canonicalize()?.starts_with(&source),
+            "The backup folder is inside this world. World kept."
+        );
+        save(paths, profile_id, profile_name, world)
+            .map_err(|err| anyhow::anyhow!("Backup failed. World kept. {err}"))?;
+    }
+    ensure!(
+        world_path(paths, profile_id, world)? == source && level_file(&source).is_some(),
+        "World changed. Refresh and try again."
+    );
+    fs::remove_dir_all(source)?;
+    Ok(())
+}
+
+pub fn save(
+    paths: &LauncherPaths,
+    profile_id: &str,
+    profile_name: &str,
+    world: &str,
+) -> Result<WorldSave> {
+    let source = world_path(paths, profile_id, world)?;
     let info = WorldSave {
         id: Uuid::new_v4(),
         world: world.into(),
@@ -171,6 +272,65 @@ pub fn restore(paths: &LauncherPaths, profile: &str, id: Uuid) -> Result<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_worlds_delete_and_restore_are_isolated() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().to_owned())?;
+        let saves = paths.ensure_profile_layout("demo")?.join("saves");
+        for name in ["Survival", "Survival 2", "Other folder"] {
+            fs::create_dir(saves.join(name))?;
+        }
+        fs::write(saves.join("Survival/level.dat"), b"world bytes")?;
+        fs::write(saves.join("Survival 2/level.dat_old"), b"old")?;
+        let entries = worlds(&paths, "demo")?;
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|w| w.modified_at.is_some()));
+        for invalid in ["..", ".", "Other folder", "../saves/Survival", "Survival/"] {
+            assert!(delete_world(&paths, "demo", "Demo", invalid, false).is_err());
+        }
+        delete_world(&paths, "demo", "Demo", "Survival", true)?;
+        assert!(!saves.join("Survival").exists());
+        assert!(saves.join("Survival 2").exists());
+        let backups = list(&paths)?;
+        assert_eq!(backups.len(), 1);
+        let restored = restore(&paths, "demo", backups[0].id)?;
+        assert_eq!(
+            fs::read(saves.join(restored).join("level.dat"))?,
+            b"world bytes"
+        );
+        delete_world(&paths, "demo", "Demo", "Survival 2", false)?;
+        assert_eq!(list(&paths)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_backup_keeps_original_world() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().to_owned())?;
+        let source = paths.ensure_profile_layout("demo")?.join("saves/Test");
+        fs::create_dir(&source)?;
+        fs::write(source.join("level.dat"), b"original")?;
+        fs::write(paths.root.join("world-saves"), b"blocked")?;
+        assert!(delete_world(&paths, "demo", "Demo", "Test", true).is_err());
+        assert_eq!(fs::read(source.join("level.dat"))?, b"original");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_world_is_never_a_delete_target() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().to_owned())?;
+        let saves = paths.ensure_profile_layout("demo")?.join("saves");
+        let external = tempfile::tempdir()?;
+        fs::write(external.path().join("level.dat"), b"other")?;
+        std::os::unix::fs::symlink(external.path(), saves.join("linked"))?;
+        assert!(worlds(&paths, "demo")?.is_empty());
+        assert!(delete_world(&paths, "demo", "Demo", "linked", false).is_err());
+        assert!(external.path().join("level.dat").exists());
+        Ok(())
+    }
 
     #[test]
     fn archive_survives_source_removal_and_restores_as_separate_copies() -> Result<()> {

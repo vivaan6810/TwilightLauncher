@@ -71,6 +71,46 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Profiles', exact=True).click()
     page.get_by_role('button', name='Fresh', exact=True).click()
     expect(page.get_by_role('heading', name='Installed content')).to_be_visible()
+    page.evaluate("""() => {
+      const key = "twilight_launcher_web_vfs_v1";
+      const files = JSON.parse(localStorage.getItem(key) || "{}");
+      const modifiedAt = new Date().toISOString();
+      files.Fresh = {
+        "saves": { isDir: true, size: 0, modifiedAt },
+        "saves/Island": { isDir: true, size: 0, modifiedAt },
+        "saves/Island/level.dat": { isDir: false, size: 3, binary: "AQID", modifiedAt },
+        "saves/Island 2": { isDir: true, size: 0, modifiedAt },
+      };
+      localStorage.setItem(key, JSON.stringify(files));
+    }""")
+    def click(label):
+        page.get_by_role("button", name=label, exact=True).click()
+    click("Worlds")
+    click("Save Island")
+    expect(page.get_by_text("Island is in Saves.")).to_be_visible()
+    click("Delete Island")
+    click("Cancel")
+    click("Delete Island")
+    expect(page.get_by_label("Save a backup first")).to_be_checked()
+    click("Save and delete")
+    expect(page.get_by_text("Deleted Island. A copy is in Saves.")).to_be_visible()
+    expect(page.get_by_role("button", name="Delete Island", exact=True)).to_have_count(0)
+    click("Save all worlds")
+    expect(page.get_by_text("Island 2 is in Saves.")).to_be_visible()
+    click("Open Saves")
+    expect(page.get_by_role("heading", name="Island", exact=True)).to_have_count(2)
+    page.get_by_label("Restore into").select_option("Fresh")
+    page.get_by_role("article").filter(has=page.get_by_role("heading", name="Island", exact=True)).first.get_by_role("button").click()
+    expect(page.get_by_text("Restored as Island", exact=False)).to_be_visible()
+    click("Profiles")
+    click("Fresh")
+    click("Worlds")
+    expect(page.get_by_role("heading", name="Island (restored", exact=False)).to_be_visible()
+    click("Delete Island 2")
+    page.get_by_label("Save a backup first").uncheck()
+    click("Delete permanently")
+    expect(page.get_by_text("Deleted Island 2.", exact=True)).to_be_visible()
+    print("PASS Worlds tab, manual and bulk backups, cancel, delete and restore")
     page.get_by_role('button', name='Profile settings').click()
     expect(page.get_by_text('Memory (4 GB)', exact=True)).to_be_visible()
     expect(page.get_by_text('Suggested 4 GB', exact=False)).to_be_visible()

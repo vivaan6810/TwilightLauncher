@@ -145,6 +145,26 @@ fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
 }
 
 #[tauri::command]
+async fn profile_worlds(ctx: State<'_, AppContext>, profile_id: String) -> Result<Vec<twilight_core::snapshots::ProfileWorld>, String> {
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || twilight_core::snapshots::worlds(&paths, &profile.id))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_world(ctx: State<'_, AppContext>, profile_id: String, world: String, backup: bool) -> Result<(), String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let activity = reserve_profile(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let _activity = activity;
+        twilight_core::snapshots::delete_world(&paths, &profile.id, &profile.name, &world, backup)
+    }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
     let _lifecycle = ctx.activity_guard()?;
     let activity = reserve_profile(&ctx, &profile_id)?;
@@ -844,6 +864,7 @@ pub fn run() {
             horizon::open_horizon_sign_in_page,
             library::recent_destinations,
             library::linked_versions,
+            content::modrinth_inventory,
             content::check_content_updates,
             content::apply_content_updates,
             content::content_versions,
@@ -863,6 +884,8 @@ pub fn run() {
             uninstall_launcher,
             system_memory_mb,
             launcher_platform,
+            profile_worlds,
+            delete_world,
             save_world,
             list_world_saves,
             restore_world_save,

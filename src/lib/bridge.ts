@@ -84,6 +84,7 @@ function makeMonotoneScreenshotSvgDataUrl(title: string, seed: number): string {
 }
 
 interface WebVfsEntry {
+  modrinthId?: string;
   isDir: boolean;
   content?: string;
   binary?: string;
@@ -210,6 +211,12 @@ function saveWebState(next: LauncherStateSnapshot) {
 // ============================================================================
 // UNIFIED LAUNCHER API (Native Rust Tauri IPC + Live Web Preview Fallback)
 // ============================================================================
+
+export interface ProfileWorld {
+  name: string;
+  modified_at: string | null;
+  icon: string | null;
+}
 
 export interface WorldSave {
   id: string;
@@ -699,6 +706,21 @@ export const LauncherBridge = {
     return { hits, total_hits: hits.length };
   },
 
+  async modrinthInventory(profileId: string, folder: string, projectId: string | null):
+    Promise<Record<string, { name: string; version: string; update: { id: string; hash: string; label: string } | null }>> {
+    if (isTauriDesktop()) return invoke("modrinth_inventory", { profileId, folder, projectId });
+    const files = loadWebVfs(getInitialWebState().profiles)[profileId] ?? {};
+    return Object.fromEntries(Object.entries(files).flatMap(([path, file]) => {
+      const [dir, name, ...rest] = path.split("/");
+      if (rest.length || dir !== folder || !file.modrinthId || (projectId && projectId !== file.modrinthId)) return [];
+      return [[file.modrinthId, { name, version: "", update: null }]];
+    }));
+  },
+
+  async updateModrinthProject(profileId: string, folder: string, selection: { name: string; hash: string; id: string }) {
+    return invoke<number>("apply_content_updates", { profileId, folder, selections: [selection] });
+  },
+
   async installModrinthToProfile(
     profileId: string,
     projectId: string,
@@ -722,11 +744,11 @@ export const LauncherBridge = {
     const fileName = `${titleSlug.toLowerCase().replace(/\s+/g, "-")}.${ext}`;
 
     if (kind === "mod") {
-      pMap[`mods/${fileName}`] = { isDir: false, size: 842_000, modifiedAt: now };
+      pMap[`mods/${fileName}`] = { isDir: false, modrinthId: projectId, size: 842_000, modifiedAt: now };
     } else if (kind === "resourcepack") {
-      pMap[`resourcepacks/${fileName}`] = { isDir: false, size: 4_120_000, modifiedAt: now };
+      pMap[`resourcepacks/${fileName}`] = { isDir: false, modrinthId: projectId, size: 4_120_000, modifiedAt: now };
     } else if (kind === "shader") {
-      pMap[`shaderpacks/${fileName}`] = { isDir: false, size: 1_950_000, modifiedAt: now };
+      pMap[`shaderpacks/${fileName}`] = { isDir: false, modrinthId: projectId, size: 1_950_000, modifiedAt: now };
     } else if (kind === "datapack") {
       if (!datapackTarget || datapackTarget.mode === "all_worlds") {
         pMap[`datapacks_global/${fileName}`] = { isDir: false, size: 320_000, modifiedAt: now };
@@ -916,6 +938,21 @@ export const LauncherBridge = {
       content,
     };
     saveWebVfs(vfs);
+  },
+
+  async profileWorlds(profileId: string): Promise<ProfileWorld[]> {
+    if (isTauriDesktop()) return invoke("profile_worlds", { profileId });
+    const files = loadWebVfs(getInitialWebState().profiles)[profileId] || {};
+    return (await LauncherBridge.listProfileWorlds(profileId)).map(name => ({
+      name, icon: null, modified_at: files["saves/" + name]?.modifiedAt ?? null,
+    }));
+  },
+
+  async deleteWorld(profile: Profile, world: string, backup: boolean): Promise<void> {
+    if (isTauriDesktop()) return invoke("delete_world", { profileId: profile.id, world, backup });
+    if (!(await LauncherBridge.listProfileWorlds(profile.id)).includes(world)) throw new Error("World unavailable");
+    if (backup) await LauncherBridge.saveWorld(profile, world);
+    await LauncherBridge.deleteEntry(profile.id, "saves/" + world);
   },
 
   async saveWorld(profile: Profile, world: string): Promise<WorldSave> {

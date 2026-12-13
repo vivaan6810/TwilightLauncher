@@ -1,4 +1,12 @@
 {
+  "1.3.0": {
+    "added": [
+      "Manage worlds beside Screenshots in each profile. Save individual worlds or all worlds to Saves, and optionally back up a world before deleting it.",
+      "See which mods, resource packs and shaders are installed in each profile and update them from the Modrinth browser or profile picker."
+    ],
+    "changed": ["Moved world backups from profile settings to the Worlds tab."],
+    "removed": []
+  },
   "1.2.9": {
     "added": [
       "Change versions, enable or disable files, and delete selected items from Java profile Content.",
