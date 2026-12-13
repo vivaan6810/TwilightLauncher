@@ -168,6 +168,23 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     }
   };
 
+  const pendingLogs = useRef(new Map<string, string[]>());
+  const logFlush = useRef<number | null>(null);
+  const flushLogs = () => {
+    logFlush.current = null;
+    if (!pendingLogs.current.size) return;
+    const batch = pendingLogs.current;
+    pendingLogs.current = new Map();
+    setProfileLogs(previous => {
+      const next = { ...previous };
+      for (const [id, lines] of batch) {
+        const merged = [...(next[id] ?? []), ...lines];
+        next[id] = merged.length > 1500 ? merged.slice(-1500) : merged;
+      }
+      return next;
+    });
+  };
+
   const handleLaunch = async (profile: Profile, world?: string, server?: string) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
     if (profile.horizon && !state.accounts.some(account => account.id.startsWith("horizon:"))) {
@@ -196,10 +213,14 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       if (launchingProfiles.current.get(profile.id) !== session) return;
       tail.push(line.slice(0, 2048));
       if (tail.length > 400) tail.shift();
-      setProfileLogs(previous => ({
-        ...previous,
-        [profile.id]: [...(previous[profile.id] ?? []).slice(-1499), line.slice(0, 8192)],
-      }));
+      // A launch can print hundreds of lines in a burst; each one used to
+      // re-render the whole window. Collect them and flush in frames instead.
+      const pending = pendingLogs.current.get(profile.id) ?? [];
+      pending.push(line.slice(0, 8192));
+      pendingLogs.current.set(profile.id, pending);
+      if (logFlush.current === null) {
+        logFlush.current = window.setTimeout(flushLogs, 80);
+      }
     };
 
     const report = async (title: string, detail: string) => {
@@ -238,6 +259,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     } finally {
       launchingProfiles.current.delete(profile.id);
       setPhases(previous => { const next = { ...previous }; delete next[profile.id]; return next; });
+      if (logFlush.current !== null) { clearTimeout(logFlush.current); logFlush.current = null; }
+      flushLogs();
     }
   };
 

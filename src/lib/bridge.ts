@@ -103,6 +103,46 @@ function previewFilename(slug: string, kind: ModrinthContentKind) {
   return slug.toLowerCase().replace(/\s+/g, "-") + (kind === "mod" ? ".jar" : ".zip");
 }
 
+/** The folders and sample files a preview profile starts with. */
+function seedProfileVfs(now: string, withMods: boolean): Record<string, WebVfsEntry> {
+  const dir = (): WebVfsEntry => ({ isDir: true, size: 0, modifiedAt: now });
+  const file = (size: number, content?: string): WebVfsEntry =>
+    content === undefined
+      ? { isDir: false, size, modifiedAt: now }
+      : { isDir: false, size, modifiedAt: now, content };
+  const vfs: Record<string, WebVfsEntry> = {
+    mods: dir(),
+    config: dir(),
+    resourcepacks: dir(),
+    shaderpacks: dir(),
+    saves: dir(),
+    "saves/Twilight Survival": dir(),
+    "saves/Twilight Survival/level.dat": file(0),
+    "saves/Creative Redstone Lab": dir(),
+    "saves/Creative Redstone Lab/level.dat": file(0),
+    screenshots: dir(),
+    logs: dir(),
+    datapacks_global: dir(),
+    "options.txt": file(
+      168,
+      "fov:0.75\ngamma:1.0\nguiScale:2\nmaxFps:240\nfullscreen:false\nrenderDistance:16\nsoundCategory_master:0.8\n"
+    ),
+    "config/sodium-options.json": file(215, JSON.stringify(
+      {
+        quality: { weather_quality: "FAST", leaves_quality: "FANCY" },
+        performance: { chunk_builder_threads: 4, always_defer_chunk_updates: true },
+      },
+      null,
+      2
+    )),
+  };
+  if (withMods) {
+    vfs["mods/sodium-fabric-0.6.5+mc1.21.4.jar"] = file(1_142_800);
+    vfs["mods/iris-fabric-1.8.4+mc1.21.4.jar"] = file(2_310_400);
+  }
+  return vfs;
+}
+
 function loadWebVfs(profiles: Profile[]): WebVfsMap {
   try {
     const raw = localStorage.getItem(VFS_KEY);
@@ -120,54 +160,7 @@ function loadWebVfs(profiles: Profile[]): WebVfsMap {
   }
   const now = new Date().toISOString();
   const init: WebVfsMap = {};
-  for (const p of profiles) {
-    init[p.id] = {
-      mods: { isDir: true, size: 0, modifiedAt: now },
-      config: { isDir: true, size: 0, modifiedAt: now },
-      resourcepacks: { isDir: true, size: 0, modifiedAt: now },
-      shaderpacks: { isDir: true, size: 0, modifiedAt: now },
-      saves: { isDir: true, size: 0, modifiedAt: now },
-      "saves/Twilight Survival": { isDir: true, size: 0, modifiedAt: now },
-      "saves/Twilight Survival/level.dat": { isDir: false, size: 0, modifiedAt: now },
-      "saves/Creative Redstone Lab": { isDir: true, size: 0, modifiedAt: now },
-      "saves/Creative Redstone Lab/level.dat": { isDir: false, size: 0, modifiedAt: now },
-      screenshots: { isDir: true, size: 0, modifiedAt: now },
-      logs: { isDir: true, size: 0, modifiedAt: now },
-      datapacks_global: { isDir: true, size: 0, modifiedAt: now },
-      "options.txt": {
-        isDir: false,
-        size: 168,
-        modifiedAt: now,
-        content:
-          "fov:0.75\ngamma:1.0\nguiScale:2\nmaxFps:240\nfullscreen:false\nrenderDistance:16\nsoundCategory_master:0.8\n",
-      },
-      "config/sodium-options.json": {
-        isDir: false,
-        size: 215,
-        modifiedAt: now,
-        content: JSON.stringify(
-          {
-            quality: { weather_quality: "FAST", leaves_quality: "FANCY" },
-            performance: { chunk_builder_threads: 4, always_defer_chunk_updates: true },
-          },
-          null,
-          2
-        ),
-      },
-    };
-    if (p.loader !== "none") {
-      init[p.id]["mods/sodium-fabric-0.6.5+mc1.21.4.jar"] = {
-        isDir: false,
-        size: 1_142_800,
-        modifiedAt: now,
-      };
-      init[p.id]["mods/iris-fabric-1.8.4+mc1.21.4.jar"] = {
-        isDir: false,
-        size: 2_310_400,
-        modifiedAt: now,
-      };
-    }
-  }
+  for (const p of profiles) init[p.id] = seedProfileVfs(now, p.loader !== "none");
   localStorage.setItem(VFS_KEY, JSON.stringify(init));
   return init;
 }
@@ -301,17 +294,7 @@ export const LauncherBridge = {
 
     const vfs = loadWebVfs(s.profiles);
     if (!vfs[profile.id]) {
-      const now = new Date().toISOString();
-      vfs[profile.id] = {
-        mods: { isDir: true, size: 0, modifiedAt: now },
-        config: { isDir: true, size: 0, modifiedAt: now },
-        resourcepacks: { isDir: true, size: 0, modifiedAt: now },
-        shaderpacks: { isDir: true, size: 0, modifiedAt: now },
-        saves: { isDir: true, size: 0, modifiedAt: now },
-        screenshots: { isDir: true, size: 0, modifiedAt: now },
-        datapacks_global: { isDir: true, size: 0, modifiedAt: now },
-        "options.txt": { isDir: false, size: 84, modifiedAt: now, content: "fov:0.75\nmaxFps:240\nfullscreen:false\n" },
-      };
+      vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
       saveWebVfs(vfs);
     }
     return s.profiles;
@@ -769,7 +752,10 @@ export const LauncherBridge = {
   },
 
   async updateModrinthProject(profileId: string, folder: string, selection: { name: string; hash: string; id: string }) {
-    return invoke<number>("apply_content_updates", { profileId, folder, selections: [selection] });
+    if (isTauriDesktop()) return invoke<number>("apply_content_updates", { profileId, folder, selections: [selection] });
+    // The preview inventory never reports an update, but if it ever does the
+    // call must not reach a Tauri command that is not there.
+    return 0;
   },
 
   async installModrinthToProfile(
@@ -1076,6 +1062,7 @@ export const LauncherBridge = {
   },
 
   async openWorldSavesFolder(): Promise<void> {
+    if (!isTauriDesktop()) return;
     await invoke("open_world_saves_folder");
   },
 
@@ -1222,6 +1209,12 @@ export const LauncherBridge = {
     onLog(demo[1]);
     await new Promise(resolve => setTimeout(resolve, 600));
     onLog(demo[2]);
+    // Report the running phase so the preview shows the idle screen for a few
+    // seconds, the same way a real launch hands the machine to the game.
+    onStarted();
+    onLog("[Preview] Game window open. Launcher idling…");
+    await new Promise(resolve => setTimeout(resolve, 4000));
+    onLog("[Preview] Game closed.");
     const vfs = loadWebVfs(getInitialWebState().profiles);
     const now = new Date().toISOString();
     const folder = (vfs[profileId] = vfs[profileId] || {});

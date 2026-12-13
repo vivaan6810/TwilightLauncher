@@ -22,6 +22,13 @@ function markOps(ids: string[], fields: (keyof Shelf)[], op: number) {
   for (const id of ids) for (const field of fields) ops[id + ":" + field] = op;
   localStorage.setItem(opKey, JSON.stringify(ops));
 }
+// `navigator.locks` only exists in a secure context. A launcher serving the UI
+// from a custom protocol, or a browser preview over plain http, has no Web
+// Locks at all, and `navigator.locks.request` would throw and lose the edit.
+function withShelfLock<T>(task: () => T): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? locks.request(key, () => task()) : Promise.resolve().then(task);
+}
 const folders = ["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-xs hover:bg-elevated disabled:opacity-50";
 
@@ -74,7 +81,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
   }, []);
   async function organize(change: Shelf) {
     try {
-      await navigator.locks.request(key, () => {
+      await withShelfLock(() => {
         const next = loadShelves();
         const fields = Object.keys(change) as (keyof Shelf)[];
         const before = selected.map(({ id }) => ({ id, shelf: next[id] ?? {} }));
@@ -88,7 +95,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         const verb = "hidden" in change ? (change.hidden ? "Hid" : "Unhid") :
           "favorite" in change ? (change.favorite ? "Favorited" : "Unfavorited") : "Moved";
         notify(verb + " " + (one?.name ?? selected.length + " profiles"), {
-          label: "Undo", run: () => navigator.locks.request(key, () => {
+          label: "Undo", run: () => withShelfLock(() => {
             if (used) return;
             const current = loadShelves();
             const ops = loadOps();
