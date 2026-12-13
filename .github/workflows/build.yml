@@ -210,6 +210,16 @@ jobs:
           ls -lh -- "${files[@]}"
           sha256sum -- "${files[@]}" > SHA256SUMS.txt
 
+          # A tag can exist even when the release has never been created.
+          existing_tag=$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}")
+          if [[ -n "$existing_tag" ]]; then
+            git fetch --no-tags origin "refs/tags/${TAG}"
+            [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$GITHUB_SHA" ]] || {
+              echo "::error::The release tag already points to another commit."
+              exit 1
+            }
+          fi
+
           # Upload to a draft so interrupted uploads can resume before the version goes live.
           if info=$(gh release view "${TAG}" --json isDraft,targetCommitish); then
             if [[ $(jq -r '.isDraft' <<<"$info") != true ]]; then
@@ -231,15 +241,6 @@ jobs:
               fi
               echo "::error::Release ${TAG} already exists. Bump the version for a different build."
               exit 1
-            fi
-            # Drafts can be retargeted until their tag is created.
-            existing_tag=$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}")
-            if [[ -n "$existing_tag" ]]; then
-              git fetch --no-tags origin "refs/tags/${TAG}"
-              [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$GITHUB_SHA" ]] || {
-                echo "::error::The release tag already points to another commit."
-                exit 1
-              }
             fi
             gh release edit "${TAG}" --target "${GITHUB_SHA}" --notes-file "$notes"
           else
