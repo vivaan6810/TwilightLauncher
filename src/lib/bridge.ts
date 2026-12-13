@@ -1,4 +1,5 @@
 import { readProfileImage } from "./profileImage";
+import { withStorageLock } from "./lock";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   CrashDiagnosis,
@@ -171,13 +172,9 @@ function saveWebVfs(vfs: WebVfsMap) {
 
 const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled", "seasonal"];
 
-/** The preview VFS is stored as one map, so two tabs saving at once would drop
- *  one another's work. Serialise the read-modify-write when the platform has
- *  Web Locks; fall back to running inline where it does not. */
-function withPreviewLock<T>(task: () => T): Promise<T> {
-  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  return locks ? locks.request("twilight-preview-vfs", () => task()) : Promise.resolve().then(task);
-}
+/** The preview VFS is stored as one map, so two windows saving at once would
+ *  drop one another's work; the shared storage lock serialises the write. */
+const withPreviewLock = <T,>(task: () => T) => withStorageLock("twilight-preview-vfs", task);
 
 function getInitialWebState(): LauncherStateSnapshot {
   try {
