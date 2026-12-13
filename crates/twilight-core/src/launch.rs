@@ -421,7 +421,8 @@ fn replay_log(path: &Path, wall_start: i64, mut observe: impl FnMut(&str, i64)) 
     let Some(local) = chrono::Local.timestamp_opt(wall_start, 0).single() else { return };
     let start_of_day = wall_start - i64::from(local.hour() * 3600 + local.minute() * 60 + local.second());
     let text = String::from_utf8_lossy(&bytes);
-    for line in text.lines().skip(usize::from(start > 0)) {
+    let skip_partial_line = if start > 0 { 1 } else { 0 };
+    for line in text.lines().skip(skip_partial_line) {
         let Some(second) = line_second(line) else { continue };
         let mut at = start_of_day + second;
         // The log can cross midnight; keep it within half a day of the session.
@@ -680,7 +681,7 @@ mod tests {
         let session = Mutex::new(crate::activity::Session::new(root.path(), "demo", started));
         // The save is newer than the session, so it is the world that was played.
         attribute_played_world(&paths, "demo", started, &session, started + 60);
-        let guard = session.lock().unwrap();
+        let mut guard = session.lock().unwrap();
         guard.checkpoint(started + 60)?;
         drop(guard);
         let records = crate::activity::history(root.path())?;
