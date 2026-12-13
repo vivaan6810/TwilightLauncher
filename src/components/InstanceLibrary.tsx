@@ -25,11 +25,20 @@ function markOps(ids: string[], fields: (keyof Shelf)[], op: number) {
 const folders = ["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-xs hover:bg-elevated disabled:opacity-50";
 
+// Parsed shelves are cached against the raw string, so a component that reads
+// them during render (HomeScreen) does not re-parse storage on every keystroke
+// or toast. Writes change the raw string, which invalidates the cache.
+let shelvesCache: { raw: string | null; value: Shelves } | null = null;
+
 export function loadShelves(): Shelves {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
-    return value && typeof value === "object" && !Array.isArray(value)
+    const raw = localStorage.getItem(key);
+    if (shelvesCache && shelvesCache.raw === raw) return shelvesCache.value;
+    const value: unknown = JSON.parse(raw ?? "{}");
+    const shelves: Shelves = value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).filter(([, v]) => v && typeof v === "object")) : {};
+    shelvesCache = { raw, value: shelves };
+    return shelves;
   } catch { return {}; }
 }
 

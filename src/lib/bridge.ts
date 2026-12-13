@@ -257,7 +257,12 @@ export interface WorldSave {
 const editableExtensions = new Set(["toml", "json", "json5", "properties", "txt", "cfg", "conf", "yml", "yaml", "ini", "mcmeta"]);
 const previewSaveKey = "twilight_world_saves_v1";
 function previewSaves(): Array<WorldSave & { zip: string }> {
-  return JSON.parse(localStorage.getItem(previewSaveKey) ?? "[]");
+  // A truncated or hand-edited entry used to throw out of every caller, which
+  // takes the Saves screen down with it. Treat unreadable storage as empty.
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(previewSaveKey) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter(save => save && typeof save.id === "string") : [];
+  } catch { return []; }
 }
 
 function encodeBytes(bytes: Uint8Array): string {
