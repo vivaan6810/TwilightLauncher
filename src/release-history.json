@@ -1,4 +1,16 @@
 {
+  "1.3.1": {
+    "added": [
+      "Track active tasks in Notifications and use shortcuts to undo library changes, view logs or open backups.",
+      "Check for launcher updates from Settings and run downloads in the background."
+    ],
+    "changed": [
+      "Content automatically loads Modrinth names, icons and versions when you open a profile.",
+      "Twilight checks for launcher updates quietly during startup.",
+      "Launcher updates show download progress, speed, estimated time remaining and installation stages. You can cancel a download or retry after a failure."
+    ],
+    "removed": []
+  },
   "1.3.0": {
     "added": [
       "Manage worlds beside Screenshots in each profile. Save individual worlds or all worlds to Saves, and optionally back up a world before deleting it.",

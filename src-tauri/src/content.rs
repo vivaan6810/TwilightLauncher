@@ -57,9 +57,14 @@ pub async fn check_content_updates(
     folder: String,
 ) -> Result<std::collections::HashMap<String, Row>, String> {
     let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
-    open(&ctx, &profile_id, &folder)?
-        .check(&ctx.http)
+    let inventory = {
+        let _activity = reserve_profile(&ctx, &profile_id)?;
+        open(&ctx, &profile_id, &folder)?
+            .browser_inventory()
+            .await
+            .map_err(|e| e.to_string())?
+    };
+    inventory.check(&ctx.http)
         .await
         .map_err(|e| e.to_string())
 }

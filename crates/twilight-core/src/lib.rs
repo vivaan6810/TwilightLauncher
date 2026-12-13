@@ -13,6 +13,7 @@ pub mod paths;
 pub mod recent;
 mod session_broker;
 pub mod snapshots;
+pub mod update_download;
 pub mod yggdrasil_local;
 
 use anyhow::{Context, Result};

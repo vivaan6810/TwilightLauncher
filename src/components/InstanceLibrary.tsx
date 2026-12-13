@@ -1,3 +1,4 @@
+import { notifications, notify } from "../lib/notifications";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RepoIcon } from "./RepoIcon";
@@ -52,9 +53,32 @@ export function InstanceLibrary({ profiles, refresh, children }: {
     try {
       await navigator.locks.request(key, () => {
         const next = loadShelves();
+        const fields = Object.keys(change) as (keyof Shelf)[];
+        const before = selected.map(({ id }) => ({ id, shelf: next[id] ?? {} }));
         for (const p of selected) next[p.id] = { ...next[p.id], ...change };
         localStorage.setItem(key, JSON.stringify(next));
         setShelves(next);
+        const id = crypto.randomUUID();
+        let used = false;
+        const verb = "hidden" in change ? (change.hidden ? "Hid" : "Unhid") :
+          "favorite" in change ? (change.favorite ? "Favorited" : "Unfavorited") : "Moved";
+        notify(verb + " " + (one?.name ?? selected.length + " profiles"), {
+          label: "Undo", run: () => navigator.locks.request(key, () => {
+            if (used) return;
+            const current = loadShelves();
+            if (before.some(p => fields.some(field => current[p.id]?.[field] !== change[field]))) {
+              throw new Error("These profiles have changed since then. Kept the newer changes.");
+            }
+            for (const p of before) {
+              const original = Object.fromEntries(fields.map(field => [field, p.shelf[field]]));
+              current[p.id] = { ...current[p.id], ...original };
+            }
+            localStorage.setItem(key, JSON.stringify(current));
+            used = true;
+            notifications.dismiss(id);
+            window.dispatchEvent(new StorageEvent("storage", { key }));
+          }),
+        }, { id });
         if (filter.startsWith("group:") && !profiles.some(p => next[p.id]?.group === filter.slice(6))) setFilter("all");
         setSelection([]);
         setExporting(false);

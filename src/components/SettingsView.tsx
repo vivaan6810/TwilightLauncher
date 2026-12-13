@@ -1,3 +1,4 @@
+import { beginActivity } from "../lib/notifications";
 import { TwilightSignIn } from "./TwilightSignIn";
 import { Changelog } from "./Changelog";
 import { invoke } from "@tauri-apps/api/core";
@@ -347,6 +348,7 @@ export const SettingsView: React.FC<Props> = ({
                     onClick={async () => {
                       if (installingJavaMajors.includes(major)) return;
                       setInstallingJavaMajors((prev) => [...prev, major]);
+                      const finish = beginActivity(`Installing OpenJDK ${major}`);
                       try {
                         const info = await LauncherBridge.installPortableJava(major);
                         setJavas((prev) => [
@@ -357,6 +359,7 @@ export const SettingsView: React.FC<Props> = ({
                       } catch (err) {
                         onToast(String(err));
                       } finally {
+                        finish();
                         setInstallingJavaMajors((prev) =>
                           prev.filter((m) => m !== major)
                         );
@@ -414,6 +417,11 @@ export const SettingsView: React.FC<Props> = ({
           Updates & Release Notes
         </h3>
         <div className="rounded-2xl bg-surface divide-y divide-border/40">
+          {isTauriDesktop() && <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-medium">Launcher updates</span>
+            <button type="button" onClick={() => window.dispatchEvent(new Event("twilight:check-update"))}
+              className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">Check for updates</button>
+          </div>}
           <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium">Release notes</span>
             <button type="button" onClick={() => setChangelogOpen(true)}

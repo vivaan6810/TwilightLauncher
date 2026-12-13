@@ -205,3 +205,4 @@
     animation-delay: 0ms;
   }
 }
+.launcher-toast button.toast-action { margin-left: auto; white-space: nowrap; font-size: .75rem; font-weight: 600; padding: .5rem; border-radius: .5rem; background: var(--tw-surface); }

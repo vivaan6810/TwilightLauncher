@@ -1,3 +1,4 @@
+import { runAction, type Action } from "../lib/notifications";
 // The container handles layout. Its children animate independently of the toast surfaces.
 export class ToastStack extends HTMLElement {
   private readonly motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
@@ -36,7 +37,7 @@ export class ToastStack extends HTMLElement {
     }
   }
 
-  push(message: string) {
+  push(message: string, action?: Action) {
     const previous = this.positions();
     const row = document.createElement("div");
     const card = document.createElement("div");
@@ -74,6 +75,13 @@ export class ToastStack extends HTMLElement {
         exit.finished.then(() => row.remove(), () => row.remove());
       }
     };
+    if (action) {
+      const button = document.createElement("button");
+      button.className = "toast-action";
+      button.textContent = action.label;
+      button.onclick = () => { dismiss(); void runAction(action); };
+      card.insertBefore(button, close);
+    }
     const resume = () => {
       if (timer !== undefined || card.matches(":hover") || card.contains(document.activeElement)) return;
       started = performance.now();

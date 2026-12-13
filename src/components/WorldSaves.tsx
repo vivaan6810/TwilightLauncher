@@ -1,3 +1,4 @@
+import { activity, notify } from "../lib/notifications";
 import { useEffect, useState } from "react";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop, LauncherBridge, type WorldSave, type ProfileWorld } from "../lib/bridge";
@@ -31,17 +32,25 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     setBusy(true);
     setError("");
     let completed = 0;
+    const task = "save-" + profile.id;
     try {
       for (const { name } of items) {
+        activity(task, { text: "Saving " + name, detail: completed + " of " + items.length + " saved",
+          percent: items.length > 1 ? Math.floor(completed * 100 / items.length) : undefined });
         setMessage(`Saving ${name}… (${completed + 1}/${items.length})`);
         await LauncherBridge.saveWorld(profile, name);
         completed++;
       }
-      setMessage(completed === 1 ? items[0].name + " is in Saves." : completed + " worlds added to Saves.");
+      const summary = completed === 1 ? items[0].name + " is in Saves." : completed + " worlds added to Saves.";
+      setMessage(summary);
+      notify("Backup complete · " + (completed === 1 ? items[0].name : completed + " worlds"), isTauriDesktop() ? { label: "Open folder", run: () => LauncherBridge.openWorldSavesFolder() }
+        : { label: "View backups", run: openSaves });
     } catch (cause) {
       setMessage("");
-      setError((completed ? completed + " already saved. " : "") + String(cause));
-    } finally { setBusy(false); }
+      const failure = (completed ? completed + " already saved. " : "") + String(cause);
+      setError(failure);
+      notify("World backup failed. " + failure);
+    } finally { activity(task); setBusy(false); }
   }
 
   async function remove(name: string) {

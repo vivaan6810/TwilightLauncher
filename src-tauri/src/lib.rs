@@ -825,6 +825,7 @@ pub fn run() {
         .expect("Failed building HTTP client");
 
     tauri::Builder::default()
+        .manage(updates::DownloadControl::default())
         .manage(AppContext {
             paths,
             http,
@@ -878,6 +879,7 @@ pub fn run() {
             play_history,
             updates::check_update,
             updates::install_update,
+            updates::cancel_update,
             updates::can_restore_appimage,
             updates::restore_appimage,
             can_uninstall_launcher,

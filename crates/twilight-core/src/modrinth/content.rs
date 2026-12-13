@@ -300,8 +300,8 @@ impl Folder {
         })
     }
 
-    pub async fn check(&self, client: &Client) -> Result<HashMap<String, Row>> {
-        let installed = self.scan(client).await?;
+    async fn rows(&self, client: &Client, files: &[(String, String)]) -> Result<HashMap<String, Row>> {
+        let installed = self.identify(client, files).await?;
         let mut result = HashMap::new();
         for batch in installed.chunks(100) {
             let updates = self.updates(client, batch).await?;
@@ -375,6 +375,10 @@ pub struct BrowserEntry {
 }
 
 impl BrowserInventory {
+    pub async fn check(&self, client: &Client) -> Result<HashMap<String, Row>> {
+        self.folder.rows(client, &self.files).await
+    }
+
     pub async fn projects(
         &self,
         client: &Client,
