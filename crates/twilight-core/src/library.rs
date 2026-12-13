@@ -38,7 +38,6 @@ pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
     copy.id = uuid::Uuid::new_v4().to_string();
     copy.name = format!("{} (copy)", source.name);
     copy.last_played = None;
-    copy.total_playtime_secs = 0;
     copy.created_at = chrono::Utc::now().to_rfc3339();
     let stage = tempfile::tempdir_in(paths.instances_dir())?;
     for item in WalkDir::new(&root).min_depth(1) {

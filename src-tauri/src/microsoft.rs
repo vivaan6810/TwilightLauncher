@@ -196,11 +196,21 @@ async fn microsoft_tokens(http: &Client, id: &str, title: u32, device: &crate::s
         result = &mut callback => result,
         outcome = child.wait() => {
             if !outcome.is_ok_and(|status| status.success()) {
-                return Err("Could not open the sign-in page. Set a default browser and try again.".into());
+                // Some openers exit non-zero after handing the URL to the browser
+                // anyway, so give the page a moment to finish before reporting
+                // the opener itself as the problem.
+                match timeout(Duration::from_secs(45), &mut callback).await {
+                    Ok(result) => result,
+                    Err(_) => return Err("Could not open the sign-in page. Set a default browser and try again.".into()),
+                }
+            } else {
+                callback.await
             }
-            callback.await
         }
     };
+    // The opener is only a launcher: reaping it in the background never delays
+    // the sign-in and leaves no zombie behind.
+    tokio::spawn(async move { let _ = child.wait().await; });
     let code = response.map_err(|_| "Sign-in expired. Try again.")??;
     let tokens = http.post(crate::sisu::TOKEN).timeout(Duration::from_secs(30)).form(&[
         ("grant_type", "authorization_code"), ("client_id", id), ("code", &code),

@@ -65,7 +65,6 @@ export interface Profile {
   custom_jvm_args: string[];
   created_at: string;
   last_played: string | null;
-  total_playtime_secs: number;
   horizon?: boolean;
   horizon_native?: boolean;
   linked_modpack_id: string | null;

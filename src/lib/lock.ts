@@ -12,8 +12,9 @@
  */
 
 const STALE_MS = 2000;
-const RETRIES = 25;
 const TICK_MS = 20;
+/** Contention is resolved in instants; a writer stuck this long gives up. */
+const WAIT_MS = 4000;
 
 function wait(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -27,27 +28,44 @@ function readStamp(key: string): number {
   }
 }
 
-async function withFallbackLock<T>(name: string, task: () => T, attempt = 0): Promise<T> {
+async function withFallbackLock<T>(
+  name: string,
+  task: () => T,
+  deadline = Date.now() + WAIT_MS,
+): Promise<T> {
   const stampKey = name + ".lock";
   const tokenKey = stampKey + ".token";
   const token = crypto.randomUUID();
   // Wait for the current holder to finish, or take over a record a window that
   // was closed mid-write left behind.
-  for (let waited = 0; waited < STALE_MS; waited += TICK_MS) {
+  while (Date.now() < deadline) {
     const held = readStamp(stampKey);
     if (!held || Date.now() - held > STALE_MS) break;
     await wait(TICK_MS);
   }
-  localStorage.setItem(stampKey, String(Date.now()));
-  localStorage.setItem(tokenKey, token);
+  try {
+    localStorage.setItem(stampKey, String(Date.now()));
+    localStorage.setItem(tokenKey, token);
+  } catch {
+    // Without storage there is no record to keep and nothing to protect; the
+    // write the caller is about to make fails with its own error.
+    return task();
+  }
   await wait(TICK_MS);
   if (localStorage.getItem(tokenKey) !== token) {
-    return attempt < RETRIES ? withFallbackLock(name, task, attempt + 1) : task();
+    // Another window claimed the record first and its merged value is the one
+    // that must survive, so this write has to wait for the next round instead
+    // of overwriting it.
+    if (Date.now() < deadline) return withFallbackLock(name, task, deadline);
+    throw new Error("Another Twilight window is saving right now. Try again in a moment.");
   }
   try {
     return task();
   } finally {
-    if (localStorage.getItem(tokenKey) === token) localStorage.removeItem(stampKey);
+    if (localStorage.getItem(tokenKey) === token) {
+      localStorage.removeItem(stampKey);
+      localStorage.removeItem(tokenKey);
+    }
   }
 }
 
