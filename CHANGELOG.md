@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.3.7
+
+- Synchronize the desktop and web package versions with the in-app release history.
+
 ## 1.3.6
 
 - Name the destination of a Rust Edition session from Horizon's own `latest.log` and the save the
