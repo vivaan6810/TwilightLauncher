@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
 export const kinds = ["snow", "petals", "rain", "leaves"] as const;
 export type WeatherKind = (typeof kinds)[number];
@@ -10,7 +10,7 @@ const NORTHERN_MONTHS: readonly WeatherKind[] = [
   "rain", "rain", "leaves", "leaves", "leaves", "snow",
 ];
 
-const SOUTHERN_PREFIXES = ["Australia/", "Antarctica/", "America/Argentina/", "America/Chile/"];
+const SOUTHERN_PREFIXES = ["Australia/", "Antarctica/", "America/Argentina/"];
 
 /**
  * Time zones that sit in the southern hemisphere. A zone is not a latitude, so
@@ -18,7 +18,7 @@ const SOUTHERN_PREFIXES = ["Australia/", "Antarctica/", "America/Argentina/", "A
  * Singapore, Quito) are deliberately omitted and fall back to northern seasons.
  */
 const SOUTHERN_ZONES = new Set([
-  "Africa/Blantyre", "Africa/Bujumbura", "Africa/Dar_es_Salaam", "Africa/Gaborone",
+  "Africa/Blantyre", "Africa/Brazzaville", "Africa/Bujumbura", "Africa/Dar_es_Salaam", "Africa/Gaborone",
   "Africa/Harare", "Africa/Johannesburg", "Africa/Kigali", "Africa/Kinshasa",
   "Africa/Lilongwe", "Africa/Luanda", "Africa/Lubumbashi", "Africa/Lusaka",
   "Africa/Maputo", "Africa/Maseru", "Africa/Mbabane", "Africa/Windhoek",
@@ -30,12 +30,12 @@ const SOUTHERN_ZONES = new Set([
   "America/Santiago", "America/Sao_Paulo",
   "Asia/Dili", "Asia/Jakarta", "Asia/Jayapura", "Asia/Makassar", "Asia/Pontianak",
   "Atlantic/South_Georgia", "Atlantic/St_Helena", "Atlantic/Stanley",
-  "Indian/Antananarivo", "Indian/Chagos", "Indian/Christmas", "Indian/Cocos",
-  "Indian/Kerguelen", "Indian/Mahe", "Indian/Mauritius", "Indian/Reunion",
+  "Indian/Antananarivo", "Indian/Chagos", "Indian/Comoro", "Indian/Christmas", "Indian/Cocos",
+  "Indian/Kerguelen", "Indian/Mahe", "Indian/Mayotte", "Indian/Mauritius", "Indian/Reunion",
   "Pacific/Apia", "Pacific/Auckland", "Pacific/Bougainville", "Pacific/Chatham",
-  "Pacific/Easter", "Pacific/Efate", "Pacific/Enderbury", "Pacific/Fiji",
+  "Pacific/Easter", "Pacific/Efate", "Pacific/Enderbury", "Pacific/Fakaofo", "Pacific/Fiji",
   "Pacific/Funafuti", "Pacific/Galapagos", "Pacific/Gambier", "Pacific/Guadalcanal",
-  "Pacific/Kanton", "Pacific/Marquesas", "Pacific/Nauru", "Pacific/Norfolk",
+  "Pacific/Kanton", "Pacific/Marquesas", "Pacific/Nauru", "Pacific/Niue", "Pacific/Norfolk",
   "Pacific/Noumea", "Pacific/Pago_Pago", "Pacific/Pitcairn", "Pacific/Port_Moresby",
   "Pacific/Rarotonga", "Pacific/Tahiti", "Pacific/Tongatapu", "Pacific/Wallis",
 ]);
@@ -80,7 +80,6 @@ type RainDrop = {
   id: number;
   kind: "rain";
   left: number;
-  start: number;
   delay: number;
   duration: number;
   row: "front" | "back";
@@ -130,8 +129,8 @@ function seeded(day: number) {
 }
 
 /**
- * Port of the make-it-rain generator: walk across the screen in random 2–5%
- * steps, giving every drop its own lateral position, entry height and a
+ * Port of Aaron Rickard's make-it-rain generator: walk across the screen in
+ * random 2–5% steps, giving every drop its own lateral position and a
  * sub-second loop (0.5xx s) so the rain reads as fast streaks.
  */
 function drops(random: () => number, limit: number, row: RainDrop["row"]): RainDrop[] {
@@ -145,7 +144,6 @@ function drops(random: () => number, limit: number, row: RainDrop["row"]): RainD
       id: out.length,
       kind: "rain",
       left: increment,
-      start: fiver * 2 - 1, // 1–9% of the layer height
       delay: hundo / 100,
       duration: 0.5 + hundo / 1000,
       row,
@@ -210,8 +208,26 @@ const LAYER = "weather pointer-events-none absolute inset-0 -z-10 overflow-hidde
  * ask for reduced motion, and the layer never receives pointer events or
  * keyboard focus.
  */
+/** Milliseconds until the next local midnight, so the season can roll over. */
+function untilMidnight(now: Date): number {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+  return Math.max(1_000, next.getTime() - now.getTime());
+}
+
 export function Weather({ date }: { date?: Date }) {
-  const today = date ?? new Date();
+  const [today, setToday] = useState(() => date ?? new Date());
+
+  // A launcher can stay open for days: re-render just after local midnight so
+  // the month, the season and the daily seed all move on with the calendar.
+  useEffect(() => {
+    if (date) {
+      setToday(date);
+      return;
+    }
+    const timer = setTimeout(() => setToday(new Date()), untilMidnight(today));
+    return () => clearTimeout(timer);
+  }, [date, today]);
+
   const kind = weatherKind(today);
   // Local calendar day, so the seed flips at the user's midnight rather than UTC's.
   const day = Math.floor(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86_400_000);
@@ -233,10 +249,9 @@ export function Weather({ date }: { date?: Date }) {
             return (
               <div key={item.id} className="rain-drop" data-row={item.row} style={{
                 "--left": item.left + "%",
-                "--start": item.start + "%",
                 "--dur": item.duration + "s",
                 "--delay": item.delay + "s",
-              } as React.CSSProperties}>
+              } as CSSProperties}>
                 <div className="rain-stem" />
                 <div className="rain-splat" />
               </div>
@@ -248,13 +263,13 @@ export function Weather({ date }: { date?: Date }) {
                 "--size": item.size + "px",
                 "--fall": item.fall + "s",
                 "--fall-delay": item.fallDelay + "s",
-              } as React.CSSProperties}>
+              } as CSSProperties}>
                 <i style={{
                   "--blow": "petal-blow-" + item.blow,
                   "--blow-time": item.blowTime + "s",
                   "--sway": "petal-sway-" + item.sway,
                   "--sway-time": item.swayTime + "s",
-                } as React.CSSProperties} />
+                } as CSSProperties} />
               </span>
             );
           case "snow":
@@ -267,7 +282,7 @@ export function Weather({ date }: { date?: Date }) {
                 "--drift-in": item.driftIn + "vw",
                 "--drift-out": item.driftOut + "vw",
                 "--opacity": String(item.opacity),
-              } as React.CSSProperties} />
+              } as CSSProperties} />
             );
           default:
             return null; // Leaves were rendered above and carry no per-item styles.

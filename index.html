@@ -10,16 +10,20 @@
       .boot-word + .boot-word{animation-delay:75ms}
       @keyframes boot-focus{0%{opacity:0;filter:blur(10px);transform:translateY(-12px)}50%{opacity:.6;filter:blur(4px);transform:translateY(1px)}100%{opacity:1;filter:blur(0);transform:translateY(0)}}
       .boot{position:relative;overflow:hidden}
-      .boot-snow{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-      .boot-snow span{position:absolute;top:-10vh;left:var(--left);width:var(--size);height:var(--size);border-radius:50%;background:rgb(235 240 245);opacity:var(--opacity);animation:boot-fall var(--speed) linear var(--delay) infinite;will-change:transform}
+      /* This splash is plain HTML: it paints before React (and before the
+         weather layer) can read the calendar or the time zone. Drifting motes
+         are deliberately season-agnostic so the first frame never claims the
+         wrong weather; the real seasonal layer takes over on mount. */
+      .boot-flake{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+      .boot-flake span{position:absolute;top:-10vh;left:var(--left);width:var(--size);height:var(--size);border-radius:50%;background:rgb(235 240 245);opacity:var(--opacity);animation:boot-fall var(--speed) linear var(--delay) infinite;will-change:transform}
       @keyframes boot-fall{from{transform:translate3d(var(--drift),0,0)}to{transform:translate3d(0,112vh,0)}}
-      @media(prefers-reduced-motion:reduce){.boot-word{animation:none}.boot-snow{display:none}}
+      @media(prefers-reduced-motion:reduce){.boot-word{animation:none}.boot-flake{display:none}}
     </style>
     <title>Twilight Launcher</title>
   </head>
   <body class="bg-bg text-fg antialiased selection:bg-fg selection:text-bg overflow-hidden">
     <div id="root"><div class="boot" role="status">
-      <div class="boot-snow" aria-hidden="true">
+      <div class="boot-flake" aria-hidden="true">
         <span style="--left:6vw;--size:4px;--speed:11s;--delay:-3s;--drift:2vw;--opacity:.5"></span>
         <span style="--left:14vw;--size:2px;--speed:16s;--delay:-9s;--drift:-3vw;--opacity:.35"></span>
         <span style="--left:23vw;--size:5px;--speed:9s;--delay:-1s;--drift:4vw;--opacity:.55"></span>

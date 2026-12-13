@@ -176,10 +176,20 @@ function saveWebVfs(vfs: WebVfsMap) {
   localStorage.setItem(VFS_KEY, JSON.stringify(vfs));
 }
 
+const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled"];
+
 function getInitialWebState(): LauncherStateSnapshot {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const stored = JSON.parse(raw) as LauncherStateSnapshot;
+      // `light` was removed in 1.3.3; drop it so an old preview state cannot
+      // hand an unsupported theme to the pickers or to `data-theme`.
+      if (stored?.settings && !SUPPORTED_THEMES.includes(stored.settings.theme)) {
+        stored.settings.theme = "dark";
+      }
+      return stored;
+    }
   } catch {
     // ignore
   }

@@ -272,12 +272,14 @@
 @keyframes petal-sway-7 { 0% { transform: rotate(72deg); } 40% { transform: rotate(118deg); } 100% { transform: rotate(68deg); } }
 @keyframes petal-sway-8 { 0% { transform: rotate(94deg); } 40% { transform: rotate(136deg); } 100% { transform: rotate(82deg); } }
 
-/* Summer rain: port of the "make it rain" CodePen (credit the permalink here
-   before shipping). Each drop is a full-height track that the animation slides
-   down by its own height, so the fall is measured against the weather layer
-   rather than the viewport — that is what lets the streaks reach the very
-   bottom of the app even when the page is taller than the window. The streak
-   sits at the track's leading edge, with the splat just behind it. */
+/* Summer rain: port of "CSS Rain Effect" by Aaron Rickard
+   (https://codepen.io/arickle/pen/XKjMZY), reimplemented for React. Each drop
+   is a full-height track that the animation slides down by its own height, so
+   the fall is measured against the weather layer rather than the viewport —
+   that is what lets the streaks reach the bottom of the app even when the page
+   is taller than the window. The streak sits at the track's leading edge, with
+   the splat just behind it, and every track stops 10px short of the bottom so
+   the splash is never clipped. */
 .rain-drop {
   position: absolute;
   top: -100%;
@@ -297,7 +299,7 @@
 
 @keyframes rain-drop {
   0% { transform: translateY(0); }
-  75%, 100% { transform: translateY(calc(100% + var(--start) - var(--shift))); }
+  75%, 100% { transform: translateY(calc(100% - 10px - var(--shift))); }
 }
 
 .rain-stem {
@@ -334,7 +336,8 @@
 }
 
 
-/* Autumn leaves: port of the "falling leaves" CodePen. Each leaf is an <i> with
+/* Autumn leaves: port of "CSS falling leaves" by uurrnn
+   (https://codepen.io/uurrnn/pen/WNLVdN). Each leaf is an <i> with
    a stem (::before) and a vein shade (::after). Those pseudo-elements are
    absolutely positioned, and they only stay attached to their leaf because the
    leaf's own transform makes it their containing block — so the transform must
