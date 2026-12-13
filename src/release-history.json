@@ -1,4 +1,17 @@
 {
+  "1.4.0": {
+    "added": [
+      "The cleaning robot now pushes cherry blossoms and autumn leaves into low, rolling piles.",
+      "Rainwater gathers into a shallow wave with small splashes ahead of the squeegee."
+    ],
+    "changed": [
+      "The buildup spreads forward as the robot sweeps and pauses with it during a collision.",
+      "Settled leaves and petals use less processing time, and repeated skin previews share the same image work.",
+      "Removing a custom background restores your previous theme.",
+      "Account switches keep working when you close the picker, and chat messages about saving worlds no longer interrupt playtime tracking."
+    ],
+    "removed": []
+  },
   "1.3.9": {
     "added": [
       "Rust Edition now shows Install, Installed or Update for catalogue mods, resource packs and shaders in Add Content."

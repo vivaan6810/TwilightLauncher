@@ -290,6 +290,9 @@ function decodeBytes(value: string): Uint8Array {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0));
 }
 
+// The picker, settings and accounts page all change the same native selection.
+let accountSwitchQueue = Promise.resolve();
+
 export const LauncherBridge = {
   async getState(): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invoke("get_launcher_state");
@@ -577,7 +580,14 @@ export const LauncherBridge = {
   },
 
   async setActiveAccount(accountId: string): Promise<LauncherStateSnapshot> {
-    if (isTauriDesktop()) return invokeCommand("set_active_account", { accountId });
+    if (isTauriDesktop()) {
+      const result = accountSwitchQueue.then(() =>
+        invokeCommand<LauncherStateSnapshot>("set_active_account", { accountId })
+      );
+      // A failed switch must release the queue for the next selection.
+      accountSwitchQueue = result.then(() => {}, () => {});
+      return result;
+    }
     return withStorageLock(STORAGE_KEY, () => {
       const s = getInitialWebState();
       if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");

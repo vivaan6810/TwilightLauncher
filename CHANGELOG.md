@@ -2,6 +2,15 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.0
+
+- Simulate petal and leaf collisions in a bounded ground strip, with a shallow parabolic profile ahead of the brush.
+- Render a low wave, ripples and spray in front of the rain squeegee. Keep the existing winter snowplough.
+- Drive the ground effects from the robot animation so they follow the same sweep, collision and repair timing. Respect reduced motion, window visibility and game mode.
+- Pause collision checks for settled foliage and share in-flight skin head renders.
+- Restore the previous theme after removing a custom image and preserve account switch feedback when the picker closes.
+- Match server shutdown messages more precisely so chat cannot end a playtime session early.
+
 ## 1.3.9
 
 - Use sidebar navigation for Rust Edition Content and Add Content.

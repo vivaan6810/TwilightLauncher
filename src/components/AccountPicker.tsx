@@ -3,6 +3,7 @@ import { Check, ChevronDown, User } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
+import { notify } from "../lib/notifications";
 import type { Account, LauncherStateSnapshot } from "../types/launcher";
 import { SkinHead } from "./SkinHead";
 import { TwilightSignIn } from "./TwilightSignIn";
@@ -15,6 +16,7 @@ export function AccountPicker({ state, onChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const root = useRef<HTMLDivElement>(null);
+  const session = useRef(0);
   const trigger = useRef<HTMLButtonElement>(null);
   const active = state.accounts.find(a => a.active);
   const [portraits, setPortraits] = useState<Record<string, string>>({});
@@ -45,17 +47,34 @@ export function AccountPicker({ state, onChange }: {
       ?? (account?.account_type === "offline" ? getDefaultSteveSkinDataUrl() : undefined);
     return skin ? <span className="grid size-7 shrink-0 place-content-center overflow-hidden [&>div]:scale-75"><SkinHead skinUrl={skin}/></span> : <User size={20}/>;
   }
-  function finish(next: LauncherStateSnapshot) {
-    onChange(next); setOpen(false); trigger.current?.focus();
+  // A delayed switch can finish after the user has dismissed the picker.
+  function pickerOpen(started: number) {
+    return session.current === started && trigger.current?.getAttribute("aria-expanded") === "true";
+  }
+  function finish(next: LauncherStateSnapshot, started = session.current) {
+    onChange(next);
+    if (!pickerOpen(started)) return;
+    setOpen(false);
+    if (document.activeElement === document.body || root.current?.contains(document.activeElement)) {
+      trigger.current?.focus();
+    }
   }
   async function select(id: string) {
+    const started = session.current;
     setBusy(true); setError("");
-    try { finish(await LauncherBridge.setActiveAccount(id)); }
-    catch (e) { setError(String(e)); } finally { setBusy(false); }
+    try { finish(await LauncherBridge.setActiveAccount(id), started); }
+    catch (e) {
+      if (pickerOpen(started)) setError(String(e));
+      else notify("Could not switch account. " + String(e));
+    } finally { setBusy(false); }
   }
   return <div className="relative" ref={root} onMouseDown={e => e.stopPropagation()}>
     <button ref={trigger} type="button" aria-expanded={open} aria-label="Choose Minecraft account"
-      onClick={() => { setError(""); setOpen(!open); }}
+      onClick={() => {
+        if (!open) session.current++;
+        setError("");
+        setOpen(!open);
+      }}
       className="flex items-center gap-2 rounded-xl border border-border bg-surface px-2 py-1 text-left">
       {avatar(active)}<span className="min-w-0"><strong className="block max-w-36 truncate text-xs">{active?.username ?? "Add account"}</strong>
       <small className="block text-[10px] leading-3 text-muted">{active?.account_type === "offline" ? "Offline account" : "Minecraft account"}</small></span><ChevronDown size={14}/>

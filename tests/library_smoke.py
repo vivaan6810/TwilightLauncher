@@ -28,9 +28,19 @@ with sync_playwright() as p:
     expect(page.get_by_role("button", name="Play Played", exact=True)).to_be_visible()
     page.get_by_role("button", name="Profiles", exact=True).click()
     picker = page.get_by_role('button', name='Choose Minecraft account')
+    # Hold the preview write while the original picker is closed and reopened.
+    page.evaluate("""() => new Promise(ready => {
+        navigator.locks.request('twilight_launcher_web_state_v1', () =>
+            new Promise(release => { window.releaseSwitch = release; ready(); }));
+    })""")
     picker.click()
     page.get_by_role('button', name='TestTwo').click()
+    page.keyboard.press('Escape')
+    picker.click()
+    page.evaluate("window.releaseSwitch()")
     expect(picker).to_contain_text('TestTwo')
+    expect(picker).to_have_attribute('aria-expanded', 'true')
+    page.keyboard.press('Escape')
     expect(page.get_by_text('New Instance', exact=True)).to_have_count(1)
     page.get_by_role('button', name='Select profiles').click()
     page.get_by_label('Select Fresh', exact=True).check()
@@ -72,7 +82,19 @@ with sync_playwright() as p:
     appearance.click()
     expect(accent).to_be_visible()
     expect(page.get_by_role('heading', name='Accounts', exact=True)).to_be_hidden()
-    page.get_by_role('button', name='Seasonal', exact=True).click()
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 64, 64, 8, 6, 0, 0, 0))
+    png += chunk(b'IDAT', zlib.compress((b'\x00' + b'\xff\x00\x00\xff' * 64) * 64)) + chunk(b'IEND', b'')
+    seasonal = page.get_by_role('button', name='Seasonal', exact=True)
+    seasonal.click()
+    expect(seasonal).to_have_attribute('aria-pressed', 'true')
+    page.get_by_role('button', name='Custom', exact=True).click()
+    page.get_by_label('Background image').set_input_files({'name': 'background.png', 'mimeType': 'image/png', 'buffer': png})
+    expect(page.get_by_role('img', name='Background preview')).to_be_visible()
+    page.get_by_role('button', name='Remove background', exact=True).click()
+    expect(seasonal).to_have_attribute('aria-pressed', 'true')
+    expect(seasonal).to_be_enabled()
     for label in ('Falling weather', 'Ground accumulation', 'Cleaning robot',
                   'Robot interactions', 'Seasonal cottage', 'Seasonal tree'):
         expect(page.get_by_role('switch', name=label)).to_be_visible()
@@ -86,7 +108,8 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Settings', exact=True).click()
     appearance.click()
     expect(tree).to_have_attribute('aria-checked', 'false')
-    expect(page.get_by_role('button', name='Seasonal', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(seasonal).to_have_attribute('aria-pressed', 'true')
+    print('PASS removing a custom background restores Seasonal after reload')
     page.get_by_role('button', name='Back to Settings').click()
     changelog = page.get_by_role('button', name='View changelog', exact=True)
     changelog.click()
@@ -176,10 +199,6 @@ with sync_playwright() as p:
     expect(page.get_by_text('Memory (4 GB)', exact=True)).to_be_visible()
     expect(page.get_by_text('Suggested 4 GB', exact=False)).to_be_visible()
     page.get_by_role('button', name='Wardrobe', exact=True).click()
-    def chunk(tag, data):
-        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
-    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 64, 64, 8, 6, 0, 0, 0))
-    png += chunk(b'IDAT', zlib.compress((b'\x00' + b'\xff\x00\x00\xff' * 64) * 64)) + chunk(b'IEND', b'')
     page.locator('input[type=file]').first.set_input_files({'name': 'example.png', 'mimeType': 'image/png', 'buffer': png})
     page.get_by_role('button', name='Rename Skin 1', exact=True).click()
     page.get_by_role('textbox', name='Skin name').fill('Race Red')

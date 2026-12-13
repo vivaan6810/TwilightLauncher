@@ -367,6 +367,7 @@
   .weather > * { display: none; }
   .weather .season-land,
   .weather .weather-cycle { display: block; }
+  .weather .weather-sweep-ground,
   .weather .weather-pile,
   .weather .weather-sweeper,
   .weather .weather-tree::before,

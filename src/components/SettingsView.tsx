@@ -201,7 +201,7 @@ export const SettingsView: React.FC<Props> = ({
       </div>
       <AccentSettings color={settings.accent_color} onSave={onSaveAccent} />
       <BackgroundSettings settings={settings} onSave={onSaveBackground} onModeChange={mode =>
-        onSaveSettings({ ...settings, theme: mode === "custom" ? "dark" : mode, custom_background_enabled: mode === "custom" })} />
+        onSaveSettings({ ...settings, theme: mode === "custom" ? settings.theme : mode, custom_background_enabled: mode === "custom" })} />
       <section className="space-y-2">
         <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Seasonal details</h3>
         <div className="divide-y divide-border rounded-2xl bg-surface">

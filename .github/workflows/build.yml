@@ -120,12 +120,13 @@ jobs:
           NO_STRIP: "true"
         run: npx tauri build
 
-      - name: Exercise the built account picker and profile library
+      - name: Exercise the built account picker, profile library and weather effects
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           python3 -m venv "$RUNNER_TEMP/launcher-ui"
           "$RUNNER_TEMP/launcher-ui/bin/pip" install playwright==1.56.0
           "$RUNNER_TEMP/launcher-ui/bin/python" tests/library_smoke.py
+          "$RUNNER_TEMP/launcher-ui/bin/python" tests/weather_smoke.py
 
       - name: Test Linux updater locking and digest checks
         if: matrix.platform == 'ubuntu-22.04'
@@ -210,15 +211,21 @@ jobs:
           ls -lh -- "${files[@]}"
           sha256sum -- "${files[@]}" > SHA256SUMS.txt
 
+          verify_tag() {
+            git fetch --no-tags origin "refs/tags/${TAG}"
+            [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$GITHUB_SHA" ]] || {
+              echo "::error::The release tag points to another commit."
+              exit 1
+            }
+          }
+
           # Upload to a draft so interrupted uploads can resume before the version goes live.
+          draft_exists=false
           if info=$(gh release view "${TAG}" --json isDraft,targetCommitish); then
+            draft_exists=true
             if [[ $(jq -r '.isDraft' <<<"$info") != true ]]; then
               if [[ "$REPAIR_RELEASE" == true ]]; then
-                git fetch --no-tags origin "refs/tags/${TAG}"
-                [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$GITHUB_SHA" ]] || {
-                  echo "::error::A release repair must use the exact tagged source."
-                  exit 1
-                }
+                verify_tag
                 gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
                 obsolete="TwilightLauncher_${VERSION}_amd64.AppImage"
                 if [[ -f "TwilightLauncher_${VERSION}_amd64-Slim.AppImage" ]]; then
@@ -232,20 +239,21 @@ jobs:
               echo "::error::Release ${TAG} already exists. Bump the version for a different build."
               exit 1
             fi
-            # Drafts can be retargeted until their tag is created.
-            existing_tag=$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}")
-            if [[ -n "$existing_tag" ]]; then
-              git fetch --no-tags origin "refs/tags/${TAG}"
-              [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$GITHUB_SHA" ]] || {
-                echo "::error::The release tag already points to another commit."
-                exit 1
-              }
-            fi
+          fi
+
+          # A normal tag push cannot overwrite a competing tag. Preserve annotated tags.
+          existing_tag=$(git ls-remote --tags origin "refs/tags/${TAG}")
+          if [[ -z "$existing_tag" ]]; then
+            git push origin "${GITHUB_SHA}:refs/tags/${TAG}"
+          fi
+          verify_tag
+          if [[ "$draft_exists" == true ]]; then
             gh release edit "${TAG}" --target "${GITHUB_SHA}" --notes-file "$notes"
           else
-            gh release create "${TAG}" --target "${GITHUB_SHA}" --draft \
+            gh release create "${TAG}" --verify-tag --target "${GITHUB_SHA}" --draft \
               --title "TwilightLauncher ${TAG}" --notes-file "$notes"
           fi
+          verify_tag
           gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
           asset_list=$(gh release view "${TAG}" --json assets --jq '.assets[].name')
           while IFS= read -r asset; do
@@ -261,4 +269,5 @@ jobs:
           if [[ -n "$latest_tag" ]] && dpkg --compare-versions "$VERSION" lt "${latest_tag#v}"; then
             promote=false
           fi
+          verify_tag
           gh release edit "${TAG}" --draft=false --latest="$promote"
