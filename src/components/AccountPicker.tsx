@@ -3,6 +3,7 @@ import { Check, ChevronDown, User } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
+import { notify } from "../lib/notifications";
 import type { Account, LauncherStateSnapshot } from "../types/launcher";
 import { SkinHead } from "./SkinHead";
 import { TwilightSignIn } from "./TwilightSignIn";
@@ -45,13 +46,25 @@ export function AccountPicker({ state, onChange }: {
       ?? (account?.account_type === "offline" ? getDefaultSteveSkinDataUrl() : undefined);
     return skin ? <span className="grid size-7 shrink-0 place-content-center overflow-hidden [&>div]:scale-75"><SkinHead skinUrl={skin}/></span> : <User size={20}/>;
   }
+  // A delayed switch can finish after the user has dismissed the picker.
+  function pickerOpen() {
+    return trigger.current?.getAttribute("aria-expanded") === "true";
+  }
   function finish(next: LauncherStateSnapshot) {
-    onChange(next); setOpen(false); trigger.current?.focus();
+    onChange(next);
+    if (!pickerOpen()) return;
+    setOpen(false);
+    if (document.activeElement === document.body || root.current?.contains(document.activeElement)) {
+      trigger.current?.focus();
+    }
   }
   async function select(id: string) {
     setBusy(true); setError("");
     try { finish(await LauncherBridge.setActiveAccount(id)); }
-    catch (e) { setError(String(e)); } finally { setBusy(false); }
+    catch (e) {
+      if (pickerOpen()) setError(String(e));
+      else notify("Could not switch account. " + String(e));
+    } finally { setBusy(false); }
   }
   return <div className="relative" ref={root} onMouseDown={e => e.stopPropagation()}>
     <button ref={trigger} type="button" aria-expanded={open} aria-label="Choose Minecraft account"
