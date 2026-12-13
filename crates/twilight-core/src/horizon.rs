@@ -341,7 +341,7 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
     progress("Starting Horizon Rust Edition…".into(), 1.0);
     let destination = world.map(|name| ("world", name))
         .or_else(|| server.map(|address| ("server", address)));
-    launch::track_game(paths, &profile.id, &mut child, stop, destination, &log).await
+    launch::track_game(paths, &profile.id, &mut child, stop, destination, true, &log).await
 }
 
 /// Install only the named CLI binary after checking GitHub's release asset digest.

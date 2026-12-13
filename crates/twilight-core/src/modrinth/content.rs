@@ -851,7 +851,10 @@ mod tests {
         fs::write(root.path().join("datapacks_global/pack.zip"), "global")?;
         fs::write(f.dir.join("pack.zip"), "local")?;
         f.edit(vec!["pack.zip".into()], Edit::Disable)?;
-        crate::modrinth::sync_global_datapacks_to_worlds(&root.path().to_path_buf())?;
+        crate::modrinth::sync_global_datapacks_to_worlds(
+            root.path(),
+            &root.path().join("saves"),
+        )?;
         assert!(!f.dir.join("pack.zip").exists());
         assert_eq!(
             fs::read_to_string(f.dir.join("pack.zip.disabled"))?,

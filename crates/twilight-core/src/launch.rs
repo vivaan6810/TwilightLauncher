@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -97,7 +97,7 @@ where
     let account = account.context("No active Minecraft account")?;
 
     // 2. Sync global "All Worlds" datapacks into any newly created world folders
-    let _ = sync_global_datapacks_to_worlds(&profile_dir);
+    let _ = sync_global_datapacks_to_worlds(&profile_dir, &paths.saves_dir(&profile.id)?);
 
     // 3. Auto-update / resolve Mod Loader version if configured
     on_progress("Checking Mod Loader metadata...".to_string(), 0.12);
@@ -308,7 +308,7 @@ where
     on_progress("Launching Minecraft...".to_string(), 1.0);
     let destination = world.map(|name| ("world", name))
         .or_else(|| server.map(|address| ("server", address)));
-    let result = track_game(paths, &profile.id, &mut child, stop, destination, &on_log_line).await;
+    let result = track_game(paths, &profile.id, &mut child, stop, destination, false, &on_log_line).await;
     drop(session_broker);
     result
 }
@@ -319,6 +319,7 @@ pub(crate) async fn track_game(
     child: &mut tokio::process::Child,
     stop: tokio::sync::oneshot::Receiver<()>,
     destination: Option<(&str, &str)>,
+    read_game_log: bool,
     on_log_line: &impl Fn(String),
 ) -> Result<Option<i32>> {
     let stdout = child.stdout.take();
@@ -353,10 +354,125 @@ pub(crate) async fn track_game(
             },
         }
     };
+    // A Rust Edition session streams Horizon's own output, not the game's, so the
+    // worlds and servers the player picked inside the game's menus were never
+    // recorded. The game still writes a Minecraft-format `latest.log`; replay it
+    // before the final checkpoint. Then, if the session still has no destination
+    // (no log, or a world chosen before the log began), attribute it to the world
+    // whose save was actually touched.
+    if read_game_log {
+        if let Some(path) = game_log(paths, profile_id) {
+            replay_log(&path, wall_start, |line, at| {
+                if let Ok(mut session) = activity.lock() {
+                    session.observe(line, at);
+                }
+            });
+        }
+    }
+    attribute_played_world(paths, profile_id, wall_start, &activity, now());
     if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
         eprintln!("Could not save final playtime: {error}");
     }
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
+}
+
+/// The game's own log for a profile: `latest.log` next to the saves in Horizon's
+/// instance folder, or in the profile's `logs/` when the game home is the profile.
+fn game_log(paths: &LauncherPaths, profile_id: &str) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(saves) = paths.saves_dir(profile_id) {
+        if let Some(game_dir) = saves.parent() {
+            candidates.push(game_dir.join("logs").join("latest.log"));
+        }
+    }
+    if let Ok(home) = paths.profile_dir(profile_id) {
+        candidates.push(home.join("logs").join("latest.log"));
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// The second of a Minecraft log line, from its `[HH:MM:SS]` prefix.
+fn line_second(line: &str) -> Option<i64> {
+    let clock = line.strip_prefix('[')?.split_once(']')?.0;
+    let mut parts = clock.split(':');
+    let hour: i64 = parts.next()?.trim().parse().ok()?;
+    let minute: i64 = parts.next()?.trim().parse().ok()?;
+    let second: i64 = parts.next()?.trim().parse().ok()?;
+    (hour < 24 && minute < 60 && second < 60).then_some(hour * 3600 + minute * 60 + second)
+}
+
+/// Replay a log the launcher could not read on stdout, using each line's own
+/// clock so the visits keep their real length. Only the last 8 MiB are read, and
+/// a line cut in half by that window is dropped.
+fn replay_log(path: &Path, wall_start: i64, mut observe: impl FnMut(&str, i64)) {
+    use chrono::{TimeZone, Timelike};
+    use std::io::{Read, Seek, SeekFrom};
+    const LIMIT: u64 = 8 << 20;
+    let Ok(length) = std::fs::metadata(path).map(|meta| meta.len()) else { return };
+    let Ok(mut file) = std::fs::File::open(path) else { return };
+    let start = length.saturating_sub(LIMIT);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return;
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return;
+    }
+    let Some(local) = chrono::Local.timestamp_opt(wall_start, 0).single() else { return };
+    let start_of_day = wall_start - i64::from(local.hour() * 3600 + local.minute() * 60 + local.second());
+    let text = String::from_utf8_lossy(&bytes);
+    for line in text.lines().skip(usize::from(start > 0)) {
+        let Some(second) = line_second(line) else { continue };
+        let mut at = start_of_day + second;
+        // The log can cross midnight; keep it within half a day of the session.
+        if at < wall_start - 43_200 {
+            at += 86_400;
+        } else if at > wall_start + 43_200 {
+            at -= 86_400;
+        }
+        observe(line, at);
+    }
+}
+
+/// Name the world the player was in, from the save that was written during the
+/// session. Used when nothing named the destination: a Rust Edition world opened
+/// from Horizon's own title screen leaves no line the launcher can read, but the
+/// game does save `level.dat`.
+fn attribute_played_world(
+    paths: &LauncherPaths,
+    profile_id: &str,
+    since: i64,
+    activity: &std::sync::Mutex<crate::activity::Session>,
+    now: i64,
+) {
+    let Ok(saves) = paths.saves_dir(profile_id) else { return };
+    let Ok(entries) = std::fs::read_dir(&saves) else { return };
+    // A second of slack: the file clock and ours are not the same clock.
+    let since = since.saturating_sub(60);
+    let mut newest: Option<(String, i64)> = None;
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        let stamp = entry.path().join("level.dat").metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_secs() as i64);
+        let Some(stamp) = stamp else { continue };
+        if stamp < since {
+            continue;
+        }
+        if newest.as_ref().is_none_or(|(_, best)| stamp > *best) {
+            newest = Some((name, stamp));
+        }
+    }
+    let Some((name, _)) = newest else { return };
+    let Ok(mut session) = activity.lock() else { return };
+    if session.unidentified() {
+        session.entered("world", &name, now);
+    }
 }
 
 pub(crate) async fn wait_for_game(
@@ -543,6 +659,39 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn log_lines_carry_their_own_clock() {
+        assert_eq!(line_second("[23:59:58] [Render thread/INFO]: x"), Some(86_398));
+        assert_eq!(line_second("[00:00:00] [Server thread/INFO]: x"), Some(0));
+        assert_eq!(line_second("no timestamp here"), None);
+        assert_eq!(line_second("[25:00:00] x"), None);
+    }
+
+    #[test]
+    fn a_world_opened_inside_the_game_is_named_from_its_save() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().into())?;
+        let home = paths.ensure_profile_layout("demo")?;
+        std::fs::create_dir_all(home.join("saves/Home"))?;
+        std::fs::write(home.join("saves/Home/level.dat"), b"world")?;
+        std::fs::create_dir_all(home.join("saves/other"))?;
+        let started = chrono::Utc::now().timestamp();
+        let session = Mutex::new(crate::activity::Session::new(root.path(), "demo", started));
+        // The save is newer than the session, so it is the world that was played.
+        attribute_played_world(&paths, "demo", started, &session, started + 60);
+        let guard = session.lock().unwrap();
+        guard.checkpoint(started + 60)?;
+        drop(guard);
+        let records = crate::activity::history(root.path())?;
+        assert!(
+            records.iter().any(|visit| visit.kind == "world"
+                && visit.name == "Home"
+                && visit.end - visit.start == 60),
+            "the whole session belongs to the world it was played in: {records:?}"
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn streams_both_game_output_pipes_until_eof() -> Result<()> {

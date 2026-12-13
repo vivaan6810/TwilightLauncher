@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -396,14 +396,15 @@ pub async fn install_content_into_profile(
 
                 match target {
                     DatapackInstallTarget::AllWorlds => {
-                        sync_global_datapacks_to_worlds(&profile_dir)?;
+                        sync_global_datapacks_to_worlds(&profile_dir, &paths.saves_dir(&profile.id)?)?;
                     }
                     DatapackInstallTarget::SpecificWorlds(worlds) => {
+                        let saves = paths.saves_dir(&profile.id)?;
                         for world in worlds {
                             let safe_world = std::path::Path::new(&world)
                                 .file_name()
                                 .context("Invalid world folder name")?;
-                            let world_dp = profile_dir.join("saves").join(safe_world).join("datapacks");
+                            let world_dp = saves.join(safe_world).join("datapacks");
                             std::fs::create_dir_all(&world_dp)?;
                             std::fs::copy(&staging_file, world_dp.join(&safe_filename))?;
                         }
@@ -423,10 +424,13 @@ pub async fn install_content_into_profile(
 }
 
 /// Syncs staged `"All Worlds"` Data Packs from `<profile>/datapacks_global/` into every
-/// world inside `<profile>/saves/*/datapacks/` (called on install and before every game launch).
-pub fn sync_global_datapacks_to_worlds(profile_dir: &PathBuf) -> Result<()> {
+/// world inside the profile's saves folder (called on install and before every game launch).
+///
+/// The saves folder is passed in rather than assumed: a Rust Edition profile keeps
+/// its worlds in Horizon's instance folder, not in `<profile>/saves`
+/// (`LauncherPaths::saves_dir`).
+pub fn sync_global_datapacks_to_worlds(profile_dir: &Path, saves_dir: &Path) -> Result<()> {
     let global_dir = profile_dir.join("datapacks_global");
-    let saves_dir = profile_dir.join("saves");
     if !global_dir.exists() || !saves_dir.exists() || global_dir.is_symlink() || saves_dir.is_symlink() {
         return Ok(());
     }

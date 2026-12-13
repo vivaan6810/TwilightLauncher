@@ -118,6 +118,11 @@ impl Session {
         });
     }
 
+    /// True while the session holds nothing but the "Menu / unidentified" seed.
+    pub fn unidentified(&self) -> bool {
+        self.visits.len() == 1 && self.visits[0].kind == "other"
+    }
+
     /// Record a destination the launcher picked itself (`--world`, `--server`).
     ///
     /// `observe` can only read Minecraft: Java Edition's log lines, so a Rust
