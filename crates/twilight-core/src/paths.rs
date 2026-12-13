@@ -127,6 +127,45 @@ impl LauncherPaths {
         Ok(self.instances_dir().join(profile_id))
     }
 
+    /// Where a profile's worlds live.
+    ///
+    /// Java Edition writes `<profile>/saves/<world>`. A Rust Edition profile is
+    /// not the game's own folder: Twilight hands Horizon a `HORIZON_HOME` and
+    /// Horizon keeps the instance (and its `saves`) somewhere below it, so
+    /// every world reader used to look in an empty `<profile>/saves` and find
+    /// nothing — no worlds in the profile, none in "Jump back in", no backups.
+    /// Ask here instead of assuming the layout, and prefer a `saves` folder
+    /// that actually holds a world.
+    pub fn saves_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        let home = self.profile_dir(profile_id)?;
+        let plain = home.join("saves");
+        let named = [
+            home.join("instances").join("horizon").join("saves"),
+            home.join("horizon").join("saves"),
+        ];
+        // A populated folder always wins, so an empty instance folder left over
+        // from an earlier run cannot hide the worlds the player actually has.
+        if has_world(&plain) {
+            return Ok(plain);
+        }
+        if let Some(dir) = named.iter().find(|dir| has_world(dir.as_path())) {
+            return Ok(dir.clone());
+        }
+        // Nothing played yet: keep using the folder that already exists instead
+        // of creating a second one — the profile's own folder first, and never
+        // another profile's worlds (`horizon-runtime/shared/`).
+        if plain.is_dir() {
+            return Ok(plain);
+        }
+        if let Some(dir) = named.into_iter().find(|dir| dir.is_dir()) {
+            return Ok(dir);
+        }
+        if let Some(dir) = find_worlds(&home, 3) {
+            return Ok(dir);
+        }
+        Ok(plain)
+    }
+
     pub fn ensure_profile_layout(&self, profile_id: &str) -> Result<PathBuf> {
         let base = self.profile_dir(profile_id)?;
         for sub in [
@@ -192,6 +231,47 @@ impl LauncherPaths {
     }
 }
 
+/// Any world folder under `dir`? A world is a folder with a `level.dat`.
+fn has_world(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|entry| {
+        entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.path().join("level.dat").is_file()
+    })
+}
+
+/// Find the nearest `saves` folder that holds at least one world, without
+/// walking the whole profile: only directories, and never the content folders.
+fn find_worlds(dir: &Path, depth: u8) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if !kind.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == "saves" {
+            let path = entry.path();
+            if has_world(&path) {
+                return Some(path);
+            }
+            continue;
+        }
+        if ["mods", "resourcepacks", "shaderpacks", "screenshots", "logs"]
+            .iter()
+            .any(|skip| name == *skip)
+        {
+            continue;
+        }
+        if let Some(found) = find_worlds(&entry.path(), depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod profile_tests {
     use super::*;
@@ -206,6 +286,38 @@ mod profile_tests {
             paths.profile_dir("a-b_9")?,
             paths.instances_dir().join("a-b_9")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn rust_edition_worlds_are_found_below_the_profile() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().into())?;
+        let home = paths.profile_dir("demo")?;
+        // A profile layout exists before the game ever runs, so an empty
+        // `<profile>/saves` must not hide the Rust Edition instance.
+        std::fs::create_dir_all(home.join("saves"))?;
+        assert_eq!(paths.saves_dir("demo")?, home.join("saves"));
+        let nested = home.join("instances/horizon/saves");
+        std::fs::create_dir_all(nested.join("Twilight Survival"))?;
+        // Neither folder holds a world yet, so keep the profile's own folder: an
+        // empty instance folder must not hide the worlds a later run writes.
+        assert_eq!(paths.saves_dir("demo")?, home.join("saves"));
+        std::fs::write(nested.join("Twilight Survival/level.dat"), b"world")?;
+        assert_eq!(paths.saves_dir("demo")?, nested, "the populated folder wins");
+
+        // A Java profile keeps its own worlds even when a game folder exists.
+        let java = paths.profile_dir("java")?;
+        std::fs::create_dir_all(java.join("saves/Home"))?;
+        std::fs::write(java.join("saves/Home/level.dat"), b"world")?;
+        std::fs::create_dir_all(java.join("instances/horizon/saves"))?;
+        assert_eq!(paths.saves_dir("java")?, java.join("saves"));
+
+        // Any deeper layout is still found by name.
+        let deep = paths.profile_dir("deep")?;
+        std::fs::create_dir_all(deep.join("game/worlds/saves/Home"))?;
+        std::fs::write(deep.join("game/worlds/saves/Home/level.dat"), b"world")?;
+        assert_eq!(paths.saves_dir("deep")?, deep.join("game/worlds/saves"));
         Ok(())
     }
 }

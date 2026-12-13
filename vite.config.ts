@@ -32,8 +32,24 @@ export default defineConfig({
   },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {
-    target: "es2021",
+    // Tauri ships a fixed, modern WebView (WebKitGTK / WebView2), so nothing
+    // here needs transpiling down to older syntax.
+    target: "es2022",
     minify: "esbuild",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        // Keep the libraries that change rarely in their own chunks: the entry
+        // shrinks, and a launcher update does not invalidate React or the
+        // animation library in the webview cache.
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("framer-motion") || id.includes("motion-dom") || id.includes("motion-utils")) return "motion";
+          if (id.includes("react") || id.includes("scheduler")) return "react";
+          if (id.includes("lucide-react")) return "icons";
+          return undefined;
+        },
+      },
+    },
   },
 });

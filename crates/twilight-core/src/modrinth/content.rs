@@ -851,7 +851,10 @@ mod tests {
         fs::write(root.path().join("datapacks_global/pack.zip"), "global")?;
         fs::write(f.dir.join("pack.zip"), "local")?;
         f.edit(vec!["pack.zip".into()], Edit::Disable)?;
-        crate::modrinth::sync_global_datapacks_to_worlds(&root.path().to_path_buf())?;
+        crate::modrinth::sync_global_datapacks_to_worlds(
+            root.path(),
+            &root.path().join("saves"),
+        )?;
         assert!(!f.dir.join("pack.zip").exists());
         assert_eq!(
             fs::read_to_string(f.dir.join("pack.zip.disabled"))?,
@@ -869,6 +872,27 @@ mod tests {
         ] {
             assert!(Folder::open(root.path(), &profile, bad).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn global_datapacks_follow_the_resolved_saves_folder() -> Result<()> {
+        let (root, _) = fixture()?;
+        // Rust Edition keeps its worlds in Horizon's instance folder, so the sync
+        // must write into the folder it is handed — never into `<profile>/saves`.
+        let saves = root.path().join("instances/horizon/saves");
+        fs::create_dir_all(saves.join("Twilight Survival"))?;
+        fs::create_dir_all(root.path().join("datapacks_global"))?;
+        fs::write(root.path().join("datapacks_global/pack.zip"), "global")?;
+        crate::modrinth::sync_global_datapacks_to_worlds(root.path(), &saves)?;
+        assert_eq!(
+            fs::read_to_string(saves.join("Twilight Survival/datapacks/pack.zip"))?,
+            "global"
+        );
+        assert!(
+            !root.path().join("saves").exists(),
+            "the profile's own saves folder must stay untouched"
+        );
         Ok(())
     }
 

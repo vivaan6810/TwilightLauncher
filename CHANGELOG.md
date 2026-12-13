@@ -2,6 +2,22 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.3.6
+
+- Name the destination of a Rust Edition session from Horizon's own `latest.log` and the save the
+  game touched, so menu-launched worlds and servers reach Jump back in and Statistics.
+- A world found after periodic checkpoints replaces the unidentified placeholder instead of being
+  appended, keeping the whole session on the world that was played.
+- Resolve the saves folder once per launch, prefer a folder that holds worlds, and never read
+  another profile's worlds from `horizon-runtime/shared`.
+- Run the "All Worlds" datapack sync before the Horizon launch path returns.
+- `transfer_worlds` follows `saves_dir`, so version switches carry Rust Edition worlds.
+- Attribute playtime only to a save touched during the session, and replay only a `latest.log`
+  written during it; attribution failures are reported instead of dropped.
+- Refuse a world whose `datapacks` folder resolves outside the world.
+- Serialize library shelf edits across tabs when Web Locks are unavailable, and pause animations
+  while the window is hidden.
+
 ## 1.3.5
 
 - Version bump.

@@ -118,6 +118,48 @@ impl Session {
         });
     }
 
+    /// True while the session holds nothing but the "Menu / unidentified" seed.
+    pub fn unidentified(&self) -> bool {
+        self.visits.len() == 1 && self.visits[0].kind == "other"
+    }
+
+    /// Record a destination the launcher picked itself (`--world`, `--server`).
+    ///
+    /// `observe` can only read Minecraft: Java Edition's log lines, so a Rust
+    /// Edition session — and any Java session whose log never names the world —
+    /// used to stay "Menu / unidentified" forever and never reached "Jump back
+    /// in" or Statistics. The launcher already knows where it is sending the
+    /// player, so say so at the start of the session.
+    pub fn entered(&mut self, kind: &str, name: &str, now: i64) {
+        let name: String = name.chars().take(256).collect();
+        if name.is_empty() || (kind != "world" && kind != "server") { return; }
+        // Read before borrowing the last visit: the placeholder is only ever first.
+        let sole_visit = self.visits.len() == 1;
+        let Some(last) = self.visits.last_mut() else { return; };
+        let now = now.max(last.start);
+        if sole_visit && last.kind == "other" {
+            // The session still holds nothing but the placeholder. Periodic
+            // checkpoints may already have advanced its end, so name it instead
+            // of appending: the whole session belongs to this destination.
+            last.kind = kind.into();
+            last.name = name;
+            return;
+        }
+        if last.kind == kind && last.name == name {
+            last.end = now;
+            return;
+        }
+        last.end = now;
+        let profile = last.profile.clone();
+        self.visits.push(Visit {
+            profile,
+            kind: kind.into(),
+            name,
+            start: now,
+            end: now,
+        });
+    }
+
     pub fn checkpoint(&mut self, now: i64) -> Result<()> {
         let Some(last) = self.visits.last_mut() else { return Ok(()) };
         last.end = now.max(last.start);
@@ -163,6 +205,27 @@ mod tests {
         assert_eq!((last.kind.as_str(), last.name.as_str()), ("server", "example.net:25570"));
         Ok(())
     }
+    #[test]
+    fn a_launched_destination_replaces_the_place_holder() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session = Session::new(dir.path(), "rust-profile", 10);
+        // A Rust Edition session prints nothing `observe` can read, so the
+        // launcher names the destination itself.
+        session.entered("world", "Twilight Survival", 10);
+        let last = session.visits.last().unwrap();
+        assert_eq!((last.kind.as_str(), last.name.as_str()), ("world", "Twilight Survival"));
+        assert_eq!(session.visits.len(), 1, "the placeholder is replaced, not kept");
+        session.entered("server", "mc.example.com", 12);
+        session.entered("server", "mc.example.com", 18);
+        assert_eq!(session.visits.len(), 2, "repeating the same destination adds nothing");
+        let last = session.visits.last().unwrap();
+        assert_eq!((last.kind.as_str(), last.name.as_str()), ("server", "mc.example.com"));
+        session.checkpoint(20)?;
+        let records = history(dir.path())?;
+        assert_eq!(records.iter().map(|v| v.end - v.start).sum::<i64>(), 10);
+        Ok(())
+    }
+
     #[test]
     fn tracks_destinations_and_replaces_checkpoints() -> Result<()> {
         let dir = tempfile::tempdir()?;

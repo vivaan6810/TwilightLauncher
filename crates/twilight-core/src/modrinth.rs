@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -372,6 +372,14 @@ pub async fn install_content_into_profile(
                 let target = datapack_target
                     .clone()
                     .unwrap_or(DatapackInstallTarget::AllWorlds);
+                // An empty world list used to download the archive, copy it into
+                // nothing, delete the staging file and still report success.
+                if let DatapackInstallTarget::SpecificWorlds(worlds) = &target {
+                    anyhow::ensure!(
+                        !worlds.is_empty(),
+                        "Choose at least one world for this data pack"
+                    );
+                }
                 let staging_file = profile_dir.join("datapacks_global").join(&safe_filename);
                 download_verified_batch(
                     client,
@@ -388,14 +396,15 @@ pub async fn install_content_into_profile(
 
                 match target {
                     DatapackInstallTarget::AllWorlds => {
-                        sync_global_datapacks_to_worlds(&profile_dir)?;
+                        sync_global_datapacks_to_worlds(&profile_dir, &paths.saves_dir(&profile.id)?)?;
                     }
                     DatapackInstallTarget::SpecificWorlds(worlds) => {
+                        let saves = paths.saves_dir(&profile.id)?;
                         for world in worlds {
                             let safe_world = std::path::Path::new(&world)
                                 .file_name()
                                 .context("Invalid world folder name")?;
-                            let world_dp = profile_dir.join("saves").join(safe_world).join("datapacks");
+                            let world_dp = saves.join(safe_world).join("datapacks");
                             std::fs::create_dir_all(&world_dp)?;
                             std::fs::copy(&staging_file, world_dp.join(&safe_filename))?;
                         }
@@ -415,10 +424,13 @@ pub async fn install_content_into_profile(
 }
 
 /// Syncs staged `"All Worlds"` Data Packs from `<profile>/datapacks_global/` into every
-/// world inside `<profile>/saves/*/datapacks/` (called on install and before every game launch).
-pub fn sync_global_datapacks_to_worlds(profile_dir: &PathBuf) -> Result<()> {
+/// world inside the profile's saves folder (called on install and before every game launch).
+///
+/// The saves folder is passed in rather than assumed: a Rust Edition profile keeps
+/// its worlds in Horizon's instance folder, not in `<profile>/saves`
+/// (`LauncherPaths::saves_dir`).
+pub fn sync_global_datapacks_to_worlds(profile_dir: &Path, saves_dir: &Path) -> Result<()> {
     let global_dir = profile_dir.join("datapacks_global");
-    let saves_dir = profile_dir.join("saves");
     if !global_dir.exists() || !saves_dir.exists() || global_dir.is_symlink() || saves_dir.is_symlink() {
         return Ok(());
     }
@@ -439,6 +451,10 @@ pub fn sync_global_datapacks_to_worlds(profile_dir: &PathBuf) -> Result<()> {
             let dp_dir = world_path.join("datapacks");
             if dp_dir.is_symlink() { continue; }
             std::fs::create_dir_all(&dp_dir)?;
+            // Belt and braces: `create_dir_all` and `copy` follow links, so a
+            // world folder could otherwise push the pack outside itself.
+            let world_real = world_path.canonicalize()?;
+            if !dp_dir.canonicalize()?.starts_with(&world_real) { continue; }
             for pack in &staged {
                 if let Some(name) = pack.file_name() {
                     let target = dp_dir.join(name);

@@ -43,7 +43,7 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
       }
       const summary = completed === 1 ? items[0].name + " is in Saves." : completed + " worlds added to Saves.";
       setMessage(summary);
-      notify("Backup complete · " + (completed === 1 ? items[0].name : completed + " worlds"), isTauriDesktop() ? { label: "Open folder", run: () => LauncherBridge.openWorldSavesFolder() }
+      notify("Backup complete · " + (completed === 1 ? items[0].name : completed + " worlds"), isTauriDesktop() ? { label: "Open folder", run: () => { void LauncherBridge.openWorldSavesFolder().catch(e => notify(String(e))); } }
         : { label: "View backups", run: openSaves });
     } catch (cause) {
       setMessage("");
@@ -130,6 +130,11 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   useEffect(() => {
     LauncherBridge.listWorldSaves().then(items => { setSaves(items); setReady(true); }).catch(e => setMessage(String(e)));
   }, []);
+  // The restore target is a profile of the moment: keep it valid when that
+  // profile gets deleted while Saves is open.
+  useEffect(() => {
+    if (!profiles.some(p => p.id === target)) setTarget(profiles[0]?.id ?? "");
+  }, [profiles, target]);
   async function restore(id: string) {
     setBusy(true);
     try { setMessage("Restored as " + await LauncherBridge.restoreWorldSave(target, id)); }

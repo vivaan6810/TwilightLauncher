@@ -31,8 +31,7 @@ fn world_dir(paths: &LauncherPaths, profile: &str) -> Result<PathBuf> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
         "Invalid profile"
     );
-    let root = paths.instances_dir().canonicalize()?;
-    let saves = root.join(profile).join("saves");
+    let saves = paths.saves_dir(profile)?;
     ensure!(
         saves.canonicalize()? == saves,
         "Linked saves folders are unsupported"
@@ -95,7 +94,7 @@ fn world_icon(dir: &Path) -> Option<String> {
 }
 
 pub fn worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<ProfileWorld>> {
-    if !paths.profile_dir(profile_id)?.join("saves").try_exists()? {
+    if !paths.saves_dir(profile_id)?.try_exists()? {
         return Ok(vec![]);
     }
     let mut worlds = Vec::new();

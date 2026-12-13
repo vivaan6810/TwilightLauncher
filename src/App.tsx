@@ -53,6 +53,13 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const [profileLogs, setProfileLogs] = useState<Record<string, string[]>>({});
   const [failures, setFailures] = useState<LaunchFailure[]>([]);
   const [phases, setPhases] = useState<Record<string, "preparing" | "running" | "stopping">>({});
+  // The launcher idles while a game runs. `browsingWhilePlaying` is the escape
+  // hatch: someone who wants to queue a download mid-session can keep the UI.
+  const [browsingWhilePlaying, setBrowsingWhilePlaying] = useState(false);
+  // "preparing" is the asset/log phase and "stopping" is a shutdown: both need a
+  // live UI. Only a running game process justifies going idle.
+  const gameRunning = Object.values(phases).some(phase => phase === "running");
+  const idleWhilePlaying = gameRunning && !browsingWhilePlaying;
   const launchingProfiles = useRef(new Map<string, symbol>());
   const profileSaveQueue = useRef(Promise.resolve());
   const latestProfiles = useRef(state?.profiles);
@@ -110,6 +117,33 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  // Freeze the launcher once a game starts: the weather layer, the 3D viewers,
+  // the notification poller and every list are unmounted, so the game is not
+  // sharing the CPU, GPU or heap with a launcher nobody is looking at. The flag
+  // clears itself the moment the last game exits.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (idleWhilePlaying) root.dataset.gameMode = "";
+    else delete root.dataset.gameMode;
+    return () => { delete root.dataset.gameMode; };
+  }, [idleWhilePlaying]);
+
+  useEffect(() => {
+    if (!gameRunning) setBrowsingWhilePlaying(false);
+  }, [gameRunning]);
+
+  // A minimised window should not keep animating particles either.
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => {
+      if (document.hidden) root.dataset.windowHidden = "";
+      else delete root.dataset.windowHidden;
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
+
   const showToast = (msg: string) => notify(msg);
   useEffect(() => notifications.onToast((text, action) => toastStack.current?.push(text, action)), []);
   useEffect(() => {
@@ -132,6 +166,23 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       if (reportInSettings) throw err;
       showToast(String(err));
     }
+  };
+
+  const pendingLogs = useRef(new Map<string, string[]>());
+  const logFlush = useRef<number | null>(null);
+  const flushLogs = () => {
+    logFlush.current = null;
+    if (!pendingLogs.current.size) return;
+    const batch = pendingLogs.current;
+    pendingLogs.current = new Map();
+    setProfileLogs(previous => {
+      const next = { ...previous };
+      for (const [id, lines] of batch) {
+        const merged = [...(next[id] ?? []), ...lines];
+        next[id] = merged.length > 1500 ? merged.slice(-1500) : merged;
+      }
+      return next;
+    });
   };
 
   const handleLaunch = async (profile: Profile, world?: string, server?: string) => {
@@ -162,10 +213,14 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       if (launchingProfiles.current.get(profile.id) !== session) return;
       tail.push(line.slice(0, 2048));
       if (tail.length > 400) tail.shift();
-      setProfileLogs(previous => ({
-        ...previous,
-        [profile.id]: [...(previous[profile.id] ?? []).slice(-1499), line.slice(0, 8192)],
-      }));
+      // A launch can print hundreds of lines in a burst; each one used to
+      // re-render the whole window. Collect them and flush in frames instead.
+      const pending = pendingLogs.current.get(profile.id) ?? [];
+      pending.push(line.slice(0, 8192));
+      pendingLogs.current.set(profile.id, pending);
+      if (logFlush.current === null) {
+        logFlush.current = window.setTimeout(flushLogs, 80);
+      }
     };
 
     const report = async (title: string, detail: string) => {
@@ -204,6 +259,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     } finally {
       launchingProfiles.current.delete(profile.id);
       setPhases(previous => { const next = { ...previous }; delete next[profile.id]; return next; });
+      if (logFlush.current !== null) { clearTimeout(logFlush.current); logFlush.current = null; }
+      flushLogs();
     }
   };
 
@@ -239,6 +296,30 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
 
   if (!state.accounts.length && !skippedAccounts) {
     return <AccountWelcome settings={state.settings} onAccount={setState} onSkip={() => setSkippedAccounts(true)} />;
+  }
+
+  if (idleWhilePlaying) {
+    const running = state.profiles.filter(profile => phases[profile.id] === "running");
+    return (
+      <div className="launcher-shell relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
+        <TitleBar />
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
+          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted">Launcher idle</p>
+          <h1 className="launcher-heading text-2xl">Minecraft is running</h1>
+          {running.length > 0 && (
+            <p className="font-mono text-xs text-fg">{running.map(profile => profile.name).join(" · ")}</p>
+          )}
+          <p className="max-w-sm text-xs leading-relaxed text-muted">
+            Weather, animations and background refreshes are paused so the game keeps the machine to
+            itself. Everything comes back when the game exits.
+          </p>
+          <button type="button" onClick={() => setBrowsingWhilePlaying(true)}
+            className="mt-1 rounded-xl bg-elevated px-4 py-2 text-xs font-semibold hover:bg-surface">
+            Browse anyway
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const selectedProfile =

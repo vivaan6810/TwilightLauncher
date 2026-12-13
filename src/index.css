@@ -203,6 +203,25 @@
    so this stays one selector instead of dozens of generated rules. */
 .weather { contain: paint; }
 
+/* While a game runs the launcher idles: no weather, no animation and no
+   transitions competing with the game for frame budget. */
+:root[data-game-mode] .weather { display: none; }
+:root[data-game-mode] *,
+:root[data-game-mode] *::before,
+:root[data-game-mode] *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+/* A minimised or hidden window has no reason to animate anything: the weather
+   layer stays out of the tree and every other animation pauses where it is. */
+:root[data-window-hidden] .weather { display: none; }
+:root[data-window-hidden] *,
+:root[data-window-hidden] *::before,
+:root[data-window-hidden] *::after {
+  animation-play-state: paused !important;
+}
+
 .weather-particle {
   position: absolute;
   top: -12vh;

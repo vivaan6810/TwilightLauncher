@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Archive,
+  BarChart,
   Box,
   Compass,
   FolderOpen,
@@ -70,7 +72,9 @@ export const CommandPalette: React.FC<Props> = ({
         icon: <Home className="w-4 h-4" />,
         run: () => onNavigate("home"),
       },
-      { id: "nav-profiles", label: "Profiles", hint: "Full library", icon: <Home className="w-4 h-4" />, run: () => onNavigate("profiles") },
+      { id: "nav-profiles", label: "Profiles", hint: "Full library", icon: <Box className="w-4 h-4" />, run: () => onNavigate("profiles") },
+      { id: "nav-statistics", label: "Statistics", hint: "Playtime", icon: <BarChart className="w-4 h-4" />, run: () => onNavigate("statistics") },
+      { id: "nav-saves", label: "Saves", hint: "World backups", icon: <Archive className="w-4 h-4" />, run: () => onNavigate("saves") },
       {
         id: "nav-modrinth",
         label: "Modrinth",

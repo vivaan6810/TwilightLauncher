@@ -78,7 +78,9 @@ pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids
         let mut result = Vec::new();
         for profile in profiles {
             let Ok(home) = paths.profile_dir(&profile.id).and_then(|path| Ok(path.canonicalize()?)) else { continue };
-            let saves = home.join("saves");
+            // Rust Edition keeps its worlds in Horizon's instance folder, not
+            // directly under the profile; see `LauncherPaths::saves_dir`.
+            let saves = paths.saves_dir(&profile.id).unwrap_or_else(|_| home.join("saves"));
             if let Ok(entries) = std::fs::read_dir(&saves) {
                 let mut worlds = entries.flatten().filter_map(|entry| {
                     let name = entry.file_name().into_string().ok()?;
