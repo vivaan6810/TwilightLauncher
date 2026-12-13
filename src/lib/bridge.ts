@@ -232,7 +232,7 @@ function getInitialWebState(): LauncherStateSnapshot {
     wardrobe: [],
   };
 
-  saveWebState(initial);
+  try { saveWebState(initial); } catch { /* A full storage must not stop the preview from opening. */ }
   loadWebVfs(initial.profiles);
   return initial;
 }
