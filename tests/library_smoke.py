@@ -28,9 +28,19 @@ with sync_playwright() as p:
     expect(page.get_by_role("button", name="Play Played", exact=True)).to_be_visible()
     page.get_by_role("button", name="Profiles", exact=True).click()
     picker = page.get_by_role('button', name='Choose Minecraft account')
+    # Hold the preview write while the original picker is closed and reopened.
+    page.evaluate("""() => new Promise(ready => {
+        navigator.locks.request('twilight_launcher_web_state_v1', () =>
+            new Promise(release => { window.releaseSwitch = release; ready(); }));
+    })""")
     picker.click()
     page.get_by_role('button', name='TestTwo').click()
+    page.keyboard.press('Escape')
+    picker.click()
+    page.evaluate("window.releaseSwitch()")
     expect(picker).to_contain_text('TestTwo')
+    expect(picker).to_have_attribute('aria-expanded', 'true')
+    page.keyboard.press('Escape')
     expect(page.get_by_text('New Instance', exact=True)).to_have_count(1)
     page.get_by_role('button', name='Select profiles').click()
     page.get_by_label('Select Fresh', exact=True).check()

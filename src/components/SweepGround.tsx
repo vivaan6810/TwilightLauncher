@@ -174,7 +174,8 @@ export function SweepGround({ kind, bot, pieces }: Props) {
       if (jump) {
         rebuild(t, edge);
         settleUntil = t + 0.48;
-      } else {
+      } else if (t > last) {
+        // A late sprite can repaint a paused frame without advancing physics.
         for (const a of items)
           if (!a.live && a.born <= t) {
             a.live = true;
@@ -300,7 +301,7 @@ export function SweepGround({ kind, bot, pieces }: Props) {
       const edge = width * (1.2 * clamp((progress - 0.81) / 0.15, 0, 1) - 0.1) - 2;
       const sweeping = edge >= -40 && edge <= width;
       if (dirty || t !== last) {
-        const jump = last < 0 || t <= last || t - last > 2.5;
+        const jump = last < 0 || t < last || t - last > 2.5;
         // Keep the settled strip until a new piece lands or the brush approaches.
         const settled =
           kind !== "rain" &&
