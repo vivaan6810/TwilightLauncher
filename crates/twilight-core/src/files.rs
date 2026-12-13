@@ -314,42 +314,73 @@ pub fn list_profile_screenshots(
     paths: &LauncherPaths,
     profile_id: &str,
 ) -> Result<Vec<ScreenshotItem>> {
+    // Screenshots travel to the webview as data URLs inside one response, so a
+    // big folder must not become a big payload: keep the newest shots and skip
+    // the ones a thumbnail cannot justify. A few background screenshots used to
+    // be enough to freeze the gallery.
+    const LIMIT: usize = 120;
+    const MAX_FILE: u64 = 8 * 1024 * 1024;
+    const BUDGET: u64 = 64 * 1024 * 1024;
     let shots_dir = paths.resolve_inside_profile(profile_id, "screenshots")?;
     if !shots_dir.exists() {
         return Ok(Vec::new());
     }
 
-    let mut items = Vec::new();
+    let mut files = Vec::new();
     for entry in std::fs::read_dir(&shots_dir)?.flatten() {
-        let p = entry.path();
-        let ext = p
+        let path = entry.path();
+        let ext = path
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
         if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
             continue;
         }
-        let meta = entry.metadata()?;
-        let bytes = std::fs::read(&p)?;
-        let mime = if ext == "png" { "image/png" } else { "image/jpeg" };
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        let captured_at = meta
-            .modified()
-            .ok()
-            .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
-            .unwrap_or_default();
-        let name = entry.file_name().to_string_lossy().to_string();
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || meta.len() > MAX_FILE {
+            continue;
+        }
+        let captured = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        files.push((path, meta, captured));
+    }
+    // Newest first: the gallery shows the shots the player just took even when
+    // the folder holds more than the budget allows.
+    files.sort_by(|a, b| b.2.cmp(&a.2));
 
+    let mut items = Vec::new();
+    let mut embedded = 0u64;
+    for (path, meta, captured) in files {
+        if items.len() >= LIMIT || embedded >= BUDGET {
+            break;
+        }
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        if bytes.len() as u64 > MAX_FILE {
+            continue;
+        }
+        let is_png = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
+        let mime = if is_png { "image/png" } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("webp"))
+        {
+            "image/webp"
+        } else {
+            "image/jpeg"
+        };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        embedded += b64.len() as u64;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
         items.push(ScreenshotItem {
             relative_path: format!("screenshots/{name}"),
             file_name: name,
             size_bytes: meta.len(),
-            captured_at,
+            captured_at: chrono::DateTime::<chrono::Utc>::from(captured).to_rfc3339(),
             data_url: format!("data:{mime};base64,{b64}"),
         });
     }
 
-    items.sort_by(|a, b| b.captured_at.cmp(&a.captured_at));
     Ok(items)
 }
 
