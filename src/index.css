@@ -219,63 +219,57 @@
 
 .weather[data-kind="snow"] .weather-particle { filter: blur(.2px); }
 
-/* Spring petals. The look — soft pink, lopsided rounded shape — is adapted
-   from jquery-sakura by Timo Schäfer (MIT, © 2014), notice below; the falling
-   mechanic is our own. Three motions run at once on deliberately different
-   properties so they compose instead of overwriting each other: the track
-   falls and fades (`transform`), the petal floats side to side (`translate`)
-   and tumbles through 3D (`transform` on the inner element, which is a
-   different box so it pivots around the petal, not the track).
-
-   MIT notice for the adapted look:
-   Copyright (c) 2014 Timo Schäfer — https://github.com/sonht1109/sakura-petal-falling-css */
-.weather[data-kind="petals"] .petal {
+/* Each track ends at its own horizontal anchor. The next flight targets
+   the height of the nearby pile. */
+.foliage {
   position: absolute;
+  left: var(--x);
   top: 0;
-  left: var(--left);
-  width: var(--size);
   height: 100%;
-  pointer-events: none;
-  animation: petal-fall var(--fall) linear var(--fall-delay) infinite;
-  will-change: transform, opacity;
+  width: var(--size);
+  margin-left: calc(var(--size) * -.5);
+  animation: autumn-descent var(--fall) linear var(--delay) infinite;
 }
-
-/* Travel is a percentage of the track, which is the layer's full height, so
-   petals reach the bottom of the window however tall the page is. */
-@keyframes petal-fall {
-  0% { transform: translate3d(0, 0, 0); opacity: 0; }
-  6% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { transform: translate3d(var(--drift), 100%, 0); opacity: 0; }
+[data-kind="petals"] .foliage { animation-name: sakura-descent; }
+.foliage i, .resting-foliage {
+  position: absolute;
+  width: var(--size);
+  height: calc(var(--size) * .7);
+  font-size: var(--size);
+  background: var(--art) center / contain no-repeat;
+  transform: rotate(var(--tilt));
 }
-
-.weather[data-kind="petals"] .petal > i {
-  display: block;
-  width: 100%;
-  height: calc(var(--size) * .92);
-  border-radius: 64% 8% 56% 12%;
-  background:
-    radial-gradient(120% 120% at 26% 14%, rgb(255 255 255 / .55), rgb(255 255 255 / 0) 58%),
-    linear-gradient(118deg, rgb(255 190 205 / .95), rgb(255 168 186 / .92) 62%, rgb(252 214 226 / .9));
-  box-shadow: inset -1px -1px 2px rgb(214 130 150 / .35);
-  animation:
-    petal-float var(--float-time) ease-in-out var(--float-delay) infinite alternate,
-    petal-tumble var(--spin-time) linear var(--fall-delay) infinite;
-  will-change: transform, translate;
+.foliage i {
+  bottom: 0;
+  animation: flutter var(--turn) ease-in-out var(--delay) infinite alternate;
 }
-
-/* Sideways flutter, independent of the tumble because it uses `translate`. */
-@keyframes petal-float {
-  from { translate: calc(-1 * var(--float)) 0; }
-  to { translate: var(--float) 0; }
+.resting-foliage {
+  margin-left: -.5em;
+  animation: settle-piece .42s ease-out both;
 }
-
-/* Edge-on flipping. rotate3d on a tilted axis means each petal turns about a
-   different line, which is what stops twenty-two of them looking cloned. */
-@keyframes petal-tumble {
-  0% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 0deg); }
-  50% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 180deg); }
-  100% { transform: rotate(var(--tilt)) rotate3d(var(--axis-x), var(--axis-y), 0, 360deg); }
+@keyframes autumn-descent {
+  from { transform: translate(var(--drift), -100%); }
+  35% { transform: translate(var(--sway), -63%); }
+  65% { transform: translate(calc(-1 * var(--sway)), -39%); }
+  87% { transform: translate(1vw, -12%); }
+  to { transform: translate(0, calc(-1 * var(--lift, 0px))); }
+}
+@keyframes sakura-descent {
+  from { transform: translate(var(--drift), -100%); }
+  28% { transform: translate(calc(-1 * var(--sway)), -70%); }
+  53% { transform: translate(var(--sway), -52%); }
+  79% { transform: translate(-1vw, -18%); }
+  to { transform: translate(0, calc(-1 * var(--lift, 0px))); }
+}
+@keyframes flutter {
+  from { transform: rotate(-50deg) rotateX(58deg); }
+  55% { transform: rotate(var(--tilt)) rotateY(15deg); }
+  to { transform: rotate(63deg) rotateY(74deg); }
+}
+@keyframes settle-piece {
+  from { transform: translateY(0) rotate(var(--tilt)); }
+  38% { transform: translateY(-.17em) rotate(7deg); }
+  to { transform: translateY(.08em) rotate(var(--tilt)); }
 }
 
 /* Summer rain: port of "CSS Rain Effect" by Aaron Rickard
@@ -342,106 +336,6 @@
   100% { opacity: 0; transform: scale(1.5); }
 }
 
-
-/* Autumn leaves: port of "CSS falling leaves" by uurrnn
-   (https://codepen.io/uurrnn/pen/WNLVdN); see CREDITS.md. Each leaf is an <i> with
-   a stem (::before) and a vein shade (::after). Those pseudo-elements are
-   absolutely positioned, and they only stay attached to their leaf because the
-   leaf's own transform makes it their containing block — so the transform must
-   stay on .leaves i, not move to a wrapper. */
-.leaves {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-}
-
-.leaves i {
-  display: block;
-  position: relative;
-  width: 30px;
-  height: 23px;
-  background: linear-gradient(to bottom right, #309900, #005600);
-  border: 1px solid #333;
-  border-radius: 5% 40% 70%;
-  box-shadow: inset 0 0 1px #222;
-  transform: rotate(180deg);
-  animation: falling 5s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.leaves i::before {
-  position: absolute;
-  content: "";
-  top: 17px;
-  right: 1px;
-  width: 7px;
-  height: 5px;
-  transform: rotate(49deg);
-  border: 1px solid #222;
-  border-left: 0;
-  border-radius: 0 15% 15% 0;
-  background: linear-gradient(to right, rgb(0 100 0), #005600);
-}
-
-.leaves i::after {
-  position: absolute;
-  content: "";
-  top: 0;
-  left: 12px;
-  width: 2px;
-  height: 17px;
-  transform: rotate(125deg);
-  border-radius: 50%;
-  background: linear-gradient(to right, rgb(0 0 0 / .15), rgb(0 0 0 / 0));
-}
-
-/* Sizes, colours, opacities and delays follow the pen's nth-of-type rules —
-   later rules intentionally win over earlier ones. */
-.leaves i:nth-of-type(2n+1) { width: 16px; height: 11px; }
-.leaves i:nth-of-type(2n+1)::before { width: 4px; height: 3px; top: 7px; right: 0; }
-.leaves i:nth-of-type(2n+1)::after { width: 2px; height: 6px; left: 5px; top: 1px; }
-
-.leaves i:nth-of-type(3n+2) { width: 23px; height: 17px; }
-.leaves i:nth-of-type(3n+2)::before { width: 4px; height: 4px; top: 12px; right: 1px; }
-.leaves i:nth-of-type(3n+2)::after { width: 2px; height: 10px; top: 1px; left: 8px; }
-
-.leaves i:nth-of-type(2n) { animation-name: falling2; animation-delay: 3.9s; }
-.leaves i:nth-of-type(3n) { animation-name: falling3; animation-delay: 2.3s; }
-.leaves i:nth-of-type(4n) { animation-delay: 4.4s; }
-.leaves i:nth-of-type(5n) { animation-delay: 5s; }
-.leaves i:nth-of-type(6n) { animation-delay: 3.5s; }
-.leaves i:nth-of-type(7n) { animation-delay: 2.8s; }
-.leaves i:nth-of-type(8n) { animation-delay: 1.5s; }
-.leaves i:nth-of-type(9n) { animation-delay: 3.3s; }
-.leaves i:nth-of-type(10n) { animation-delay: 2.5s; }
-.leaves i:nth-of-type(11n) { animation-delay: 1.2s; }
-.leaves i:nth-of-type(12n) { animation-delay: 4.1s; }
-.leaves i:nth-of-type(13n) { animation-delay: 1s; }
-.leaves i:nth-of-type(14n) { animation-delay: 4.7s; }
-.leaves i:nth-of-type(15n) { animation-delay: 3s; }
-
-.leaves i:nth-of-type(2n+2) { background: linear-gradient(to bottom right, #5e9900, #2b5600); }
-.leaves i:nth-of-type(4n+1) { background: linear-gradient(to bottom right, #990, #564500); }
-
-.leaves i:nth-of-type(3n+1) { opacity: .5; }
-.leaves i:nth-of-type(3n+2) { opacity: .3; }
-
-@keyframes falling {
-  from { transform: translate3d(0, 0, 0) rotate(0deg); }
-  to { transform: translate3d(-350px, 700px, 0) rotate(90deg); opacity: 0; }
-}
-
-@keyframes falling2 {
-  from { transform: translate3d(0, 0, 0) rotate(90deg); }
-  to { transform: translate3d(-400px, 680px, 0) rotate(0deg); opacity: 0; }
-}
-
-@keyframes falling3 {
-  from { transform: translate3d(0, 0, 0) rotate(-20deg); }
-  to { transform: translate3d(-230px, 640px, 0) rotate(-70deg); opacity: 0; }
-}
 
 /* Keep static scenery when motion is disabled. */
 @media (prefers-reduced-motion: reduce) {
@@ -555,11 +449,6 @@
     radial-gradient(ellipse 54% 67% at 50% 100%, rgb(var(--bank) / .21) 85%, transparent 100%) 71px 0 / 227px 100%,
     radial-gradient(ellipse 53% 48% at 50% 100%, rgb(var(--bank) / .22) 87%, transparent 100%) 32px 0 / 103px 100%;
 }
-.weather:is([data-kind="leaves"], [data-kind="petals"]) .weather-pile {
-  background-size: 384px var(--pile-max);
-  background-repeat: repeat-x;
-  background-position: bottom;
-}
 .weather-cycle[data-idle] .weather-pile { animation-name: settle; }
 @keyframes settle {
   0% { height: 0; }
@@ -570,22 +459,22 @@
   background: linear-gradient(to top, rgb(150 190 210 / .28) 40%, rgb(150 190 210 / .07));
   border-radius: 0 0 50% 50% / 0 0 22% 22%;
 }
-[data-kind="rain"] .weather-pile::before, [data-kind="rain"] .weather-pile::after {
-  content: "";
+/* The same clock and position as the incoming drop. */
+.impact-ring {
   position: absolute;
-  left: 26%;
-  bottom: 23%;
-  width: 42px;
+  bottom: -3px;
+  left: -9px;
+  width: 33px;
   height: 6px;
-  border: 1px solid var(--tool);
+  border: 1px solid #b6e4ff;
   border-radius: 50%;
-  animation: puddle-ring 1.9s ease-in-out infinite;
+  animation: impact var(--dur) linear var(--delay) infinite;
 }
-[data-kind="rain"] .weather-pile::after { left: 72%; bottom: 40%; width: 28px; animation-delay: -.95s; }
-@keyframes puddle-ring {
-  0% { transform: scale(.9); opacity: 0; }
-  38% { opacity: .65; }
-  100% { transform: scale(1.05); opacity: 0; }
+@keyframes impact {
+  0%, 74% { transform: scale(.1); opacity: 0; }
+  76% { transform: scale(.2); opacity: .58; }
+  85% { transform: scale(.78); opacity: .32; }
+  100% { transform: scale(1.25); opacity: 0; }
 }
 .weather-sweeper { left: -40px; width: 40px; height: 25px; color: var(--tool); animation-name: sweep; }
 @keyframes sweep {
@@ -705,3 +594,17 @@
   to { transform: translate(14px, 4px); opacity: 0; }
 }
 .weather-cycle[data-crash] .ploughed-snow::before { animation-play-state: paused; }
+
+/* Keep the sweep in sync without revealing a texture from below. */
+.weather:is([data-kind="leaves"], [data-kind="petals"]) .weather-pile {
+  height: 60px;
+  margin-inline: 0;
+  animation-name: clear-foliage;
+}
+.weather:is([data-kind="leaves"], [data-kind="petals"]) .weather-cycle[data-idle] .weather-pile {
+  animation: none;
+}
+@keyframes clear-foliage {
+  0%, 81% { clip-path: inset(0 -10vw 0 -10vw); }
+  96%, 100% { clip-path: inset(0 -10vw 0 110vw); }
+}

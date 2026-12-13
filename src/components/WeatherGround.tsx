@@ -121,8 +121,8 @@ function useSweeper(enabled: boolean) {
   return ref;
 }
 
-export function WeatherGround({ kind, phase, scatter, settings }: {
-  kind: WeatherKind; phase: number; scatter?: string; settings?: LauncherSettings;
+export function WeatherGround({ kind, phase, pile, settings }: {
+  kind: WeatherKind; phase: number; pile: React.RefObject<HTMLDivElement>; settings?: LauncherSettings;
 }) {
   const robot = settings?.weather_robot ?? true;
   const bot = useSweeper(robot && (settings?.weather_interactions ?? true));
@@ -134,7 +134,11 @@ export function WeatherGround({ kind, phase, scatter, settings }: {
       data-bloom={(kind === "petals" && settings?.weather_particles !== false) || undefined} />}
     {house && <div className="weather-cottage" style={{ backgroundImage: kind === "snow" ? darkOak : oak }} />}
     {settings?.weather_ground !== false && <div className="weather-pile"
-      style={{ backgroundImage: scatter }} />}
+      ref={pile} onAnimationIteration={event => {
+        if (event.target === event.currentTarget && (kind === "leaves" || kind === "petals")) {
+          event.currentTarget.replaceChildren();
+        }
+      }} />}
     {robot && <div className="weather-sweeper" ref={bot}>
       {kind === "snow" && settings?.weather_ground !== false && <span className="ploughed-snow" />}
       <svg width="40" height="25" viewBox="0 0 32 20" focusable="false">

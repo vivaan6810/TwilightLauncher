@@ -1,7 +1,7 @@
 import type { LauncherSettings } from "../types/launcher";
 import { landscape, texture } from "./SeasonalArt";
 import { WeatherGround } from "./WeatherGround";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useMemo, useState, type CSSProperties } from "react";
 
 export const kinds = ["snow", "petals", "rain", "leaves"] as const;
 export type WeatherKind = (typeof kinds)[number];
@@ -75,11 +75,6 @@ export function weatherKind(date: Date, search = typeof window === "undefined" ?
   return seasonFor(date);
 }
 
-// Petal look adapted from jquery-sakura by Timo Schäfer (MIT, © 2014):
-// https://github.com/sonht1109/sakura-petal-falling-css — the fall mechanic
-// here is ours. Every adapted effect is credited in CREDITS.md.
-const TUMBLE_AXES = [[1, 0.15], [1, 0.45], [0.8, 1], [1, -0.35]] as const;
-
 type RainDrop = {
   id: number;
   kind: "rain";
@@ -87,23 +82,6 @@ type RainDrop = {
   delay: number;
   duration: number;
   row: "front" | "back";
-};
-
-type Petal = {
-  id: number;
-  kind: "petal";
-  left: number;
-  size: number;
-  fall: number;
-  fallDelay: number;
-  drift: number;
-  float: number;
-  floatTime: number;
-  floatDelay: number;
-  spinTime: number;
-  tilt: number;
-  axisX: number;
-  axisY: number;
 };
 
 type Snowflake = {
@@ -118,12 +96,7 @@ type Snowflake = {
   opacity: number;
 };
 
-/** The leaf styles are driven by nth-of-type, so a count is all a leaf needs. */
-type Leaf = { id: number; kind: "leaves" };
-
-type Particle = RainDrop | Petal | Snowflake | Leaf;
-
-const LEAF_COUNT = 15;
+type Particle = RainDrop | Snowflake;
 
 /** Two decimals is plenty for a decorative offset, and keeps the DOM small. */
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -175,34 +148,7 @@ function particles(kind: WeatherKind, day: number): Particle[] {
     return [...fronts, ...backs.map(drop => ({ ...drop, id: drop.id + fronts.length }))];
   }
 
-  if (kind === "leaves") {
-    return Array.from({ length: LEAF_COUNT }, (_, id) => ({ id, kind: "leaves" as const }));
-  }
-
-  if (kind === "petals") {
-    // Every petal gets its own slow fall, side-to-side flutter and tumble speed,
-    // so the field never falls into step the way a shared keyframe set does.
-    return Array.from({ length: 22 }, (_, id) => {
-      const fall = between(9, 17);
-      const [axisX, axisY] = TUMBLE_AXES[Math.floor(random() * TUMBLE_AXES.length)];
-      return {
-        id,
-        kind: "petal" as const,
-        left: between(0, 100),
-        size: between(8, 15),
-        fall,
-        fallDelay: -between(0, fall),
-        drift: between(-20, 20),
-        float: between(4, 14),
-        floatTime: between(2.4, 5.2),
-        floatDelay: -between(0, 5),
-        spinTime: between(4.5, 11),
-        tilt: between(-35, 35),
-        axisX,
-        axisY,
-      };
-    });
-  }
+  if (kind !== "snow") return [];
 
   return Array.from({ length: 34 }, (_, id) => ({
     id,
@@ -231,22 +177,54 @@ function untilMidnight(now: Date): number {
   return Math.max(1_000, next.getTime() - now.getTime());
 }
 
-// A single repeating tile reveals individual pieces from the ground up.
-function settled(kind: WeatherKind, day: number) {
-  if (kind !== "petals" && kind !== "leaves") return;
+// Airborne and settled pieces share one silhouette and palette.
+function foliage(spring: boolean, day: number) {
   const random = seeded(day);
-  const between = (min: number, max: number) => round(min + random() * (max - min));
-  const spring = kind === "petals";
-  const colors = spring ? ["#ffcedb", "#ffacc0", "#ee8fae", "#ffdce7"] : ["#a74e23", "#d88a30", "#bb652c", "#dea74b"];
-  const height = spring ? 14 : 44;
-  const shape = spring ? "M-4 0Q-1-5 4-2L3 0L4 1Q0 4-4 0" : "M-8 0L-5-2L-6-4L0-3L2-5L8 0L3 4L1 3L-4 5L-4 2Z";
-  const pieces = Array.from({ length: spring ? 98 : 86 }, (_, i) => {
-    const x = between(0, 384);
-    const y = round(height * (1 - random() ** 2 * .88));
-    const transform = `translate(${x} ${y}) rotate(${between(-60, 60)}) scale(${between(.65, 1.15)})`;
-    return `<g transform="${transform}"><path d="${shape}" fill="${colors[i % 4]}"/>${spring ? "" : '<path d="M-9 0H6" stroke="#794422" stroke-width=".8"/>'}</g>`;
+  const range = (a: number, b: number) => round(a + random() * (b - a));
+  const colors = spring ? ["#ffcedb", "#ffacc0", "#ee8fae", "#ffdce7"] : ["#ce6027", "#e89b32", "#bd4921", "#efb750"];
+  const art = colors.map(fill => texture(20, 14, spring
+    ? `<path fill="${fill}" d="M1 8Q8 -3 19 2L16 6L19 9Q11 18 1 8"/><path fill="#fff6" d="M2 8Q9 1 15 3Z"/>`
+    : `<path fill="${fill}" d="M3 8L2 4L6 5L5 1L11 4L13 1L20 6L14 12L11 10L6 14L6 11L2 12Z"/><path stroke="#813817" fill="none" d="M0 9L17 6M8 8L6 4M11 7L14 10"/>`));
+  return Array.from({ length: spring ? 26 : 21 }, (_, id) => {
+    const duration = spring ? range(10, 18) : range(7, 14);
+    return {
+      "--art": art[id % art.length],
+      "--size": range(spring ? 9 : 17, spring ? 15 : 26) + "px",
+      "--fall": duration + "s",
+      "--delay": -range(0, duration) + "s",
+      "--x": range(2, 98) + "%",
+      "--drift": range(-12, 12) + "vw",
+      "--sway": range(9, spring ? 28 : 45) + "px",
+      "--turn": range(1.4, 4) + "s",
+      "--tilt": range(-28, 28) + "deg",
+    } as CSSProperties;
   });
-  return texture(384, height, pieces.join(""));
+}
+
+// Only touch the DOM at impact. The empty pile container owns the resting
+// copies, so no React render or per-frame layout read is needed.
+function land(track: HTMLElement, pile: HTMLDivElement | null) {
+  const x = track.style.getPropertyValue("--x");
+  track.style.setProperty("--x", round(2 + Math.random() * 96) + "%");
+  if (!pile) return;
+  const piece = document.createElement("i");
+  piece.className = "resting-foliage";
+  for (const prop of ["--art", "--size", "--tilt"]) {
+    piece.style.setProperty(prop, track.style.getPropertyValue(prop));
+  }
+  piece.style.left = x;
+  // Stack only on nearby pieces. Limit the depth and total retained nodes.
+  let depth = 0;
+  const position = parseFloat(track.style.getPropertyValue("--x"));
+  const size = parseFloat(track.style.getPropertyValue("--size"));
+  const radius = 75 * size / innerWidth;
+  for (const other of pile.children) {
+    if (Math.abs(parseFloat((other as HTMLElement).style.left) - position) < radius) depth++;
+  }
+  piece.style.bottom = track.style.getPropertyValue("--lift") || "0px";
+  track.style.setProperty("--lift", round(size * Math.min(depth * .21, 1.1)) + "px");
+  if (pile.childElementCount >= 420) pile.firstElementChild?.remove();
+  pile.append(piece);
 }
 
 export function Weather({ date, settings }: { date?: Date; settings?: LauncherSettings }) {
@@ -273,13 +251,18 @@ export function Weather({ date, settings }: { date?: Date; settings?: LauncherSe
   const seasonal = settings?.theme === "seasonal" &&
     !(settings.custom_background_enabled ?? Boolean(settings.background_image));
   const terrain = useMemo(() => seasonal ? landscape(kind) : undefined, [seasonal, kind]);
-  const scatter = useMemo(() => settled(kind, day), [kind, day]);
+  const pile = useRef<HTMLDivElement>(null);
+  const pieces = useMemo(() => kind === "leaves" || kind === "petals"
+    ? foliage(kind === "petals", day) : [], [kind, day]);
   const phase = round(-260 * seeded(day ^ mount)());
   return (
     <div aria-hidden="true" data-kind={kind} className={LAYER}>
       {terrain && <div className="season-land" style={{ "--terrain": terrain } as CSSProperties} />}
-      {settings?.weather_particles === false ? null : kind === "leaves" ? (
-        <div className="leaves">{items.map(item => <i key={item.id} />)}</div>
+      {settings?.weather_particles === false ? null : pieces.length ? (
+        pieces.map((style, id) => <span key={cycle + id} className="foliage" style={style}
+          onAnimationIteration={event => {
+            if (event.target === event.currentTarget) land(event.currentTarget, pile.current);
+          }}><i /></span>)
       ) : items.map(item => {
         switch (item.kind) {
           case "rain":
@@ -291,27 +274,8 @@ export function Weather({ date, settings }: { date?: Date; settings?: LauncherSe
               } as CSSProperties}>
                 <div className="rain-stem" />
                 <div className="rain-splat" />
+                {item.row === "front" && settings?.weather_ground !== false && <i className="impact-ring" />}
               </div>
-            );
-          case "petal":
-            return (
-              <span key={item.id} className="petal" style={{
-                left: round(item.left) + "vw",
-                "--size": round(item.size) + "px",
-                "--fall": round(item.fall) + "s",
-                "--fall-delay": round(item.fallDelay) + "s",
-                "--drift": round(item.drift) + "vw",
-              } as CSSProperties}>
-                <i style={{
-                  "--float": round(item.float) + "px",
-                  "--float-time": round(item.floatTime) + "s",
-                  "--float-delay": round(item.floatDelay) + "s",
-                  "--spin-time": round(item.spinTime) + "s",
-                  "--tilt": round(item.tilt) + "deg",
-                  "--axis-x": String(item.axisX),
-                  "--axis-y": String(item.axisY),
-                } as CSSProperties} />
-              </span>
             );
           case "snow":
             return (
@@ -325,11 +289,9 @@ export function Weather({ date, settings }: { date?: Date; settings?: LauncherSe
                 "--opacity": String(round(item.opacity)),
               } as CSSProperties} />
             );
-          default:
-            return null; // Leaves were rendered above and carry no per-item styles.
         }
       })}
-      <WeatherGround key={cycle} kind={kind} phase={phase} scatter={scatter} settings={settings} />
+      <WeatherGround key={cycle} kind={kind} phase={phase} pile={pile} settings={settings} />
     </div>
   );
 }
