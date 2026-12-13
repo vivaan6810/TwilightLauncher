@@ -5,6 +5,7 @@ import { isTauriDesktop } from "../lib/bridge";
 import type { Profile } from "../types/launcher";
 import { ProfileIcon } from "./ProfileIcon";
 import { loadShelves } from "./InstanceLibrary";
+import { isRestoredWorld } from "../lib/worlds";
 
 type Destination = { profile: string; kind: "world" | "server"; name: string; target: string; icon?: string | null };
 
@@ -36,7 +37,11 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
     void refresh();
     return () => { active = false; clearTimeout(timer); };
   }, [profiles, playing, visible.map(profile => profile.id).join("\0")]);
-  const places = destinations.filter(item => byId.has(item.profile)).slice(0, 8);
+  // Restored snapshots are library copies, not somewhere the player was, so they
+  // never take a "Jump back in" slot; `target` is the save folder name.
+  const places = destinations
+    .filter(item => byId.has(item.profile) && !(item.kind === "world" && isRestoredWorld(item.target)))
+    .slice(0, 8);
 
   return <div className="space-y-8">
     <section aria-labelledby="jump-back" className="space-y-3">

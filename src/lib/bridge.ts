@@ -178,6 +178,14 @@ function saveWebVfs(vfs: WebVfsMap) {
 
 const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled", "seasonal"];
 
+/** The preview VFS is stored as one map, so two tabs saving at once would drop
+ *  one another's work. Serialise the read-modify-write when the platform has
+ *  Web Locks; fall back to running inline where it does not. */
+function withPreviewLock<T>(task: () => T): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? locks.request("twilight-preview-vfs", () => task()) : Promise.resolve().then(task);
+}
+
 function getInitialWebState(): LauncherStateSnapshot {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -1024,35 +1032,42 @@ export const LauncherBridge = {
     if (!save) throw new Error("Save unavailable");
     const { unzipSync } = await import("fflate");
     const state = getInitialWebState();
-    const vfs = loadWebVfs(state.profiles);
-    const files = vfs[profileId];
-    if (!files || !state.profiles.some(p => p.id === profileId)) throw new Error("Profile unavailable");
-    const name = save.world + " (restored " + crypto.randomUUID().slice(0, 8) + ")";
-    const root = "saves/" + name;
-    if (files[root]) throw new Error("Restore destination already exists");
-    const modifiedAt = new Date().toISOString();
-    files[root] = { isDir: true, size: 0, modifiedAt };
-    for (const [path, bytes] of Object.entries(unzipSync(decodeBytes(save.zip)))) {
-      const isDir = path.endsWith("/");
-      const relative = path.replace(/\/$/, "");
-      if (relative.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Invalid archived path");
-      const entry: WebVfsEntry = { isDir, size: bytes.length, modifiedAt };
-      if (!isDir) {
-        const extension = /\.([^./]+)$/.exec(relative)?.[1].toLowerCase() ?? "";
-        if (editableExtensions.has(extension) || extension === "log") {
-          try {
-            entry.content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-          } catch {
+    if (!state.profiles.some(p => p.id === profileId)) throw new Error("Profile unavailable");
+    return withPreviewLock(() => {
+      const vfs = loadWebVfs(state.profiles);
+      const files = vfs[profileId];
+      if (!files) throw new Error("Profile unavailable");
+      // Mirrors snapshots::restore: strip what the desktop build rejects, cap at
+      // 48 characters, then " (restored)", numbered on repeat — so a profile
+      // restored in the browser and on the desktop ends up with the same name.
+      const safe = Array.from(save.world.replace(/[^\p{L}\p{N} _-]/gu, "")).slice(0, 48).join("").trim();
+      let name = safe + " (restored)";
+      for (let nth = 2; files["saves/" + name]; nth++) name = safe + " (restored " + nth + ")";
+      const root = "saves/" + name;
+      const modifiedAt = new Date().toISOString();
+      files[root] = { isDir: true, size: 0, modifiedAt };
+      for (const [path, bytes] of Object.entries(unzipSync(decodeBytes(save.zip)))) {
+        const isDir = path.endsWith("/");
+        const relative = path.replace(/\/$/, "");
+        if (relative.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Invalid archived path");
+        const entry: WebVfsEntry = { isDir, size: bytes.length, modifiedAt };
+        if (!isDir) {
+          const extension = /\.([^./]+)$/.exec(relative)?.[1].toLowerCase() ?? "";
+          if (editableExtensions.has(extension) || extension === "log") {
+            try {
+              entry.content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+            } catch {
+              entry.binary = encodeBytes(bytes);
+            }
+          } else {
             entry.binary = encodeBytes(bytes);
           }
-        } else {
-          entry.binary = encodeBytes(bytes);
         }
+        files[root + "/" + relative] = entry;
       }
-      files[root + "/" + relative] = entry;
-    }
-    saveWebVfs(vfs);
-    return name;
+      saveWebVfs(vfs);
+      return name;
+    });
   },
 
   async openWorldSavesFolder(): Promise<void> {

@@ -22,6 +22,7 @@ import {
 import { HorizonPanel } from "./HorizonPanel";
 import { ProfileContent } from "./ProfileContent";
 import { InstanceTools } from "./InstanceTools";
+import { SquishSwitch } from "./SquishSwitch";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
   PRESS_TAP,
@@ -412,15 +413,13 @@ export const ProfileWorkspace: React.FC<Props> = ({
           {!profile.horizon && <><div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="text-xs font-medium">Version</span>
-              <label className="flex items-center gap-1.5 text-[11px] text-muted cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showSnapshots}
-                  onChange={(e) => setShowSnapshots(e.target.checked)}
-                  className="accent-current"
-                />
-                Snapshots
-              </label>
+              <span className="flex items-center gap-2 text-[11px] text-muted">
+                <SquishSwitch label="Show snapshots" checked={showSnapshots} onChange={setShowSnapshots} />
+                {/* The switch carries the accessible name, so the visible text is
+                    a pointer shortcut rather than a second control. */}
+                <span aria-hidden="true" className="cursor-pointer select-none"
+                  onClick={() => setShowSnapshots(!showSnapshots)}>Snapshots</span>
+              </span>
             </div>
             <select
               aria-label="Minecraft version"

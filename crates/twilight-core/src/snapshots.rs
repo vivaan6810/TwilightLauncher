@@ -306,18 +306,27 @@ pub fn restore(paths: &LauncherPaths, profile: &str, id: Uuid) -> Result<String>
     let info: WorldSave = serde_json::from_slice(zip.comment())?;
     ensure!(info.id == id, "Snapshot ID mismatch");
     let worlds = world_dir(paths, profile)?;
-    let temp = tempfile::tempdir_in(&worlds)?;
+    // Stage beside the saves folder, never inside it: a half-extracted copy
+    // sitting in `saves/` with a `level.dat` would otherwise be listed as a
+    // world by anything scanning the folder mid-restore.
+    let staging = worlds.parent().context("Saves folder has no parent")?;
+    let temp = tempfile::tempdir_in(staging)?;
     let safe_name: String = info
         .world
         .chars()
         .filter(|c| c.is_alphanumeric() || " -_".contains(*c))
         .take(48)
         .collect();
-    let name = format!(
-        "{} (restored {})",
-        safe_name.trim(),
-        Uuid::new_v4().simple()
-    );
+    // Restored copies used to carry a UUID in the folder name, which reached the
+    // world list verbatim. Name them plainly instead and number any repeat:
+    // "Survival (restored)", "Survival (restored 2)", ...
+    let base = safe_name.trim();
+    let mut name = format!("{base} (restored)");
+    let mut nth = 2;
+    while worlds.join(&name).exists() {
+        name = format!("{base} (restored {nth})");
+        nth += 1;
+    }
     for i in 0..zip.len() {
         let mut item = zip.by_index(i)?;
         let out = temp
@@ -336,9 +345,55 @@ pub fn restore(paths: &LauncherPaths, profile: &str, id: Uuid) -> Result<String>
     Ok(name)
 }
 
+/// True for the folders `restore` creates: `"<world> (restored)"`,
+/// `"<world> (restored 2)"`, and the legacy `"<world> (restored <uuid>)"` form.
+/// Only those shapes match, so a player world that happens to end in
+/// "(restored)" something keeps its place in recent lists.
+/// They are library copies rather than places the player has been, so recent
+/// activity lists skip them while the library still shows them.
+pub fn is_restored(folder_name: &str) -> bool {
+    let Some((_, tail)) = folder_name.rsplit_once(" (restored") else {
+        return false;
+    };
+    if tail == ")" {
+        return true; // "<world> (restored)"
+    }
+    // Only a plain number ("(restored 2)") or the legacy 32-digit UUID
+    // ("(restored 7d66…)") were ever generated. Anything else — a world the
+    // player named "Base (restored) (final)" — is not a copy and stays.
+    let Some(id) = tail.strip_prefix(' ').and_then(|rest| rest.strip_suffix(')')) else {
+        return false;
+    };
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_folders_are_recognised() {
+        for name in [
+            "Survival (restored)",
+            "Survival (restored 2)",
+            "Survival (restored 12)",
+            "Survival (restored 7d66fadd86fa4f3c992d58850f80fabd)",
+        ] {
+            assert!(is_restored(name), "{name} should read as restored");
+        }
+        for name in [
+            "Survival",
+            "Survival 2",
+            "restored",
+            "My (restored) Castle",
+            "Survival (restored) (copy)",
+            "Survival (restored by hand)",
+            "Survival (restored 7d66fadd)",
+        ] {
+            assert!(!is_restored(name), "{name} should not read as restored");
+        }
+    }
 
     #[test]
     fn profile_worlds_delete_and_restore_are_isolated() -> Result<()> {
@@ -362,10 +417,16 @@ mod tests {
         let backups = list(&paths)?;
         assert_eq!(backups.len(), 1);
         let restored = restore(&paths, "demo", backups[0].id)?;
+        assert_eq!(restored, "Survival (restored)");
         assert_eq!(
-            fs::read(saves.join(restored).join("level.dat"))?,
+            fs::read(saves.join(&restored).join("level.dat"))?,
             b"world bytes"
         );
+        // A second restore of the same world is numbered, not overwritten, and
+        // its contents land too.
+        let second = restore(&paths, "demo", backups[0].id)?;
+        assert_eq!(second, "Survival (restored 2)");
+        assert_eq!(fs::read(saves.join(&second).join("level.dat"))?, b"world bytes");
         delete_world(&paths, "demo", "Demo", "Survival 2", false)?;
         assert_eq!(list(&paths)?.len(), 1);
         Ok(())

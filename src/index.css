@@ -6,8 +6,12 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* `seasonal` is the dark palette plus the landscape scene: it deliberately has
+   no colours of its own, and is listed with `dark` so the two cannot drift
+   apart if the palette is ever retuned. */
 :root,
-[data-theme="dark"] {
+[data-theme="dark"],
+[data-theme="seasonal"] {
   --tw-bg: rgb(var(--tw-bg-rgb));
   --tw-surface: rgb(var(--tw-surface-rgb));
   --tw-elevated: rgb(var(--tw-elevated-rgb));
@@ -337,11 +341,17 @@
 }
 
 
-/* Keep static scenery when motion is disabled. */
 @media (prefers-reduced-motion: reduce) {
-  .weather > :not(.season-land, .weather-cycle),
-  .weather .weather-pile, .weather .weather-sweeper,
-  .weather .weather-tree::before, .weather .weather-tree::after { display: none; }
+  /* Fail safe: hide the layer wholesale, then opt the still scenery back in, so
+     anything added to `.weather` later is inert for these users until someone
+     deliberately re-enables it. */
+  .weather > * { display: none; }
+  .weather .season-land,
+  .weather .weather-cycle { display: block; }
+  .weather .weather-pile,
+  .weather .weather-sweeper,
+  .weather .weather-tree::before,
+  .weather .weather-tree::after { display: none; }
 }
 
 .season-land {

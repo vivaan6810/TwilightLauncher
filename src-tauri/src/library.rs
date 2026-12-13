@@ -1,6 +1,6 @@
 use crate::{reserve_profile, snapshot_profile, AppContext};
 use tauri::{ipc::{InvokeBody, Request}, State};
-use twilight_core::{library, models::Profile};
+use twilight_core::{library, models::Profile, snapshots};
 
 pub(crate) fn register(ctx: &AppContext, mut profile: Profile) -> Result<Profile, String> {
     let result = (|| {
@@ -82,6 +82,11 @@ pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids
             if let Ok(entries) = std::fs::read_dir(&saves) {
                 let mut worlds = entries.flatten().filter_map(|entry| {
                     let name = entry.file_name().into_string().ok()?;
+                    // Restored snapshots are library copies, not somewhere the
+                    // player has been, so they never take a "recent" slot.
+                    // Hidden folders are restore staging left behind by an
+                    // interrupted copy, not worlds.
+                    if name.starts_with('.') || snapshots::is_restored(&name) { return None; }
                     let time = library::world_timestamp(&saves, &name)?;
                     Some((name, time))
                 }).collect::<Vec<_>>();
