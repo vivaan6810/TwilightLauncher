@@ -136,6 +136,7 @@ with sync_playwright() as p:
     click("Open Saves")
     expect(page.get_by_role("heading", name="Island", exact=True)).to_have_count(2)
     page.get_by_label("Restore into").select_option("Fresh")
+    assert page.evaluate("""!document.body.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))""")
     copies = page.get_by_role("article").filter(has=page.get_by_role("heading", name="Island", exact=True))
     delete_copy = copies.first.get_by_role("button", name="Delete backup of Island", exact=True)
     delete_copy.click()
