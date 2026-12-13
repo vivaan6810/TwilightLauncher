@@ -166,6 +166,10 @@ The launcher opens Microsoft's account chooser in the default browser and receiv
 
 Issues and pull requests are welcome. Run `cargo test -p twilight-core`, `npx tsc --noEmit` and `npm run build` before opening a pull request. CI then builds both platforms on your pull request and uploads installers as artifacts; releases are only published from `main`.
 
+## Credits
+
+The seasonal weather effects are ports of animations published by other people — jquery-sakura for spring petals, "CSS Rain Effect" by Aaron Rickard for summer rain and "CSS falling leaves" by uurrnn for autumn leaves. Authors, source links, licence status and exactly what was reused are listed in [CREDITS.md](./CREDITS.md).
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](./LICENSE).
