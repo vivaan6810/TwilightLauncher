@@ -59,6 +59,18 @@ impl Drop for VaultedSession {
     fn drop(&mut self) { self.listener.abort(); }
 }
 
+/// The broker only answers the two lookups the game performs. Forwarding every
+/// single-slash GET turned the launcher into a general proxy that any web page
+/// could reach on 127.0.0.1.
+fn read_only_session_lookup(path: &str) -> bool {
+    let path = path
+        .strip_prefix("/sessionserver")
+        .unwrap_or(path);
+    path.starts_with("/session/minecraft/profile/")
+        || path == "/session/minecraft/hasJoined"
+        || path.starts_with("/session/minecraft/hasJoined?")
+}
+
 /// Spawns a local 127.0.0.1 session-join broker in the launcher process.
 /// The JVM only receives `TWILIGHT_VAULTED_<uuid>`. When joining an online server,
 /// authlib contacts this broker on `/session/minecraft/join`, which swaps in the real
@@ -179,7 +191,7 @@ pub async fn spawn_token_vault_broker(
                     let _ = stream
                         .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                         .await;
-                } else if method == "GET" && path.starts_with('/') && !path.starts_with("//") {
+                } else if method == "GET" && read_only_session_lookup(path) {
                     // Forward read-only profile/hasJoined lookups transparently to Mojang
                     let upstream_url = format!("https://sessionserver.mojang.com{path}");
                     let profile = async {
@@ -218,6 +230,21 @@ pub async fn spawn_token_vault_broker(
 #[cfg(test)]
 mod tests {
     use super::decode_chunked;
+
+    #[test]
+    fn forwards_only_session_lookups() {
+        use super::read_only_session_lookup;
+        assert!(read_only_session_lookup("/session/minecraft/profile/abc"));
+        assert!(read_only_session_lookup(
+            "/sessionserver/session/minecraft/profile/abc"
+        ));
+        assert!(read_only_session_lookup(
+            "/session/minecraft/hasJoined?username=a&serverId=b"
+        ));
+        assert!(!read_only_session_lookup("/"));
+        assert!(!read_only_session_lookup("/session/minecraft/join"));
+        assert!(!read_only_session_lookup("/../etc/passwd"));
+    }
 
     #[test]
     fn decodes_complete_chunked_body() {
