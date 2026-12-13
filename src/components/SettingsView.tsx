@@ -8,7 +8,7 @@ import { AccentSettings } from "./AccentSettings";
 import { BackgroundSettings } from "./BackgroundSettings";
 import { RubberSegment } from "./RubberSegment";
 import { SquishSwitch } from "./SquishSwitch";
-import { Check, Download, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Download, Palette, Plus, Trash2 } from "lucide-react";
 import { UninstallDialog } from "./UninstallDialog";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import {
@@ -45,6 +45,23 @@ export const SettingsView: React.FC<Props> = ({
   onStateChange,
   onToast,
 }) => {
+  const [appearance, setAppearance] = useState(false);
+  const appearanceLink = useRef<HTMLButtonElement>(null);
+  const backLink = useRef<HTMLButtonElement>(null);
+  const navigating = useRef(false);
+  React.useLayoutEffect(() => {
+    if (!navigating.current) return;
+    navigating.current = false;
+    const link = appearance ? backLink.current : appearanceLink.current;
+    link?.closest(".launcher-view")?.scrollTo(0, 0);
+    link?.focus({ preventScroll: true });
+  }, [appearance]);
+
+  function showAppearance(open: boolean) {
+    navigating.current = true;
+    setAppearance(open);
+  }
+
   const [platform, setPlatform] = useState<string | null>(() => isTauriDesktop() ? null : /Linux/i.test(navigator.platform) ? "linux" : null);
   useEffect(() => {
     if (!isTauriDesktop()) return;
@@ -173,10 +190,15 @@ export const SettingsView: React.FC<Props> = ({
   };
 
   return (
-    <div className="max-w-3xl space-y-6 pb-8">
-      <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
-
-      {/* ACCOUNTS (Vertical Line Format) */}
+    <>
+    <div hidden={!appearance} className="max-w-3xl space-y-6 pb-8">
+      <div className="flex items-center gap-3">
+        <button ref={backLink} type="button" onClick={() => showAppearance(false)}
+          aria-label="Back to Settings" className="rounded-lg bg-surface p-2 hover:bg-elevated">
+          <ArrowLeft size={16} aria-hidden="true" />
+        </button>
+        <h2 className="text-lg font-semibold tracking-tight">Appearance</h2>
+      </div>
       <AccentSettings color={settings.accent_color} onSave={onSaveAccent} />
       <BackgroundSettings settings={settings} onSave={onSaveBackground} onModeChange={mode =>
         onSaveSettings({ ...settings, theme: mode === "custom" ? "dark" : mode, custom_background_enabled: mode === "custom" })} />
@@ -199,6 +221,19 @@ export const SettingsView: React.FC<Props> = ({
           ))}
         </div>
       </section>
+    </div>
+    <div hidden={appearance} className="max-w-3xl space-y-6 pb-8">
+      <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
+      <button ref={appearanceLink} type="button" onClick={() => showAppearance(true)}
+        aria-label="Appearance" aria-describedby="appearance-summary"
+        className="flex w-full items-center gap-3 rounded-2xl bg-surface px-5 py-4 text-left hover:bg-elevated">
+        <Palette size={18} aria-hidden="true" className="text-muted" />
+        <span className="flex-1">
+          <span className="block text-sm font-medium">Appearance</span>
+          <span id="appearance-summary" className="block text-xs text-muted">Accent colour, backgrounds and seasonal details</span>
+        </span>
+        <ChevronRight size={16} aria-hidden="true" className="text-muted" />
+      </button>
 
       <section className="space-y-2">
         <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
@@ -471,8 +506,9 @@ export const SettingsView: React.FC<Props> = ({
           </button>
         </div>
       </section>}
+    </div>
       {uninstallOpen && <UninstallDialog busy={uninstallBusy} onClose={() => setUninstallOpen(false)} onConfirm={deleteData => void handleUninstall(deleteData)} />}
       {changelogOpen && <Changelog onClose={() => setChangelogOpen(false)} />}
-    </div>
+    </>
   );
 };
