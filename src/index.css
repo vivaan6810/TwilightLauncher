@@ -273,7 +273,8 @@
 @keyframes petal-sway-8 { 0% { transform: rotate(94deg); } 40% { transform: rotate(136deg); } 100% { transform: rotate(82deg); } }
 
 /* Summer rain: port of "CSS Rain Effect" by Aaron Rickard
-   (https://codepen.io/arickle/pen/XKjMZY), reimplemented for React. Each drop
+   (https://codepen.io/arickle/pen/XKjMZY), reimplemented for React. Licence
+   status and the full attribution list live in CREDITS.md. Each drop
    is a full-height track that the animation slides down by its own height, so
    the fall is measured against the weather layer rather than the viewport —
    that is what lets the streaks reach the bottom of the app even when the page
@@ -337,7 +338,7 @@
 
 
 /* Autumn leaves: port of "CSS falling leaves" by uurrnn
-   (https://codepen.io/uurrnn/pen/WNLVdN). Each leaf is an <i> with
+   (https://codepen.io/uurrnn/pen/WNLVdN); see CREDITS.md. Each leaf is an <i> with
    a stem (::before) and a vein shade (::after). Those pseudo-elements are
    absolutely positioned, and they only stay attached to their leaf because the
    leaf's own transform makes it their containing block — so the transform must

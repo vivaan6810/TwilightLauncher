@@ -74,6 +74,7 @@ export function weatherKind(date: Date, search = typeof window === "undefined" ?
 
 // Petals are a React port of jquery-sakura by Timo Schäfer (MIT, © 2014):
 // https://github.com/sonht1109/sakura-petal-falling-css
+// Every ported effect is credited in CREDITS.md, including licence status.
 const blows = ["soft-left", "medium-left", "hard-left", "soft-right", "medium-right", "hard-right"];
 
 type RainDrop = {
