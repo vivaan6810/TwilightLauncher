@@ -125,6 +125,67 @@ pub fn worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<ProfileWorl
     Ok(worlds)
 }
 
+// Hash relative paths, entry kinds and file contents in a stable order.
+// Size and timestamps alone miss same-length rewrites of region files.
+fn fingerprint(root: &Path) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    ensure!(
+        root.symlink_metadata()?.is_dir(),
+        "World folder unavailable"
+    );
+    let mut digest = Sha256::new();
+    for item in walkdir::WalkDir::new(root).min_depth(1).sort_by_file_name() {
+        let item = item?;
+        let rel = item
+            .path()
+            .strip_prefix(root)?
+            .as_os_str()
+            .as_encoded_bytes();
+        digest.update((rel.len() as u64).to_le_bytes());
+        digest.update(rel);
+        digest.update([u8::from(item.file_type().is_dir())]);
+        if !item.file_type().is_dir() {
+            ensure!(
+                item.file_type().is_file(),
+                "Unsupported world entry: {}",
+                item.path().display()
+            );
+            let mut file_hash = Sha256::new();
+            io::copy(&mut File::open(item.path())?, &mut file_hash)?;
+            digest.update(file_hash.finalize());
+        }
+    }
+    Ok(digest.finalize().into())
+}
+
+// Never recursively remove the live path. A failed cleanup may leave debris in
+// quarantine, but cannot expose a partially deleted world to Minecraft.
+fn quarantine(source: &Path, expected: [u8; 32]) -> Result<PathBuf> {
+    let saves = source.parent().context("Missing saves folder")?;
+    let stage = tempfile::Builder::new()
+        .prefix(".twilight-delete-")
+        .tempdir_in(saves)?
+        .keep();
+    let moved = stage.join("world");
+    if let Err(error) = fs::rename(source, &moved) {
+        let _ = fs::remove_dir(&stage);
+        return Err(error.into());
+    }
+    if !fingerprint(&moved).is_ok_and(|actual| actual == expected) {
+        if !matches!(source.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            || fs::rename(&moved, source).is_err()
+        {
+            anyhow::bail!(
+                "World changed. Deletion stopped. Recover your world from {}",
+                moved.display()
+            );
+        }
+        let _ = fs::remove_dir(stage);
+        anyhow::bail!("World changed. Deletion stopped. Refresh and try again.");
+    }
+    Ok(stage)
+}
+
 pub fn delete_world(
     paths: &LauncherPaths,
     profile_id: &str,
@@ -137,6 +198,7 @@ pub fn delete_world(
         level_file(&source).is_some(),
         "This folder is not a Minecraft world."
     );
+    let expected = fingerprint(&source)?;
     if backup {
         ensure!(
             !directory(paths)?.canonicalize()?.starts_with(&source),
@@ -149,7 +211,12 @@ pub fn delete_world(
         world_path(paths, profile_id, world)? == source && level_file(&source).is_some(),
         "World changed. Refresh and try again."
     );
-    fs::remove_dir_all(source)?;
+    let stage = quarantine(&source, expected)?;
+    // The rename committed the deletion. Cleanup failure must not make the UI
+    // offer a retry against a new world at the original path.
+    if let Err(error) = fs::remove_dir_all(&stage) {
+        eprintln!("World cleanup pending at {}: {error}", stage.display());
+    }
     Ok(())
 }
 
@@ -301,6 +368,38 @@ mod tests {
         );
         delete_world(&paths, "demo", "Demo", "Survival 2", false)?;
         assert_eq!(list(&paths)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn changed_world_at_same_path_survives_deletion() -> Result<()> {
+        let saves = tempfile::tempdir()?;
+        let world = saves.path().join("Island");
+        fs::create_dir(&world)?;
+        fs::write(world.join("level.dat"), b"level")?;
+        fs::write(world.join("region.mca"), b"old")?;
+        let before = fingerprint(&world)?;
+        fs::write(world.join("region.mca"), b"new")?;
+        assert!(quarantine(&world, before).is_err());
+        assert_eq!(fs::read(world.join("region.mca"))?, b"new");
+        assert_eq!(fs::read_dir(saves.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_cleanup_never_touches_recreated_world() -> Result<()> {
+        let saves = tempfile::tempdir()?;
+        let world = saves.path().join("Island");
+        fs::create_dir(&world)?;
+        fs::write(world.join("level.dat"), b"old")?;
+        fs::write(world.join("region.mca"), b"region")?;
+        let stage = quarantine(&world, fingerprint(&world)?)?;
+        assert!(!world.exists());
+        fs::create_dir(&world)?;
+        fs::write(world.join("level.dat"), b"new")?;
+        fs::remove_file(stage.join("world/region.mca"))?;
+        assert_eq!(fs::read(stage.join("world/level.dat"))?, b"old");
+        assert_eq!(fs::read(world.join("level.dat"))?, b"new");
         Ok(())
     }
 

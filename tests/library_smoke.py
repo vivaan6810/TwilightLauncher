@@ -80,12 +80,18 @@ with sync_playwright() as p:
         "saves/Island": { isDir: true, size: 0, modifiedAt },
         "saves/Island/level.dat": { isDir: false, size: 3, binary: "AQID", modifiedAt },
         "saves/Island 2": { isDir: true, size: 0, modifiedAt },
+        "saves/Island 2/level.dat_old": { isDir: false, size: 3, binary: "AQID", modifiedAt },
+        "saves/Notes": { isDir: true, size: 0, modifiedAt },
+        "saves/Notes/level.dat": { isDir: true, size: 0, modifiedAt },
+        "mods/old-example.jar.disabled": { isDir: false, size: 842000, modifiedAt },
       };
       localStorage.setItem(key, JSON.stringify(files));
     }""")
     def click(label):
         page.get_by_role("button", name=label, exact=True).click()
     click("Worlds")
+    expect(page.get_by_role("button", name="Save Island", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Delete Notes")).to_have_count(0)
     click("Save Island")
     expect(page.get_by_text("Island is in Saves.")).to_be_visible()
     click("Delete Island")
@@ -110,6 +116,14 @@ with sync_playwright() as p:
     page.get_by_label("Save a backup first").uncheck()
     click("Delete permanently")
     expect(page.get_by_text("Deleted Island 2.", exact=True)).to_be_visible()
+    page.route("https://api.modrinth.com/**", lambda route: route.fulfill(json={
+        "hits": [dict(project_id="old123", project_type="mod", title="Legacy", slug="old-example",
+                      categories=["fabric"], versions=["1.21.4"], downloads=1234)], "total_hits": 1}))
+    page.get_by_role("button", name="Modrinth", exact=True).last.click()
+    expect(page.get_by_role("button", name="Installed", exact=True)).to_be_disabled()
+    assert page.evaluate("""JSON.parse(localStorage.getItem('twilight_launcher_web_vfs_v1'))
+        .Fresh['mods/old-example.jar.disabled'].modrinthId""") == "old123"
+    print("PASS legacy preview migration and non-world filtering")
     print("PASS Worlds tab, manual and bulk backups, cancel, delete and restore")
     page.get_by_role('button', name='Profile settings').click()
     expect(page.get_by_text('Memory (4 GB)', exact=True)).to_be_visible()

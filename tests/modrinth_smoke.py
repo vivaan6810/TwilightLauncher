@@ -72,7 +72,9 @@ with sync_playwright() as pw:
     page.evaluate("files.Beta=old; show('Beta')")
     button("Update").click()
     expect(button("Installed")).to_be_disabled()
-    assert page.evaluate("mutations[2][0]") == "apply_content_updates"
+    assert page.evaluate("mutations[2]") == ["apply_content_updates", {
+        "profileId": "Beta", "folder": "mods",
+        "selections": [{"id":"v2","name":"renamed.jar.disabled","hash":"original"}]}]
     page.evaluate("delete files.Alpha; window.fail=true; show('Alpha')")
     expect(button("Retry")).to_be_visible()
     page.evaluate("window.fail=false")
