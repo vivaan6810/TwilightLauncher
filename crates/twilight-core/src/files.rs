@@ -295,7 +295,7 @@ pub fn write_profile_text_file(
 }
 
 pub fn list_profile_worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<String>> {
-    let saves = paths.resolve_inside_profile(profile_id, "saves")?;
+    let saves = paths.saves_dir(profile_id)?;
     if !saves.exists() || saves.is_symlink() {
         return Ok(Vec::new());
     }

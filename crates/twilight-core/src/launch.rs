@@ -79,7 +79,10 @@ where
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
 
     if let Some(world) = world {
-        anyhow::ensure!(crate::library::world_timestamp(&profile_dir.join("saves"), world).is_some(), "World is no longer available");
+        anyhow::ensure!(
+            crate::library::world_timestamp(&paths.saves_dir(&profile.id)?, world).is_some(),
+            "World is no longer available"
+        );
     }
 
     if let Some(address) = server {
@@ -303,7 +306,9 @@ where
         .map_err(|err| anyhow::anyhow!("Failed spawning game command `{program}`: {err}"))?;
 
     on_progress("Launching Minecraft...".to_string(), 1.0);
-    let result = track_game(paths, &profile.id, &mut child, stop, &on_log_line).await;
+    let destination = world.map(|name| ("world", name))
+        .or_else(|| server.map(|address| ("server", address)));
+    let result = track_game(paths, &profile.id, &mut child, stop, destination, &on_log_line).await;
     drop(session_broker);
     result
 }
@@ -313,6 +318,7 @@ pub(crate) async fn track_game(
     profile_id: &str,
     child: &mut tokio::process::Child,
     stop: tokio::sync::oneshot::Receiver<()>,
+    destination: Option<(&str, &str)>,
     on_log_line: &impl Fn(String),
 ) -> Result<Option<i32>> {
     let stdout = child.stdout.take();
@@ -320,7 +326,16 @@ pub(crate) async fn track_game(
     let started = std::time::Instant::now();
     let wall_start = chrono::Utc::now().timestamp();
     let now = || wall_start + started.elapsed().as_secs() as i64;
-    let activity = std::sync::Mutex::new(crate::activity::Session::new(paths.root_path(), profile_id, now()));
+    let activity = std::sync::Mutex::new({
+        let mut session = crate::activity::Session::new(paths.root_path(), profile_id, now());
+        // The launcher knows the world or server it is opening; a Rust Edition
+        // session never prints a line `observe` could read.
+        if let Some((kind, name)) = destination {
+            let address = if kind == "server" { crate::recent::logged_address(name) } else { None };
+            session.entered(kind, address.as_deref().unwrap_or(name), now());
+        }
+        session
+    });
     let track_log = |line: String| {
         activity.lock().unwrap().observe(&line, now());
         on_log_line(line);
