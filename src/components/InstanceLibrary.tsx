@@ -8,10 +8,20 @@ import type { Profile } from "../types/launcher";
 type Shelf = { favorite?: boolean; hidden?: boolean; group?: string };
 type Shelves = Record<string, Shelf>;
 const key = "twilight.library.organization.v1";
-// Records the last operation that changed each profile field, so Undo can tell
-// whether a newer change happened even if the value was later restored.
-const touched = new Map<string, number>();
-let serial = 0;
+const opKey = "twilight.library.organization.ops.v1";
+// Per-field operation versions live beside the shelves, so Undo sees a change
+// made in another window even when that change restored the same value.
+function loadOps(): Record<string, number> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(opKey) ?? "{}");
+    return stored && typeof stored === "object" ? stored as Record<string, number> : {};
+  } catch { return {}; }
+}
+function markOps(ids: string[], fields: (keyof Shelf)[], op: number) {
+  const ops = loadOps();
+  for (const id of ids) for (const field of fields) ops[id + ":" + field] = op;
+  localStorage.setItem(opKey, JSON.stringify(ops));
+}
 const folders = ["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-xs hover:bg-elevated disabled:opacity-50";
 
@@ -61,9 +71,9 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         const before = selected.map(({ id }) => ({ id, shelf: next[id] ?? {} }));
         for (const p of selected) next[p.id] = { ...next[p.id], ...change };
         localStorage.setItem(key, JSON.stringify(next));
+        const op = Date.now();
+        markOps(selected.map(p => p.id), fields, op);
         setShelves(next);
-        const op = ++serial;
-        for (const p of selected) for (const field of fields) touched.set(p.id + ":" + field, op);
         const id = crypto.randomUUID();
         let used = false;
         const verb = "hidden" in change ? (change.hidden ? "Hid" : "Unhid") :
@@ -72,17 +82,19 @@ export function InstanceLibrary({ profiles, refresh, children }: {
           label: "Undo", run: () => navigator.locks.request(key, () => {
             if (used) return;
             const current = loadShelves();
+            const ops = loadOps();
             if (before.some(p => fields.some(field => current[p.id]?.[field] !== change[field] ||
-              (touched.get(p.id + ":" + field) ?? 0) > op))) {
+              (ops[p.id + ":" + field] ?? 0) > op))) {
               throw new Error("These profiles have changed since then. Kept the newer changes.");
             }
             for (const p of before) {
               const original = Object.fromEntries(fields.map(field => [field, p.shelf[field]]));
               current[p.id] = { ...current[p.id], ...original };
             }
-            const undoOp = ++serial;
-            for (const p of before) for (const field of fields) touched.set(p.id + ":" + field, undoOp);
             localStorage.setItem(key, JSON.stringify(current));
+            // Only claim the undo once the restored shelves are saved, so a
+            // failed write can be retried.
+            markOps(before.map(p => p.id), fields, Date.now());
             used = true;
             notifications.dismiss(id);
             window.dispatchEvent(new StorageEvent("storage", { key }));

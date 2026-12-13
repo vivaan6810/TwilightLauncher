@@ -85,7 +85,9 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
         ]);
         if (id !== revision.current) return;
         setCanRestore(available);
-        setKeychainAccounts(state?.accounts.some(account => account.secrets_in_keychain) ?? false);
+        // Unknown account state must keep the warning: the previous version may
+        // still be unable to read Java-only Microsoft accounts.
+        setKeychainAccounts(state ? state.accounts.some(account => account.secrets_in_keychain) : true);
         if (!available) setMessage("The previous version backup is no longer available.");
         return;
       }

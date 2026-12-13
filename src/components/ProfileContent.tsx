@@ -78,28 +78,35 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       items.filter(manageable).map(f => [f.name, f.size_bytes, f.modified_at])]);
   }
 
+  // Rows are only shown once they are proven to describe the files on disk.
+  const stale = () => new Error("Content changed while checking Modrinth. Try again.");
   async function identify(items: FileNode[], id: number, manual = false) {
     const key = inventoryKey(items);
     const cached = recent.get(key);
-    if (!manual && cached) {
-      setRows(cached.rows);
-      if (Date.now() - cached.at < 60000) {
-        // Reuse a fresh match only if the file contents are unchanged.
-        const fingerprint = await invoke<string>("content_fingerprint", args).catch(() => null);
-        if (fingerprint === cached.fingerprint) return cached.rows;
+    if (!manual && cached && Date.now() - cached.at < 60000) {
+      // Verify before showing: a failed lookup must not leave update choices
+      // on screen for files that were replaced.
+      const fingerprint = await invoke<string>("content_fingerprint", args).catch(() => null);
+      if (id !== revision.current) throw stale();
+      if (fingerprint === cached.fingerprint) {
+        setRows(cached.rows);
+        return cached.rows;
       }
+      // The files changed, so the cached choices no longer apply. Drop them
+      // before refreshing so a failed refresh cannot leave them actionable.
+      setRows({});
     }
-    const { rows, fingerprint } = await invoke<{ rows: Rows; fingerprint: string }>("check_content_updates", args);
-    if (id === revision.current) {
-      // The profile may have changed while the lookup ran (e.g. in another
-      // window). Only show and cache results for the inventory still on disk.
-      const current = await read().catch(() => null);
-      if (!current || inventoryKey(current) === key) {
-        remember(key, rows, fingerprint);
-        setRows(rows);
-      }
-    }
-    return rows;
+    const result = await invoke<{ rows: Rows; fingerprint: string }>("check_content_updates", args);
+    if (id !== revision.current) throw stale();
+    // The profile, folder or files may have changed while the lookup ran.
+    // Require a successful read and unchanged contents before showing rows.
+    const current = await read();
+    const fingerprint = await invoke<string>("content_fingerprint", args);
+    if (id !== revision.current) throw stale();
+    if (inventoryKey(current) !== key || fingerprint !== result.fingerprint) throw stale();
+    remember(key, result.rows, result.fingerprint);
+    setRows(result.rows);
+    return result.rows;
   }
 
   useEffect(() => {
@@ -200,7 +207,7 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       showDetails("");
       const items = await read();
       setEntries(items);
-      if (desktop && !Object.keys(rows).length && items.some(manageable))
+      if (online && !Object.keys(rows).length && items.some(manageable))
         void identify(items, id).catch(cause => {
           if (id === revision.current) setError("Could not check Modrinth for updates. Local files are still available. " + String(cause));
         });
