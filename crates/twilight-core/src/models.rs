@@ -23,6 +23,7 @@ pub enum MonotoneTheme {
     #[serde(alias = "light")]
     Dark,
     Oled,
+    Seasonal,
 }
 
 impl Default for MonotoneTheme {
@@ -53,6 +54,12 @@ pub struct LauncherSettings {
     pub restore_on_game_close: bool,
     /// Palette used by the launcher.
     pub theme: MonotoneTheme,
+    pub weather_particles: bool,
+    pub weather_ground: bool,
+    pub weather_robot: bool,
+    pub weather_interactions: bool,
+    pub weather_cottage: bool,
+    pub weather_tree: bool,
     pub accent_color: Option<String>,
     pub background_image: Option<String>,
     pub custom_background_enabled: Option<bool>,
@@ -75,6 +82,12 @@ impl Default for LauncherSettings {
             auto_fullscreen: false,
             restore_on_game_close: true,
             theme: MonotoneTheme::Dark,
+            weather_particles: true,
+            weather_ground: true,
+            weather_robot: true,
+            weather_interactions: true,
+            weather_cottage: true,
+            weather_tree: true,
             accent_color: None,
             background_image: None,
             custom_background_enabled: None,

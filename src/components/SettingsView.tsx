@@ -176,6 +176,25 @@ export const SettingsView: React.FC<Props> = ({
       <AccentSettings color={settings.accent_color} onSave={onSaveAccent} />
       <BackgroundSettings settings={settings} onSave={onSaveBackground} onModeChange={mode =>
         onSaveSettings({ ...settings, theme: mode === "custom" ? "dark" : mode, custom_background_enabled: mode === "custom" })} />
+      <section className="space-y-2">
+        <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Seasonal details</h3>
+        <div className="divide-y divide-border rounded-2xl bg-surface">
+          {([
+            ["weather_particles", "Falling weather"],
+            ["weather_ground", "Ground accumulation"],
+            ["weather_robot", "Cleaning robot"],
+            ["weather_interactions", "Robot interactions"],
+            ["weather_cottage", "Seasonal cottage"],
+            ["weather_tree", "Seasonal tree"],
+          ] as const).map(([key, label]) => (
+            <div key={key} className="flex items-center justify-between gap-3 px-5 py-3.5">
+              <span className="text-xs font-medium">{label}</span>
+              <SquishSwitch label={label} checked={settings[key] ?? true}
+                onChange={checked => void onSaveSettings({ ...settings, [key]: checked })} />
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="space-y-2">
         <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">

@@ -40,6 +40,10 @@ other people. The original effects are credited here and above each port in
 - **Used for:** the three `falling` keyframe variants, the leaf sizes,
   gradients, opacities and the fifteen staggered delays.
 
+## Seasonal scenery and housekeeping
+
+The landscapes, cottage, seasonal trees, ground textures and cleaning robot are original artwork for Twilight Launcher.
+
 ## Winter snow
 
 Original work for this project, generated per day from a seeded RNG.

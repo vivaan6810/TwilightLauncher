@@ -176,7 +176,7 @@ function saveWebVfs(vfs: WebVfsMap) {
   localStorage.setItem(VFS_KEY, JSON.stringify(vfs));
 }
 
-const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled"];
+const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled", "seasonal"];
 
 function getInitialWebState(): LauncherStateSnapshot {
   try {

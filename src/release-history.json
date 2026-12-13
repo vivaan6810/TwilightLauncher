@@ -1,4 +1,13 @@
 {
+  "1.3.4": {
+    "changed": [],
+    "removed": [],
+    "added": [
+      "Seasonal backgrounds follow your local season, with a cottage and a tree that changes with the seasons.",
+      "A little robot clears snow, dry leaves, petals and rain. Hover to wave or block its path and watch it rebuild.",
+      "Choose which decorations and interactions appear in Settings."
+    ]
+  },
   "1.3.3": {
     "added": [
       "Seasonal weather behind the launcher: snow in winter, cherry-blossom petals in spring, rain in summer and falling leaves in autumn.",

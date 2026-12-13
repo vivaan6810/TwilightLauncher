@@ -33,7 +33,7 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
       <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Backgrounds</h3>
       <div className="space-y-4 rounded-2xl bg-surface p-5">
         <div role="group" aria-label="Background mode" className="flex flex-wrap gap-2">
-          {(["dark", "oled", "custom"] as const).map(value =>
+          {(["dark", "oled", "seasonal", "custom"] as const).map(value =>
             <button key={value} type="button" disabled={busy} aria-pressed={mode === value}
               className="rounded-lg border border-border px-3 py-2 text-xs aria-pressed:border-accent aria-pressed:bg-elevated"
               onClick={async () => {
@@ -45,6 +45,7 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
               }}>{value === "oled" ? "OLED" : value[0].toUpperCase() + value.slice(1)}</button>
           )}
         </div>
+        {mode === "seasonal" && <p className="text-xs text-muted">The landscape follows your local season and hemisphere.</p>}
         {mode === "custom" && <>
         <div className="flex flex-wrap items-center gap-3">
           <input aria-label="Background image" className="min-w-0 max-w-full text-xs file:mr-3 file:rounded-lg file:bg-elevated file:px-3 file:py-2 file:text-fg"

@@ -4,7 +4,7 @@ export type WindowLaunchAction =
   | "minimize_to_tray"
   | "close";
 
-export type MonotoneTheme = "dark" | "oled";
+export type MonotoneTheme = "dark" | "oled" | "seasonal";
 
 export type ModLoaderKind = "none" | "fabric" | "quilt" | "neoforge" | "forge";
 
@@ -35,6 +35,12 @@ export interface LauncherSettings {
   auto_fullscreen: boolean;
   restore_on_game_close: boolean;
   theme: MonotoneTheme;
+  weather_particles?: boolean;
+  weather_ground?: boolean;
+  weather_robot?: boolean;
+  weather_interactions?: boolean;
+  weather_cottage?: boolean;
+  weather_tree?: boolean;
   accent_color?: string | null;
   background_image?: string | null;
   background_blur?: number;
