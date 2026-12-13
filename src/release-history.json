@@ -5,7 +5,7 @@
       "The browser preview can save favorites, offline accounts and world backups over plain HTTP.",
       "The command palette scrolls to keep your keyboard selection in view.",
       "If adding an offline account fails to save, your original account stays active.",
-      "The preview keeps your active account when another tab has already removed the one you selected."
+      "Account changes in one preview tab no longer undo changes in another."
     ],
     "removed": []
   },

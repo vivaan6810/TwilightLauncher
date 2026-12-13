@@ -198,7 +198,7 @@ const DEFAULT_WEB_SETTINGS: LauncherSettings = {
   },
 };
 
-function getInitialWebState(): LauncherStateSnapshot {
+function getInitialWebState(initialize = false): LauncherStateSnapshot {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -233,7 +233,9 @@ function getInitialWebState(): LauncherStateSnapshot {
     wardrobe: [],
   };
 
-  try { saveWebState(initial); } catch { /* A full storage must not stop the preview from opening. */ }
+  if (initialize) {
+    try { saveWebState(initial); } catch { /* A full storage must not stop the preview from opening. */ }
+  }
   loadWebVfs(initial.profiles);
   return initial;
 }
@@ -291,41 +293,47 @@ function decodeBytes(value: string): Uint8Array {
 export const LauncherBridge = {
   async getState(): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invoke("get_launcher_state");
-    return getInitialWebState();
+    return withStorageLock(STORAGE_KEY, () => getInitialWebState(true));
   },
 
   async updateSettings(settings: LauncherSettings, previous: LauncherSettings): Promise<LauncherSettings> {
     if (isTauriDesktop()) return invoke("update_launcher_settings", { settings, previous });
-    const s = getInitialWebState();
-    const changes = Object.entries(settings).filter(([key, value]) =>
-      JSON.stringify(value) !== JSON.stringify(previous[key as keyof LauncherSettings]));
-    s.settings = { ...s.settings, ...Object.fromEntries(changes) };
-    saveWebState(s);
-    return s.settings;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      const changes = Object.entries(settings).filter(([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(previous[key as keyof LauncherSettings]));
+      s.settings = { ...s.settings, ...Object.fromEntries(changes) };
+      saveWebState(s);
+      return s.settings;
+    });
   },
 
   async upsertProfile(profile: Profile): Promise<Profile[]> {
     if (isTauriDesktop()) return invoke("upsert_profile", { profile });
-    const s = getInitialWebState();
-    const idx = s.profiles.findIndex((p) => p.id === profile.id);
-    if (idx >= 0) s.profiles[idx] = profile;
-    else s.profiles.push(profile);
-    saveWebState(s);
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      const idx = s.profiles.findIndex((p) => p.id === profile.id);
+      if (idx >= 0) s.profiles[idx] = profile;
+      else s.profiles.push(profile);
+      saveWebState(s);
 
-    const vfs = loadWebVfs(s.profiles);
-    if (!vfs[profile.id]) {
-      vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
-      saveWebVfs(vfs);
-    }
-    return s.profiles;
+      const vfs = loadWebVfs(s.profiles);
+      if (!vfs[profile.id]) {
+        vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
+        saveWebVfs(vfs);
+      }
+      return s.profiles;
+    });
   },
 
   async deleteProfile(profileId: string): Promise<Profile[]> {
     if (isTauriDesktop()) return invoke("delete_profile", { profileId });
-    const s = getInitialWebState();
-    s.profiles = s.profiles.filter((p) => p.id !== profileId);
-    saveWebState(s);
-    return s.profiles;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      s.profiles = s.profiles.filter((p) => p.id !== profileId);
+      saveWebState(s);
+      return s.profiles;
+    });
   },
 
   async fetchMcVersions(): Promise<VersionManifest> {
@@ -547,44 +555,50 @@ export const LauncherBridge = {
     if (isTauriDesktop()) {
       return invokeCommand("create_offline_account_cmd", { username, externalYggdrasilUrl });
     }
-    const s = getInitialWebState();
-    s.accounts.forEach((a) => (a.active = false));
-    s.accounts.push({
-      id: `offline-${Date.now()}`,
-      username: username.trim(),
-      uuid: randomId(),
-      account_type: "offline",
-      active: true,
-      skin_sha256: s.wardrobe.find((w) => w.kind === "skin")?.sha256 ?? null,
-      skin_variant: "classic",
-      custom_cape_sha256: null,
-      official_cape_id: null,
-      official_capes: [],
-      external_yggdrasil_url: externalYggdrasilUrl || null,
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      s.accounts.forEach((a) => (a.active = false));
+      s.accounts.push({
+        id: `offline-${randomId()}`,
+        username: username.trim(),
+        uuid: randomId(),
+        account_type: "offline",
+        active: true,
+        skin_sha256: s.wardrobe.find((w) => w.kind === "skin")?.sha256 ?? null,
+        skin_variant: "classic",
+        custom_cape_sha256: null,
+        official_cape_id: null,
+        official_capes: [],
+        external_yggdrasil_url: externalYggdrasilUrl || null,
+      });
+      saveWebState(s);
+      return s;
     });
-    saveWebState(s);
-    return s;
   },
 
   async setActiveAccount(accountId: string): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invokeCommand("set_active_account", { accountId });
-    const s = getInitialWebState();
-    if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
-    s.accounts.forEach((a) => (a.active = a.id === accountId));
-    saveWebState(s);
-    return s;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
+      s.accounts.forEach((a) => (a.active = a.id === accountId));
+      saveWebState(s);
+      return s;
+    });
   },
 
   async removeAccount(accountId: string): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invokeCommand("remove_account", { accountId });
-    const s = getInitialWebState();
-    if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
-    s.accounts = s.accounts.filter((a) => a.id !== accountId);
-    if (s.accounts.length > 0 && !s.accounts.some((a) => a.active)) {
-      s.accounts[0].active = true;
-    }
-    saveWebState(s);
-    return s;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
+      s.accounts = s.accounts.filter((a) => a.id !== accountId);
+      if (s.accounts.length > 0 && !s.accounts.some((a) => a.active)) {
+        s.accounts[0].active = true;
+      }
+      saveWebState(s);
+      return s;
+    });
   },
 
   async importAndEquipWardrobePng(
@@ -603,44 +617,46 @@ export const LauncherBridge = {
         variant,
       });
     }
-    const s = getInitialWebState();
-    const existingItem = s.wardrobe.find(
-      (item) => item.kind === kind && item.preview_data_url === base64Png
-    );
-    const hash = existingItem?.sha256 ?? Array.from(
-      crypto.getRandomValues(new Uint8Array(16)),
-      (byte) => byte.toString(16).padStart(2, "0")
-    ).join("");
-    if (existingItem && kind === "skin") existingItem.variant = variant;
-    if (!existingItem) {
-      if (kind === "skin") {
-        const next = s.wardrobe.filter(item => item.kind === "skin").reduce((latest, item) => {
-          const number = Number(/^Skin (\d+)$/.exec(item.name)?.[1]);
-          return Number.isSafeInteger(number) ? Math.max(latest, number) : latest;
-        }, 0) + 1;
-        name = `Skin ${next}`;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      const existingItem = s.wardrobe.find(
+        (item) => item.kind === kind && item.preview_data_url === base64Png
+      );
+      const hash = existingItem?.sha256 ?? Array.from(
+        crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, "0")
+      ).join("");
+      if (existingItem && kind === "skin") existingItem.variant = variant;
+      if (!existingItem) {
+        if (kind === "skin") {
+          const next = s.wardrobe.filter(item => item.kind === "skin").reduce((latest, item) => {
+            const number = Number(/^Skin (\d+)$/.exec(item.name)?.[1]);
+            return Number.isSafeInteger(number) ? Math.max(latest, number) : latest;
+          }, 0) + 1;
+          name = `Skin ${next}`;
+        }
+        s.wardrobe.unshift({
+          sha256: hash,
+          name,
+          kind,
+          variant,
+          file_name: `${name.toLowerCase().replace(/\s+/g, "_")}.png`,
+          added_at: new Date().toISOString(),
+          preview_data_url: base64Png,
+        });
       }
-      s.wardrobe.unshift({
-        sha256: hash,
-        name,
-        kind,
-        variant,
-        file_name: `${name.toLowerCase().replace(/\s+/g, "_")}.png`,
-        added_at: new Date().toISOString(),
-        preview_data_url: base64Png,
-      });
-    }
-    const acct = s.accounts.find((a) => a.id === accountId);
-    if (acct) {
-      if (kind === "skin") {
-        acct.skin_sha256 = hash;
-        acct.skin_variant = variant;
-      } else {
-        acct.custom_cape_sha256 = hash;
+      const acct = s.accounts.find((a) => a.id === accountId);
+      if (acct) {
+        if (kind === "skin") {
+          acct.skin_sha256 = hash;
+          acct.skin_variant = variant;
+        } else {
+          acct.custom_cape_sha256 = hash;
+        }
       }
-    }
-    saveWebState(s);
-    return s;
+      saveWebState(s);
+      return s;
+    });
   },
 
   async equipExistingWardrobeItem(
@@ -652,20 +668,22 @@ export const LauncherBridge = {
     if (isTauriDesktop()) {
       return invokeCommand("equip_existing_wardrobe_item", { accountId, sha256, kind, variant });
     }
-    const s = getInitialWebState();
-    const acct = s.accounts.find((a) => a.id === accountId);
-    if (acct) {
-      if (kind === "skin") {
-        acct.skin_sha256 = sha256 || null;
-        acct.skin_variant = variant;
-        const skin = s.wardrobe.find((w) => w.kind === "skin" && w.sha256 === sha256);
-        if (skin) skin.variant = variant;
-      } else {
-        acct.custom_cape_sha256 = sha256 || null;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      const acct = s.accounts.find((a) => a.id === accountId);
+      if (acct) {
+        if (kind === "skin") {
+          acct.skin_sha256 = sha256 || null;
+          acct.skin_variant = variant;
+          const skin = s.wardrobe.find((w) => w.kind === "skin" && w.sha256 === sha256);
+          if (skin) skin.variant = variant;
+        } else {
+          acct.custom_cape_sha256 = sha256 || null;
+        }
       }
-    }
-    saveWebState(s);
-    return s;
+      saveWebState(s);
+      return s;
+    });
   },
 
   async renameWardrobeSkin(sha256: string, name: string): Promise<LauncherStateSnapshot> {
@@ -674,12 +692,14 @@ export const LauncherBridge = {
       throw new Error("Enter a skin name of 1 to 64 characters.");
     }
     if (isTauriDesktop()) return invokeCommand("rename_wardrobe_skin", { sha256, name: trimmed });
-    const state = getInitialWebState();
-    const skin = state.wardrobe.find(item => item.kind === "skin" && item.sha256 === sha256);
-    if (!skin) throw new Error("Skin not found");
-    skin.name = trimmed;
-    saveWebState(state);
-    return state;
+    return withStorageLock(STORAGE_KEY, () => {
+      const state = getInitialWebState();
+      const skin = state.wardrobe.find(item => item.kind === "skin" && item.sha256 === sha256);
+      if (!skin) throw new Error("Skin not found");
+      skin.name = trimmed;
+      saveWebState(state);
+      return state;
+    });
   },
 
   async removeWardrobeItem(
@@ -689,23 +709,27 @@ export const LauncherBridge = {
     if (isTauriDesktop()) {
       return invokeCommand("remove_wardrobe_item", { sha256, kind });
     }
-    const s = getInitialWebState();
-    s.wardrobe = s.wardrobe.filter((w) => !(w.sha256 === sha256 && w.kind === kind));
-    s.accounts.forEach((a) => {
-      if (kind === "skin" && a.skin_sha256 === sha256) a.skin_sha256 = null;
-      if (kind === "cape" && a.custom_cape_sha256 === sha256) a.custom_cape_sha256 = null;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      s.wardrobe = s.wardrobe.filter((w) => !(w.sha256 === sha256 && w.kind === kind));
+      s.accounts.forEach((a) => {
+        if (kind === "skin" && a.skin_sha256 === sha256) a.skin_sha256 = null;
+        if (kind === "cape" && a.custom_cape_sha256 === sha256) a.custom_cape_sha256 = null;
+      });
+      saveWebState(s);
+      return s;
     });
-    saveWebState(s);
-    return s;
   },
 
   async selectOfficialCape(accountId: string, capeId: string | null): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invokeCommand("select_official_cape_cmd", { accountId, capeId });
-    const s = getInitialWebState();
-    const acct = s.accounts.find((a) => a.id === accountId);
-    if (acct) acct.official_cape_id = capeId;
-    saveWebState(s);
-    return s;
+    return withStorageLock(STORAGE_KEY, () => {
+      const s = getInitialWebState();
+      const acct = s.accounts.find((a) => a.id === accountId);
+      if (acct) acct.official_cape_id = capeId;
+      saveWebState(s);
+      return s;
+    });
   },
 
   async searchModrinth(
