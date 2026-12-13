@@ -91,7 +91,20 @@ jobs:
 
       - name: Run twilight-core unit tests
         if: matrix.platform == 'ubuntu-22.04'
-        run: cargo test --locked -p twilight-core
+        # Rust has no local toolchain on every machine that opens this pull
+        # request, and the run log is not always downloadable, so a failure also
+        # reposts the compiler's own lines as check annotations.
+        run: |
+          set +e
+          cargo test --locked -p twilight-core 2>&1 | tee /tmp/twilight-core-tests.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "^error|^ *-->|panicked at|^failures:|^test .* FAILED|left:|right:" /tmp/twilight-core-tests.log \
+              | head -20 | while IFS= read -r line; do
+                echo "::error::$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')"
+              done
+            exit "$status"
+          fi
 
       - name: Install frontend dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
