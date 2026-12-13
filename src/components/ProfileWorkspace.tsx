@@ -158,6 +158,19 @@ export const ProfileWorkspace: React.FC<Props> = ({
     setEntries(list);
   };
 
+  const runFileAction = async (task: () => Promise<void>) => {
+    try {
+      await task();
+    } catch (err) {
+      onToast(String(err));
+    }
+    try {
+      await refreshDir(currentDir);
+    } catch (err) {
+      onToast(String(err));
+    }
+  };
+
   useEffect(() => {
     let current = true;
     const loadTab = async () => {
@@ -573,12 +586,11 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
+                  onClick={() => {
                     const folderName = window.prompt("Folder name:");
                     if (!folderName) return;
                     const target = currentDir ? `${currentDir}/${folderName}` : folderName;
-                    await LauncherBridge.createDir(profile.id, target);
-                    await refreshDir(currentDir);
+                    void runFileAction(() => LauncherBridge.createDir(profile.id, target));
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-elevated border border-border text-xs"
                 >
@@ -649,14 +661,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
                       {node.is_archive && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            const count = await LauncherBridge.extractArchive(
-                              profile.id,
-                              node.relative_path
-                            );
-                            await refreshDir(currentDir);
+                          onClick={() => void runFileAction(async () => {
+                            const count = await LauncherBridge.extractArchive(profile.id, node.relative_path);
                             onToast(`Extracted ${count} file(s)`);
-                          }}
+                          })}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-elevated border border-border text-[11px]"
                         >
                           <Archive className="w-3 h-3" /> Extract
@@ -665,9 +673,12 @@ export const ProfileWorkspace: React.FC<Props> = ({
                       <button
                         type="button"
                         aria-label={`Delete ${node.name}`}
-                        onClick={async () => {
-                          await LauncherBridge.deleteEntry(profile.id, node.relative_path);
-                          await refreshDir(currentDir);
+                        onClick={() => {
+                          if (!window.confirm(`Delete ${node.name}${node.is_dir ? " and everything inside it" : ""}?`)) return;
+                          void runFileAction(async () => {
+                            await LauncherBridge.deleteEntry(profile.id, node.relative_path);
+                            onToast(`Deleted ${node.name}`);
+                          });
                         }}
                         className="p-1 rounded-lg text-muted hover:text-fg"
                       >

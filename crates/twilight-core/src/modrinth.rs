@@ -372,6 +372,14 @@ pub async fn install_content_into_profile(
                 let target = datapack_target
                     .clone()
                     .unwrap_or(DatapackInstallTarget::AllWorlds);
+                // An empty world list used to download the archive, copy it into
+                // nothing, delete the staging file and still report success.
+                if let DatapackInstallTarget::SpecificWorlds(worlds) = &target {
+                    anyhow::ensure!(
+                        !worlds.is_empty(),
+                        "Choose at least one world for this data pack"
+                    );
+                }
                 let staging_file = profile_dir.join("datapacks_global").join(&safe_filename);
                 download_verified_batch(
                     client,

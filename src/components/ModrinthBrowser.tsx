@@ -735,7 +735,8 @@ export const ModrinthBrowser: React.FC<Props> = ({
                       transition={PRESS_TRANSITION}
                       disabled={
                         Boolean(installingId) || selectedAction?.disabled ||
-                        (kind !== "modpack" && !selectedProfileId)
+                        (kind !== "modpack" && !selectedProfileId) ||
+                        (kind === "datapack" && datapackMode === "specific" && chosenWorlds.length === 0)
                       }
                       onClick={() => void handleConfirmModal()}
                       className="px-4 py-2 rounded-xl text-xs font-semibold bg-fg text-bg disabled:opacity-45"
