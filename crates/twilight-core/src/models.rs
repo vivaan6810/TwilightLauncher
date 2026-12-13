@@ -19,8 +19,9 @@ impl Default for WindowLaunchAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MonotoneTheme {
+    /// `light` is accepted so state files written before 1.3.3 still load.
+    #[serde(alias = "light")]
     Dark,
-    Light,
     Oled,
 }
 

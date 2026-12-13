@@ -4,7 +4,7 @@ export type WindowLaunchAction =
   | "minimize_to_tray"
   | "close";
 
-export type MonotoneTheme = "dark" | "light" | "oled";
+export type MonotoneTheme = "dark" | "oled";
 
 export type ModLoaderKind = "none" | "fabric" | "quilt" | "neoforge" | "forge";
 

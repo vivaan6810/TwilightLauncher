@@ -33,7 +33,7 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
       <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Backgrounds</h3>
       <div className="space-y-4 rounded-2xl bg-surface p-5">
         <div role="group" aria-label="Background mode" className="flex flex-wrap gap-2">
-          {(["dark", "light", "oled", "custom"] as const).map(value =>
+          {(["dark", "oled", "custom"] as const).map(value =>
             <button key={value} type="button" disabled={busy} aria-pressed={mode === value}
               className="rounded-lg border border-border px-3 py-2 text-xs aria-pressed:border-accent aria-pressed:bg-elevated"
               onClick={async () => {
