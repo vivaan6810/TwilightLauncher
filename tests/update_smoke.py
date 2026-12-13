@@ -24,7 +24,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'can_restore_appimage') return false;
     if (cmd === 'install_update') return new Promise((resolve,reject) => {
       const send = (stage, percent=25) => args.progress.onmessage({stage,total,downloaded:percent*total/100,speed:total/20});
-      attempts.push({ resolve, reject, send, id:args.requestId });
+      attempts.push({ resolve, reject, send, id:args.requestId, version:args.version });
       send('downloading');
     });
     if (cmd === 'cancel_update') {
@@ -82,6 +82,7 @@ with sync_playwright() as pw:
     assert page.evaluate("attempts.length") == 2
     click("Download update")
     page.wait_for_function("attempts.length === 3")
+    assert page.evaluate("attempts.map(a => a.version)") == ["1.4.0", "1.4.0", "1.4.1"]
     page.evaluate("attempts[2].send('verifying',100)")
     expect(dialog).to_contain_text("Verifying SHA-256")
     expect(page.get_by_role('button', name='Cancel download')).to_have_count(0)
@@ -95,12 +96,20 @@ with sync_playwright() as pw:
     page.evaluate("window.release=null; window.dispatchEvent(new Event('twilight:check-update'))")
     expect(dialog).to_contain_text("No newer compatible release")
     page.reload()
+    page.clock.install()
     page.evaluate("window.slow=true")
     page.add_script_tag(content=script)
     expect(page.get_by_text("Loading launcher")).to_be_visible()
-    expect(page.get_by_role("button", name="Notifications")).to_be_visible()
     expect(dialog).to_have_count(0)
+    # Just before the 1.2s startup minimum the check is still pending, so the
+    # loading screen must remain and no dialog may appear.
+    page.clock.fast_forward(1199)
+    expect(page.get_by_text("Loading launcher")).to_be_visible()
+    expect(dialog).to_have_count(0)
+    # Finishing the check early must not dismiss loading before 1.2s elapses.
     page.evaluate("finishCheck()")
+    expect(dialog).to_have_count(0)
+    page.clock.fast_forward(1)
     expect(dialog).to_be_visible()
     assert page.evaluate("checks === 1 && attempts.length === 0")
     browser.close()

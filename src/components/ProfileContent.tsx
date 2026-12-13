@@ -17,10 +17,10 @@ type Choice = { id: string; label: string; channel: string; hash: string };
 type Row = { title: string; icon: string | null; version: string; update: Choice | null };
 type Rows = Record<string, Row>;
 // Reuse a recent match only for an unchanged inventory in this profile and world.
-const recent = new Map<string, { rows: Rows; at: number }>();
-function remember(key: string, rows: Rows) {
+const recent = new Map<string, { rows: Rows; fingerprint: string; at: number }>();
+function remember(key: string, rows: Rows, fingerprint: string) {
   recent.delete(key);
-  recent.set(key, { rows, at: Date.now() });
+  recent.set(key, { rows, fingerprint, at: Date.now() });
   if (recent.size > 12) recent.delete(recent.keys().next().value!);
 }
 type Target = Choice & { name: string };
@@ -83,14 +83,23 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
     const cached = recent.get(key);
     if (!manual && cached) {
       setRows(cached.rows);
-      if (Date.now() - cached.at < 60000) return cached.rows;
+      if (Date.now() - cached.at < 60000) {
+        // Reuse a fresh match only if the file contents are unchanged.
+        const fingerprint = await invoke<string>("content_fingerprint", args).catch(() => null);
+        if (fingerprint === cached.fingerprint) return cached.rows;
+      }
     }
-    const result = await invoke<Rows>("check_content_updates", args);
+    const { rows, fingerprint } = await invoke<{ rows: Rows; fingerprint: string }>("check_content_updates", args);
     if (id === revision.current) {
-      remember(key, result);
-      setRows(result);
+      // The profile may have changed while the lookup ran (e.g. in another
+      // window). Only show and cache results for the inventory still on disk.
+      const current = await read().catch(() => null);
+      if (!current || inventoryKey(current) === key) {
+        remember(key, rows, fingerprint);
+        setRows(rows);
+      }
     }
-    return result;
+    return rows;
   }
 
   useEffect(() => {
@@ -111,19 +120,21 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       fallback = window.setTimeout(() => {
         if (id === revision.current) setLoading(false);
       }, 600);
-      if (!desktop || !items.some(manageable)) return;
+      if (!desktop || !online || !items.some(manageable)) return;
       if (running) {
         setRows(recent.get(inventoryKey(items))?.rows ?? {});
         return;
       }
-      await identify(items, id).catch(() => {});
+      await identify(items, id).catch(cause => {
+        if (id === revision.current) setError("Could not check Modrinth for updates. Local files are still available. " + String(cause));
+      });
     }).catch(cause => { if (id === revision.current) setError(String(cause)); })
       .finally(() => {
         clearTimeout(fallback);
         if (id === revision.current) setLoading(false);
       });
     return () => { revision.current++; clearTimeout(fallback); };
-  }, [profile.id, profile.loader, profile.mc_version, folder, running]);
+  }, [profile.id, profile.loader, profile.mc_version, folder, running, online]);
 
   async function run(label: string, action: () => Promise<string>, task?: string) {
     if (busy || running) return;
@@ -189,7 +200,10 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       showDetails("");
       const items = await read();
       setEntries(items);
-      if (desktop && !Object.keys(rows).length && items.some(manageable)) void identify(items, id).catch(() => {});
+      if (desktop && !Object.keys(rows).length && items.some(manageable))
+        void identify(items, id).catch(cause => {
+          if (id === revision.current) setError("Could not check Modrinth for updates. Local files are still available. " + String(cause));
+        });
       setRows(previous => {
         const next = { ...previous };
         for (const name of files) {

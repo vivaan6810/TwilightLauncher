@@ -79,10 +79,13 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
     notifications.dismiss("update-check");
     try {
       if (forRestore) {
-        const [available, state] = await Promise.all([invoke<boolean>("can_restore_appimage"), LauncherBridge.getState()]);
+        const [available, state] = await Promise.all([
+          invoke<boolean>("can_restore_appimage"),
+          LauncherBridge.getState().catch(() => null),
+        ]);
         if (id !== revision.current) return;
         setCanRestore(available);
-        setKeychainAccounts(state.accounts.some(account => account.secrets_in_keychain));
+        setKeychainAccounts(state?.accounts.some(account => account.secrets_in_keychain) ?? false);
         if (!available) setMessage("The previous version backup is no longer available.");
         return;
       }
@@ -184,17 +187,17 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
       }
       if (result === "cancelled") {
         setMessage("Download cancelled. You can start again.");
-        notify("Launcher download cancelled.", { label: "Retry", run: () => check(false, true, release?.version) }, { id: "updater", quiet: !!dialog.current });
+        notify("Launcher download cancelled.", { label: "Retry", run: () => check(false, true, release?.version) }, { id: "updater", quiet: !!dialog.current?.open });
         return;
       }
       setDone(results[result]);
-      notify(results[result], undefined, { id: "updater", quiet: !!dialog.current });
+      notify(results[result], undefined, { id: "updater", quiet: !!dialog.current?.open });
       setCanRestore(await invoke<boolean>("can_restore_appimage").catch(() => false));
     } catch (cause) {
       const summary = release ? "Update failed · " + stages[stage] : "Could not restore the previous version.";
       setError(summary + "\n" + String(cause));
       notify(summary, { label: "Retry", run: () => check(!release, true, release?.version) },
-        { id: "updater", persistent: true, quiet: !!dialog.current });
+        { id: "updater", persistent: true, quiet: !!dialog.current?.open });
     } finally {
       request.current = "";
       setProgress(undefined);

@@ -8,6 +8,10 @@ import type { Profile } from "../types/launcher";
 type Shelf = { favorite?: boolean; hidden?: boolean; group?: string };
 type Shelves = Record<string, Shelf>;
 const key = "twilight.library.organization.v1";
+// Records the last operation that changed each profile field, so Undo can tell
+// whether a newer change happened even if the value was later restored.
+const touched = new Map<string, number>();
+let serial = 0;
 const folders = ["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-xs hover:bg-elevated disabled:opacity-50";
 
@@ -58,6 +62,8 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         for (const p of selected) next[p.id] = { ...next[p.id], ...change };
         localStorage.setItem(key, JSON.stringify(next));
         setShelves(next);
+        const op = ++serial;
+        for (const p of selected) for (const field of fields) touched.set(p.id + ":" + field, op);
         const id = crypto.randomUUID();
         let used = false;
         const verb = "hidden" in change ? (change.hidden ? "Hid" : "Unhid") :
@@ -66,13 +72,16 @@ export function InstanceLibrary({ profiles, refresh, children }: {
           label: "Undo", run: () => navigator.locks.request(key, () => {
             if (used) return;
             const current = loadShelves();
-            if (before.some(p => fields.some(field => current[p.id]?.[field] !== change[field]))) {
+            if (before.some(p => fields.some(field => current[p.id]?.[field] !== change[field] ||
+              (touched.get(p.id + ":" + field) ?? 0) > op))) {
               throw new Error("These profiles have changed since then. Kept the newer changes.");
             }
             for (const p of before) {
               const original = Object.fromEntries(fields.map(field => [field, p.shelf[field]]));
               current[p.id] = { ...current[p.id], ...original };
             }
+            const undoOp = ++serial;
+            for (const p of before) for (const field of fields) touched.set(p.id + ":" + field, undoOp);
             localStorage.setItem(key, JSON.stringify(current));
             used = true;
             notifications.dismiss(id);

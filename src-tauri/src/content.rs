@@ -1,6 +1,8 @@
 use crate::{reserve_profile, snapshot_profile, AppContext};
 use tauri::State;
-use twilight_core::modrinth::content::{BrowserEntry, Choice, Edit, Folder, Row, Selection};
+use twilight_core::modrinth::content::{
+    BrowserEntry, CheckResult, Choice, Edit, Folder, Selection,
+};
 
 pub(crate) fn recover(ctx: &AppContext, profile_id: &str) -> Result<(), String> {
     let root = ctx
@@ -55,7 +57,7 @@ pub async fn check_content_updates(
     ctx: State<'_, AppContext>,
     profile_id: String,
     folder: String,
-) -> Result<std::collections::HashMap<String, Row>, String> {
+) -> Result<CheckResult, String> {
     let _lifecycle = ctx.activity_guard()?;
     let inventory = {
         let _activity = reserve_profile(&ctx, &profile_id)?;
@@ -64,9 +66,29 @@ pub async fn check_content_updates(
             .await
             .map_err(|e| e.to_string())?
     };
-    inventory.check(&ctx.http)
+    let rows = inventory
+        .check(&ctx.http)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(CheckResult {
+        rows,
+        fingerprint: inventory.fingerprint(),
+    })
+}
+
+#[tauri::command]
+pub async fn content_fingerprint(
+    ctx: State<'_, AppContext>,
+    profile_id: String,
+    folder: String,
+) -> Result<String, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let inventory = open(&ctx, &profile_id, &folder)?
+        .browser_inventory()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(inventory.fingerprint())
 }
 
 #[tauri::command]

@@ -18,13 +18,17 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
     .map(name => ({name,relative_path:name,size_bytes:2048}));
   if (cmd === "edit_content") {
     mods = mods.flatMap(name => !args.names.includes(name) ? [name] :
-      args.action === "remove" ? [] : [args.action === "disable" ? name+".disabled" : name.slice(0,-9)]);
+      args.action === "remove" ? [] : [args.action === "disable" ? name+".disabled" :
+        name.endsWith(".disabled") ? name.slice(0,-9) : name]);
     return;
   }
   if (cmd === "content_versions") return [choice];
-  if (cmd === "check_content_updates") return Object.fromEntries(
-    (args.folder === "mods" ? mods : ["pack.zip"]).map(name =>
-      [name, {title:"Fabric API " + name,icon:"https://cdn.modrinth.com/icon.png",version:"1.0",update:choice}]));
+  if (cmd === "content_fingerprint") return (args.folder === "mods" ? mods : ["pack.zip"]).join(",");
+  if (cmd === "check_content_updates") {
+    const files = args.folder === "mods" ? mods : ["pack.zip"];
+    return {rows: Object.fromEntries(files.map(name =>
+      [name, {title:"Fabric API " + name,icon:"https://cdn.modrinth.com/icon.png",version:"1.0",update:choice}])), fingerprint: files.join(",")};
+  }
   if (cmd === "apply_content_updates") return args.selections.length;
   throw Error(cmd);
 }};
@@ -63,7 +67,7 @@ with sync_playwright() as pw:
     click("Confirm")
     expect(page.get_by_text("Updated 2 files.")).to_be_visible()
     assert page.evaluate("window.notice") == "Test · Updated 2 files."
-    assert len(updates()[0]["selections"]) == 2
+    assert sorted(s["name"] for s in updates()[0]["selections"]) == ["first.jar", "second.jar"]
     click("Change version of first.jar")
     page.get_by_label("Compatible version").select_option("new")
     click("Confirm")
