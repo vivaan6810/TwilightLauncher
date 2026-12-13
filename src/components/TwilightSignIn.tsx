@@ -3,9 +3,14 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop } from "../lib/bridge";
 import type { LauncherStateSnapshot } from "../types/launcher";
 
-export function TwilightSignIn({ label = "Sign in with Microsoft", onAccount }: {
+// Sizes are whole class strings so a caller never has to fight the base padding
+// with Tailwind's generated order.
+const sizes = { default: "px-4 py-2", large: "px-6 py-3" } as const;
+
+export function TwilightSignIn({ label = "Sign in with Microsoft", onAccount, size = "default" }: {
   label?: string;
   onAccount: (state: LauncherStateSnapshot) => void;
+  size?: keyof typeof sizes;
 }) {
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState<{ code: string; url: string } | null>(null);
@@ -47,7 +52,7 @@ export function TwilightSignIn({ label = "Sign in with Microsoft", onAccount }: 
 
   return <div className="space-y-2">
     <button type="button" disabled={!isTauriDesktop() || busy} onClick={() => void signIn()}
-      className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-accent-fg disabled:opacity-50">{busy ? "Signing in…" : label}</button>
+      className={`rounded-xl bg-accent text-sm font-semibold text-accent-fg disabled:opacity-50 ${sizes[size]}`}>{busy ? "Signing in…" : label}</button>
     {prompt && <div className="space-y-2 rounded-xl bg-elevated p-3">
       <p className="text-xs">Enter this code in your browser.</p>
       <code className="select-all text-lg font-semibold">{prompt.code}</code>
