@@ -213,8 +213,14 @@
   transition: none !important;
 }
 
-/* A minimised or hidden window has no reason to animate particles. */
+/* A minimised or hidden window has no reason to animate anything: the weather
+   layer stays out of the tree and every other animation pauses where it is. */
 :root[data-window-hidden] .weather { display: none; }
+:root[data-window-hidden] *,
+:root[data-window-hidden] *::before,
+:root[data-window-hidden] *::after {
+  animation-play-state: paused !important;
+}
 
 .weather-particle {
   position: absolute;

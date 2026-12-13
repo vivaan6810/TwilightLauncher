@@ -133,13 +133,16 @@ impl Session {
     pub fn entered(&mut self, kind: &str, name: &str, now: i64) {
         let name: String = name.chars().take(256).collect();
         if name.is_empty() || (kind != "world" && kind != "server") { return; }
+        // Read before borrowing the last visit: the placeholder is only ever first.
+        let sole_visit = self.visits.len() == 1;
         let Some(last) = self.visits.last_mut() else { return; };
         let now = now.max(last.start);
-        if last.kind == "other" && last.end <= last.start {
-            // Nothing has happened yet: this replaces the placeholder.
+        if sole_visit && last.kind == "other" {
+            // The session still holds nothing but the placeholder. Periodic
+            // checkpoints may already have advanced its end, so name it instead
+            // of appending: the whole session belongs to this destination.
             last.kind = kind.into();
             last.name = name;
-            last.end = last.start;
             return;
         }
         if last.kind == kind && last.name == name {

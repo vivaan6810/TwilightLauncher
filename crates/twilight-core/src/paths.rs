@@ -138,20 +138,29 @@ impl LauncherPaths {
     /// that actually holds a world.
     pub fn saves_dir(&self, profile_id: &str) -> Result<PathBuf> {
         let home = self.profile_dir(profile_id)?;
-        let shared = self.root.join("horizon-runtime").join("shared");
         let plain = home.join("saves");
-        if has_world(&plain) {
-            return Ok(plain);
-        }
         let named = [
             home.join("instances").join("horizon").join("saves"),
             home.join("horizon").join("saves"),
-            shared.join("instances").join("horizon").join("saves"),
         ];
+        // A populated folder always wins, so an empty instance folder left over
+        // from an earlier run cannot hide the worlds the player actually has.
+        if has_world(&plain) {
+            return Ok(plain);
+        }
+        if let Some(dir) = named.iter().find(|dir| has_world(dir.as_path())) {
+            return Ok(dir.clone());
+        }
+        // Nothing played yet: keep using the folder that already exists instead
+        // of creating a second one — the profile's own folder first, and never
+        // another profile's worlds (`horizon-runtime/shared/`).
+        if plain.is_dir() {
+            return Ok(plain);
+        }
         if let Some(dir) = named.into_iter().find(|dir| dir.is_dir()) {
             return Ok(dir);
         }
-        if let Some(dir) = find_worlds(&home, 3).or_else(|| find_worlds(&shared, 3)) {
+        if let Some(dir) = find_worlds(&home, 3) {
             return Ok(dir);
         }
         Ok(plain)
@@ -291,9 +300,11 @@ mod profile_tests {
         assert_eq!(paths.saves_dir("demo")?, home.join("saves"));
         let nested = home.join("instances/horizon/saves");
         std::fs::create_dir_all(nested.join("Twilight Survival"))?;
-        assert_eq!(paths.saves_dir("demo")?, nested, "an instance folder wins over an empty saves");
+        // Neither folder holds a world yet, so keep the profile's own folder: an
+        // empty instance folder must not hide the worlds a later run writes.
+        assert_eq!(paths.saves_dir("demo")?, home.join("saves"));
         std::fs::write(nested.join("Twilight Survival/level.dat"), b"world")?;
-        assert_eq!(paths.saves_dir("demo")?, nested);
+        assert_eq!(paths.saves_dir("demo")?, nested, "the populated folder wins");
 
         // A Java profile keeps its own worlds even when a game folder exists.
         let java = paths.profile_dir("java")?;

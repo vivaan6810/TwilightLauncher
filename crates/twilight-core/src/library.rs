@@ -196,9 +196,20 @@ pub fn sync_options(paths: &LauncherPaths, source: &str, target: &str) -> Result
 }
 
 pub fn transfer_worlds(paths: &LauncherPaths, source: &Profile, target: &Profile) -> Result<()> {
-    let worlds = checked_root(paths, &source.id)?.join("saves");
+    // The instance folders must still be real folders inside `instances/`.
+    checked_root(paths, &source.id)?;
+    checked_root(paths, &target.id)?;
+    // Rust Edition keeps its worlds in Horizon's instance folder, so resolve the
+    // saves folders instead of assuming `<profile>/saves`: a version switch used
+    // to copy no worlds at all for a Rust Edition profile.
+    let worlds = paths.saves_dir(&source.id)?;
+    ensure!(worlds.is_dir(), "This profile has no worlds folder to transfer");
     ensure!(worlds.canonicalize()? == worlds, "Linked saves directory");
-    let destination = checked_root(paths, &target.id)?.join("saves");
+    let destination = paths.saves_dir(&target.id)?;
+    if !destination.exists() {
+        fs::create_dir_all(&destination)?;
+    }
+    ensure!(destination.canonicalize()? == destination, "Linked saves directory");
     for entry in fs::read_dir(worlds)? {
         let entry = entry?;
         ensure!(!entry.file_type()?.is_symlink(), "Linked world folder");
@@ -252,6 +263,23 @@ mod instance_tool_tests {
         sync_options(&paths, "source", "target")?;
         let result = fs::read_to_string(target.join("options.txt"))?;
         assert_eq!(result, "version:200\nmod:local\nkey_key.jump:key.keyboard.r\nresourcePacks:[\"a\",\"b\"]\n");
+        Ok(())
+    }
+
+    #[test]
+    fn switching_carries_rust_edition_worlds_from_the_instance_folder() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().into())?;
+        let (source, target) = (Profile::default(), Profile::default());
+        let home = paths.ensure_profile_layout(&source.id)?;
+        let world = home.join("instances/horizon/saves/Twilight Survival");
+        fs::create_dir_all(&world)?;
+        fs::write(world.join("level.dat"), b"world")?;
+        transfer_worlds(&paths, &source, &target)?;
+        assert_eq!(
+            fs::read(paths.saves_dir(&target.id)?.join("Twilight Survival/level.dat"))?,
+            b"world"
+        );
         Ok(())
     }
 

@@ -451,6 +451,10 @@ pub fn sync_global_datapacks_to_worlds(profile_dir: &Path, saves_dir: &Path) -> 
             let dp_dir = world_path.join("datapacks");
             if dp_dir.is_symlink() { continue; }
             std::fs::create_dir_all(&dp_dir)?;
+            // Belt and braces: `create_dir_all` and `copy` follow links, so a
+            // world folder could otherwise push the pack outside itself.
+            let world_real = world_path.canonicalize()?;
+            if !dp_dir.canonicalize()?.starts_with(&world_real) { continue; }
             for pack in &staged {
                 if let Some(name) = pack.file_name() {
                     let target = dp_dir.join(name);

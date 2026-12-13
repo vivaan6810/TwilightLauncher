@@ -77,10 +77,11 @@ where
     L: Fn(String) + Send + Sync + 'static,
 {
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
+    let saves = paths.saves_dir(&profile.id)?;
 
     if let Some(world) = world {
         anyhow::ensure!(
-            crate::library::world_timestamp(&paths.saves_dir(&profile.id)?, world).is_some(),
+            crate::library::world_timestamp(&saves, world).is_some(),
             "World is no longer available"
         );
     }
@@ -88,6 +89,12 @@ where
     if let Some(address) = server {
         anyhow::ensure!(world.is_none() && crate::recent::valid_address(address), "Invalid server address");
     }
+
+    // 2. Sync global "All Worlds" datapacks into any newly created world folders.
+    //    Both editions need it: a world created after the pack was staged — even
+    //    one opened from Horizon's own menus — must still receive the pack.
+    let _ = sync_global_datapacks_to_worlds(&profile_dir, &saves);
+
     if profile.horizon {
         crate::horizon::ensure_helper(client, paths, &on_log_line).await?;
         let linked = account.filter(|account| account.id.starts_with(crate::horizon::LINKED_ACCOUNT_PREFIX));
@@ -95,9 +102,6 @@ where
             linked.map(|account| account.uuid.as_str()), stop, on_progress, on_log_line).await;
     }
     let account = account.context("No active Minecraft account")?;
-
-    // 2. Sync global "All Worlds" datapacks into any newly created world folders
-    let _ = sync_global_datapacks_to_worlds(&profile_dir, &paths.saves_dir(&profile.id)?);
 
     // 3. Auto-update / resolve Mod Loader version if configured
     on_progress("Checking Mod Loader metadata...".to_string(), 0.12);
@@ -361,7 +365,7 @@ pub(crate) async fn track_game(
     // (no log, or a world chosen before the log began), attribute it to the world
     // whose save was actually touched.
     if read_game_log {
-        if let Some(path) = game_log(paths, profile_id) {
+        if let Some(path) = game_log(paths, profile_id, wall_start) {
             replay_log(&path, wall_start, |line, at| {
                 if let Ok(mut session) = activity.lock() {
                     session.observe(line, at);
@@ -369,7 +373,13 @@ pub(crate) async fn track_game(
             });
         }
     }
-    attribute_played_world(paths, profile_id, wall_start, &activity, now());
+    if let Err(error) = attribute_played_world(paths, profile_id, wall_start, &activity, now()) {
+        // The playtime is already recorded; only the world name is missing. Say so
+        // instead of leaving the session silently unattributed.
+        let line = format!("Could not tell which world was played: {error}");
+        eprintln!("{line}");
+        on_log_line(line);
+    }
     if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
         eprintln!("Could not save final playtime: {error}");
     }
@@ -378,7 +388,7 @@ pub(crate) async fn track_game(
 
 /// The game's own log for a profile: `latest.log` next to the saves in Horizon's
 /// instance folder, or in the profile's `logs/` when the game home is the profile.
-fn game_log(paths: &LauncherPaths, profile_id: &str) -> Option<PathBuf> {
+fn game_log(paths: &LauncherPaths, profile_id: &str, since: i64) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(saves) = paths.saves_dir(profile_id) {
         if let Some(game_dir) = saves.parent() {
@@ -388,7 +398,21 @@ fn game_log(paths: &LauncherPaths, profile_id: &str) -> Option<PathBuf> {
     if let Ok(home) = paths.profile_dir(profile_id) {
         candidates.push(home.join("logs").join("latest.log"));
     }
-    candidates.into_iter().find(|path| path.is_file())
+    // A log the previous run left behind is not this session's: replaying it would
+    // report worlds and servers the player never opened now.
+    candidates.into_iter().find(|path| written_since(path, since))
+}
+
+/// True when `path` was written at or after `since` (a unix second), so a stale
+/// file from an earlier run cannot be mistaken for this session's.
+fn written_since(path: &Path, since: i64) -> bool {
+    path.is_file()
+        && path
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|age| age.as_secs() as i64 >= since)
 }
 
 /// The second of a Minecraft log line, from its `[HH:MM:SS]` prefix.
@@ -445,23 +469,24 @@ fn attribute_played_world(
     since: i64,
     activity: &std::sync::Mutex<crate::activity::Session>,
     now: i64,
-) {
-    let Ok(saves) = paths.saves_dir(profile_id) else { return };
-    let Ok(entries) = std::fs::read_dir(&saves) else { return };
-    // A second of slack: the file clock and ours are not the same clock.
-    let since = since.saturating_sub(60);
+) -> anyhow::Result<Option<String>> {
+    let saves = paths.saves_dir(profile_id)?;
+    let entries = std::fs::read_dir(&saves).with_context(|| {
+        format!("Could not read the worlds in {}", saves.display())
+    })?;
     let mut newest: Option<(String, i64)> = None;
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         let Ok(name) = entry.file_name().into_string() else { continue };
-        let stamp = entry.path().join("level.dat").metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|since| since.as_secs() as i64);
-        let Some(stamp) = stamp else { continue };
+        // Only a save the game touched *during* this session counts. A world
+        // played yesterday — even one second before launch — did not gain this
+        // playtime, so it must not take the session's minutes.
+        let Ok(meta) = entry.path().join("level.dat").metadata() else { continue };
+        let Ok(modified) = meta.modified() else { continue };
+        let Ok(age) = modified.duration_since(std::time::UNIX_EPOCH) else { continue };
+        let stamp = age.as_secs() as i64;
         if stamp < since {
             continue;
         }
@@ -469,11 +494,13 @@ fn attribute_played_world(
             newest = Some((name, stamp));
         }
     }
-    let Some((name, _)) = newest else { return };
-    let Ok(mut session) = activity.lock() else { return };
-    if session.unidentified() {
-        session.entered("world", &name, now);
+    let Some((name, _)) = newest else { return Ok(None) };
+    let Ok(mut session) = activity.lock() else { return Ok(None) };
+    if !session.unidentified() {
+        return Ok(None);
     }
+    session.entered("world", &name, now);
+    Ok(Some(name))
 }
 
 pub(crate) async fn wait_for_game(
@@ -662,6 +689,22 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     #[test]
+    fn a_save_touched_before_the_session_is_not_attributed() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().into())?;
+        let home = paths.ensure_profile_layout("demo")?;
+        std::fs::create_dir_all(home.join("saves/Home"))?;
+        std::fs::write(home.join("saves/Home/level.dat"), b"world")?;
+        // The session starts later than the save: the player was in the menus,
+        // and the old world must not inherit the time.
+        let started = chrono::Utc::now().timestamp() + 600;
+        let session = Mutex::new(crate::activity::Session::new(root.path(), "demo", started));
+        assert_eq!(attribute_played_world(&paths, "demo", started, &session, started + 60)?, None);
+        assert!(session.lock().unwrap().unidentified(), "the session stays unnamed");
+        Ok(())
+    }
+
+    #[test]
     fn log_lines_carry_their_own_clock() {
         assert_eq!(line_second("[23:59:58] [Render thread/INFO]: x"), Some(86_398));
         assert_eq!(line_second("[00:00:00] [Server thread/INFO]: x"), Some(0));
@@ -674,13 +717,14 @@ mod tests {
         let root = tempfile::tempdir()?;
         let paths = LauncherPaths::from_root(root.path().into())?;
         let home = paths.ensure_profile_layout("demo")?;
-        std::fs::create_dir_all(home.join("saves/Home"))?;
-        std::fs::write(home.join("saves/Home/level.dat"), b"world")?;
         std::fs::create_dir_all(home.join("saves/other"))?;
         let started = chrono::Utc::now().timestamp();
+        // Written after the session began, so it is the world that was played.
+        std::fs::create_dir_all(home.join("saves/Home"))?;
+        std::fs::write(home.join("saves/Home/level.dat"), b"world")?;
         let session = Mutex::new(crate::activity::Session::new(root.path(), "demo", started));
-        // The save is newer than the session, so it is the world that was played.
-        attribute_played_world(&paths, "demo", started, &session, started + 60);
+        let named = attribute_played_world(&paths, "demo", started, &session, started + 60)?;
+        assert_eq!(named.as_deref(), Some("Home"));
         let mut guard = session.lock().unwrap();
         guard.checkpoint(started + 60)?;
         drop(guard);
