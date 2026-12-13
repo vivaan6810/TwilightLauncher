@@ -310,17 +310,22 @@ fn delete_profile(
         return Err("Profile not found".into());
     }
     let prof_dir = ctx.paths.profile_dir(&profile_id).map_err(|e| e.to_string())?;
-    match std::fs::remove_dir_all(prof_dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-        _ => {}
-    }
     let mut next = guard.clone();
     next.profiles.retain(|p| p.id != profile_id);
     for profile in &mut next.profiles {
         if profile.settings_source.as_ref() == Some(&profile_id) { profile.settings_source = None; }
     }
+    // Commit the deletion before touching the disk: if the state file cannot be
+    // written the profile must stay usable, and a leftover folder is better than
+    // an entry whose folder is already gone.
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *guard = next;
+    match std::fs::remove_dir_all(&prof_dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("[profiles] removed from the library, but {} was left behind: {e}", prof_dir.display());
+        }
+        _ => {}
+    }
     Ok(guard.profiles.clone())
 }
 

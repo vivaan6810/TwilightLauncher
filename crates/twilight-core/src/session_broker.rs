@@ -27,6 +27,26 @@ fn decode_chunked(mut body: &[u8]) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// The reason phrase for an upstream status. The numeric code is what authlib reads;
+/// sending "OK" beside every error only makes the local traffic confusing to debug.
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "Status",
+    }
+}
+
 pub struct VaultedSession {
     /// Random placeholder token given to `--accessToken` so the real token never enters JVM memory
     pub placeholder_token: String,
@@ -146,7 +166,8 @@ pub async fn spawn_token_vault_broker(
                             if let Ok(resp) = upstream {
                                 let status = resp.status().as_u16();
                                 let header = format!(
-                                    "HTTP/1.1 {status} OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                    "HTTP/1.1 {status} {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                    reason(status)
                                 );
                                 let _ = stream.write_all(header.as_bytes()).await;
                             } else {
@@ -167,7 +188,8 @@ pub async fn spawn_token_vault_broker(
                     };
                     if let Ok((status, bytes)) = profile.await {
                         let header = format!(
-                            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            reason(status),
                             bytes.len()
                         );
                         let _ = stream.write_all(header.as_bytes()).await;

@@ -181,8 +181,8 @@ impl Default for Profile {
             last_played: None,
             total_playtime_secs: 0,
             horizon: false,
-        horizon_native: false,
-        linked_modpack_id: None,
+            horizon_native: false,
+            linked_modpack_id: None,
             linked_version_id: None,
             settings_source: None,
         }
