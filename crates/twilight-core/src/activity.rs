@@ -89,7 +89,8 @@ impl Session {
         } else if message.starts_with("Disconnected from")
             || message.starts_with("Lost connection")
             || message.starts_with("Stopping worker threads")
-            || message.contains("All dimensions are saved")
+            || message == "All dimensions are saved"
+            || message == "ThreadedAnvilChunkStorage: All dimensions are saved"
         {
             ("other", "Menu / unidentified")
         } else {
@@ -223,6 +224,21 @@ mod tests {
         session.checkpoint(20)?;
         let records = history(dir.path())?;
         assert_eq!(records.iter().map(|v| v.end - v.start).sum::<i64>(), 10);
+        Ok(())
+    }
+
+    #[test]
+    fn quoting_the_save_marker_in_chat_does_not_end_playtime() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut session = Session::new(dir.path(), "Profile", 10);
+        session.entered("world", "Home", 10);
+        session.observe("[12:00:05] [Render thread/INFO]: [CHAT] <Alex> All dimensions are saved", 15);
+        session.observe("[12:00:20] [Server thread/INFO]: ThreadedAnvilChunkStorage: All dimensions are saved", 30);
+        session.checkpoint(35)?;
+        let visits = history(dir.path())?;
+        assert_eq!(visits.len(), 2);
+        assert_eq!((visits[0].name.as_str(), visits[0].start, visits[0].end), ("Home", 10, 30));
+        assert_eq!((visits[1].kind.as_str(), visits[1].start, visits[1].end), ("other", 30, 35));
         Ok(())
     }
 
