@@ -1,3 +1,4 @@
+import { randomId } from "./randomId";
 /**
  * Serialize a read-modify-write of `localStorage` across windows.
  *
@@ -35,7 +36,7 @@ async function withFallbackLock<T>(
 ): Promise<T> {
   const stampKey = name + ".lock";
   const tokenKey = stampKey + ".token";
-  const token = crypto.randomUUID();
+  const token = randomId();
   // Wait for the current holder to finish, or take over a record a window that
   // was closed mid-write left behind.
   while (Date.now() < deadline) {

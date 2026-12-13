@@ -1,4 +1,15 @@
 {
+  "1.3.7": {
+    "added": [],
+    "changed": [
+      "World backups created at the same time in different preview tabs now both appear in Saves.",
+      "The browser preview can save favorites, offline accounts and world backups over plain HTTP.",
+      "The command palette keeps your selection visible even when profiles or accounts change.",
+      "If adding an offline account fails to save, your original account stays active.",
+      "Account changes in one preview tab no longer undo changes in another."
+    ],
+    "removed": []
+  },
   "1.3.6": {
     "changed": [
       "Rust Edition sessions now name the world or server you picked inside Horizon, so they reach Jump back in and Statistics instead of showing as an unidentified menu session.",

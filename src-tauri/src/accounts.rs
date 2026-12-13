@@ -17,12 +17,14 @@ pub(crate) fn create_offline_account_cmd(
     acct.external_yggdrasil_url = external_yggdrasil_url;
 
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    for a in &mut guard.accounts {
+    let mut next = guard.clone();
+    for a in &mut next.accounts {
         a.active = false;
     }
-    guard.accounts.push(acct);
-    twilight_core::save_state(&ctx.paths, &guard).map_err(CommandError::storage)?;
-    Ok(public_snapshot(guard.clone()))
+    next.accounts.push(acct);
+    twilight_core::save_state(&ctx.paths, &next).map_err(CommandError::storage)?;
+    *guard = next.clone();
+    Ok(public_snapshot(next))
 }
 
 #[tauri::command]

@@ -96,7 +96,10 @@ with sync_playwright() as pw:
     page.evaluate("window.release=null; window.dispatchEvent(new Event('twilight:check-update'))")
     expect(dialog).to_contain_text("No newer compatible release")
     page.reload()
-    page.clock.install()
+    # Freeze time before React schedules the startup timers. Otherwise real time
+    # between assertions also counts toward the 1,200 ms minimum.
+    page.clock.install(time=1700000000)
+    page.clock.pause_at(1700000060)
     page.evaluate("window.slow=true")
     page.add_script_tag(content=script)
     expect(page.get_by_text("Loading launcher")).to_be_visible()
