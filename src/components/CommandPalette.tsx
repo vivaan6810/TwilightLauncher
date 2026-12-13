@@ -13,8 +13,8 @@ import {
 } from "lucide-react";
 import { type Account, type MonotoneTheme, type Profile } from "../types/launcher";
 
-const THEME_ORDER: MonotoneTheme[] = ["dark", "oled"];
-const THEME_NAMES: Record<MonotoneTheme, string> = { dark: "Dark", oled: "OLED" };
+const THEME_ORDER: MonotoneTheme[] = ["dark", "oled", "seasonal"];
+const THEME_NAMES: Record<MonotoneTheme, string> = { dark: "Dark", oled: "OLED", seasonal: "Seasonal" };
 
 interface CommandItem {
   id: string;

@@ -5,7 +5,8 @@ import { LauncherBridge } from "../lib/bridge";
 import type { LauncherStateSnapshot } from "../types/launcher";
 import { TitleBar } from "./TitleBar";
 
-export function AccountWelcome({ onAccount, onSkip }: {
+export function AccountWelcome({ settings, onAccount, onSkip }: {
+  settings: LauncherStateSnapshot["settings"];
   onAccount: (state: LauncherStateSnapshot) => void;
   onSkip: () => void;
 }) {
@@ -16,7 +17,7 @@ export function AccountWelcome({ onAccount, onSkip }: {
 
   return (
     <div className="launcher-shell relative isolate flex h-screen w-screen flex-col overflow-hidden text-fg">
-      <Weather />
+      <Weather settings={settings} />
       <TitleBar />
       <div className="grid flex-1 min-h-0 place-items-center overflow-auto px-5">
         <section className="flex w-full max-w-lg flex-col items-center gap-7 text-center">

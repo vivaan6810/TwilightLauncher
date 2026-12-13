@@ -443,6 +443,265 @@
   to { transform: translate3d(-230px, 640px, 0) rotate(-70deg); opacity: 0; }
 }
 
+/* Keep static scenery when motion is disabled. */
 @media (prefers-reduced-motion: reduce) {
-  .weather { display: none; }
+  .weather > :not(.season-land, .weather-cycle),
+  .weather .weather-pile, .weather .weather-sweeper,
+  .weather .weather-tree::before, .weather .weather-tree::after { display: none; }
 }
+
+.season-land {
+  --sky: #0b142b;
+  --horizon: #607fa4;
+  --glow: #bde4fc24;
+  position: absolute;
+  inset: 0;
+  background: var(--terrain) center / 100% 100%,
+    radial-gradient(ellipse at 78% 26%, var(--glow), transparent 40%),
+    linear-gradient(var(--sky) 10%, var(--horizon) 76%);
+}
+[data-kind="petals"] .season-land { --sky: #24152d; --horizon: #c9919e; --glow: #ffd0dc24; }
+[data-kind="rain"] .season-land { --sky: #0b1e28; --horizon: #547f83; --glow: #c2f2dd24; }
+[data-kind="leaves"] .season-land { --sky: #291c2b; --horizon: #c68154; --glow: #ffcf8f24; }
+.season-land::before {
+  content: "";
+  position: absolute;
+  left: 77%;
+  top: 19%;
+  width: min(6vw, 86px);
+  aspect-ratio: 1;
+  background: #fff3cf;
+  clip-path: polygon(25% 0,75% 0,75% 8%,90% 8%,90% 25%,100% 25%,100% 75%,90% 75%,90% 92%,75% 92%,75% 100%,25% 100%,25% 92%,10% 92%,10% 75%,0 75%,0 25%,10% 25%,10% 8%,25% 8%);
+}
+.season-land::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #060d1cc9, transparent 70%), rgb(0 0 0 / .18);
+}
+.weather-cycle { --house: min(144px, 32vw); --edge: 12px; }
+.weather-tree, .weather-cottage {
+  position: absolute;
+  right: var(--edge);
+  bottom: 0;
+  width: var(--house);
+  background-size: 100% 100%;
+}
+.weather-cottage { aspect-ratio: 32 / 23; }
+.weather-cycle[data-tree] .weather-cottage { right: calc(var(--edge) + var(--house) * .8); }
+.weather-tree { aspect-ratio: 1; }
+.weather-tree[data-bloom]::before, .weather-tree[data-bloom]::after {
+  content: "";
+  position: absolute;
+  left: 72%;
+  top: 44%;
+  width: 2.1%;
+  height: 1.5%;
+  background: #ffc1d7;
+  box-shadow: -.18em .45em #ee8fae, .95em -.6em #ffdae0;
+  border-radius: 65% 0;
+  animation: blossom-down 6s ease-in infinite;
+}
+.weather-tree[data-bloom]::after { left: 32%; animation-delay: -3s; }
+@keyframes blossom-down {
+  0% { transform: translate(0,0); opacity: 0; }
+  12% { opacity: 1; }
+  45% { transform: translate(-110%,850%) rotate(130deg); }
+  85% { opacity: .9; }
+  100% { transform: translate(-720%,3700%) rotate(390deg); opacity: 0; }
+}
+
+.weather-cycle {
+  --cycle: 260s;
+  /* The tool meets the base first. The upper bank falls away ahead of it. */
+  --uncleared: polygon(30px 0, 110% 0, 110% 100%, -2px 100%, -3px 72%, -4px 54%, 0 39%, 8px 23%, 17px 15%);
+  --cleared: polygon(calc(100% + 30px) 0, 110% 0, 110% 100%, calc(100% - 2px) 100%, calc(100% - 3px) 72%, calc(100% - 4px) 54%, 100% 39%, calc(100% + 8px) 23%, calc(100% + 17px) 15%);
+  --pile-current: var(--pile-max);
+  position: absolute;
+  inset: auto 0 0;
+  height: 70px;
+  pointer-events: none;
+}
+.weather[data-kind="snow"] { --pile-max: 25px; --tool: #c9deef; --bank: 219 233 247; }
+.weather[data-kind="leaves"] { --pile-max: 44px; --tool: #d2ac70; --bank: 176 115 52; }
+.weather[data-kind="petals"] { --pile-max: 14px; --tool: #f4b8c9; }
+.weather[data-kind="rain"] { --pile-max: 18px; --tool: #89bfd5; }
+
+/* Both tracks span -10vw to 110vw, with the blade tip riding the clip edge. */
+.weather-pile, .weather-sweeper {
+  position: absolute;
+  bottom: 0;
+  animation: gather-and-clear var(--cycle) linear var(--phase) infinite;
+}
+.weather-pile { inset-inline: 0; margin-inline: -10vw; height: var(--pile-current); }
+@keyframes gather-and-clear {
+  0% { height: 0; clip-path: var(--uncleared); }
+  78% { height: var(--pile-current); }
+  81% { clip-path: var(--uncleared); }
+  82% { height: var(--pile-current); }
+  96% { height: var(--pile-current); clip-path: var(--cleared); }
+  96.01%, 100% { height: 0; clip-path: var(--cleared); }
+}
+[data-kind="snow"] .weather-pile {
+  background: linear-gradient(to top, rgb(235 240 245 / .55), transparent);
+  box-shadow: inset 0 -4px 6px -4px rgb(62 92 123 / .65);
+}
+.weather[data-kind="snow"] .weather-pile::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 53% 80% at 50% 102%, rgb(var(--bank) / .23) 86%, transparent 100%) 0 0 / 173px 100%,
+    radial-gradient(ellipse 54% 67% at 50% 100%, rgb(var(--bank) / .21) 85%, transparent 100%) 71px 0 / 227px 100%,
+    radial-gradient(ellipse 53% 48% at 50% 100%, rgb(var(--bank) / .22) 87%, transparent 100%) 32px 0 / 103px 100%;
+}
+.weather:is([data-kind="leaves"], [data-kind="petals"]) .weather-pile {
+  background-size: 384px var(--pile-max);
+  background-repeat: repeat-x;
+  background-position: bottom;
+}
+.weather-cycle[data-idle] .weather-pile { animation-name: settle; }
+@keyframes settle {
+  0% { height: 0; }
+  78%, 96% { height: var(--pile-current); opacity: 1; }
+  100% { height: var(--pile-current); opacity: 0; }
+}
+[data-kind="rain"] .weather-pile {
+  background: linear-gradient(to top, rgb(150 190 210 / .28) 40%, rgb(150 190 210 / .07));
+  border-radius: 0 0 50% 50% / 0 0 22% 22%;
+}
+[data-kind="rain"] .weather-pile::before, [data-kind="rain"] .weather-pile::after {
+  content: "";
+  position: absolute;
+  left: 26%;
+  bottom: 23%;
+  width: 42px;
+  height: 6px;
+  border: 1px solid var(--tool);
+  border-radius: 50%;
+  animation: puddle-ring 1.9s ease-in-out infinite;
+}
+[data-kind="rain"] .weather-pile::after { left: 72%; bottom: 40%; width: 28px; animation-delay: -.95s; }
+@keyframes puddle-ring {
+  0% { transform: scale(.9); opacity: 0; }
+  38% { opacity: .65; }
+  100% { transform: scale(1.05); opacity: 0; }
+}
+.weather-sweeper { left: -40px; width: 40px; height: 25px; color: var(--tool); animation-name: sweep; }
+@keyframes sweep {
+  0%, 80% { opacity: 0; transform: translateX(-10vw); }
+  81% { opacity: 1; transform: translateX(-10vw); }
+  96% { opacity: 1; transform: translateX(110vw); }
+  97%, 100% { opacity: 0; transform: translateX(110vw); }
+}
+.weather-sweeper svg { overflow: visible; }
+.weather-sweeper .wheel { fill: var(--tw-bg); stroke: var(--tw-fg); stroke-opacity: .2; }
+.weather-sweeper .arm {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform-box: view-box;
+  transition: transform .18s ease-out, opacity .14s;
+  opacity: 0;
+}
+.weather-sweeper .rear { transform-origin: 4px 10px; }
+.weather-sweeper .forward { transform-origin: 19px 10px; }
+.weather-sweeper[data-wave] .arm { opacity: 1; }
+.weather-sweeper[data-wave] .rear { transform: rotate(93deg); }
+.weather-sweeper[data-wave] .forward { transform: rotate(-93deg); }
+
+.weather-sweeper::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  bottom: 12px;
+  width: 15px;
+  height: 10px;
+  background:
+    radial-gradient(circle at 55% 50%, var(--tw-fg) 1px, transparent 1.2px),
+    radial-gradient(circle at 86% 50%, var(--tw-fg) 1px, transparent 1.2px),
+    var(--tw-bg);
+  border: 1px solid currentColor;
+  border-radius: 4px 4px 2px 2px;
+  animation: cab-bob .6s ease-in-out infinite alternate;
+}
+@keyframes cab-bob {
+  from { transform: translateY(2px); }
+  to { transform: translateY(-2px); }
+}
+.weather:is([data-kind="snow"], [data-kind="rain"]) .weather-sweeper::after {
+  content: "";
+  position: absolute;
+  bottom: 8px;
+  left: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: -4px -3px 0 -.5px currentColor;
+  animation: puff 1.5s ease-out infinite;
+}
+@keyframes puff {
+  0% { opacity: 0; transform: translate(0, 0); }
+  25% { opacity: .65; }
+  100% { opacity: 0; transform: translate(-7px, -6px); }
+}
+.weather-cycle[data-crash] > :is(.weather-pile,.weather-sweeper) { animation-play-state: paused; }
+.weather .weather-cycle[data-crash] .hubs, .weather .weather-cycle[data-crash] .weather-sweeper::after { opacity: 0; animation: none; }
+.weather-sweeper .back { --toss: -17px; --lift: -10px; --land: 0px; --spin: -255deg; }
+.weather-sweeper .front { --toss: 4px; --lift: -15px; --land: 0px; --spin: 190deg; }
+.weather-sweeper .tool { --toss: 9px; --lift: -9px; --land: 1px; --spin: 82deg; }
+.weather-sweeper .chassis { --toss: -9px; --lift: -5px; --land: 4px; --spin: -174deg; }
+.weather-sweeper::before { --toss: -6px; --lift: -12px; --land: 12px; --spin: 198deg; }
+.weather-cycle[data-crash] .weather-sweeper::before,
+.weather-cycle[data-crash] .weather-sweeper :is(.chassis, .wheel, .tool) {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: var(--reaction) both;
+}
+.weather-cycle[data-crash="scatter"] { --reaction: scatter-parts .72s; }
+.weather-cycle[data-crash="repair"] { --reaction: repair-parts .42s ease-in-out; }
+@keyframes scatter-parts {
+  0% { transform: none; animation-timing-function: ease-out; }
+  36% { transform: translate(calc(var(--toss) * .55), var(--lift)) rotate(calc(var(--spin) * .6)); animation-timing-function: ease-in; }
+  74%, 100% { transform: translate(var(--toss), var(--land)) rotate(var(--spin)); }
+  85% { transform: translate(var(--toss), calc(var(--land) - 2px)) rotate(var(--spin)); }
+}
+@keyframes repair-parts {
+  from { transform: translate(var(--toss), var(--land)) rotate(var(--spin)); }
+  60% { transform: translate(0, -4px) rotate(0deg); }
+  to { transform: none; }
+}
+
+/* A lip of packed snow curls up the blade and feathers into the untouched bank. */
+.ploughed-snow {
+  position: absolute;
+  bottom: 0;
+  left: 32px;
+  width: 58px;
+  height: 24px;
+  border-radius: 30% 70% 0 12% / 63% 100% 0 37%;
+  background: linear-gradient(155deg, #ecf5fb 4%, #b7ccde 33%, #91a6ba 66%, #bbcad4);
+  mask-image: linear-gradient(to right, black 18%, transparent 94%);
+  z-index: -1;
+}
+.ploughed-snow::before {
+  content: "";
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #e6f5ff;
+  left: 9px;
+  top: -2px;
+  box-shadow: 6px -4px 0 -.5px #e6f5ff, 12px -1px #c5dfee;
+  animation: snow-spray .82s ease-out infinite;
+}
+@keyframes snow-spray {
+  from { transform: translate(-6px, 8px); opacity: 0; }
+  50% { transform: translate(3px, -4px); opacity: .95; }
+  to { transform: translate(14px, 4px); opacity: 0; }
+}
+.weather-cycle[data-crash] .ploughed-snow::before { animation-play-state: paused; }

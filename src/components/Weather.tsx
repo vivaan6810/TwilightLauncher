@@ -1,3 +1,6 @@
+import type { LauncherSettings } from "../types/launcher";
+import { landscape, texture } from "./SeasonalArt";
+import { WeatherGround } from "./WeatherGround";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
 export const kinds = ["snow", "petals", "rain", "leaves"] as const;
@@ -228,7 +231,25 @@ function untilMidnight(now: Date): number {
   return Math.max(1_000, next.getTime() - now.getTime());
 }
 
-export function Weather({ date }: { date?: Date }) {
+// A single repeating tile reveals individual pieces from the ground up.
+function settled(kind: WeatherKind, day: number) {
+  if (kind !== "petals" && kind !== "leaves") return;
+  const random = seeded(day);
+  const between = (min: number, max: number) => round(min + random() * (max - min));
+  const spring = kind === "petals";
+  const colors = spring ? ["#ffcedb", "#ffacc0", "#ee8fae", "#ffdce7"] : ["#a74e23", "#d88a30", "#bb652c", "#dea74b"];
+  const height = spring ? 14 : 44;
+  const shape = spring ? "M-4 0Q-1-5 4-2L3 0L4 1Q0 4-4 0" : "M-8 0L-5-2L-6-4L0-3L2-5L8 0L3 4L1 3L-4 5L-4 2Z";
+  const pieces = Array.from({ length: spring ? 98 : 86 }, (_, i) => {
+    const x = between(0, 384);
+    const y = round(height * (1 - random() ** 2 * .88));
+    const transform = `translate(${x} ${y}) rotate(${between(-60, 60)}) scale(${between(.65, 1.15)})`;
+    return `<g transform="${transform}"><path d="${shape}" fill="${colors[i % 4]}"/>${spring ? "" : '<path d="M-9 0H6" stroke="#794422" stroke-width=".8"/>'}</g>`;
+  });
+  return texture(384, height, pieces.join(""));
+}
+
+export function Weather({ date, settings }: { date?: Date; settings?: LauncherSettings }) {
   const [today, setToday] = useState(() => date ?? new Date());
 
   // A launcher can stay open for days: re-render just after local midnight so
@@ -247,17 +268,19 @@ export function Weather({ date }: { date?: Date }) {
   const day = Math.floor(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86_400_000);
   const items = useMemo(() => particles(kind, day), [kind, day]);
 
-  if (kind === "leaves") {
-    return (
-      <div aria-hidden="true" data-kind={kind} className={LAYER}>
-        <div className="leaves">{items.map(item => <i key={item.id} />)}</div>
-      </div>
-    );
-  }
-
+  const cycle = `${kind}-${day}`;
+  const [mount] = useState(Date.now);
+  const seasonal = settings?.theme === "seasonal" &&
+    !(settings.custom_background_enabled ?? Boolean(settings.background_image));
+  const terrain = useMemo(() => seasonal ? landscape(kind) : undefined, [seasonal, kind]);
+  const scatter = useMemo(() => settled(kind, day), [kind, day]);
+  const phase = round(-260 * seeded(day ^ mount)());
   return (
     <div aria-hidden="true" data-kind={kind} className={LAYER}>
-      {items.map(item => {
+      {terrain && <div className="season-land" style={{ "--terrain": terrain } as CSSProperties} />}
+      {settings?.weather_particles === false ? null : kind === "leaves" ? (
+        <div className="leaves">{items.map(item => <i key={item.id} />)}</div>
+      ) : items.map(item => {
         switch (item.kind) {
           case "rain":
             return (
@@ -306,6 +329,7 @@ export function Weather({ date }: { date?: Date }) {
             return null; // Leaves were rendered above and carry no per-item styles.
         }
       })}
+      <WeatherGround key={cycle} kind={kind} phase={phase} scatter={scatter} settings={settings} />
     </div>
   );
 }

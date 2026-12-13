@@ -210,7 +210,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   if (!state || starting) {
     return (
       <div className="launcher-shell relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
-        <Weather />
+        <Weather settings={state?.settings} />
         <TitleBar />
         <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center font-mono text-xs text-muted">
           {initError ? (
@@ -238,7 +238,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   }
 
   if (!state.accounts.length && !skippedAccounts) {
-    return <AccountWelcome onAccount={setState} onSkip={() => setSkippedAccounts(true)} />;
+    return <AccountWelcome settings={state.settings} onAccount={setState} onSkip={() => setSkippedAccounts(true)} />;
   }
 
   const selectedProfile =
@@ -265,7 +265,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           <div className="absolute inset-0 bg-bg/65" />
         </div>
       )}
-      <Weather />
+      <Weather settings={state?.settings} />
       {/* Custom Frameless TitleBar (Replaces Native OS Titlebar) */}
       <TitleBar><NotificationCenter/><AccountPicker state={state} onChange={setState}/></TitleBar>
       <div className="flex-1 min-h-0 flex overflow-hidden">
