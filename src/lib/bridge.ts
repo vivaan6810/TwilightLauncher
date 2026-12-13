@@ -1027,9 +1027,10 @@ export const LauncherBridge = {
     const vfs = loadWebVfs(state.profiles);
     const files = vfs[profileId];
     if (!files || !state.profiles.some(p => p.id === profileId)) throw new Error("Profile unavailable");
-    const name = save.world + " (restored " + crypto.randomUUID().slice(0, 8) + ")";
+    // Mirrors snapshots::restore: plain "(restored)", numbered on repeat.
+    let name = save.world + " (restored)";
+    for (let nth = 2; files["saves/" + name]; nth++) name = save.world + " (restored " + nth + ")";
     const root = "saves/" + name;
-    if (files[root]) throw new Error("Restore destination already exists");
     const modifiedAt = new Date().toISOString();
     files[root] = { isDir: true, size: 0, modifiedAt };
     for (const [path, bytes] of Object.entries(unzipSync(decodeBytes(save.zip)))) {
