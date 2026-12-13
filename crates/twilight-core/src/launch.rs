@@ -188,7 +188,9 @@ where
     // 7. Build JVM Arguments + Authlib-Injector / Token Vault
     let mut jvm_args: Vec<String> = Vec::new();
     jvm_args.push(format!("-Xmx{}M", profile.allocated_ram_mb));
-    jvm_args.push("-Xms512M".to_string());
+    // A profile below 512 MB (a modpack default, or an edited state file) made
+    // `-Xms512M -Xmx256M`, which the JVM refuses to start with.
+    jvm_args.push(format!("-Xms{}M", profile.allocated_ram_mb.min(512)));
     jvm_args.extend(settings.global_jvm_args.clone());
     jvm_args.extend(profile.custom_jvm_args.clone());
 
