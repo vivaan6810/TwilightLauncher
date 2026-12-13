@@ -8,7 +8,19 @@
       "A world folder that links its data packs outside itself is skipped instead of being written through.",
       "Library changes made in two windows at once are merged instead of one window's organization being lost.",
       "A save that was last touched before the session started no longer inherits the session's playtime.",
-      "Animations pause while the launcher window is hidden, so a minimised launcher stays idle."
+      "Animations pause while the launcher window is hidden, so a minimised launcher stays idle.",
+      "Deleting a profile removes it from the library before its folder, so a failed delete no longer comes back after a restart.",
+      "A portable Java download is checked against its published checksum and unpacked atomically, so an interrupted download cannot leave a broken runtime behind.",
+      "A game start applies your window action once, so the launcher no longer minimises itself again after you bring it back.",
+      "Removing an account asks for confirmation first.",
+      "A restored world keeps its name instead of appearing as an unnamed folder.",
+      "Dragging the RAM slider saves once when you let go instead of rewriting every profile at each step.",
+      "The release you pick for a profile stays selected in the version picker.",
+      "A profile banner is shrunk before it is saved, so it no longer bloats the launcher's settings file.",
+      "Removing a custom background returns to your selected theme instead of leaving a blank one.",
+      "Uploads and archive extraction in the profile browser are bounded, so an oversized file or zip is refused instead of exhausting memory.",
+      "Minecraft is never started with an initial heap larger than its maximum, which used to stop the game from starting on small memory allocations.",
+      "The launcher only answers the session lookups the game actually makes, and a Rust Edition menu session keeps the server address it was opened with."
     ],
     "removed": [],
     "added": [
