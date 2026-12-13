@@ -1,4 +1,5 @@
 import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
+import { Weather } from "./components/Weather";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AccountPicker } from "./components/AccountPicker";
@@ -208,7 +209,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
 
   if (!state || starting) {
     return (
-      <div className="launcher-shell h-screen w-screen flex flex-col text-fg overflow-hidden">
+      <div className="launcher-shell relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
+        <Weather />
         <TitleBar />
         <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center font-mono text-xs text-muted">
           {initError ? (
@@ -263,6 +265,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           <div className="absolute inset-0 bg-bg/65" />
         </div>
       )}
+      <Weather />
       {/* Custom Frameless TitleBar (Replaces Native OS Titlebar) */}
       <TitleBar><NotificationCenter/><AccountPicker state={state} onChange={setState}/></TitleBar>
       <div className="flex-1 min-h-0 flex overflow-hidden">
