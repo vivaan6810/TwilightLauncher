@@ -1,4 +1,21 @@
 {
+  "1.3.6": {
+    "changed": [
+      "Rust Edition sessions now name the world or server you picked inside Horizon, so they reach Jump back in and Statistics instead of showing as an unidentified menu session.",
+      "A world opened from Horizon's menu keeps the whole session, including time recorded before the launcher could tell which world it was.",
+      "\"All Worlds\" data packs also reach worlds created after the pack was installed, in both editions.",
+      "Switching a Rust Edition profile to another version now takes its Horizon worlds with it.",
+      "A world folder that links its data packs outside itself is skipped instead of being written through.",
+      "Library changes made in two windows at once are merged instead of one window's organization being lost.",
+      "A save that was last touched before the session started no longer inherits the session's playtime.",
+      "Animations pause while the launcher window is hidden, so a minimised launcher stays idle."
+    ],
+    "removed": [],
+    "added": [
+      "Servers you joined from Horizon appear in Jump back in with their address and icon.",
+      "Statistics lists the worlds and servers played in Rust Edition, with the time spent in each."
+    ]
+  },
   "1.3.5": {
     "changed": [
       "Updated the launcher version to 1.3.5."
