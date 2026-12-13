@@ -1,9 +1,11 @@
 use crate::AppContext;
+use twilight_core::update_download::{download, Progress};
+use tokio::sync::oneshot;
 use reqwest::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{io::{Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
+use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 use tauri::{
     utils::{config::BundleType, platform::bundle_type},
     State,
@@ -280,6 +282,7 @@ fn err(e: impl std::fmt::Display) -> String {
 
 #[derive(Serialize)]
 pub struct AvailableUpdate {
+    package: String,
     version: String,
     previous_failure: bool,
     pending: bool,
@@ -290,13 +293,13 @@ pub struct AvailableUpdate {
 #[tauri::command]
 pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
     if installed() == Some(Package::Portable) && portable_pending(&portable_lock(&ctx.paths.root)) {
-        return Ok(Some(AvailableUpdate { version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
+        return Ok(Some(AvailableUpdate { package: String::new(), version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
     }
     Ok(latest(&ctx.http).await?.map(|(v, kind, asset, changelog)| {
         let version = v.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
         let previous_failure = kind == Package::Portable && dir.join("portable-failed").is_file();
-        AvailableUpdate { version, previous_failure, pending: false, size: asset.size, changelog }
+        AvailableUpdate { package: asset.name, version, previous_failure, pending: false, size: asset.size, changelog }
     }))
 }
 
@@ -355,8 +358,23 @@ pub fn restore_appimage(ctx: State<'_, AppContext>) -> Result<(), String> {
     std::fs::rename(previous_image(&path), &path).map_err(err)
 }
 
+#[derive(Default)]
+pub struct DownloadControl(std::sync::Mutex<Option<(String, oneshot::Sender<()>)>>);
+
 #[tauri::command]
-pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Result<(), String> {
+pub fn cancel_update(control: State<'_, DownloadControl>, request_id: String) -> Result<(), String> {
+    let mut active = control.0.lock().map_err(err)?;
+    if active.as_ref().is_some_and(|(id, _)| id == &request_id) {
+        if let Some((_, cancel)) = active.take() { let _ = cancel.send(()); }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn install_update(
+    ctx: State<'_, AppContext>, control: State<'_, DownloadControl>, version: String,
+    request_id: String, progress: tauri::ipc::Channel<Progress>,
+) -> Result<&'static str, String> {
     let _guard = ctx
         .updating
         .try_lock()
@@ -364,7 +382,7 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
     let _lifecycle = ctx.activity_guard()?;
     let (available, kind, asset, _) = latest(&ctx.http).await?.ok_or("Update unavailable.")?;
     if available.to_string() != version {
-        return Err("The release changed. Reopen the launcher to check again.".into());
+        return Err("The release changed. Check for updates again.".into());
     }
     let expected = asset
         .digest
@@ -409,34 +427,24 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
     } else {
         None
     };
+    let report = |event| { let _ = progress.send(event); };
+    let stage = |name| report(Progress::stage(name, asset.size, asset.size));
     if kind == Package::Image && image_matches(&dest, asset.size, expected).map_err(err)? {
-        return Ok(());
+        return Ok("appimage");
     }
     let mut temp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing installation directory.")?).map_err(err)?;
-    let mut response = ctx
-        .http
-        .get(&asset.browser_download_url)
-        .timeout(Duration::from_secs(600))
-        .send()
-        .await
-        .map_err(err)?
-        .error_for_status()
-        .map_err(err)?;
-    let mut hash = Sha256::new();
-    let mut size = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(err)? {
-        size += chunk.len() as u64;
-        if size > asset.size {
-            return Err("Unexpected download length.".into());
-        }
-        temp.write_all(&chunk).map_err(err)?;
-        hash.update(&chunk);
-    }
-    if size == 0 || size != asset.size || hex::encode(hash.finalize()) != expected {
-        return Err("The downloaded update failed verification.".into());
-    }
+    let (cancel, cancelled) = oneshot::channel();
+    *control.0.lock().map_err(err)? = Some((request_id, cancel));
+    let result = tokio::select! {
+        biased;
+        _ = cancelled => Ok(false),
+        result = download(&ctx.http, &asset.browser_download_url, asset.size, expected, &mut temp, report) => result.map(|_| true),
+    };
+    control.0.lock().map_err(err)?.take();
+    if !result? { return Ok("cancelled"); }
     temp.as_file().sync_all().map_err(err)?;
     if kind == Package::Portable {
+        stage("staging");
         let staged = temp.into_temp_path();
         let mut helper = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", include_str!("portable-update.ps1")])
@@ -456,7 +464,7 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
             return Err("Another portable update is pending, or its helper could not start.".into());
         }
         staged.keep().map_err(err)?;
-        return Ok(());
+        return Ok("portable");
     }
     if kind == Package::Image {
         let permissions = std::fs::metadata(&dest).map_err(err)?.permissions();
@@ -464,6 +472,7 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
         // Linux refuses to execute a file while any handle still has it open for writing.
         let staged = temp.into_temp_path();
         if asset.name.ends_with("-Slim.AppImage") {
+            stage("dependencies");
             let check = tokio::time::timeout(Duration::from_secs(30),
                 tokio::process::Command::new(&*staged)
                     .env_remove("APPIMAGE")
@@ -479,14 +488,17 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
             }
         }
         let parent = dest.parent().ok_or("Missing installation directory.")?;
+        stage("backup");
         let backup = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
         std::fs::copy(&dest, backup.path()).map_err(err)?;
         backup.as_file().set_permissions(permissions).map_err(err)?;
         backup.as_file().sync_all().map_err(err)?;
         backup.persist(previous_image(&dest)).map_err(err)?;
+        stage("installing");
         staged.persist(&dest).map_err(err)?;
-        return Ok(());
+        return Ok("appimage");
     }
+    stage("installer");
     temp.persist(&dest).map_err(err)?;
     let handoff = match kind {
         Package::Image => unreachable!(),
@@ -523,7 +535,7 @@ pub async fn install_update(ctx: State<'_, AppContext>, version: String) -> Resu
     if handoff.is_ok() {
         if let Some(private) = download_dir { let _ = private.keep(); }
     }
-    handoff
+    handoff.map(|_| if matches!(kind, Package::Deb | Package::Rpm) { "handoff" } else { "installed" })
 }
 
 #[cfg(test)]

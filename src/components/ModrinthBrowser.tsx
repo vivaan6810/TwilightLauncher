@@ -1,3 +1,4 @@
+import { beginActivity } from "../lib/notifications";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -239,6 +240,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
       return;
     }
     setInstallingId(hit.project_id);
+    const finish = beginActivity(`${action.selection ? "Updating" : "Installing"} ${hit.title} · ${targetProf.name}`);
     try {
       if (action.selection && inventory.folder) {
         await LauncherBridge.updateModrinthProject(targetProf.id, inventory.folder, action.selection);
@@ -256,6 +258,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
     } catch (err) {
       onToast(String(err));
     } finally {
+      finish();
       inventory.refresh();
       setInstallingId(null);
     }
@@ -266,6 +269,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
 
     if (kind === "modpack") {
       setInstallingId(pendingItem.project_id);
+      const finish = beginActivity("Installing modpack · " + pendingItem.title);
       try {
         const created = await LauncherBridge.installModpackNewProfile(
           pendingItem.project_id,
@@ -278,6 +282,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
       } catch (err) {
         onToast(String(err));
       } finally {
+        finish();
         setInstallingId(null);
       }
       return;

@@ -24,11 +24,11 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
   if (cmd === "content_versions") return [choice];
   if (cmd === "check_content_updates") return Object.fromEntries(
     (args.folder === "mods" ? mods : ["pack.zip"]).map(name =>
-      [name, {title:name,version:"1.0",update:choice}]));
+      [name, {title:"Fabric API " + name,icon:"https://cdn.modrinth.com/icon.png",version:"1.0",update:choice}]));
   if (cmd === "apply_content_updates") return args.selections.length;
   throw Error(cmd);
 }};
-createRoot(document.body).render(<ProfileContent profile={{id:"profile",loader:"fabric",linked_modpack_id:"pack"}} />);
+createRoot(document.body).render(<ProfileContent notify={text => window.notice = text} profile={{name:"Test",id:"profile",loader:"fabric",linked_modpack_id:"pack"}} />);
 """
 script = subprocess.run(
     ["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--jsx=automatic"],
@@ -49,6 +49,11 @@ with sync_playwright() as pw:
         return page.evaluate("calls.filter(([cmd]) => cmd==='apply_content_updates').map(c=>c[1])")
 
     expect(page.get_by_text("Browse modpack versions")).to_be_visible()
+    expect(page.get_by_text("Fabric API first.jar", exact=True)).to_be_visible()
+    expect(page.locator('img[src="https://cdn.modrinth.com/icon.png"]')).to_have_count(2)
+    expect(page.get_by_text("1.0", exact=True).first).to_be_visible()
+    assert page.evaluate("calls.filter(([cmd])=>cmd==='check_content_updates').length") == 1
+    assert not updates()
     page.get_by_role("switch").first.click()
     expect(page.get_by_text("Disabled", exact=True)).to_be_visible()
     page.get_by_label("Select all files").check()
@@ -57,6 +62,7 @@ with sync_playwright() as pw:
     click("Update All (2)")
     click("Confirm")
     expect(page.get_by_text("Updated 2 files.")).to_be_visible()
+    assert page.evaluate("window.notice") == "Test · Updated 2 files."
     assert len(updates()[0]["selections"]) == 2
     click("Change version of first.jar")
     page.get_by_label("Compatible version").select_option("new")
@@ -68,7 +74,6 @@ with sync_playwright() as pw:
     expect(page.get_by_label("Select first.jar")).to_be_visible()
     click("Data packs")
     page.get_by_label("World for data packs").select_option("Home")
-    click("Check for updates")
     click("Update pack.zip")
     click("Confirm")
     expect(page.get_by_text("Updated 1 file.")).to_be_visible()

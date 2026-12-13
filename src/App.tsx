@@ -7,7 +7,9 @@ import type { ToastStack } from "./components/ToastStack";
 // Register the custom element; ToastStack above is only referenced as a type.
 import "./components/ToastStack";
 import { motion } from "framer-motion";
-import { Bell, X, Command } from "lucide-react";
+import { NotificationCenter } from "./components/NotificationCenter";
+import { notifications, notify } from "./lib/notifications";
+import { Command } from "lucide-react";
 import { RepoIcon, type RepoIconName } from "./components/RepoIcon";
 import { accentRgb, readableAccentText } from "./lib/accent";
 import { isTauriDesktop, LauncherBridge } from "./lib/bridge";
@@ -31,7 +33,7 @@ const SettingsView = React.lazy(() => import("./components/SettingsView").then(m
 const Statistics = React.lazy(() => import("./components/Statistics").then(m=>({default:m.Statistics})));
 const WardrobeView = React.lazy(() => import("./components/WardrobeView"));
 
-export const App: React.FC = () => {
+export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const [skippedAccounts, setSkippedAccounts] = useState(false);
   const [state, setState] = useState<LauncherStateSnapshot | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
@@ -46,15 +48,14 @@ export const App: React.FC = () => {
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const toastStack = useRef<ToastStack>(null);
-  const [notifications, setNotifications] = useState<{id: number; text: string; time: string}[]>([]);
-  const noticeId = useRef(0);
-  const [noticesOpen, setNoticesOpen] = useState(false);
   const [launchSequence, setLaunchSequence] = useState(0);
   const [profileLogs, setProfileLogs] = useState<Record<string, string[]>>({});
   const [failures, setFailures] = useState<LaunchFailure[]>([]);
   const [phases, setPhases] = useState<Record<string, "preparing" | "running" | "stopping">>({});
   const launchingProfiles = useRef(new Map<string, symbol>());
   const profileSaveQueue = useRef(Promise.resolve());
+  const latestProfiles = useRef(state?.profiles);
+  latestProfiles.current = state?.profiles;
   const latestSettings = useRef(state?.settings);
   latestSettings.current = state?.settings;
   const accent = state?.settings.accent_color;
@@ -108,19 +109,12 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  const showToast = (msg: string) => {
-    const entry = {id: ++noticeId.current, text: msg, time: new Date().toLocaleTimeString()};
-    setNotifications(prev => [entry, ...prev].slice(0, 100));
-    toastStack.current?.push(msg);
-  };
-
-  // Messages the backend raises outside a command (for example a keychain migration problem).
-  const noticeToast = useRef(showToast);
-  noticeToast.current = showToast;
+  const showToast = (msg: string) => notify(msg);
+  useEffect(() => notifications.onToast((text, action) => toastStack.current?.push(text, action)), []);
   useEffect(() => {
     if (!isTauriDesktop()) return;
     const collect = () => invoke<string[]>("take_launcher_notices")
-      .then(notices => notices.forEach(notice => noticeToast.current(notice)))
+      .then(notices => notices.forEach(notice => notify(notice)))
       .catch(() => {});
     void collect();
     const stop = listen("twilight://notices", () => void collect());
@@ -153,10 +147,14 @@ export const App: React.FC = () => {
     const session = Symbol(profile.id);
     launchingProfiles.current.set(profile.id, session);
     setPhases(previous => ({ ...previous, [profile.id]: "preparing" }));
-    setSelectedProfileId(profile.id);
-    setProfileInitialTab("logs");
-    setLaunchSequence(n => n + 1);
-    setScreen("profile");
+    const logs = { label: "View logs", run: () => {
+      if (!latestProfiles.current?.some(p => p.id === profile.id)) return notify("This profile is no longer available.");
+      setSelectedProfileId(profile.id);
+      setProfileInitialTab("logs");
+      setLaunchSequence(n => n + 1);
+      setScreen("profile");
+    }};
+    logs.run();
     setProfileLogs(previous => ({ ...previous, [profile.id]: [`Preparing ${profile.name}…`] }));
     const tail: string[] = [`Preparing ${profile.name}…`];
     const appendLog = (line: string) => {
@@ -170,6 +168,7 @@ export const App: React.FC = () => {
     };
 
     const report = async (title: string, detail: string) => {
+      notify(title + " · " + profile.name, logs);
       const failure: LaunchFailure = { id: crypto.randomUUID(), title, profile: profile.name, profileId: profile.id, detail };
       try {
         failure.logId = await invoke<string>("save_failure_log", {
@@ -183,7 +182,7 @@ export const App: React.FC = () => {
     };
     try {
       const desktop = isTauriDesktop();
-      showToast(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`);
+      notify(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`, logs);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
         if (launchingProfiles.current.get(profile.id) === session) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
       }, world, server);
@@ -207,7 +206,7 @@ export const App: React.FC = () => {
     }
   };
 
-  if (!state) {
+  if (!state || starting) {
     return (
       <div className="launcher-shell h-screen w-screen flex flex-col text-fg overflow-hidden">
         <TitleBar />
@@ -265,12 +264,7 @@ export const App: React.FC = () => {
         </div>
       )}
       {/* Custom Frameless TitleBar (Replaces Native OS Titlebar) */}
-      <TitleBar><button aria-label="Notifications" aria-expanded={noticesOpen} onClick={() => setNoticesOpen(v => !v)} className="flex items-center gap-1 rounded-lg px-2 py-1 text-muted hover:bg-elevated"><Bell size={15}/>{notifications.length > 0 && <small>{notifications.length}</small>}</button><AccountPicker state={state} onChange={setState}/></TitleBar>
-      {noticesOpen && <section aria-label="Notification history" className="absolute right-2 top-10 z-50 max-h-[65vh] w-80 max-w-[95vw] overflow-auto rounded-2xl bg-surface p-4 shadow-2xl">
-        <div className="flex justify-between"><strong>Notifications</strong><button aria-label="Close notifications" onClick={() => setNoticesOpen(false)}><X size={16}/></button></div>
-        {notifications.length ? notifications.map(n => <div key={n.id} className="mt-3 rounded-xl bg-elevated p-3 text-xs break-words"><time className="block text-muted">{n.time}</time>{n.text}</div>) : <p className="mt-3 text-sm text-muted">No notifications yet.</p>}
-      </section>}
-
+      <TitleBar><NotificationCenter/><AccountPicker state={state} onChange={setState}/></TitleBar>
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Navigation Dock */}
         <aside className="launcher-dock w-[3.75rem] md:w-44 shrink-0 flex flex-col justify-between p-2 md:p-3">

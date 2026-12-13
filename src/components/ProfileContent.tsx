@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { beginActivity } from "../lib/notifications";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LinkedPackControl } from "./InstanceTools";
 import { RepoIcon } from "./RepoIcon";
@@ -14,6 +15,14 @@ const categories = [
 
 type Choice = { id: string; label: string; channel: string; hash: string };
 type Row = { title: string; icon: string | null; version: string; update: Choice | null };
+type Rows = Record<string, Row>;
+// Reuse a recent match only for an unchanged inventory in this profile and world.
+const recent = new Map<string, { rows: Rows; at: number }>();
+function remember(key: string, rows: Rows) {
+  recent.delete(key);
+  recent.set(key, { rows, at: Date.now() });
+  if (recent.size > 12) recent.delete(recent.keys().next().value!);
+}
 type Target = Choice & { name: string };
 type Props = {
   profile: Profile;
@@ -34,7 +43,8 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
   const [world, setWorld] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [rows, setRows] = useState<Record<string, Row>>({});
+  const [rows, setRows] = useState<Rows>({});
+  const revision = useRef(0);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [selected, select] = useState<string[]>([]);
@@ -63,8 +73,28 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
     return (await LauncherBridge.listDir(profile.id, folder)).filter(item => !item.name.startsWith("."));
   }
 
+  function inventoryKey(items: FileNode[]) {
+    return JSON.stringify([profile.id, profile.loader, profile.mc_version, folder,
+      items.filter(manageable).map(f => [f.name, f.size_bytes, f.modified_at])]);
+  }
+
+  async function identify(items: FileNode[], id: number, manual = false) {
+    const key = inventoryKey(items);
+    const cached = recent.get(key);
+    if (!manual && cached) {
+      setRows(cached.rows);
+      if (Date.now() - cached.at < 60000) return cached.rows;
+    }
+    const result = await invoke<Rows>("check_content_updates", args);
+    if (id === revision.current) {
+      remember(key, result);
+      setRows(result);
+    }
+    return result;
+  }
+
   useEffect(() => {
-    let active = true;
+    const id = ++revision.current;
     setLoading(true);
     setError("");
     setEntries([]);
@@ -73,28 +103,53 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
     select([]);
     showDetails("");
     setPicker(null);
-    void read().then(items => { if (active) setEntries(items); })
-      .catch(cause => { if (active) setError(String(cause)); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [profile.id, folder]);
+    // Keep local files accessible when Modrinth is slow or unreachable.
+    let fallback: number | undefined;
+    void read().then(async items => {
+      if (id !== revision.current) return;
+      setEntries(items);
+      fallback = window.setTimeout(() => {
+        if (id === revision.current) setLoading(false);
+      }, 600);
+      if (!desktop || !items.some(manageable)) return;
+      if (running) {
+        setRows(recent.get(inventoryKey(items))?.rows ?? {});
+        return;
+      }
+      await identify(items, id).catch(() => {});
+    }).catch(cause => { if (id === revision.current) setError(String(cause)); })
+      .finally(() => {
+        clearTimeout(fallback);
+        if (id === revision.current) setLoading(false);
+      });
+    return () => { revision.current++; clearTimeout(fallback); };
+  }, [profile.id, profile.loader, profile.mc_version, folder, running]);
 
-  async function run(label: string, action: () => Promise<string>) {
+  async function run(label: string, action: () => Promise<string>, task?: string) {
     if (busy || running) return;
     setBusy(true);
     setError("");
     setStatus(label);
     setPicker(null);
-    try { setStatus(await action()); }
-    catch (cause) { setStatus(""); setError(String(cause)); }
-    finally { setBusy(false); }
+    const finish = task && beginActivity(task);
+    try {
+      const result = await action();
+      setStatus(result);
+      if (task) notify(profile.name + " · " + result);
+    } catch (cause) {
+      setStatus("");
+      setError(String(cause));
+      if (task) notify(profile.name + " · " + String(cause));
+    } finally {
+      if (finish) finish();
+      setBusy(false);
+    }
   }
 
-  async function check() {
-    const result = await invoke<Record<string, Row>>("check_content_updates", args);
-    setRows(result);
+  async function check(items = entries) {
+    const result = await identify(items, ++revision.current, true);
     const count = Object.values(result).filter(item => item.update).length;
-    return `${Object.keys(result).length} of ${names.length} recognized by Modrinth · ${count} available update${count === 1 ? "" : "s"}`;
+    return `${Object.keys(result).length} of ${items.filter(manageable).length} recognized by Modrinth · ${count} available update${count === 1 ? "" : "s"}`;
   }
 
   function choose(name: string) {
@@ -117,20 +172,24 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
         const count = await invoke<number>("apply_content_updates", { ...args, selections });
         setRows({});
         select([]);
-        setEntries(await read());
+        const items = await read();
+        setEntries(items);
         const done = `Updated ${count} file${count === 1 ? "" : "s"}.`;
-        try { await check(); return done; }
+        try { await check(items); return done; }
         catch { return done + " Check again to refresh version details."; }
-      }),
+      }, "Updating " + kind.title + " · " + profile.name),
     });
   }
 
   function edit(action: "enable" | "disable" | "remove", files: string[]) {
     const apply = () => void run("Changing files…", async () => {
       await invoke("edit_content", { ...args, action, names: files });
+      const id = ++revision.current;
       select([]);
       showDetails("");
-      setEntries(await read());
+      const items = await read();
+      setEntries(items);
+      if (desktop && !Object.keys(rows).length && items.some(manageable)) void identify(items, id).catch(() => {});
       setRows(previous => {
         const next = { ...previous };
         for (const name of files) {
