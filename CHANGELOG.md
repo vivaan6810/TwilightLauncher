@@ -4,6 +4,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 
 ## 1.3.7
 
+- Reject stale account selection and removal in the preview before writing browser storage.
 - Use getRandomValues for preview UUIDs when plain HTTP lacks randomUUID, including library locks and undo notifications.
 
 ## 1.3.6

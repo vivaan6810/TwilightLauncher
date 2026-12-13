@@ -569,6 +569,7 @@ export const LauncherBridge = {
   async setActiveAccount(accountId: string): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invokeCommand("set_active_account", { accountId });
     const s = getInitialWebState();
+    if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
     s.accounts.forEach((a) => (a.active = a.id === accountId));
     saveWebState(s);
     return s;
@@ -577,6 +578,7 @@ export const LauncherBridge = {
   async removeAccount(accountId: string): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invokeCommand("remove_account", { accountId });
     const s = getInitialWebState();
+    if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
     s.accounts = s.accounts.filter((a) => a.id !== accountId);
     if (s.accounts.length > 0 && !s.accounts.some((a) => a.active)) {
       s.accounts[0].active = true;
