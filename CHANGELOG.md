@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.3.5
+
+- Version bump.
+
 ## 1.3.4
 
 - Added a Seasonal background, a 144 px cottage and trees for all four seasons.
