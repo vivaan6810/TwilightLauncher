@@ -4,7 +4,7 @@ use twilight_core::horizon;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { Versions, Prepare, Search, Install, Installed, Worlds, DataPacks, Setup }
+pub enum Action { Versions, Prepare, Search, CheckUpdate, Update, Install, Installed, Worlds, DataPacks, Setup }
 
 #[tauri::command]
 pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
@@ -94,7 +94,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 return Ok(packs);
             }
             Action::Worlds => return horizon::json(&ctx.paths, &profile, &["worlds", "list", "--instance", "horizon"]).await,
-            Action::DataPacks => return horizon::json(&ctx.paths, &profile, &["worlds", "datapack-list", "--instance", "horizon", "--", &value]).await,
+            Action::DataPacks => return horizon::world_packs(&ctx.paths, &profile, &value, None).await,
             Action::Search => {
                 if value.len() > 200 {
                     return Err(anyhow_error("Unsupported search").into());
@@ -102,7 +102,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 let source = catalogue_source(&kind)?;
                 return horizon::json(&ctx.paths, &profile, &["mods","search","--source",source,"--kind",&kind,"--instance","horizon","--",&value]).await;
             }
-            Action::Install => {
+            Action::Install | Action::Update | Action::CheckUpdate => {
                 let source = catalogue_source(&kind)?;
                 if value.is_empty() || value.len() > 64 || !value.bytes().all(|c| match source {
                     "horizon" => c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_',
@@ -110,13 +110,21 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 }) {
                     return Err(anyhow_error("Invalid Horizon project ID").into());
                 }
+                if matches!(action, Action::CheckUpdate | Action::Update) {
+                    if kind == "datapack" {
+                        return Err(anyhow_error("World data packs have no catalogue update record").into());
+                    }
+                    if matches!(action, Action::CheckUpdate) {
+                        return horizon::update_available(&ctx.paths, &profile, &value).await.map(serde_json::Value::Bool);
+                    }
+                    horizon::task(&ctx.paths, &profile, &["mods", "update", "--instance", "horizon", "--", &value], &log).await?;
+                    return Ok(serde_json::Value::Null);
+                }
                 let mut args = vec!["mods", "install", "--source", source, "--instance", "horizon"];
                 if kind == "datapack" {
                     let world = world.as_deref().filter(|name| !name.is_empty())
                         .ok_or_else(|| anyhow_error("Select a world for this data pack"))?;
-                    let world_arg = format!("--world={world}");
-                    args.extend([&world_arg, "--", &value]);
-                    horizon::task(&ctx.paths, &profile, &args, &log).await?;
+                    return horizon::world_packs(&ctx.paths, &profile, world, Some(&value)).await;
                 } else {
                     args.extend(["--", &value]);
                     horizon::task(&ctx.paths, &profile, &args, &log).await?;

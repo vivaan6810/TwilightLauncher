@@ -2,6 +2,13 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.3.9
+
+- Use sidebar navigation for Rust Edition Content and Add Content.
+- Check Horizon project IDs and available updates for mods, resource packs and shaders. Refresh the catalogue after installation or update.
+- Track newly installed data pack filenames per profile and world. Horizon does not report updates for world data packs.
+- Allow 15 minutes for data pack downloads, recover interrupted install records and stop automatic update checks after a service failure.
+
 ## 1.3.8
 
 - Group accent colour, backgrounds and all six seasonal controls under Settings → Appearance. Restore keyboard focus when returning to Settings.

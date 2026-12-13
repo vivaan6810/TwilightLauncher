@@ -5,6 +5,9 @@ use anyhow::{ensure, Context, Result};
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::process::Command;
 
+mod datapacks;
+pub use datapacks::world_packs;
+
 static RELEASE_WORK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static HELPER_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -239,13 +242,25 @@ pub async fn json(paths: &LauncherPaths, profile: &Profile, args: &[&str]) -> Re
 }
 
 async fn command_json(mut command: Command, args: &[&str]) -> Result<serde_json::Value> {
-    let limit = if args.first() == Some(&"install") { 900 } else { 60 };
+    let limit = if matches!(args, ["install", ..] | ["mods", "install", ..]) { 900 } else { 60 };
     let output = tokio::time::timeout(std::time::Duration::from_secs(limit),
         command.arg("--json").args(args).output()).await.context("Horizon command timed out")??;
     // Helper stderr can be long or noisy; keep it short in the message the UI shows.
     let stderr: String = String::from_utf8_lossy(&output.stderr).trim().chars().take(400).collect();
     ensure!(output.status.success(), "{stderr}");
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+// Horizon's update --check emits plain text even with --json.
+pub async fn update_available(paths: &LauncherPaths, profile: &Profile, project: &str) -> Result<bool> {
+    let output = tokio::time::timeout(std::time::Duration::from_secs(8),
+        command(paths, profile)?.args(["mods", "update", "--check", "--instance", "horizon", "--", project]).output())
+        .await.context("Horizon update check timed out")??;
+    ensure!(output.status.success(), "Horizon update check failed");
+    let report = std::str::from_utf8(&output.stdout)?.trim_end();
+    if report.ends_with(" is available.") { return Ok(true); }
+    ensure!(report.ends_with(": up to date."), "Unknown Horizon update status");
+    Ok(false)
 }
 
 pub async fn task(paths: &LauncherPaths, profile: &Profile, args: &[&str], log: &impl Fn(String)) -> Result<()> {

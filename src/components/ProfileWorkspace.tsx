@@ -876,7 +876,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
 
       </div>
       {profile.horizon && <div hidden={tab !== "overview" && tab !== "modrinth" && tab !== "settings"}>
-        <HorizonPanel key={profile.id} profile={profile} content={tab !== "settings"} installedFirst={tab === "overview"} visible={tab === "overview" || tab === "modrinth" || tab === "settings"} running={running} accountSignal={accountSignal} save={onSaveProfile} />
+        <HorizonPanel key={profile.id} profile={profile} content={tab !== "settings"} showInstalled={tab === "overview"} visible={tab === "overview" || tab === "modrinth" || tab === "settings"} running={running} accountSignal={accountSignal} save={onSaveProfile} />
       </div>}
     </div>
   );
