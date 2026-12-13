@@ -1,3 +1,4 @@
+import { randomId } from "../lib/randomId";
 import { notifications, notify } from "../lib/notifications";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -87,7 +88,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         const op = Date.now();
         markOps(selected.map(p => p.id), fields, op);
         setShelves(next);
-        const id = crypto.randomUUID();
+        const id = randomId();
         let used = false;
         const verb = "hidden" in change ? (change.hidden ? "Hid" : "Unhid") :
           "favorite" in change ? (change.favorite ? "Favorited" : "Unfavorited") : "Moved";

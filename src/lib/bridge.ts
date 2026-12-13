@@ -1,3 +1,4 @@
+import { randomId } from "./randomId";
 import { readProfileImage } from "./profileImage";
 import { withStorageLock } from "./lock";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -551,7 +552,7 @@ export const LauncherBridge = {
     s.accounts.push({
       id: `offline-${Date.now()}`,
       username: username.trim(),
-      uuid: crypto.randomUUID(),
+      uuid: randomId(),
       account_type: "offline",
       active: true,
       skin_sha256: s.wardrobe.find((w) => w.kind === "skin")?.sha256 ?? null,
@@ -1025,7 +1026,7 @@ export const LauncherBridge = {
       else if (entry.content !== undefined || !entry.size) contents[rel] = new TextEncoder().encode(entry.content ?? "");
       else throw new Error("This preview world contains simulated files without downloadable contents.");
     }
-    const info = { id: crypto.randomUUID(), world, profile: profile.name, created_at: new Date().toISOString() };
+    const info = { id: randomId(), world, profile: profile.name, created_at: new Date().toISOString() };
     localStorage.setItem(previewSaveKey, JSON.stringify([{ ...info, zip: encodeBytes(zipSync(contents)) }, ...previewSaves()]));
     return info;
   },

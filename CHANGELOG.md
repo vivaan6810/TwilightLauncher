@@ -4,7 +4,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 
 ## 1.3.7
 
-- Synchronize the desktop and web package versions with the in-app release history.
+- Use getRandomValues for preview UUIDs when plain HTTP lacks randomUUID, including library locks and undo notifications.
 
 ## 1.3.6
 
