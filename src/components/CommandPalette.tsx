@@ -184,10 +184,14 @@ export const CommandPalette: React.FC<Props> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, commands, selectedIndex, onClose]);
 
-  if (typeof document === "undefined") return null;
   // Profiles or accounts can disappear while the palette is open, leaving the
   // highlight past the end of the list with nothing marked as selected.
   const activeIndex = Math.min(selectedIndex, commands.length - 1);
+  const activeButton = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    activeButton.current?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIndex, query]);
+  if (typeof document === "undefined") return null;
 
   return createPortal(
     open && (
@@ -229,8 +233,9 @@ export const CommandPalette: React.FC<Props> = ({
                   return (
                     <button
                       key={cmd.id}
+                      ref={active ? activeButton : null}
                       type="button"
-                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onMouseMove={() => setSelectedIndex(idx)}
                       onClick={() => {
                         cmd.run();
                         onClose();
