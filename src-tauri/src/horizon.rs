@@ -94,7 +94,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 return Ok(packs);
             }
             Action::Worlds => return horizon::json(&ctx.paths, &profile, &["worlds", "list", "--instance", "horizon"]).await,
-            Action::DataPacks => return horizon::json(&ctx.paths, &profile, &["worlds", "datapack-list", "--instance", "horizon", "--", &value]).await,
+            Action::DataPacks => return horizon::world_packs(&ctx.paths, &profile, &value, None).await,
             Action::Search => {
                 if value.len() > 200 {
                     return Err(anyhow_error("Unsupported search").into());
@@ -124,9 +124,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 if kind == "datapack" {
                     let world = world.as_deref().filter(|name| !name.is_empty())
                         .ok_or_else(|| anyhow_error("Select a world for this data pack"))?;
-                    let world_arg = format!("--world={world}");
-                    args.extend([&world_arg, "--", &value]);
-                    return horizon::json(&ctx.paths, &profile, &args).await;
+                    return horizon::world_packs(&ctx.paths, &profile, world, Some(&value)).await;
                 } else {
                     args.extend(["--", &value]);
                     horizon::task(&ctx.paths, &profile, &args, &log).await?;

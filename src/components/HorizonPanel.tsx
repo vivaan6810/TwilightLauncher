@@ -8,7 +8,7 @@ type Release = { tag: string; available_here: boolean };
 type CatalogueAction = "Install" | "Installed" | "Update" | "Checking…" | "Retry";
 type InstalledPack = { project: string; source: string; title: string; kind: string; file: string; number?: string; enabled?: boolean | null };
 type World = { folder: string; name: string };
-type WorldPack = { file: string; enabled: boolean };
+type WorldPack = { project?: string; file: string; enabled: boolean };
 const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-sm disabled:opacity-50";
 
 // Tabs remount the panel while the helper still holds its profile reservation.
@@ -52,19 +52,18 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     output.onmessage = line => setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
     return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
   }
-  function receipt(id: string) {
-    return JSON.stringify(["horizon-datapack", profile.id, world, id]);
-  }
   function applyContent(hit: Hit, action: CatalogueAction) {
     if (action === "Retry") {
-      setSearchSerial(n => n + 1);
+      void run("Checking " + hit.title, async () => {
+        const update = await request<boolean>("check_update", hit.id, kind);
+        setActions(current => new Map(current).set(hit.id, update ? "Update" : "Installed"));
+      }, "");
       return;
     }
     const update = action === "Update";
     void run((update ? "Updating " : "Installing ") + hit.title, async () => {
       if (kind === "datapack") {
-        const result = await request<{ file: string }>("install", hit.id, kind, world);
-        localStorage.setItem(receipt(hit.id), result.file);
+        await request("install", hit.id, kind, world);
       } else {
         await request(update ? "update" : "install", hit.id, kind);
       }
@@ -135,11 +134,9 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
         if (!active) return;
         const next = new Map<string, CatalogueAction>();
         if (kind === "datapack") {
-          const files = new Set(world ? (await request<WorldPack[]>("data_packs", world)).map(p => p.file) : []);
-          for (const hit of rows) {
-            const file = localStorage.getItem(receipt(hit.id));
-            next.set(hit.id, file && files.has(file) ? "Installed" : "Install");
-          }
+          const packs = world ? await request<WorldPack[]>("data_packs", world) : [];
+          const ids = new Set(packs.map(pack => pack.project));
+          for (const hit of rows) next.set(hit.id, ids.has(hit.id) ? "Installed" : "Install");
         } else if (rows.length) {
           // mods list includes project IDs for resource packs and shaders too.
           const entries = await request<InstalledPack[]>("installed", "", "mod");
@@ -151,14 +148,20 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
         setActions(next);
         setHits(rows);
         setMessage(rows.length ? "" : "No matching content.");
+        // The helper reserves the profile exclusively. Bound the queue and let users
+        // retry individual checks without restarting a failed batch.
+        const deadline = performance.now() + 12000;
+        let stopped = false;
         for (const [id, action] of next) {
           if (!active) return;
           if (action !== "Checking…") continue;
-          let status: CatalogueAction;
-          try {
-            status = await request<boolean>("check_update", id, kind) ? "Update" : "Installed";
-          } catch {
-            status = "Retry";
+          let status: CatalogueAction = "Retry";
+          if (!stopped && performance.now() < deadline) {
+            try {
+              status = await request<boolean>("check_update", id, kind) ? "Update" : "Installed";
+            } catch {
+              stopped = true;
+            }
           }
           if (active) setActions(current => new Map(current).set(id, status));
         }
