@@ -2,6 +2,20 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.3.3
+
+### Added
+- Seasonal weather layer on Home, the start screen and the sign-in screen. Each effect is a port of a published CSS animation: jquery-sakura by Timo Schäfer (MIT) for spring petals, the "make it rain" pen for summer rain, and the falling-leaves pen for autumn; winter snow is generated per day from a seeded RNG.
+- Seasons are derived from the local month and the user's IANA time zone, so the southern hemisphere gets the same effects six months out of phase.
+
+### Changed
+- Weather particles now keep their own layout maths: rain tracks are sized to the weather layer instead of the viewport, so drops reach the bottom of the window on long pages.
+- Reduced-motion users still get no particles at all; the layer remains `aria-hidden` and ignores pointer events.
+- Sign-in and Offline buttons share one height scale.
+
+### Removed
+- The light theme, along with its palette, palette entries and background buttons. State files that still contain `"theme": "light"` deserialize to `dark` through a serde alias, so existing installs load without a migration step.
+
 ## 1.2.6 (unreleased)
 
 ### Fixed
