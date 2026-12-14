@@ -1,4 +1,11 @@
 {
+  "1.4.2": {
+    "added": [
+      "World Museum now appears in Worlds and Saves with a “Coming soon” label."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.4.1": {
     "added": [
       "Meet four seasonal sweepers — a bunny with a broom, a frog with a squeegee, a squirrel with a rake and a polar bear with a snowplough."
