@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.2
+
+- Add a “Coming soon” placeholder for World Museum in the Worlds tab and Saves page.
+
 ## 1.4.1
 
 - Give each seasonal sweeper a distinct body, wheels or tracks, and a hinged cleaning tool.
