@@ -2,6 +2,12 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.1
+
+- Give each seasonal sweeper a distinct body, wheels or tracks, and a hinged cleaning tool.
+- Replace waving with a tool lift on hover. Keep the existing collision and repair animations.
+- Test all four tools lifting and lowering in the weather smoke test.
+
 ## 1.4.0
 
 - Simulate petal and leaf collisions in a bounded ground strip, with a shallow parabolic profile ahead of the brush.
