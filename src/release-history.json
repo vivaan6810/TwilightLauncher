@@ -1,4 +1,13 @@
 {
+  "1.4.6": {
+    "added": [
+      "Rust Edition shows mod icons in Content and Add Content, with a details panel, sorting and category filters for search results."
+    ],
+    "changed": [
+      "Installed mods appear while Horizon checks their status. Switching between the two tabs reuses recent results."
+    ],
+    "removed": []
+  },
   "1.4.5": {
     "added": [],
     "changed": [
