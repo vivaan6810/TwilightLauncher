@@ -1,4 +1,12 @@
 {
+  "1.4.3": {
+    "added": [],
+    "changed": [
+      "Rust Edition settings show the release saved for each profile, even after refreshing the catalogue.",
+      "Play reuses the installed release and restores a missing installation by its exact tag."
+    ],
+    "removed": []
+  },
   "1.4.2": {
     "added": [
       "World Museum now appears in Worlds and Saves with a “Coming soon” label."

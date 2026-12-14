@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.3
+
+- Rust Edition settings show the release saved for each profile, even after refreshing the catalogue.
+- Play reuses the installed release and restores a missing installation by its exact tag.
+
 ## 1.4.2
 
 - Add a “Coming soon” placeholder for World Museum in the Worlds tab and Saves page.

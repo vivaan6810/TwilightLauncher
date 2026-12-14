@@ -292,11 +292,39 @@ async fn command_task(mut command: Command, args: &[&str], log: &impl Fn(String)
     Ok(())
 }
 
+fn base_release(tag: &str) -> bool {
+    release_tag(tag) && !matches!(tag, "." | ".." | "latest" | "nightly")
+        && !tag.starts_with("native-")
+}
+
+// The helper shares its selected instance between profiles. Only Twilight's
+// per-profile marker identifies the base release requested by this profile.
+pub fn saved_release(paths: &LauncherPaths, profile: &Profile) -> Result<Option<String>> {
+    paths.profile_dir(&profile.id)?;
+    let marker = paths.root.join("horizon-runtime").join(&profile.id).join("twilight-prepared");
+    let value = match std::fs::read_to_string(marker) {
+        Ok(value) => value,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let tag = value.trim();
+    Ok(base_release(tag).then(|| tag.to_owned()))
+}
+
+pub async fn is_installed(paths: &LauncherPaths, profile: &Profile, tag: &str) -> Result<bool> {
+    let versions = json(paths, profile, &["versions", "--installed"]).await?;
+    Ok(versions["installed"].as_array().context("Missing Horizon installation list")?
+        .iter().any(|item| item.as_str() == Some(tag)))
+}
+
 pub async fn prepare(paths: &LauncherPaths, profile: &Profile, version: &str, log: &impl Fn(String)) -> Result<()> {
-    ensure!(release_tag(version), "Choose a valid release");
+    ensure!(base_release(version) || matches!(version, "latest" | "nightly"), "Choose a valid release");
     let _guard = RELEASE_WORK.lock().await;
     let installed = json(paths, profile, &["install", version]).await?;
     let tag = installed["installed"].as_str().context("Missing installed release")?;
+    ensure!(base_release(tag), "Invalid Horizon release returned by the helper");
+    ensure!(matches!(version, "latest" | "nightly") || tag == version,
+        "Horizon installed {tag} instead of the requested {version}");
     if installed["prepared"] != true {
         task(paths, profile, &["prepare", "--version", tag, "--download"], log).await?;
     }
@@ -318,26 +346,19 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
     stop: tokio::sync::oneshot::Receiver<()>, mut progress: impl FnMut(String, f32),
     log: impl Fn(String)) -> Result<Option<i32>> {
     progress("Checking Horizon installation…".into(), 0.05);
-    let marker = paths.root.join("horizon-runtime").join(&profile.id).join("twilight-prepared");
-    let mut version = std::fs::read_to_string(&marker).unwrap_or_default();
-    if !release_tag(version.trim()) {
-        progress("Downloading and preparing Horizon…".into(), 0.15);
-        prepare(paths, profile, "latest", &log).await?;
-        version = std::fs::read_to_string(&marker)?;
-    } else {
-        // The marker is stored outside Horizon's release directory. Revalidate it in case
-        // Horizon's installed data was cleared while Twilight's marker remained.
-        let _guard = RELEASE_WORK.lock().await;
-        let installed = json(paths, profile, &["install", version.trim()]).await?;
-        let installed_tag = installed["installed"].as_str().context("Missing installed release")?;
-        if installed["prepared"] != true {
-            progress("Restoring the prepared Horizon release…".into(), 0.15);
-            task(paths, profile, &["prepare", "--version", installed_tag, "--download"], &log).await?;
-        }
-        version = installed_tag.to_owned();
-        std::fs::write(&marker, version.as_bytes())?;
+    let saved = saved_release(paths, profile)?;
+    if saved.is_none() && paths.root.join("horizon-runtime").join(&profile.id).join("twilight-prepared").try_exists()? {
+        anyhow::bail!("Invalid saved Horizon release. Choose a release and prepare it again in profile settings.");
     }
-    ensure!(release_tag(version.trim()), "Invalid prepared Rust Edition release");
+    let mut version = match saved {
+        Some(tag) if is_installed(paths, profile, &tag).await? => tag,
+        missing => {
+            progress("Downloading and preparing Horizon…".into(), 0.15);
+            prepare(paths, profile, missing.as_deref().unwrap_or("latest"), &log).await?;
+            saved_release(paths, profile)?.context("Missing prepared Horizon release")?
+        }
+    };
+    log(format!("Horizon base release: {version}"));
     let native = paths.profile_dir(&profile.id)?.join("horizon-native-mods");
     if native.is_dir() && std::fs::read_dir(native)?.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "hmod"))) {
         ensure!(profile.horizon_native, "Enable native mod builds in this profile to run installed native code");
@@ -558,10 +579,17 @@ esac
             assert_eq!(play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?, Some(0));
         }
         let trace = std::fs::read_to_string(game.join("trace"))?;
+        assert_eq!(saved_release(&paths, &profile)?.as_deref(), Some("build-1"));
+        assert!(prepare(&paths, &profile, "build-2", &|_| {}).await.is_err());
+        assert_eq!(saved_release(&paths, &profile)?.as_deref(), Some("build-1"));
+        std::fs::remove_file(paths.root.join("horizon-runtime/shared/installed"))?;
+        let (_sender, stop) = tokio::sync::oneshot::channel();
+        play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?;
+        assert!(std::fs::read_to_string(game.join("trace"))?.contains("--json versions --installed\n--json install build-1"));
         assert_eq!(trace.lines().collect::<Vec<_>>(), [
             "--json install latest", "prepare --version build-1 --download",
             "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-a",
-            "--json install build-1",
+            "--json versions --installed",
             "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-b",
         ]);
         Ok(())
