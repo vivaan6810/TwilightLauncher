@@ -1,4 +1,11 @@
 {
+  "1.4.5": {
+    "added": [],
+    "changed": [
+      "Snow now settles into uneven drifts that grow at different rates and change shape each day."
+    ],
+    "removed": []
+  },
   "1.4.4": {
     "added": [],
     "changed": [

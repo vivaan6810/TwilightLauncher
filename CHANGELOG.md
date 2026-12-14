@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.5
+
+- Winter snow builds up in three overlapping layers with uneven ridges. Their outlines use the daily weather seed and follow the existing plough cycle.
+
 ## 1.4.4
 
 - Rust Edition now checks which native mods are enabled before asking for build permission. Disabled mods no longer trigger a build.

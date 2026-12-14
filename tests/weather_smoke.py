@@ -72,6 +72,31 @@ with sync_playwright() as pw:
     page.goto(url + "snow")
     expect(page.get_by_role("heading", name="Welcome to Twilight Launcher")).to_be_visible()
     expect(page.locator(".ploughed-snow")).to_have_count(1)
+    # Sample the visible snowline at fixed points in the plough cycle.
+    style = page.add_style_tag(content=".weather .snow-drift { pointer-events: auto !important }")
+    depths = page.locator(".weather-pile").evaluate("""pile => {
+        const animation = pile.getAnimations().find(a => a.animationName === 'gather-and-clear');
+        animation.pause();
+        const {duration, delay} = animation.effect.getTiming();
+        return [80, 202, 230, 254].map(seconds => {
+            animation.currentTime = duration + delay + seconds * 1000;
+            const {bottom, height} = pile.getBoundingClientRect();
+            return Array.from({length: 40}, (_, i) => {
+                const x = (i + 0.5) * innerWidth / 40;
+                for (let d = Math.ceil(height); d > 0; d--) {
+                    if (document.elementsFromPoint(x, bottom - d)
+                        .some(e => e.classList.contains('snow-drift'))) return d;
+                }
+                return 0;
+            });
+        });
+    }""")
+    style.evaluate("node => node.remove()")
+    early, full, sweeping, cleared = depths
+    assert 0 < max(early) < max(full)
+    assert max(full) - min(full) >= 3
+    assert not any(sweeping[:12]) and any(sweeping[-12:])
+    assert not any(cleared)
     expect(canvas).to_have_count(0)
     check_tool(page)
     assert not errors, errors

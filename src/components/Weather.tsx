@@ -112,6 +112,26 @@ function seeded(day: number) {
   };
 }
 
+// A few broad drifts, smaller ridges and a dusting of fine texture.
+// Compute the outline once per day. CSS grows it with the existing pile clock.
+function snowRidge(random: () => number) {
+  function noise(count: number) {
+    const heights = Array.from({ length: count + 1 }, random);
+    return (x: number) => {
+      const i = Math.min(count - 1, Math.floor(x * count));
+      const t = x * count - i;
+      return heights[i] + (heights[i + 1] - heights[i]) * t * t * (3 - 2 * t);
+    };
+  }
+  const drift = noise(14), ripple = noise(43), dust = noise(160);
+  const edge = Array.from({ length: 321 }, (_, i) => {
+    const x = i / 320;
+    const depth = 22 + drift(x) * 56 + ripple(x) * 17 + dust(x) * 5;
+    return `${round(x * 100)}% ${round(100 - depth)}%`;
+  });
+  return `polygon(0 100%, ${edge.join(",")}, 100% 100%)`;
+}
+
 /**
  * Port of Aaron Rickard's make-it-rain generator: walk across the screen in
  * random 2–5% steps, giving every drop its own lateral position and a
@@ -254,6 +274,12 @@ export function Weather({ date, settings }: { date?: Date; settings?: LauncherSe
   const pile = useRef<HTMLDivElement>(null);
   const pieces = useMemo(() => kind === "leaves" || kind === "petals"
     ? foliage(kind === "petals", day) : [], [kind, day]);
+  const snow = useMemo(() => {
+    if (kind !== "snow") return null;
+    const random = seeded(day ^ 0x51a7);
+    return [0, 1, 2].map(layer =>
+      <div key={layer} className="snow-drift" style={{ clipPath: snowRidge(random) }} />);
+  }, [kind, day]);
   const phase = round(-260 * seeded(day ^ mount)());
   return (
     <div aria-hidden="true" data-kind={kind} className={LAYER}>
@@ -291,7 +317,7 @@ export function Weather({ date, settings }: { date?: Date; settings?: LauncherSe
             );
         }
       })}
-      <WeatherGround pieces={pieces} key={cycle} kind={kind} phase={phase} pile={pile} settings={settings} />
+      <WeatherGround snow={snow} pieces={pieces} key={cycle} kind={kind} phase={phase} pile={pile} settings={settings} />
     </div>
   );
 }
