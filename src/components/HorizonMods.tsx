@@ -5,7 +5,7 @@ export type Hit = {
   icon?: string; downloads?: number; stars?: number; categories?: string[];
   license?: string; support?: string; reason?: string;
 };
-export type CatalogueAction = "Install" | "Installed" | "Update" | "Checking…" | "Retry";
+export type CatalogueAction = "Install" | "Installed" | "Update" | "Checking…" | "Retry" | "Retry status";
 
 export function ModIcon({ icon, title, large = false }: { icon?: string; title: string; large?: boolean }) {
   const [failed, setFailed] = useState("");

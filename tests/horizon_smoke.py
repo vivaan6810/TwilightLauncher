@@ -12,18 +12,26 @@ const icon = "https://horizon-rust.github.io/horizon-mods/icons/zoom.png";
 const zoom = {id:"zoom", title:"Zoom", summary:"Zoom in", icon, author:"Horizon", categories:["Tools"]};
 const fps = {id:"fps", title:"FPS Counter", summary:"Frames", author:"Horizon", categories:["HUD"]};
 const pack = hit => ({...hit, file:hit.id+".hmod", source:"horizon", project:hit.id, kind:"mod", enabled:true});
-let entries = [pack(zoom)];
+window.entries = [pack(zoom)]; window.resetEntries = () => {window.entries=[pack(zoom)]};
 window.calls = [];
 window.__TAURI_INTERNALS__ = {transformCallback:()=>1,invoke:async(cmd,{action,value}) => {
   calls.push(action);
-  if(action==="installed_preview") return entries;
+  if(action==="installed_preview") {
+    if(window.delayPreview) await new Promise(resolve => window.previewReady=resolve);
+    return entries;
+  }
   if(action==="installed") {
+    if(window.failStatus) throw Error("Status unavailable offline");
     if(!window.ready) await new Promise(resolve => window.release = () => {window.ready=true;resolve()});
     return entries;
   }
   if(action==="search") return value==="fps" ? [fps] : [zoom,fps];
   if(action==="check_update") return false;
-  if(action==="install" && value==="fps") { entries = [...entries,pack(fps)]; return; }
+  if(action==="install" && value==="fps") {
+    entries = [...entries,pack(fps)];
+    if(window.partial) throw Error("Partial install");
+    return;
+  }
   throw Error(action);
 }};
 window.show = (installed,id="one") => root.render(<HorizonPanel key={id} profile={{id}} content visible
@@ -68,9 +76,32 @@ with sync_playwright() as pw:
     expect(page.get_by_role("button", name="Checking… Zoom").first).to_be_disabled()
     page.evaluate("release()")
     expect(page.get_by_role("button", name="Installed Zoom").first).to_be_disabled()
+    # Force a fresh submitted search without a cached installed list.
+    page.evaluate("window.failStatus=true; show(false,'three')")
+    retry = page.get_by_role("button", name="Retry status Zoom").first
+    expect(retry).to_be_enabled()
+    page.evaluate("window.failStatus=false; window.ready=false; window.release=null")
     page.get_by_label("Search Horizon").fill("fps")
     page.get_by_role("button", name="Search", exact=True).click()
     expect(page.locator("aside h3")).to_have_text("FPS Counter")
+    page.wait_for_function("typeof window.release === 'function'")
+    expect(page.get_by_role("button", name="Checking… FPS Counter").first).to_be_disabled()
+    page.evaluate("release()")
+    expect(page.get_by_role("button", name="Installed FPS Counter").first).to_be_disabled()
+
+    page.evaluate("window.failStatus=true; window.delayPreview=true; show(true,'four')")
+    expect(page.get_by_role("status")).to_contain_text("Status unavailable offline")
+    page.evaluate("previewReady()")
+    expect(page.get_by_text("Zoom", exact=True)).to_be_visible()
+    expect(page.get_by_role("status")).to_contain_text("Status unavailable offline")
+    page.evaluate("resetEntries(); window.partial=true; show(false)")
+    expect(retry).to_be_enabled()
+    page.evaluate("window.failStatus=false")
+    retry.click()
+    page.get_by_role("button", name="Install FPS Counter").first.click()
+    expect(page.get_by_role("alert")).to_contain_text("Partial install")
+    expect(page.get_by_role("button", name="Installed FPS Counter").first).to_be_disabled()
+    assert page.evaluate("calls.filter(c => c==='install').length") == 2
     assert not errors, errors
     browser.close()
     print("PASS Horizon preview, icons, cached tabs, install refresh, profile isolation and early search")

@@ -31,6 +31,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
   const [busy, setBusy] = useState("");
   const [setup, setSetup] = useState<Setup | null>(null);
   const [retry, setRetry] = useState<(() => void) | null>(null);
+  const [mutationError, setMutationError] = useState("");
   const [message, setMessage] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
   const [query, setQuery] = useState("");
@@ -65,6 +66,11 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
   }
   function applyContent(hit: Hit, action: CatalogueAction) {
+    if (action === "Retry status") {
+      invalidateMods();
+      setSearchSerial(n => n + 1);
+      return;
+    }
     if (action === "Retry") {
       void run("Checking " + hit.title, async () => {
         const update = await request<boolean>("check_update", hit.id, kind);
@@ -79,13 +85,17 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     }
     const update = action === "Update";
     void run((update ? "Updating " : "Installing ") + hit.title, async () => {
-      if (kind === "datapack") {
-        await request("install", hit.id, kind, world);
-      } else {
-        await request(update ? "update" : "install", hit.id, kind);
+      setMutationError("");
+      try {
+        await request(update ? "update" : "install", hit.id, kind, kind === "datapack" ? world : undefined);
+      } catch (err) {
+        // A partial write is possible. Recheck before offering any further mutation.
+        setMutationError(hit.title + " — " + String(err));
+      } finally {
+        invalidateMods();
+        setActions(new Map());
+        setSearchSerial(n => n + 1);
       }
-      invalidateMods();
-      setSearchSerial(n => n + 1);
     }, "");
   }
   async function loadReleases() {
@@ -130,11 +140,13 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     setMessage(warm && warm.expires > Date.now() ? "" :
       showInstalled ? "Loading installed content…" : "Loading Horizon catalogue…");
     let loaded = false;
+    let failed = false;
+    let displayed: Hit[] = [];
     if (isMod && showInstalled && !previous) {
       void request<InstalledPack[]>("installed_preview").then(rows => {
         if (active && !loaded && rows.length) {
           setInstalled(rows);
-          setMessage("Refreshing mod status…");
+          if (!failed) setMessage("Refreshing mod status…");
         }
       }).catch(() => { /* A new profile may not have a local manifest yet. */ });
     }
@@ -185,6 +197,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
           catalogue.current = { query: submitted, rows, expires: Date.now() + 600_000 };
         }
         if (!active) return;
+        displayed = rows;
         setHits(rows);
         setMessage(rows.length ? "" : "No matching content.");
         const next = new Map<string, CatalogueAction>();
@@ -228,8 +241,14 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
           if (active) setActions(current => new Map(current).set(id, status));
         }
       } catch (err) {
-        loaded = true;
-        if (active) setMessage(String(err));
+        if (!active) return;
+        failed = true;
+        setMessage(String(err));
+        if (displayed.length) {
+          setActions(new Map(displayed.map(hit => [hit.id, "Retry status"])));
+        } else {
+          setRetry(() => () => setSearchSerial(n => n + 1));
+        }
       }
     });
     return () => { active = false; };
@@ -307,6 +326,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
       }}/> Allow native mods to build and run with my account’s permissions</label>
     </>}
     {logLines.length > 0 && <pre aria-label="Horizon task output" className="max-h-56 overflow-auto select-text whitespace-pre-wrap break-words text-xs">{logLines.join("\n")}</pre>}
+    {content && mutationError && <p role="alert" className="select-text break-words text-sm">{mutationError}</p>}
     {message && <p role="status" className="select-text whitespace-pre-wrap break-words text-sm">{message}</p>}
     {retry && <button type="button" className={control} onClick={retry}>Retry</button>}
   </fieldset>

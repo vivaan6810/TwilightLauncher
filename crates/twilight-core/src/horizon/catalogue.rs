@@ -63,14 +63,12 @@ const ICONS: &str = "https://horizon-rust.github.io/horizon-mods/icons/";
 fn decorate(home: &Path, mut rows: Value) -> Value {
     // Never let missing artwork or a concurrent registry refresh hide the list.
     let projects = index(home).ok();
-    // Older helpers predate the v2 record. Horizon publishes icons/<id>.png
-    // for listed projects. Never construct URLs from arbitrary manifest paths.
-    let legacy = projects.is_none()
-        && matches!(
-            home.join("mod-browser/v2/record.json").try_exists(),
-            Ok(false)
-        );
     for row in rows.as_array_mut().into_iter().flatten() {
+        // The helper may supply an icon even when the pinned project is absent.
+        let Some(fields) = row.as_object_mut() else {
+            continue;
+        };
+        fields.remove("icon");
         let id = if row["source"] == "horizon" {
             row["project"].as_str()
         } else if row.get("source").is_none() {
@@ -79,17 +77,6 @@ fn decorate(home: &Path, mut rows: Value) -> Value {
             None
         };
         let Some(id) = id else { continue };
-        if legacy
-            && !id.is_empty()
-            && id.len() <= 64
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        {
-            let icon = format!("{ICONS}{id}.png");
-            row["icon"] = json!(icon);
-            continue;
-        }
         let Some(p) = projects.as_ref().and_then(|map| map.get(id)) else {
             continue;
         };
@@ -151,8 +138,11 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let home = temp.path();
         let dir = home.join("mod-browser/v2");
-        let legacy = decorate(home, json!([{"id":"zoom"},{"id":"../bad"}]));
-        assert_eq!(legacy[0]["icon"], format!("{ICONS}zoom.png"));
+        let legacy = decorate(
+            home,
+            json!([{"id":"zoom","icon":"https://example.org/icon.png"},{"id":"../bad"}]),
+        );
+        assert!(legacy[0]["icon"].is_null());
         assert!(legacy[1]["icon"].is_null());
         fs::create_dir_all(&dir)?;
         let icon = "https://horizon-rust.github.io/horizon-mods/icons/zoom.png?v=123";
@@ -173,10 +163,12 @@ mod tests {
         assert!(installed[0]["enabled"].is_null());
         let hits = decorate(
             home,
-            json!([{"id":"zoom"},{"id":"other"},{"source":"modrinth","project":"zoom"}]),
+            json!([{"id":"zoom"},{"id":"other","icon":"bad"},{"source":"modrinth","project":"zoom","icon":"bad"},{"id":"unknown","icon":"bad"}]),
         );
         assert_eq!(hits[0]["icon"], icon);
-        assert!(hits[1]["icon"].is_null() && hits[2]["icon"].is_null());
+        assert!(hits.as_array().unwrap()[1..]
+            .iter()
+            .all(|hit| hit.get("icon").is_none()));
         fs::write(path, bytes.replace("zoom", "boom"))?;
         assert!(preview(home)?[0]["icon"].is_null());
         Ok(())
