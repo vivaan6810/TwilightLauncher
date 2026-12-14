@@ -4,7 +4,7 @@ use twilight_core::horizon;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { Versions, Prepare, Search, CheckUpdate, Update, Install, Installed, Worlds, DataPacks, Setup }
+pub enum Action { InstalledPreview, Versions, Prepare, Search, CheckUpdate, Update, Install, Installed, Worlds, DataPacks, Setup }
 
 #[tauri::command]
 pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
@@ -49,13 +49,19 @@ pub async fn sign_in_for_twilight(ctx: State<'_, AppContext>, output: Channel<St
 pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, action: Action,
     value: String, kind: String, world: Option<String>, output: Channel<String>) -> Result<serde_json::Value, String> {
     let _lifecycle = ctx.activity_guard()?;
-    let _lock = reserve_profile(&ctx, &profile_id)?;
+    let _lock = if matches!(action, Action::InstalledPreview) { None }
+        else { Some(reserve_profile(&ctx, &profile_id)?) };
     let profile = snapshot_profile(&ctx, &profile_id)?;
     if !profile.horizon { return Err("Select a Rust Edition profile".into()); }
+    // The preview reads display fields only and never starts the helper or modifies an instance.
+    if matches!(action, Action::InstalledPreview) {
+        return horizon::installed_preview(&ctx.paths, &profile).await.map_err(|e| e.to_string());
+    }
     let log = |s| { let _ = output.send(s); };
     let run = async {
         horizon::ensure_helper(&ctx.http, &ctx.paths, &log).await?;
         match action {
+            Action::InstalledPreview => unreachable!(),
             Action::Setup => {
                 let account = horizon::json(&ctx.paths, &profile, &["account", "list"]).await?;
                 let release = horizon::saved_release(&ctx.paths, &profile)?;
@@ -73,7 +79,8 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 if matches!(kind.as_str(), "resource" | "shader") {
                     return horizon::json(&ctx.paths, &profile, &["packs", "list", "--kind", &kind, "--instance", "horizon"]).await;
                 }
-                return horizon::installed_mods(&ctx.paths, &profile).await;
+                let rows = horizon::installed_mods(&ctx.paths, &profile).await?;
+                return horizon::catalogue_rows(&ctx.paths, &profile, rows).await;
             }
             Action::Worlds => return horizon::json(&ctx.paths, &profile, &["worlds", "list", "--instance", "horizon"]).await,
             Action::DataPacks => return horizon::world_packs(&ctx.paths, &profile, &value, None).await,
@@ -82,7 +89,9 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                     return Err(anyhow_error("Unsupported search").into());
                 }
                 let source = catalogue_source(&kind)?;
-                return horizon::json(&ctx.paths, &profile, &["mods","search","--source",source,"--kind",&kind,"--instance","horizon","--",&value]).await;
+                let rows = horizon::json(&ctx.paths, &profile, &["mods","search","--source",source,"--kind",&kind,"--instance","horizon","--",&value]).await?;
+                if source != "horizon" { return Ok(rows); }
+                return horizon::catalogue_rows(&ctx.paths, &profile, rows).await;
             }
             Action::Install | Action::Update | Action::CheckUpdate => {
                 let source = catalogue_source(&kind)?;

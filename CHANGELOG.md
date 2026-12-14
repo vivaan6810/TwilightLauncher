@@ -2,6 +2,12 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.6
+
+- Rust Edition reads project icons, categories and GitHub stars from Horizon’s local registry index after checking its size and SHA-256 digest.
+- Content previews the local mod manifest while Horizon refreshes installed status. Add Content displays search results before checking installations and updates.
+- The mod browser now has compact rows, a responsive details panel, and sorting and category filters for the current results. Recent lists and update checks are reused within the current profile.
+
 ## 1.4.5
 
 - Winter snow builds up in three overlapping layers with uneven ridges. Their outlines use the daily weather seed and follow the existing plough cycle.

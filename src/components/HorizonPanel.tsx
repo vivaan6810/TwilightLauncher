@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop } from "../lib/bridge";
+import { HorizonMods, ModIcon, type Hit, type CatalogueAction } from "./HorizonMods";
 
-type Hit = { id: string; title: string; summary: string; author: string; about?: string[] };
 type Setup = { signed_in: boolean; prepared: boolean; release: string | null };
 type Release = { tag: string; available_here: boolean };
-type CatalogueAction = "Install" | "Installed" | "Update" | "Checking…" | "Retry";
-type InstalledPack = { project: string; source: string; title: string; kind: string; file: string; number?: string; enabled?: boolean | null };
+type InstalledPack = { icon?: string; project: string; source: string; title: string; kind: string; file: string; number?: string; version?: string; enabled?: boolean | null };
 type World = { folder: string; name: string };
 type WorldPack = { project?: string; file: string; enabled: boolean };
 const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-sm disabled:opacity-50";
@@ -46,6 +45,17 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
   const [draft, setDraft] = useState<string | null>(null);
   const version = draft ?? setup?.release ?? "latest";
   const [searchSerial, setSearchSerial] = useState(0);
+  // ProfileWorkspace keys this panel by profile. Keep only the last search and list.
+  const catalogue = useRef<{ query: string; rows: Hit[]; expires: number }>();
+  const mods = useRef<{ rows: InstalledPack[]; expires: number }>();
+  const checks = useRef(new Map<string, { action: CatalogueAction; expires: number; version?: string }>());
+  const [submitted, setSubmitted] = useState("");
+  const generation = useRef(0);
+  function invalidateMods() {
+    generation.current++;
+    mods.current = undefined;
+    checks.current.clear();
+  }
   const desktop = isTauriDesktop();
   const installedWorld = kind === "datapack" ? world : "";
 
@@ -58,7 +68,12 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     if (action === "Retry") {
       void run("Checking " + hit.title, async () => {
         const update = await request<boolean>("check_update", hit.id, kind);
-        setActions(current => new Map(current).set(hit.id, update ? "Update" : "Installed"));
+        const status = update ? "Update" : "Installed";
+        if (kind === "mod") {
+          const version = mods.current?.rows.find(p => p.source === "horizon" && p.project === hit.id)?.version;
+          checks.current.set(hit.id, { action: status, version, expires: Date.now() + 600_000 });
+        }
+        setActions(current => new Map(current).set(hit.id, status));
       }, "");
       return;
     }
@@ -69,6 +84,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
       } else {
         await request(update ? "update" : "install", hit.id, kind);
       }
+      invalidateMods();
       setSearchSerial(n => n + 1);
     }, "");
   }
@@ -97,14 +113,43 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     void run("Checking Rust Edition setup…", loadSetup, "");
   }, [desktop, visible, content, running, profile.id, accountSignal]);
   useEffect(() => {
-    if (!visible || !content || !desktop || running) return;
+    if (running) { invalidateMods(); catalogue.current = undefined; return; }
+    if (!visible || !content || !desktop) return;
     let active = true;
-    setHits([]);
+    // A tab switch can reuse an in-flight list. A refresh or install must discard it.
+    const revision = generation.current;
+    const isMod = kind === "mod";
+    const cached = isMod && catalogue.current?.query === submitted ? catalogue.current : undefined;
+    const previous = isMod ? mods.current : undefined;
+    setHits(cached?.rows ?? []);
     setRetry(null);
     setActions(new Map());
-    setInstalled([]);
+    setInstalled(previous?.rows.filter(p => p.kind === "mod") ?? []);
     setWorldPacks([]);
-    setMessage(showInstalled ? "Loading installed content…" : "Loading Horizon catalogue…");
+    const warm = showInstalled ? previous : cached;
+    setMessage(warm && warm.expires > Date.now() ? "" :
+      showInstalled ? "Loading installed content…" : "Loading Horizon catalogue…");
+    let loaded = false;
+    if (isMod && showInstalled && !previous) {
+      void request<InstalledPack[]>("installed_preview").then(rows => {
+        if (active && !loaded && rows.length) {
+          setInstalled(rows);
+          setMessage("Refreshing mod status…");
+        }
+      }).catch(() => { /* A new profile may not have a local manifest yet. */ });
+    }
+    async function installedMods() {
+      if (mods.current && mods.current.expires > Date.now()) return mods.current.rows;
+      const rows = await request<InstalledPack[]>("installed", "", "mod");
+      if (generation.current === revision) {
+        const versions = new Map(rows.filter(p => p.source === "horizon").map(p => [p.project, p.version]));
+        for (const [id, check] of checks.current) {
+          if (!versions.has(id) || versions.get(id) !== check.version) checks.current.delete(id);
+        }
+        mods.current = { rows, expires: Date.now() + 60_000 };
+      }
+      return rows;
+    }
     void enqueue(profile.id, async () => {
       if (!active) return;
       try {
@@ -123,17 +168,25 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
               setMessage(!selectedWorld ? "" : packs.length ? "" : "No data packs installed in this world.");
             }
           } else {
-            const packs = (await request<InstalledPack[]>("installed", "", kind))
+            const packs = (isMod ? await installedMods() : await request<InstalledPack[]>("installed", "", kind))
               .filter(pack => pack.kind === kind || kind === "resource" && pack.kind === "resource-pack");
             if (active) {
+              loaded = true;
               setInstalled(packs);
               setMessage(packs.length ? "" : "No content installed from the catalogue.");
             }
           }
           return;
         }
-        const rows = await request<Hit[]>("search", query, kind);
+        const recent = isMod && catalogue.current?.query === submitted ? catalogue.current : undefined;
+        const rows = recent && recent.expires > Date.now()
+          ? recent.rows : await request<Hit[]>("search", submitted, kind);
+        if (isMod && generation.current === revision && rows !== recent?.rows) {
+          catalogue.current = { query: submitted, rows, expires: Date.now() + 600_000 };
+        }
         if (!active) return;
+        setHits(rows);
+        setMessage(rows.length ? "" : "No matching content.");
         const next = new Map<string, CatalogueAction>();
         if (kind === "datapack") {
           const packs = world ? await request<WorldPack[]>("data_packs", world) : [];
@@ -141,15 +194,13 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
           for (const hit of rows) next.set(hit.id, ids.has(hit.id) ? "Installed" : "Install");
         } else if (rows.length) {
           // mods list includes project IDs for resource packs and shaders too.
-          const entries = await request<InstalledPack[]>("installed", "", "mod");
+          const entries = await installedMods();
           const ids = new Set(entries.filter(p => p.source === "horizon" &&
             (p.kind === kind || kind === "resource" && p.kind === "resource-pack")).map(p => p.project));
           for (const hit of rows) next.set(hit.id, ids.has(hit.id) ? "Checking…" : "Install");
         }
         if (!active) return;
         setActions(next);
-        setHits(rows);
-        setMessage(rows.length ? "" : "No matching content.");
         // The helper reserves the profile exclusively. Bound the queue and let users
         // retry individual checks without restarting a failed batch.
         const deadline = performance.now() + 12000;
@@ -157,10 +208,19 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
         for (const [id, action] of next) {
           if (!active) return;
           if (action !== "Checking…") continue;
+          const known = isMod ? checks.current.get(id) : undefined;
+          if (known && known.expires > Date.now()) {
+            setActions(current => new Map(current).set(id, known.action));
+            continue;
+          }
           let status: CatalogueAction = "Retry";
           if (!stopped && performance.now() < deadline) {
             try {
               status = await request<boolean>("check_update", id, kind) ? "Update" : "Installed";
+              if (generation.current === revision && isMod) {
+                const version = mods.current?.rows.find(p => p.source === "horizon" && p.project === id)?.version;
+                checks.current.set(id, { action: status, version, expires: Date.now() + 600_000 });
+              }
             } catch {
               stopped = true;
             }
@@ -168,18 +228,24 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
           if (active) setActions(current => new Map(current).set(id, status));
         }
       } catch (err) {
+        loaded = true;
         if (active) setMessage(String(err));
       }
     });
     return () => { active = false; };
-  }, [visible, content, profile.id, kind, searchSerial, desktop, running, showInstalled, installedWorld]); // Search submits the current text.
+  }, [visible, content, profile.id, kind, submitted, searchSerial, desktop, running, showInstalled, installedWorld]); // Search submits the current text.
   if (!desktop) return <p>Horizon profiles run in the desktop launcher.</p>;
   return <section className="space-y-3 rounded-2xl border border-border bg-surface p-4">
   <fieldset disabled={running || !!busy} className="space-y-3">
     <h2 className="font-semibold">{content ? "Horizon content" : "Rust Edition setup"}</h2>
     {content ? <>
-      <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); setSearchSerial(n => n + 1); }}>
-        {!showInstalled && <input className={control} aria-label="Search Horizon" placeholder="Search Horizon content" value={query} onChange={e => setQuery(e.target.value)}/>}
+      <form className="flex flex-wrap gap-2" onSubmit={e => {
+        e.preventDefault();
+        if (showInstalled) invalidateMods();
+        else { setSubmitted(query); generation.current++; catalogue.current = undefined; }
+        setSearchSerial(n => n + 1);
+      }}>
+        {!showInstalled && <input className={control + " min-w-0 flex-1"} aria-label="Search Horizon" placeholder="Search Horizon content" value={query} onChange={e => setQuery(e.target.value)}/>}
         <select className={control} aria-label="Content type" value={kind} onChange={e => { setHits([]); setKind(e.target.value); }}>
           <option value="mod">Mods</option><option value="resource">Resource packs</option><option value="shader">Shaders</option><option value="datapack">Data packs</option>
         </select>
@@ -192,8 +258,10 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
       {showInstalled ? <ul className="space-y-2 text-sm">
         {kind === "datapack" ? worldPacks.map(pack => <li key={pack.file}>{pack.file} · {worlds.find(item => item.folder === world)?.name ?? world} · {pack.enabled ? "Enabled" : "Disabled"}</li>)
           : installed.map(pack =>
-            <li key={pack.file}>{pack.title} <span className="text-muted">{pack.number} · {pack.enabled == null ? "Status unavailable" : pack.enabled ? kind === "shader" ? "Selected" : "Enabled" : "Disabled"}</span></li>)}
-      </ul> : <div className="grid gap-3 sm:grid-cols-2">{hits.map(hit => {
+            <li key={pack.file} className="flex items-center gap-3 rounded-xl bg-elevated p-3">
+              {kind === "mod" && <ModIcon icon={pack.icon} title={pack.title} />}
+              <span className="min-w-0 flex-1 truncate font-semibold">{pack.title}</span> <span className="text-muted">{pack.number} · {pack.enabled == null ? "Status unavailable" : pack.enabled ? kind === "shader" ? "Selected" : "Enabled" : "Disabled"}</span></li>)}
+      </ul> : kind === "mod" ? <HorizonMods hits={hits} actions={actions} apply={applyContent} /> : <div className="grid gap-3 sm:grid-cols-2">{hits.map(hit => {
         const action = actions.get(hit.id) ?? "Checking…";
         return <article key={hit.id} className="space-y-2 rounded-xl bg-elevated p-4">
         <h3 className="font-semibold">{hit.title}</h3><p className="text-xs text-muted">{hit.author}</p>

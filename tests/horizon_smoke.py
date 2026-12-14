@@ -1,0 +1,76 @@
+"""Exercise the Rust mod browser against a deliberately delayed desktop bridge."""
+import os
+import shutil
+import subprocess
+from playwright.sync_api import expect, sync_playwright
+
+fixture = """
+import {createRoot} from "react-dom/client";
+import {HorizonPanel} from "./src/components/HorizonPanel";
+const root = createRoot(document.querySelector("#root"));
+const icon = "https://horizon-rust.github.io/horizon-mods/icons/zoom.png";
+const zoom = {id:"zoom", title:"Zoom", summary:"Zoom in", icon, author:"Horizon", categories:["Tools"]};
+const fps = {id:"fps", title:"FPS Counter", summary:"Frames", author:"Horizon", categories:["HUD"]};
+const pack = hit => ({...hit, file:hit.id+".hmod", source:"horizon", project:hit.id, kind:"mod", enabled:true});
+let entries = [pack(zoom)];
+window.calls = [];
+window.__TAURI_INTERNALS__ = {transformCallback:()=>1,invoke:async(cmd,{action,value}) => {
+  calls.push(action);
+  if(action==="installed_preview") return entries;
+  if(action==="installed") {
+    if(!window.ready) await new Promise(resolve => window.release = () => {window.ready=true;resolve()});
+    return entries;
+  }
+  if(action==="search") return value==="fps" ? [fps] : [zoom,fps];
+  if(action==="check_update") return false;
+  if(action==="install" && value==="fps") { entries = [...entries,pack(fps)]; return; }
+  throw Error(action);
+}};
+window.show = (installed,id="one") => root.render(<HorizonPanel key={id} profile={{id}} content visible
+  showInstalled={installed} running={false} accountSignal="" save={async()=>{}}/>);
+show(true);
+"""
+script = subprocess.run(
+    ["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--jsx=automatic"],
+    input=fixture, text=True, capture_output=True, check=True,
+).stdout
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROME_BIN") or shutil.which("google-chrome"))
+    page = browser.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route("https://horizon-rust.github.io/**", lambda route: route.fulfill(
+        content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle r="20"/></svg>'))
+    page.set_content('<div id="root"></div>')
+    page.add_script_tag(content=script)
+    expect(page.get_by_text("Refreshing mod status…")).to_be_visible()
+    page.wait_for_function("document.querySelector('li img')?.naturalWidth > 0")
+    page.evaluate("release()")
+    expect(page.get_by_text("Enabled", exact=False)).to_be_visible()
+    page.evaluate("show(false)")
+    expect(page.get_by_role("button", name="Installed Zoom").first).to_be_disabled()
+    page.wait_for_function("document.querySelector('aside img')?.naturalWidth > 0")
+    page.get_by_label("Filter results by category").select_option("HUD")
+    expect(page.locator("aside h3")).to_have_text("FPS Counter")
+    page.get_by_label("Filter results by category").select_option("")
+    page.evaluate("show(true)")
+    expect(page.get_by_text("Zoom", exact=True)).to_be_visible()
+    page.evaluate("show(false)")
+    expect(page.get_by_role("button", name="Installed Zoom").first).to_be_disabled()
+    assert page.evaluate("calls") == ["installed_preview", "installed", "search", "check_update"]
+    page.get_by_role("button", name="Install FPS Counter").first.click()
+    expect(page.get_by_role("button", name="Installed FPS Counter").first).to_be_disabled()
+    assert page.evaluate("calls.filter(c => c==='installed').length") == 2
+    page.evaluate("window.ready=false; show(false,'two')")
+    page.wait_for_function("calls.filter(c => c==='installed').length===3")
+    expect(page.locator("aside h3")).to_have_text("Zoom")
+    expect(page.get_by_role("button", name="Checking… Zoom").first).to_be_disabled()
+    page.evaluate("release()")
+    expect(page.get_by_role("button", name="Installed Zoom").first).to_be_disabled()
+    page.get_by_label("Search Horizon").fill("fps")
+    page.get_by_role("button", name="Search", exact=True).click()
+    expect(page.locator("aside h3")).to_have_text("FPS Counter")
+    assert not errors, errors
+    browser.close()
+    print("PASS Horizon preview, icons, cached tabs, install refresh, profile isolation and early search")

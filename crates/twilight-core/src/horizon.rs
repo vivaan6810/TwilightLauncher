@@ -5,6 +5,8 @@ use anyhow::{ensure, Context, Result};
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::process::Command;
 
+mod catalogue;
+pub use catalogue::{catalogue_rows, installed_preview};
 mod datapacks;
 mod native;
 pub use native::installed_mods;
