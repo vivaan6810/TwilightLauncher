@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.9
+
+- `HorizonPanel` tags each run with a token and tracks in-flight work, so a setup check started by a tab switch can no longer clear the busy state or overwrite the result of an install that is still queued. The setup check also skips while an operation is running.
+- `SettingsView` reloads `listPortableJavas()` after a failed portable Java install, so a partial download no longer leaves the runtime list stale.
+
 ## 1.4.8
 
 - Rust Edition’s Content view shows mod type, version, source, status and file details. Enable, disable and confirmed uninstall actions use Horizon’s instance commands and refresh the installed list.
