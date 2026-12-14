@@ -311,10 +311,18 @@ pub fn saved_release(paths: &LauncherPaths, profile: &Profile) -> Result<Option<
     Ok(base_release(tag).then(|| tag.to_owned()))
 }
 
-pub async fn is_installed(paths: &LauncherPaths, profile: &Profile, tag: &str) -> Result<bool> {
-    let versions = json(paths, profile, &["versions", "--installed"]).await?;
-    Ok(versions["installed"].as_array().context("Missing Horizon installation list")?
-        .iter().any(|item| item.as_str() == Some(tag)))
+// The JSON listing only contains tags. The text listing also reports Horizon's
+// check_prepared and has_sounds results. Only an exact ready row allows reuse.
+pub async fn is_prepared(paths: &LauncherPaths, profile: &Profile, tag: &str) -> Result<bool> {
+    let _guard = RELEASE_WORK.lock().await;
+    let output = tokio::time::timeout(Duration::from_secs(60),
+        command(paths, profile)?.args(["versions", "--installed"]).output()).await
+        .context("Horizon release check timed out")??;
+    ensure!(output.status.success(), "Horizon could not check prepared releases");
+    Ok(String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let row = line.trim().trim_start_matches('*').trim_start();
+        row.split_whitespace().eq([tag, "prepared"])
+    }))
 }
 
 pub async fn prepare(paths: &LauncherPaths, profile: &Profile, version: &str, log: &impl Fn(String)) -> Result<()> {
@@ -325,7 +333,8 @@ pub async fn prepare(paths: &LauncherPaths, profile: &Profile, version: &str, lo
     ensure!(base_release(tag), "Invalid Horizon release returned by the helper");
     ensure!(matches!(version, "latest" | "nightly") || tag == version,
         "Horizon installed {tag} instead of the requested {version}");
-    if installed["prepared"] != true {
+    // Explicit repair must also restore sounds, which install's JSON omits.
+    if installed["prepared"] != true || version == tag {
         task(paths, profile, &["prepare", "--version", tag, "--download"], log).await?;
     }
     let state = paths.root.join("horizon-runtime").join(&profile.id);
@@ -351,7 +360,7 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
         anyhow::bail!("Invalid saved Horizon release. Choose a release and prepare it again in profile settings.");
     }
     let mut version = match saved {
-        Some(tag) if is_installed(paths, profile, &tag).await? => tag,
+        Some(tag) if is_prepared(paths, profile, &tag).await? => tag,
         missing => {
             progress("Downloading and preparing Horizon…".into(), 0.15);
             prepare(paths, profile, missing.as_deref().unwrap_or("latest"), &log).await?;
@@ -558,7 +567,11 @@ set -eu
 mkdir -p "$HORIZON_LAUNCHER_HOME"
 echo "$*" >> "$HORIZON_HOME/trace"
 case "$1 $2" in
-  "--json versions") if test -e "$HORIZON_LAUNCHER_HOME/installed"; then echo '{"installed":["build-1"]}'; else echo '{"installed":[]}'; fi ;;
+  "versions --installed")
+    echo "build-10  prepared"
+    if test -e "$HORIZON_LAUNCHER_HOME/installed"; then
+      if test -e "$HORIZON_LAUNCHER_HOME/prepared"; then echo "* build-1  prepared"; else echo "  build-1  not prepared"; fi
+    fi ;;
   "--json install")
     touch "$HORIZON_LAUNCHER_HOME/installed"
     if test -e "$HORIZON_LAUNCHER_HOME/prepared"; then echo '{"installed":"build-1","prepared":true}'; else echo '{"installed":"build-1","prepared":false}'; fi
@@ -578,20 +591,32 @@ esac
             let (_sender, stop) = tokio::sync::oneshot::channel();
             assert_eq!(play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?, Some(0));
         }
+        assert_eq!(saved_release(&paths, &profile)?.as_deref(), Some("build-1"));
+        let mismatch = prepare(&paths, &profile, "build-2", &|_| {}).await.unwrap_err();
+        assert_eq!(mismatch.to_string(), "Horizon installed build-1 instead of the requested build-2");
+        assert_eq!(saved_release(&paths, &profile)?.as_deref(), Some("build-1"));
+        // Exercise both an installed release missing its assets and an absent release.
+        for file in ["prepared", "installed"] {
+            std::fs::remove_file(paths.root.join("horizon-runtime/shared").join(file))?;
+            let (_sender, stop) = tokio::sync::oneshot::channel();
+            assert_eq!(play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?, Some(0));
+        }
         let trace = std::fs::read_to_string(game.join("trace"))?;
-        assert_eq!(saved_release(&paths, &profile)?.as_deref(), Some("build-1"));
-        assert!(prepare(&paths, &profile, "build-2", &|_| {}).await.is_err());
-        assert_eq!(saved_release(&paths, &profile)?.as_deref(), Some("build-1"));
-        std::fs::remove_file(paths.root.join("horizon-runtime/shared/installed"))?;
-        let (_sender, stop) = tokio::sync::oneshot::channel();
-        play(&paths, &profile, None, stop, |_, _| {}, |_| {}).await?;
-        assert!(std::fs::read_to_string(game.join("trace"))?.contains("--json versions --installed\n--json install build-1"));
-        assert_eq!(trace.lines().collect::<Vec<_>>(), [
+        let mut expected = vec![
             "--json install latest", "prepare --version build-1 --download",
             "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-a",
-            "--json versions --installed",
+            "versions --installed",
             "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-b",
-        ]);
+            "--json install build-2",
+        ];
+        for _ in 0..2 {
+            expected.extend([
+                "versions --installed", "--json install build-1", "prepare --version build-1 --download",
+                "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list",
+                "play --instance horizon --version=native-fixture-b",
+            ]);
+        }
+        assert_eq!(trace.lines().collect::<Vec<_>>(), expected);
         Ok(())
     }
 }

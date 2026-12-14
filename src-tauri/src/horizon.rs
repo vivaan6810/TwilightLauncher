@@ -60,7 +60,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 let account = horizon::json(&ctx.paths, &profile, &["account", "list"]).await?;
                 let release = horizon::saved_release(&ctx.paths, &profile)?;
                 let prepared = match release.as_deref() {
-                    Some(tag) => horizon::is_installed(&ctx.paths, &profile, tag).await?,
+                    Some(tag) => horizon::is_prepared(&ctx.paths, &profile, tag).await?,
                     None => false,
                 };
                 let linked = ctx.state.lock().map_err(|_| anyhow_error("Accounts unavailable"))?.accounts.iter()
