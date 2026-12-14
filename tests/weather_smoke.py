@@ -1,4 +1,5 @@
 """Check the built launcher's sweep against the CSS blade, including its random start phase."""
+import base64
 import os
 import shutil
 import threading
@@ -72,6 +73,47 @@ with sync_playwright() as pw:
     page.goto(url + "snow")
     expect(page.get_by_role("heading", name="Welcome to Twilight Launcher")).to_be_visible()
     expect(page.locator(".ploughed-snow")).to_have_count(1)
+    # Isolate the ground so flakes, scenery and the blade cannot count as snow.
+    style = page.add_style_tag(content="""
+        .launcher-shell > :not(.weather), .weather > :not(.weather-cycle),
+        .weather-cycle > :not(.weather-pile) { visibility: hidden !important }
+        .weather-cycle { background: black !important }
+    """)
+    depths = []
+    for seconds in (80, 202, 230, 254):
+        page.locator(".weather-pile").evaluate("""(pile, seconds) => {
+            const animation = pile.getAnimations().find(a => a.animationName === 'gather-and-clear');
+            animation.pause();
+            const {duration, delay} = animation.effect.getTiming();
+            animation.currentTime = duration + delay + seconds * 1000;
+        }""", seconds)
+        frame = page.locator(".weather-cycle").screenshot()
+        # Decode the actual screenshot in Chromium without an extra image dependency.
+        depths.append(page.evaluate("""async png => {
+            const image = new Image();
+            image.src = 'data:image/png;base64,' + png;
+            await image.decode();
+            const {width, height} = image;
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(image, 0, 0);
+            const pixels = ctx.getImageData(0, 0, width, height).data;
+            return Array.from({length: 40}, (_, i) => {
+                const x = Math.floor((i + 0.5) * width / 40);
+                for (let y = 0; y < height; y++) {
+                    if (pixels[4 * (y * width + x) + 2] > 100) return height - y;
+                }
+                return 0;
+            });
+        }""", base64.b64encode(frame).decode("ascii")))
+    style.evaluate("node => node.remove()")
+    early, full, sweeping, cleared = depths
+    assert 0 < max(early) < max(full)
+    assert max(full) - min(full) >= 3
+    assert not any(sweeping[:12]) and any(sweeping[-12:])
+    assert not any(cleared)
     expect(canvas).to_have_count(0)
     check_tool(page)
     assert not errors, errors

@@ -466,18 +466,21 @@
   96% { height: var(--pile-current); clip-path: var(--cleared); }
   96.01%, 100% { height: 0; clip-path: var(--cleared); }
 }
-[data-kind="snow"] .weather-pile {
-  background: linear-gradient(to top, rgb(235 240 245 / .55), transparent);
-  box-shadow: inset 0 -4px 6px -4px rgb(62 92 123 / .65);
-}
-.weather[data-kind="snow"] .weather-pile::before {
-  content: "";
+/* The parent clips the plough pass. Each ridge has its own silhouette
+   and grows from the ground, with fresh powder filling low spots later. */
+.snow-drift {
   position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 53% 80% at 50% 102%, rgb(var(--bank) / .23) 86%, transparent 100%) 0 0 / 173px 100%,
-    radial-gradient(ellipse 54% 67% at 50% 100%, rgb(var(--bank) / .21) 85%, transparent 100%) 71px 0 / 227px 100%,
-    radial-gradient(ellipse 53% 48% at 50% 100%, rgb(var(--bank) / .22) 87%, transparent 100%) 32px 0 / 103px 100%;
+  inset: auto 0 0;
+  height: 100%;
+  background: linear-gradient(to bottom, #ebf5ff, #94afc9 85%);
+}
+.snow-drift:nth-child(2) {
+  height: max(0px, calc(125% - 7px));
+  background: linear-gradient(to bottom, #f6fbff, #bad1e4 80%);
+}
+.snow-drift:nth-child(3) {
+  height: max(0px, calc(95% - 8px));
+  background: linear-gradient(to bottom, #f2f8ff, #ccdeee);
 }
 .weather-cycle[data-idle] .weather-pile { animation-name: settle; }
 @keyframes settle {

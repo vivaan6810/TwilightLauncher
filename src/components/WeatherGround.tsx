@@ -116,8 +116,8 @@ function useSweeper(enabled: boolean) {
   return ref;
 }
 
-export function WeatherGround({ kind, phase, pile, settings, pieces }: {
-  pieces: CSSProperties[]; kind: WeatherKind; phase: number; pile: React.RefObject<HTMLDivElement>; settings?: LauncherSettings;
+export function WeatherGround({ snow, kind, phase, pile, settings, pieces }: {
+  snow: React.ReactNode; pieces: CSSProperties[]; kind: WeatherKind; phase: number; pile: React.RefObject<HTMLDivElement>; settings?: LauncherSettings;
 }) {
   const robot = settings?.weather_robot ?? true;
   const bot = useSweeper(robot && (settings?.weather_interactions ?? true));
@@ -135,7 +135,7 @@ export function WeatherGround({ kind, phase, pile, settings, pieces }: {
         if (event.target === event.currentTarget && (kind === "leaves" || kind === "petals")) {
           event.currentTarget.replaceChildren();
         }
-      }} />}
+      }}>{snow}</div>}
     {robot && <div className="weather-sweeper" ref={bot}>
       {kind === "snow" && settings?.weather_ground !== false && <span className="ploughed-snow" />}
       <SweeperBot kind={kind} />
