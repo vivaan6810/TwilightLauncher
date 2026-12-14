@@ -26,3 +26,4 @@ directories.workspace = true
 futures-util.workspace = true
 walkdir.workspace = true
 tempfile = "3.12"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }

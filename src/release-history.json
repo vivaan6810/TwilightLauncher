@@ -1,4 +1,12 @@
 {
+  "1.4.4": {
+    "added": [],
+    "changed": [
+      "Rust Edition now checks which native mods are enabled before asking for build permission. Disabled mods no longer trigger a build.",
+      "If Horizon returns a regular release after a native mod build, Twilight stops and explains the problem."
+    ],
+    "removed": []
+  },
   "1.4.3": {
     "added": [],
     "changed": [

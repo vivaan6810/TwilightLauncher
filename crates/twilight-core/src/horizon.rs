@@ -6,8 +6,12 @@ use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::process::Command;
 
 mod datapacks;
+mod native;
+pub use native::installed_mods;
 pub use datapacks::world_packs;
 
+// Public helper calls take this lock once. Multi-command operations use the
+// private command functions under one guard so selecting a build is atomic.
 static RELEASE_WORK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static HELPER_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -238,6 +242,7 @@ fn helper_command(paths: &LauncherPaths, home: PathBuf) -> Result<Command> {
 }
 
 pub async fn json(paths: &LauncherPaths, profile: &Profile, args: &[&str]) -> Result<serde_json::Value> {
+    let _guard = RELEASE_WORK.lock().await;
     command_json(command(paths, profile)?, args).await
 }
 
@@ -253,6 +258,7 @@ async fn command_json(mut command: Command, args: &[&str]) -> Result<serde_json:
 
 // Horizon's update --check emits plain text even with --json.
 pub async fn update_available(paths: &LauncherPaths, profile: &Profile, project: &str) -> Result<bool> {
+    let _guard = RELEASE_WORK.lock().await;
     let output = tokio::time::timeout(std::time::Duration::from_secs(8),
         command(paths, profile)?.args(["mods", "update", "--check", "--instance", "horizon", "--", project]).output())
         .await.context("Horizon update check timed out")??;
@@ -264,6 +270,7 @@ pub async fn update_available(paths: &LauncherPaths, profile: &Profile, project:
 }
 
 pub async fn task(paths: &LauncherPaths, profile: &Profile, args: &[&str], log: &impl Fn(String)) -> Result<()> {
+    let _guard = RELEASE_WORK.lock().await;
     command_task(command(paths, profile)?, args, log).await
 }
 
@@ -328,14 +335,14 @@ pub async fn is_prepared(paths: &LauncherPaths, profile: &Profile, tag: &str) ->
 pub async fn prepare(paths: &LauncherPaths, profile: &Profile, version: &str, log: &impl Fn(String)) -> Result<()> {
     ensure!(base_release(version) || matches!(version, "latest" | "nightly"), "Choose a valid release");
     let _guard = RELEASE_WORK.lock().await;
-    let installed = json(paths, profile, &["install", version]).await?;
+    let installed = command_json(command(paths, profile)?, &["install", version]).await?;
     let tag = installed["installed"].as_str().context("Missing installed release")?;
     ensure!(base_release(tag), "Invalid Horizon release returned by the helper");
     ensure!(matches!(version, "latest" | "nightly") || tag == version,
         "Horizon installed {tag} instead of the requested {version}");
     // Explicit repair must also restore sounds, which install's JSON omits.
     if installed["prepared"] != true || version == tag {
-        task(paths, profile, &["prepare", "--version", tag, "--download"], log).await?;
+        command_task(command(paths, profile)?, &["prepare", "--version", tag, "--download"], log).await?;
     }
     let state = paths.root.join("horizon-runtime").join(&profile.id);
     std::fs::create_dir_all(&state)?;
@@ -368,23 +375,28 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
         }
     };
     log(format!("Horizon base release: {version}"));
-    let native = paths.profile_dir(&profile.id)?.join("horizon-native-mods");
-    if native.is_dir() && std::fs::read_dir(native)?.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "hmod"))) {
+    let home = paths.profile_dir(&profile.id)?;
+    if tokio::task::spawn_blocking(move || native::needs_build(&home)).await?? {
         ensure!(profile.horizon_native, "Enable native mod builds in this profile to run installed native code");
-        progress("Building installed Horizon mods…".into(), 0.65);
+        progress("Building enabled Horizon mods…".into(), 0.65);
         let _guard = RELEASE_WORK.lock().await;
-        task(paths, profile, &["native-build", "--instance", "horizon", "--version", version.trim(), "--trust-native-code"], &log).await?;
-        let instances = json(paths, profile, &["instance", "list"]).await?;
+        command_task(command(paths, profile)?, &["native-build", "--instance", "horizon", "--version", version.trim(), "--trust-native-code"], &log).await?;
+        let instances = command_json(command(paths, profile)?, &["instance", "list"]).await?;
         version = instances.as_array().and_then(|rows| rows.iter().find(|row| row["id"] == "horizon"))
             .and_then(|row| row["version"].as_str()).context("Horizon did not report the native mod build")?.to_owned();
-        ensure!(release_tag(version.trim()), "Invalid Horizon native mod build");
+        ensure!(release_tag(&version) && version.starts_with("native-") && version.len() > 7,
+            "Horizon did not select a native mod build. Launch cancelled.");
+        log(format!("Horizon native build: {version}"));
     }
     let mut args: Vec<OsString> = ["play", "--instance", "horizon"].into_iter().map(Into::into).collect();
     args.push(format!("--version={}", version.trim()).into());
     if let Some(account) = account { args.push(format!("--account={account}").into()); }
     if let Some(name) = world { args.extend(["--world".into(), name.into()]); }
     if let Some(address) = server { args.push(format!("--server={address}").into()); }
-    let mut child = command(paths, profile)?.args(args).spawn()?;
+    let mut child = {
+        let _guard = RELEASE_WORK.lock().await;
+        command(paths, profile)?.args(args).spawn()?
+    };
     progress("Starting Horizon Rust Edition…".into(), 1.0);
     let destination = world.map(|name| ("world", name))
         .or_else(|| server.map(|address| ("server", address)));
@@ -554,6 +566,21 @@ esac
     }
 
     #[tokio::test]
+    async fn content_commands_wait_for_native_selection() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().into())?;
+        let profile = Profile { horizon: true, ..Profile::default() };
+        let guard = RELEASE_WORK.lock().await;
+        let log = |_: String| {};
+        // Without the lock both calls would immediately fail on the missing helper.
+        let wait = Duration::from_millis(30);
+        assert!(tokio::time::timeout(wait, task(&paths, &profile, &["mods", "update"], &log)).await.is_err());
+        assert!(tokio::time::timeout(wait, json(&paths, &profile, &["mods", "install"])).await.is_err());
+        drop(guard);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn fresh_profile_prepares_and_builds_before_play_and_reuses_ready_release() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let paths = LauncherPaths::from_root(tmp.path().into())?;
@@ -567,6 +594,7 @@ set -eu
 mkdir -p "$HORIZON_LAUNCHER_HOME"
 echo "$*" >> "$HORIZON_HOME/trace"
 case "$1 $2" in
+  "--json mods") echo '[{"kind":"mod","file":"horizon-native-mods/renamed.hmod"}]' ;;
   "versions --installed")
     echo "build-10  prepared"
     if test -e "$HORIZON_LAUNCHER_HOME/installed"; then
@@ -584,8 +612,10 @@ case "$1 $2" in
 esac
 "#)?;
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::create_dir(game.join("horizon-native-mods"))?;
-        std::fs::write(game.join("horizon-native-mods/coordinates.hmod"), [])?;
+        native::fixture(&game)?;
+        std::fs::write(game.join("horizon-mods.txt"), "mod.coordinates:true\n")?;
+        assert_eq!(installed_mods(&paths, &profile).await?[0]["enabled"], true);
+        std::fs::write(game.join("trace"), "")?;
         for version in ["native-fixture-a", "native-fixture-b"] {
             std::fs::write(game.join("next-built-version"), version)?;
             let (_sender, stop) = tokio::sync::oneshot::channel();
@@ -617,6 +647,23 @@ esac
             ]);
         }
         assert_eq!(trace.lines().collect::<Vec<_>>(), expected);
+        let mut untrusted = profile.clone();
+        untrusted.horizon_native = false;
+        std::fs::write(game.join("horizon-mods.txt"), "mod.coordinates:false\n")?;
+        std::fs::write(game.join("trace"), "")?;
+        let (_sender, stop) = tokio::sync::oneshot::channel();
+        play(&paths, &untrusted, None, stop, |_, _| {}, |_| {}).await?;
+        assert_eq!(std::fs::read_to_string(game.join("trace"))?,
+            "versions --installed\nplay --instance horizon --version=build-1\n");
+        std::fs::write(game.join("horizon-mods.txt"), "mod.coordinates:true\n")?;
+        std::fs::write(game.join("next-built-version"), "build-1")?;
+        std::fs::write(game.join("trace"), "")?;
+        for (candidate, reason) in [(&untrusted, "Enable native"), (&profile, "did not select")] {
+            let (_sender, stop) = tokio::sync::oneshot::channel();
+            let error = play(&paths, candidate, None, stop, |_, _| {}, |_| {}).await.unwrap_err();
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+        assert!(!std::fs::read_to_string(game.join("trace"))?.contains("play --instance"));
         Ok(())
     }
 }
