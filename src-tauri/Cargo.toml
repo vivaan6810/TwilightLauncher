@@ -12,6 +12,7 @@ name = "twilight_launcher_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
