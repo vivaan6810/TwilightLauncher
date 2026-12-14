@@ -7,6 +7,14 @@ import { RepoIcon } from "./RepoIcon";
 
 const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
 
+function MuseumPlaceholder() {
+  return <div className="flex items-center gap-3 rounded-2xl bg-elevated px-4 py-3 text-sm">
+    <RepoIcon name="world" className="size-5 text-muted" />
+    <span>World Museum</span>
+    <span className="ml-auto rounded-full bg-surface px-3 py-1 text-xs text-muted">Coming soon</span>
+  </div>;
+}
+
 export function ProfileWorlds({ profile, running, openSaves }: { profile: Profile; running: boolean; openSaves: () => void }) {
   const [worlds, setWorlds] = useState<ProfileWorld[]>([]);
   const [ready, setReady] = useState(false);
@@ -80,6 +88,7 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
         <RepoIcon name="save" className="size-4" />Save all worlds
       </button>
     </header>
+    <MuseumPlaceholder />
     {running && <p className="text-xs text-muted">Close the game to save or delete worlds.</p>}
     {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}
     {!ready && !error && <p className="text-sm text-muted">Loading worlds…</p>}
@@ -170,6 +179,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
     <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="launcher-heading text-3xl">Saves</h1>
       {isTauriDesktop() && <button className={button} onClick={() => void LauncherBridge.openWorldSavesFolder().catch(e => setMessage(String(e)))}>Open ZIP folder</button>}
     </header>
+    <MuseumPlaceholder />
     {ready && !saves.length && <p className="rounded-2xl bg-surface p-5 text-sm text-muted">Open a profile and choose Worlds to save a backup here.</p>}
     {!!saves.length && <label className="flex flex-wrap items-center gap-3 text-sm">Restore into
       <select className={button} value={target} onChange={e => setTarget(e.target.value)}>
