@@ -8,6 +8,10 @@ struct Manifest {
 }
 
 fn package_id(path: &Path) -> Result<Option<String>> {
+    ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "Expected a regular Horizon mod file"
+    );
     let mut zip = zip::ZipArchive::new(fs::File::open(path)?)?;
     // Horizon ignores packages from before the flat SDK format.
     for name in zip.file_names() {
@@ -39,41 +43,89 @@ fn package_id(path: &Path) -> Result<Option<String>> {
     Ok(Some(id))
 }
 
+type Switches = std::collections::HashMap<String, bool>;
+
+fn switches(home: &Path) -> Result<Switches> {
+    let settings = match fs::read_to_string(home.join("horizon-mods.txt")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Switches::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut result = Switches::new();
+    for (key, value) in settings.lines().filter_map(|line| line.split_once(':')) {
+        if let Some(id) = key.trim().strip_prefix("mod.") {
+            // Horizon considers any true entry enabled, even with duplicates.
+            *result.entry(id.to_owned()).or_default() |= value.trim() == "true";
+        }
+    }
+    Ok(result)
+}
+
+// Horizon stages by manifest ID, even when the file has been renamed.
+// For unreadable packages only, a known disabled filename can be skipped.
+fn native_enabled(path: &Path, settings: &Switches) -> Result<bool> {
+    if !settings.values().any(|on| *on) {
+        return Ok(false);
+    }
+    let disabled = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|id| settings.get(id) == Some(&false));
+    match package_id(path) {
+        Ok(Some(id)) => Ok(settings.get(&id) == Some(&true)),
+        Ok(None) => Ok(false),
+        Err(_) if disabled => Ok(false),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "Cannot read {}. Reinstall or remove this native mod.",
+                path.display()
+            )
+        }),
+    }
+}
+
+pub async fn installed_mods(
+    paths: &super::LauncherPaths,
+    profile: &super::Profile,
+) -> Result<serde_json::Value> {
+    let mut packs = super::json(paths, profile, &["mods", "list", "--instance", "horizon"]).await?;
+    let home = paths.profile_dir(&profile.id)?;
+    tokio::task::spawn_blocking(move || {
+        let settings = switches(&home)?;
+        if let Some(rows) = packs.as_array_mut() {
+            for row in rows.iter_mut().filter(|row| row["kind"] == "mod") {
+                let state = row["file"].as_str().and_then(|file| {
+                    if let Some(name) = file.strip_prefix("horizon-native-mods/") {
+                        if name.contains(['/', '\\', ':']) || !name.ends_with(".hmod") {
+                            return None;
+                        }
+                        return native_enabled(&home.join(file), &settings).ok();
+                    }
+                    let name = file.strip_prefix("horizon-mods/")?;
+                    Some(settings.get(name.strip_suffix(".hmod").unwrap_or(name)) == Some(&true))
+                });
+                row["enabled"] = serde_json::json!(state);
+            }
+        }
+        Ok(packs)
+    })
+    .await?
+}
+
 pub(super) fn needs_build(home: &Path) -> Result<bool> {
     let files = match fs::read_dir(home.join("horizon-native-mods")) {
         Ok(files) => files,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    let settings = match fs::read_to_string(home.join("horizon-mods.txt")) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.into()),
-    };
-    let enabled: std::collections::HashSet<_> = settings
-        .lines()
-        .filter_map(|line| line.split_once(':'))
-        .filter(|(_, value)| value.trim() == "true")
-        .filter_map(|(key, _)| key.trim().strip_prefix("mod."))
-        .collect();
+    let settings = switches(home)?;
     for entry in files {
         let entry = entry?;
         let path = entry.path();
         if path.extension().is_none_or(|ext| ext != "hmod") {
             continue;
         }
-        ensure!(
-            entry.file_type()?.is_file(),
-            "Expected a regular Horizon mod file: {}",
-            path.display()
-        );
-        let id = package_id(&path).with_context(|| {
-            format!(
-                "Cannot read {}. Reinstall or remove this native mod.",
-                path.display()
-            )
-        })?;
-        if id.is_some_and(|id| enabled.contains(id.as_str())) {
+        if native_enabled(&path, &settings)? {
             return Ok(true);
         }
     }
@@ -105,6 +157,10 @@ fn checks_manifest_id_and_switches_before_building() -> Result<()> {
     fs::write(&list, "mod.coordinates : true\n")?;
     assert!(needs_build(home)?);
     fs::write(home.join("horizon-native-mods/renamed.hmod"), b"bad")?;
+    assert!(needs_build(home).is_err());
+    fs::write(&list, "mod.renamed:false\nmod.other:true\n")?;
+    assert!(!needs_build(home)?);
+    fs::write(&list, "mod.renamed:true\n")?;
     assert!(needs_build(home).is_err());
     Ok(())
 }

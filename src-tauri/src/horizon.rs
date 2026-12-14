@@ -60,7 +60,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 let account = horizon::json(&ctx.paths, &profile, &["account", "list"]).await?;
                 let release = horizon::saved_release(&ctx.paths, &profile)?;
                 let prepared = match release.as_deref() {
-                    Some(tag) => horizon::is_installed(&ctx.paths, &profile, tag).await?,
+                    Some(tag) => horizon::is_prepared(&ctx.paths, &profile, tag).await?,
                     None => false,
                 };
                 let linked = ctx.state.lock().map_err(|_| anyhow_error("Accounts unavailable"))?.accounts.iter()
@@ -73,27 +73,7 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 if matches!(kind.as_str(), "resource" | "shader") {
                     return horizon::json(&ctx.paths, &profile, &["packs", "list", "--kind", &kind, "--instance", "horizon"]).await;
                 }
-                let mut packs = horizon::json(&ctx.paths, &profile, &["mods", "list", "--instance", "horizon"]).await?;
-                let path = ctx.paths.profile_dir(&profile.id)?.join("horizon-mods.txt");
-                let settings = match tokio::fs::read_to_string(path).await {
-                    Ok(text) => text,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-                    Err(error) => return Err(error.into()),
-                };
-                if let Some(rows) = packs.as_array_mut() {
-                    for row in rows.iter_mut().filter(|row| row["kind"] == "mod") {
-                        let enabled = row["file"].as_str().and_then(|file| {
-                            let name = file.strip_prefix("horizon-mods/")
-                                .or_else(|| file.strip_prefix("horizon-native-mods/"))?;
-                            let id = name.strip_suffix(".hmod").unwrap_or(name);
-                            let key = format!("mod.{id}");
-                            Some(settings.lines().filter_map(|line| line.split_once(':'))
-                                .any(|(name, value)| name.trim() == key && value.trim() == "true"))
-                        });
-                        row["enabled"] = serde_json::json!(enabled);
-                    }
-                }
-                return Ok(packs);
+                return horizon::installed_mods(&ctx.paths, &profile).await;
             }
             Action::Worlds => return horizon::json(&ctx.paths, &profile, &["worlds", "list", "--instance", "horizon"]).await,
             Action::DataPacks => return horizon::world_packs(&ctx.paths, &profile, &value, None).await,
