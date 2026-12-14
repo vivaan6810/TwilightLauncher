@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.4
+
+- Rust Edition now checks which native mods are enabled before asking for build permission. Disabled mods no longer trigger a build.
+- If Horizon returns a regular release after a native mod build, Twilight stops and explains the problem.
+
 ## 1.4.3
 
 - Rust Edition settings show the release saved for each profile, even after refreshing the catalogue.

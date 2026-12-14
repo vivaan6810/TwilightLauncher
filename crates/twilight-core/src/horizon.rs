@@ -6,6 +6,7 @@ use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::process::Command;
 
 mod datapacks;
+mod native;
 pub use datapacks::world_packs;
 
 static RELEASE_WORK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -359,16 +360,18 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
         }
     };
     log(format!("Horizon base release: {version}"));
-    let native = paths.profile_dir(&profile.id)?.join("horizon-native-mods");
-    if native.is_dir() && std::fs::read_dir(native)?.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "hmod"))) {
+    let home = paths.profile_dir(&profile.id)?;
+    if tokio::task::spawn_blocking(move || native::needs_build(&home)).await?? {
         ensure!(profile.horizon_native, "Enable native mod builds in this profile to run installed native code");
-        progress("Building installed Horizon mods…".into(), 0.65);
+        progress("Building enabled Horizon mods…".into(), 0.65);
         let _guard = RELEASE_WORK.lock().await;
         task(paths, profile, &["native-build", "--instance", "horizon", "--version", version.trim(), "--trust-native-code"], &log).await?;
         let instances = json(paths, profile, &["instance", "list"]).await?;
         version = instances.as_array().and_then(|rows| rows.iter().find(|row| row["id"] == "horizon"))
             .and_then(|row| row["version"].as_str()).context("Horizon did not report the native mod build")?.to_owned();
-        ensure!(release_tag(version.trim()), "Invalid Horizon native mod build");
+        ensure!(release_tag(&version) && version.starts_with("native-") && version.len() > 7,
+            "Horizon did not select a native mod build. Launch cancelled.");
+        log(format!("Horizon native build: {version}"));
     }
     let mut args: Vec<OsString> = ["play", "--instance", "horizon"].into_iter().map(Into::into).collect();
     args.push(format!("--version={}", version.trim()).into());
@@ -571,8 +574,8 @@ case "$1 $2" in
 esac
 "#)?;
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::create_dir(game.join("horizon-native-mods"))?;
-        std::fs::write(game.join("horizon-native-mods/coordinates.hmod"), [])?;
+        native::fixture(&game)?;
+        std::fs::write(game.join("horizon-mods.txt"), "mod.coordinates:true\n")?;
         for version in ["native-fixture-a", "native-fixture-b"] {
             std::fs::write(game.join("next-built-version"), version)?;
             let (_sender, stop) = tokio::sync::oneshot::channel();
@@ -592,6 +595,23 @@ esac
             "--json versions --installed",
             "native-build --instance horizon --version build-1 --trust-native-code", "--json instance list", "play --instance horizon --version=native-fixture-b",
         ]);
+        let mut untrusted = profile.clone();
+        untrusted.horizon_native = false;
+        std::fs::write(game.join("horizon-mods.txt"), "mod.coordinates:false\n")?;
+        std::fs::write(game.join("trace"), "")?;
+        let (_sender, stop) = tokio::sync::oneshot::channel();
+        play(&paths, &untrusted, None, stop, |_, _| {}, |_| {}).await?;
+        assert_eq!(std::fs::read_to_string(game.join("trace"))?,
+            "--json versions --installed\nplay --instance horizon --version=build-1\n");
+        std::fs::write(game.join("horizon-mods.txt"), "mod.coordinates:true\n")?;
+        std::fs::write(game.join("next-built-version"), "build-1")?;
+        std::fs::write(game.join("trace"), "")?;
+        for (candidate, reason) in [(&untrusted, "Enable native"), (&profile, "did not select")] {
+            let (_sender, stop) = tokio::sync::oneshot::channel();
+            let error = play(&paths, candidate, None, stop, |_, _| {}, |_| {}).await.unwrap_err();
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+        assert!(!std::fs::read_to_string(game.join("trace"))?.contains("play --instance"));
         Ok(())
     }
 }
