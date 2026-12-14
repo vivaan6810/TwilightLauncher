@@ -5,9 +5,11 @@ use std::{fs, io::Read, path::Path};
 #[derive(serde::Deserialize)]
 struct Manifest {
     id: String,
+    native: Option<serde::de::IgnoredAny>,
+    wasm: Option<serde::de::IgnoredAny>,
 }
 
-fn package_id(path: &Path) -> Result<Option<String>> {
+fn package_manifest(path: &Path) -> Result<Option<Manifest>> {
     ensure!(
         fs::symlink_metadata(path)?.is_file(),
         "Expected a regular Horizon mod file"
@@ -31,7 +33,8 @@ fn package_id(path: &Path) -> Result<Option<String>> {
         text.len() as u64 <= LIMIT,
         "Horizon mod manifest exceeds 32 MiB"
     );
-    let Manifest { id } = toml::from_str(&text)?;
+    let manifest: Manifest = toml::from_str(&text)?;
+    let id = &manifest.id;
     ensure!(
         !id.is_empty()
             && id.len() <= 64
@@ -40,7 +43,7 @@ fn package_id(path: &Path) -> Result<Option<String>> {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
         "Invalid Horizon mod ID"
     );
-    Ok(Some(id))
+    Ok(Some(manifest))
 }
 
 type Switches = std::collections::HashMap<String, bool>;
@@ -71,8 +74,8 @@ fn native_enabled(path: &Path, settings: &Switches) -> Result<bool> {
         .file_stem()
         .and_then(|s| s.to_str())
         .is_some_and(|id| settings.get(id) == Some(&false));
-    match package_id(path) {
-        Ok(Some(id)) => Ok(settings.get(&id) == Some(&true)),
+    match package_manifest(path) {
+        Ok(Some(manifest)) => Ok(settings.get(&manifest.id) == Some(&true)),
         Ok(None) => Ok(false),
         Err(_) if disabled => Ok(false),
         Err(error) => Err(error).with_context(|| {
@@ -82,6 +85,59 @@ fn native_enabled(path: &Path, settings: &Switches) -> Result<bool> {
             )
         }),
     }
+}
+
+fn describe_mod(home: &Path, row: &mut serde_json::Value, settings: &Switches) {
+    use serde_json::json;
+    row["enabled"] = json!(null);
+    row["mod_status"] = json!("Unavailable");
+    let Some((folder, name)) = row["file"].as_str().and_then(|f| f.split_once('/')) else {
+        return;
+    };
+    if !matches!(folder, "horizon-native-mods" | "horizon-mods")
+        || name.contains(['/', '\\', ':'])
+        || !name.ends_with(".hmod")
+    {
+        return;
+    }
+    let dir = home.join(folder);
+    if dir.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+        return;
+    }
+    let path = dir.join(name);
+    let manifest = match package_manifest(&path) {
+        Ok(Some(m)) => m,
+        _ => {
+            row["mod_status"] = json!(if !path.exists() {
+                "File missing"
+            } else {
+                "Failed"
+            });
+            return;
+        }
+    };
+    let native = folder == "horizon-native-mods" || manifest.native.is_some();
+    let enabled = settings.get(&manifest.id) == Some(&true);
+    // Horizon's CLI switches by file stem. Never toggle another ID for a renamed archive.
+    let switchable = name.strip_suffix(".hmod") == Some(manifest.id.as_str());
+    row["mod_type"] = json!(if native {
+        "Native"
+    } else if manifest.wasm.is_some() {
+        "WebAssembly"
+    } else {
+        "Content"
+    });
+    row["enabled"] = json!(enabled);
+    row["switchable"] = json!(switchable);
+    row["mod_status"] = json!(if !switchable {
+        "Renamed"
+    } else if !enabled {
+        "Off"
+    } else if native {
+        "Build on launch"
+    } else {
+        "Ready"
+    });
 }
 
 pub async fn installed_mods(
@@ -94,17 +150,7 @@ pub async fn installed_mods(
         let settings = switches(&home)?;
         if let Some(rows) = packs.as_array_mut() {
             for row in rows.iter_mut().filter(|row| row["kind"] == "mod") {
-                let state = row["file"].as_str().and_then(|file| {
-                    if let Some(name) = file.strip_prefix("horizon-native-mods/") {
-                        if name.contains(['/', '\\', ':']) || !name.ends_with(".hmod") {
-                            return None;
-                        }
-                        return native_enabled(&home.join(file), &settings).ok();
-                    }
-                    let name = file.strip_prefix("horizon-mods/")?;
-                    Some(settings.get(name.strip_suffix(".hmod").unwrap_or(name)) == Some(&true))
-                });
-                row["enabled"] = serde_json::json!(state);
+                describe_mod(&home, row, &settings);
             }
         }
         Ok(packs)
@@ -162,5 +208,34 @@ fn checks_manifest_id_and_switches_before_building() -> Result<()> {
     assert!(!needs_build(home)?);
     fs::write(&list, "mod.renamed:true\n")?;
     assert!(needs_build(home).is_err());
+    Ok(())
+}
+
+#[test]
+fn reports_mod_type_and_switch_state() -> Result<()> {
+    use std::io::Write;
+    let dir = tempfile::tempdir()?;
+    let home = dir.path();
+    fs::create_dir(home.join("horizon-mods"))?;
+    let mut row = serde_json::json!({"file":"horizon-mods/zoom.hmod"});
+    let mut settings = Switches::new();
+    describe_mod(home, &mut row, &settings);
+    assert_eq!(row["mod_status"], "File missing");
+    let mut zip = zip::ZipWriter::new(fs::File::create(home.join("horizon-mods/zoom.hmod"))?);
+    zip.start_file("horizon-mod.toml", zip::write::SimpleFileOptions::default())?;
+    zip.write_all(b"id = 'zoom'\n[wasm]\n")?;
+    zip.finish()?;
+    describe_mod(home, &mut row, &settings);
+    assert_eq!(row["mod_type"], "WebAssembly");
+    assert_eq!(row["mod_status"], "Off");
+    settings.insert("zoom".into(), true);
+    describe_mod(home, &mut row, &settings);
+    assert_eq!(row["mod_status"], "Ready");
+    assert_eq!(row["switchable"], true);
+    fixture(home)?;
+    let mut native = serde_json::json!({"file":"horizon-native-mods/renamed.hmod"});
+    describe_mod(home, &mut native, &settings);
+    assert_eq!(native["mod_type"], "Native");
+    assert_eq!(native["switchable"], false);
     Ok(())
 }

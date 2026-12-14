@@ -1,4 +1,11 @@
 {
+  "1.4.8": {
+    "added": [
+      "View Rust Edition mod types and status, switch mods on or off, and uninstall them from Content."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.4.7": {
     "added": [],
     "changed": [

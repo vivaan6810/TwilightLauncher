@@ -4,7 +4,7 @@ use twilight_core::horizon;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { InstalledPreview, Versions, Prepare, Search, CheckUpdate, Update, Install, Installed, Worlds, DataPacks, Setup }
+pub enum Action { Enable, Disable, Uninstall, InstalledPreview, Versions, Prepare, Search, CheckUpdate, Update, Install, Installed, Worlds, DataPacks, Setup }
 
 #[tauri::command]
 pub async fn open_horizon_sign_in_page(url: String) -> Result<(), String> {
@@ -92,6 +92,34 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
                 let rows = horizon::json(&ctx.paths, &profile, &["mods","search","--source",source,"--kind",&kind,"--instance","horizon","--",&value]).await?;
                 if source != "horizon" { return Ok(rows); }
                 return horizon::catalogue_rows(&ctx.paths, &profile, rows).await;
+            }
+            Action::Enable | Action::Disable | Action::Uninstall => {
+                if kind != "mod" || value.is_empty() || value.len() > 64 ||
+                    !value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+                    return Err(anyhow_error("Invalid Horizon mod ID").into());
+                }
+                let rows = horizon::installed_mods(&ctx.paths, &profile).await?;
+                let mut matches = rows.as_array().into_iter().flatten()
+                    .filter(|row| row["project"] == value || row["slug"] == value);
+                let row = matches.next().ok_or_else(|| anyhow_error("Mod is no longer installed"))?;
+                if matches.next().is_some() || row["project"] != value || row["source"] != "horizon" || row["kind"] != "mod" {
+                    return Err(anyhow_error("Cannot uniquely identify the installed Horizon mod").into());
+                }
+                let command = match action {
+                    Action::Uninstall => {
+                        // Horizon resolves GitHub origins before catalogue projects on remove.
+                        let origin = ctx.paths.profile_dir(&profile_id)?.join("horizon-native-mods")
+                            .join(format!("{value}.origin.json"));
+                        if origin.try_exists()? {
+                            return Err(anyhow_error("A GitHub mod shares this ID. Cannot safely uninstall the catalogue mod.").into());
+                        }
+                        "remove"
+                    },
+                    _ if row["switchable"] != true => return Err(anyhow_error("This mod cannot be switched").into()),
+                    Action::Enable => "enable",
+                    _ => "disable",
+                };
+                horizon::task(&ctx.paths, &profile, &["mods", command, "--instance", "horizon", "--", &value], &log).await?;
             }
             Action::Install | Action::Update | Action::CheckUpdate => {
                 let source = catalogue_source(&kind)?;
