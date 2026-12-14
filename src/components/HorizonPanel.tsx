@@ -4,6 +4,7 @@ import type { Profile } from "../types/launcher";
 import { isTauriDesktop } from "../lib/bridge";
 
 type Hit = { id: string; title: string; summary: string; author: string; about?: string[] };
+type Setup = { signed_in: boolean; prepared: boolean; release: string | null };
 type Release = { tag: string; available_here: boolean };
 type CatalogueAction = "Install" | "Installed" | "Update" | "Checking…" | "Retry";
 type InstalledPack = { project: string; source: string; title: string; kind: string; file: string; number?: string; enabled?: boolean | null };
@@ -29,7 +30,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
   profile: Profile; content: boolean; visible: boolean; showInstalled?: boolean; running: boolean; accountSignal: string; save: (p: Profile) => Promise<void>;
 }) {
   const [busy, setBusy] = useState("");
-  const [setup, setSetup] = useState<{ signed_in: boolean; prepared: boolean } | null>(null);
+  const [setup, setSetup] = useState<Setup | null>(null);
   const [retry, setRetry] = useState<(() => void) | null>(null);
   const [message, setMessage] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
@@ -42,7 +43,8 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
   const [world, setWorld] = useState("");
   const [worldPacks, setWorldPacks] = useState<WorldPack[]>([]);
   const [versions, setVersions] = useState<Release[]>([]);
-  const [version, setVersion] = useState("latest");
+  const [draft, setDraft] = useState<string | null>(null);
+  const version = draft ?? setup?.release ?? "latest";
   const [searchSerial, setSearchSerial] = useState(0);
   const desktop = isTauriDesktop();
   const installedWorld = kind === "datapack" ? world : "";
@@ -73,10 +75,10 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
   async function loadReleases() {
     const available = (await request<Release[]>("versions")).filter(release => release.available_here);
     setVersions(available);
-    setVersion(current => available.some(release => release.tag === current) ? current : "latest");
   }
   async function loadSetup() {
-    setSetup(await request<{ signed_in: boolean; prepared: boolean }>("setup"));
+    const status = await request<Setup>("setup");
+    setSetup(status);
   }
   async function run(label: string, work: () => Promise<unknown>, success: string) {
     setLogLines([]);
@@ -211,16 +213,24 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
         })}
       </ol>
       {!setup?.signed_in && <p className="text-sm text-muted">Sign in with Microsoft in Twilight’s Accounts settings to play Rust Edition.</p>}
+      {setup?.release && <p className="text-sm">Profile release: {setup.release}
+        {!setup.prepared && " · Missing or incomplete. Play will restore this release."}</p>}
       <div className="flex flex-wrap gap-2">
         <button className={control} onClick={() => void run("Checking releases…", loadReleases, "Release list updated.")}>Refresh releases</button>
       </div>
       <div className="flex flex-wrap gap-2">
-        <select aria-label="Horizon release" className={control} value={version} onChange={e => setVersion(e.target.value)}>
-          <option value="latest">Latest compatible release</option>{versions.map(v => <option value={v.tag} key={v.tag}>{v.tag}</option>)}
+        <select aria-label="Horizon release" className={control} value={version} onChange={e => setDraft(e.target.value)}>
+          <option value="latest">Latest compatible release</option>
+          {setup?.release && !versions.some(v => v.tag === setup.release) &&
+            <option value={setup.release}>{setup.release}</option>}
+          {draft && draft !== "latest" && draft !== setup?.release && !versions.some(v => v.tag === draft) &&
+            <option value={draft}>{draft}</option>}
+          {versions.map(v => <option value={v.tag} key={v.tag}>{v.tag}</option>)}
         </select>
         <button className={control} onClick={() => void run("Installing and preparing Horizon…", async () => {
           await request("prepare", version);
           await loadSetup();
+          setDraft(null);
         }, "Rust Edition is ready to play.")}>Download and prepare</button>
       </div>
       <label className="block text-sm"><input type="checkbox" checked={!!profile.horizon_native} onChange={e => {

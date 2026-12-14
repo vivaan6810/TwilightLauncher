@@ -58,12 +58,14 @@ pub async fn horizon_action(ctx: State<'_, AppContext>, profile_id: String, acti
         match action {
             Action::Setup => {
                 let account = horizon::json(&ctx.paths, &profile, &["account", "list"]).await?;
-                let prepared = ctx.paths.root.join("horizon-runtime").join(&profile.id)
-                    .join("twilight-prepared");
-                let prepared = std::fs::read_to_string(prepared).is_ok_and(|value| !value.trim().is_empty());
+                let release = horizon::saved_release(&ctx.paths, &profile)?;
+                let prepared = match release.as_deref() {
+                    Some(tag) => horizon::is_prepared(&ctx.paths, &profile, tag).await?,
+                    None => false,
+                };
                 let linked = ctx.state.lock().map_err(|_| anyhow_error("Accounts unavailable"))?.accounts.iter()
                     .any(|account| account.id.starts_with(horizon::LINKED_ACCOUNT_PREFIX));
-                return Ok(serde_json::json!({ "signed_in": linked && account["owner"] == true, "prepared": prepared }));
+                return Ok(serde_json::json!({ "signed_in": linked && account["owner"] == true, "prepared": prepared, "release": release }));
             }
             Action::Versions => return horizon::json(&ctx.paths, &profile, &["versions"]).await,
             Action::Prepare => horizon::prepare(&ctx.paths, &profile, &value, &log).await?,
