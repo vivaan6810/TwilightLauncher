@@ -7,6 +7,28 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 from playwright.sync_api import expect, sync_playwright
 
+
+def check_tool(page):
+    bot = page.locator(".weather-sweeper")
+    bot.evaluate("""bot => {
+        const sweep = bot.getAnimations().find(a => a.animationName === "sweep");
+        sweep.pause();
+        const timing = sweep.effect.getTiming();
+        sweep.currentTime = 230000 + timing.delay + timing.duration;
+    }""")
+    box = bot.bounding_box()
+    head = bot.locator(".tool .head")
+    rest = head.bounding_box()["y"]
+    page.mouse.move(box["x"] + 15, box["y"] + 12)
+    page.wait_for_function("""y =>
+        document.querySelector('.weather-sweeper .head').getBoundingClientRect().y < y - 3
+    """, arg=rest, timeout=2000)
+    page.mouse.move(0, 0)
+    page.wait_for_function("""y =>
+        Math.abs(document.querySelector('.weather-sweeper .head').getBoundingClientRect().y - y) < .1
+    """, arg=rest, timeout=2000)
+
+
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory="dist"))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as pw:
@@ -38,6 +60,7 @@ with sync_playwright() as pw:
                 return edge > 50 && !painted(0,0,edge-24,64) &&
                     painted(edge,40,48,24) && !painted(edge,0,80,32);
             }""", timeout=4000)
+        check_tool(page)
         page.emulate_media(reduced_motion="reduce")
         expect(canvas).to_be_hidden()
         page.emulate_media(reduced_motion="no-preference")
@@ -50,7 +73,8 @@ with sync_playwright() as pw:
     expect(page.get_by_role("heading", name="Welcome to Twilight Launcher")).to_be_visible()
     expect(page.locator(".ploughed-snow")).to_have_count(1)
     expect(canvas).to_have_count(0)
+    check_tool(page)
     assert not errors, errors
     browser.close()
 server.shutdown()
-print("PASS low sweep profile, reduced motion, game mode and snow")
+print("PASS tool lifts, low sweep profile, reduced motion, game mode and snow")
