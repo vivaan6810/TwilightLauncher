@@ -416,6 +416,14 @@ export const SettingsView: React.FC<Props> = ({
                         onToast(`OpenJDK ${major} ready`);
                       } catch (err) {
                         onToast(String(err));
+                        // An interrupted download can still leave files behind, so
+                        // show what the launcher actually has instead of the list
+                        // from before the attempt.
+                        try {
+                          setJavas(await LauncherBridge.listPortableJavas());
+                        } catch {
+                          /* Keep the current list when it cannot be read. */
+                        }
                       } finally {
                         finish();
                         setInstallingJavaMajors((prev) =>
