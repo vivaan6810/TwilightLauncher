@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.4.7
+
+- Desktop builds now verify that Cargo resolves GLib to the reviewed [GTK 3 backport](https://github.com/gtk-rs/gtk-rs-core/commit/ea720152f28e293ef4362ee844ee5cc499f32d2a) of [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html). This revision already fixes the iterator while retaining the 0.18.5 version required by the GTK 3 dependency chain.
+
 ## 1.4.6
 
 - Rust Edition reads project icons, categories and GitHub stars from Horizon’s local registry index after checking its size and SHA-256 digest.

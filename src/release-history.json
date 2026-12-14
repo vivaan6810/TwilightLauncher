@@ -1,4 +1,11 @@
 {
+  "1.4.7": {
+    "added": [],
+    "changed": [
+      "Desktop builds now check that the Linux launcher retains the GLib fix for a potential crash when reading lists of strings."
+    ],
+    "removed": []
+  },
   "1.4.6": {
     "added": [
       "Rust Edition shows mod icons in Content and Add Content, with a details panel, sorting and category filters for search results."
