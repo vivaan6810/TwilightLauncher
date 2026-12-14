@@ -1,4 +1,13 @@
 {
+  "1.4.1": {
+    "added": [
+      "Meet four seasonal sweepers — a bunny with a broom, a frog with a squeegee, a squirrel with a rake and a polar bear with a snowplough."
+    ],
+    "changed": [
+      "Hover over a sweeper to lift its tool instead of waving. Move the pointer away to lower it."
+    ],
+    "removed": []
+  },
   "1.4.0": {
     "added": [
       "The cleaning robot now pushes cherry blossoms and autumn leaves into low, rolling piles.",

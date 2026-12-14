@@ -514,41 +514,17 @@
   97%, 100% { opacity: 0; transform: translateX(110vw); }
 }
 .weather-sweeper svg { overflow: visible; }
-.weather-sweeper .wheel { fill: var(--tw-bg); stroke: var(--tw-fg); stroke-opacity: .2; }
-.weather-sweeper .arm {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.weather-sweeper[data-lifted] { --raised: 1; }
+.weather-sweeper :is(.arm, .head) {
   transform-box: view-box;
-  transition: transform .18s ease-out, opacity .14s;
-  opacity: 0;
+  transition: transform .32s cubic-bezier(.25, .8, .3, 1);
 }
-.weather-sweeper .rear { transform-origin: 4px 10px; }
-.weather-sweeper .forward { transform-origin: 19px 10px; }
-.weather-sweeper[data-wave] .arm { opacity: 1; }
-.weather-sweeper[data-wave] .rear { transform: rotate(93deg); }
-.weather-sweeper[data-wave] .forward { transform: rotate(-93deg); }
-
-.weather-sweeper::before {
-  content: "";
-  position: absolute;
-  left: 10px;
-  bottom: 12px;
-  width: 15px;
-  height: 10px;
-  background:
-    radial-gradient(circle at 55% 50%, var(--tw-fg) 1px, transparent 1.2px),
-    radial-gradient(circle at 86% 50%, var(--tw-fg) 1px, transparent 1.2px),
-    var(--tw-bg);
-  border: 1px solid currentColor;
-  border-radius: 4px 4px 2px 2px;
+.weather-sweeper .cab {
   animation: cab-bob .6s ease-in-out infinite alternate;
 }
 @keyframes cab-bob {
-  from { transform: translateY(2px); }
-  to { transform: translateY(-2px); }
+  from { transform: translateY(.5px); }
+  to { transform: translateY(-.5px); }
 }
 .weather:is([data-kind="snow"], [data-kind="rain"]) .weather-sweeper::after {
   content: "";
@@ -568,14 +544,13 @@
   100% { opacity: 0; transform: translate(-7px, -6px); }
 }
 .weather-cycle[data-crash] > :is(.weather-pile,.weather-sweeper) { animation-play-state: paused; }
-.weather .weather-cycle[data-crash] .hubs, .weather .weather-cycle[data-crash] .weather-sweeper::after { opacity: 0; animation: none; }
+.weather .weather-cycle[data-crash] .weather-sweeper::after { opacity: 0; animation: none; }
 .weather-sweeper .back { --toss: -17px; --lift: -10px; --land: 0px; --spin: -255deg; }
 .weather-sweeper .front { --toss: 4px; --lift: -15px; --land: 0px; --spin: 190deg; }
 .weather-sweeper .tool { --toss: 9px; --lift: -9px; --land: 1px; --spin: 82deg; }
 .weather-sweeper .chassis { --toss: -9px; --lift: -5px; --land: 4px; --spin: -174deg; }
-.weather-sweeper::before { --toss: -6px; --lift: -12px; --land: 12px; --spin: 198deg; }
-.weather-cycle[data-crash] .weather-sweeper::before,
-.weather-cycle[data-crash] .weather-sweeper :is(.chassis, .wheel, .tool) {
+.weather-sweeper .cab { --toss: -6px; --lift: -12px; --land: 12px; --spin: 198deg; }
+.weather-cycle[data-crash] .weather-sweeper :is(.chassis, .wheel, .tool, .cab) {
   transform-box: fill-box;
   transform-origin: center;
   animation: var(--reaction) both;
