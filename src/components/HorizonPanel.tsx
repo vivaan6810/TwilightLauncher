@@ -166,20 +166,34 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     const status = await request<Setup>("setup");
     setSetup(status);
   }
+  // Only the newest run may report progress. A tab switch starts a setup check
+  // behind an install, and the install used to finish by clearing the busy state
+  // of the later check, re-enabling the buttons while a mutation was still queued.
+  const currentRun = useRef(0);
+  const inFlight = useRef(0);
   async function run(label: string, work: () => Promise<unknown>, success: string) {
+    const token = ++currentRun.current;
+    const mine = () => token === currentRun.current;
+    inFlight.current++;
     setLogLines([]);
     setRetry(null);
     setBusy(label); setMessage(label);
-    try { await enqueue(profile.id, work); setMessage(success); return true; }
+    try { await enqueue(profile.id, work); if (mine()) setMessage(success); return true; }
     catch (err) {
-      setMessage(String(err));
-      setRetry(() => () => void run(label, work, success));
+      if (mine()) {
+        setMessage(String(err));
+        setRetry(() => () => void run(label, work, success));
+      }
       return false;
     }
-    finally { setBusy(""); }
+    finally {
+      inFlight.current--;
+      if (mine()) setBusy("");
+    }
   }
   useEffect(() => {
-    if (!desktop || !visible || content || running) return;
+    // Do not replace the progress of an operation that is already running.
+    if (!desktop || !visible || content || running || inFlight.current) return;
     void run("Checking Rust Edition setup…", loadSetup, "");
   }, [desktop, visible, content, running, profile.id, accountSignal]);
   useEffect(() => {
