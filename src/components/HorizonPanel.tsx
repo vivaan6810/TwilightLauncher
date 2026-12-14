@@ -2,14 +2,56 @@ import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop } from "../lib/bridge";
+import { SquishSwitch } from "./SquishSwitch";
 import { HorizonMods, ModIcon, type Hit, type CatalogueAction } from "./HorizonMods";
 
 type Setup = { signed_in: boolean; prepared: boolean; release: string | null };
 type Release = { tag: string; available_here: boolean };
-type InstalledPack = { icon?: string; project: string; source: string; title: string; kind: string; file: string; number?: string; version?: string; enabled?: boolean | null };
+type ModAction = "enable" | "disable" | "uninstall";
+type InstalledPack = {
+  mod_type?: string; mod_status?: string; switchable?: boolean;
+  icon?: string; project: string; source: string; title: string; kind: string; file: string; number?: string; version?: string; enabled?: boolean | null };
 type World = { folder: string; name: string };
 type WorldPack = { project?: string; file: string; enabled: boolean };
 const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-sm disabled:opacity-50";
+
+function InstalledMod({ pack, nativeAllowed, change }: {
+  pack: InstalledPack; nativeAllowed: boolean; change: (action: ModAction) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [details, setDetails] = useState(false);
+  const status = pack.mod_type === "Native" && pack.enabled && !nativeAllowed && pack.switchable
+    ? "Needs permission" : pack.mod_status ?? "Checking…";
+  const managed = pack.source === "horizon" && !!pack.project && !!pack.mod_status;
+  return <li className="rounded-xl bg-elevated px-3 py-2">
+    <div className="flex flex-wrap items-center gap-3">
+      <ModIcon icon={pack.icon} title={pack.title} />
+      <div className="min-w-28 flex-1">
+        <div className="truncate font-semibold" title={pack.title}>{pack.title}</div>
+        <div className="truncate text-xs text-muted">{[pack.number, pack.source === "horizon" ? "Horizon" : pack.source].filter(Boolean).join(" · ")}</div>
+      </div>
+      {pack.mod_type && <span className="rounded-full bg-surface px-2 py-1 text-xs text-muted">{pack.mod_type}</span>}
+      <span className={"inline-flex items-center gap-1.5 text-xs " + (status === "Ready" ? "text-green-400" : "text-muted")}>
+        <span className="size-1.5 rounded-full bg-current" />{status}
+      </span>
+      {managed && pack.switchable && pack.enabled != null &&
+        <SquishSwitch label={pack.title} checked={pack.enabled} onChange={on => change(on ? "enable" : "disable")} />}
+      {managed && !confirming && <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs hover:text-red-400"
+        aria-label={"Uninstall " + pack.title} onClick={() => setConfirming(true)}>Uninstall</button>}
+      <button type="button" aria-expanded={details} aria-label={"Details for " + pack.title}
+        className="rounded-lg px-2 py-1 text-lg text-muted hover:text-fg" onClick={() => setDetails(!details)}>⋮</button>
+    </div>
+    {details && <div className="mt-2 select-text break-all text-xs text-muted">{pack.project} · {pack.file}</div>}
+    {managed && confirming && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+      <span className="mr-auto">Uninstall {pack.title} from this instance?</span>
+      <button type="button" className={control} onClick={() => setConfirming(false)}>Cancel</button>
+      <button type="button" className={control + " text-red-400"} onClick={() => {
+        setConfirming(false);
+        change("uninstall");
+      }}>Confirm uninstall</button>
+    </div>}
+  </li>;
+}
 
 // Tabs remount the panel while the helper still holds its profile reservation.
 const profileQueues = new Map<string, Promise<void>>();
@@ -64,6 +106,24 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     const output = new Channel<string>();
     output.onmessage = line => setLogLines(lines => [...lines.slice(-199), line.slice(-4096)]);
     return invoke<T>("horizon_action", { profileId: profile.id, action, value, kind: category, world: targetWorld, output });
+  }
+  useEffect(() => { setMutationError(""); }, [showInstalled, kind, visible, content]);
+
+  function changeMod(pack: InstalledPack, action: ModAction) {
+    if (running || busy) return;
+    const label = { enable: "Enabling", disable: "Disabling", uninstall: "Uninstalling" }[action];
+    void run(label + " " + pack.title, async () => {
+      setMutationError("");
+      try {
+        await request(action, pack.project, "mod");
+      } catch (err) {
+        setMutationError(pack.title + " — " + String(err));
+      } finally {
+        invalidateMods();
+        setInstalled([]);
+        setSearchSerial(n => n + 1);
+      }
+    }, "");
   }
   function applyContent(hit: Hit, action: CatalogueAction) {
     if (action === "Retry status") {
@@ -276,9 +336,10 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
       </form>
       {showInstalled ? <ul className="space-y-2 text-sm">
         {kind === "datapack" ? worldPacks.map(pack => <li key={pack.file}>{pack.file} · {worlds.find(item => item.folder === world)?.name ?? world} · {pack.enabled ? "Enabled" : "Disabled"}</li>)
-          : installed.map(pack =>
+          : installed.map(pack => kind === "mod" ?
+            <InstalledMod key={pack.file} pack={pack} nativeAllowed={!!profile.horizon_native}
+              change={action => changeMod(pack, action)} /> :
             <li key={pack.file} className="flex items-center gap-3 rounded-xl bg-elevated p-3">
-              {kind === "mod" && <ModIcon icon={pack.icon} title={pack.title} />}
               <span className="min-w-0 flex-1 truncate font-semibold">{pack.title}</span> <span className="text-muted">{pack.number} · {pack.enabled == null ? "Status unavailable" : pack.enabled ? kind === "shader" ? "Selected" : "Enabled" : "Disabled"}</span></li>)}
       </ul> : kind === "mod" ? <HorizonMods hits={hits} actions={actions} apply={applyContent} /> : <div className="grid gap-3 sm:grid-cols-2">{hits.map(hit => {
         const action = actions.get(hit.id) ?? "Checking…";
