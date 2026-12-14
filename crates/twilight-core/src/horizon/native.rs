@@ -9,24 +9,45 @@ struct Manifest {
     wasm: Option<serde::de::IgnoredAny>,
 }
 
+// Allow Horizon's 512 MiB content and 64 MiB source budgets plus ZIP overhead.
+const MAX_ARCHIVE_BYTES: u64 = 640 << 20;
+const MAX_ENTRIES: usize = 65_536;
+
 fn package_manifest(path: &Path) -> Result<Option<Manifest>> {
     ensure!(
         fs::symlink_metadata(path)?.is_file(),
         "Expected a regular Horizon mod file"
     );
-    let mut zip = zip::ZipArchive::new(fs::File::open(path)?)?;
-    // Horizon ignores packages from before the flat SDK format.
-    for name in zip.file_names() {
+    let mut file = fs::File::open(path)?;
+    ensure!(
+        file.metadata()?.len() <= MAX_ARCHIVE_BYTES,
+        "Horizon archive exceeds 640 MiB"
+    );
+    // Read the directory count before allocating or scanning individual entries.
+    // Stream metadata so even long filenames do not accumulate in memory.
+    let mut zip = zip::unstable::read::ZipIterable::try_new(&mut file, Default::default())?;
+    ensure!(zip.len() <= MAX_ENTRIES, "Too many Horizon archive entries");
+    let mut manifest = None;
+    for entry in zip.files()? {
+        let entry = entry?;
+        let name = entry.name()?;
+        // Horizon ignores packages from before the flat SDK format.
         if matches!(
-            name?.split('/').next(),
+            name.split('/').next(),
             Some("horizon-native.json" | "horizon-mixin.toml" | "native" | "rust")
         ) {
             return Ok(None);
         }
+        if name == "horizon-mod.toml" {
+            ensure!(manifest.is_none(), "Duplicate Horizon mod manifest");
+            manifest = Some(entry);
+        }
     }
     const LIMIT: u64 = 32 << 20;
     let mut text = String::new();
-    zip.by_name("horizon-mod.toml")?
+    manifest
+        .context("Missing Horizon mod manifest")?
+        .with_reader(&mut file, Default::default())?
         .take(LIMIT + 1)
         .read_to_string(&mut text)?;
     ensure!(
@@ -228,14 +249,43 @@ fn reports_mod_type_and_switch_state() -> Result<()> {
     describe_mod(home, &mut row, &settings);
     assert_eq!(row["mod_type"], "WebAssembly");
     assert_eq!(row["mod_status"], "Off");
+    assert_eq!(row["enabled"], false);
     settings.insert("zoom".into(), true);
     describe_mod(home, &mut row, &settings);
     assert_eq!(row["mod_status"], "Ready");
+    assert_eq!(row["enabled"], true);
     assert_eq!(row["switchable"], true);
     fixture(home)?;
     let mut native = serde_json::json!({"file":"horizon-native-mods/renamed.hmod"});
     describe_mod(home, &mut native, &settings);
     assert_eq!(native["mod_type"], "Native");
     assert_eq!(native["switchable"], false);
+    Ok(())
+}
+
+#[test]
+fn rejects_oversized_mod_archives_before_scanning() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("large.hmod");
+    fs::File::create(&path)?.set_len(MAX_ARCHIVE_BYTES + 1)?;
+    let err = package_manifest(&path)
+        .err()
+        .context("Accepted oversized archive")?;
+    assert!(err.to_string().contains("640 MiB"));
+
+    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(fs::File::create(&path)?));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..=MAX_ENTRIES {
+        zip.start_file(format!("assets/{i}"), options)?;
+    }
+    drop(zip.finish()?);
+    let err = package_manifest(&path)
+        .err()
+        .context("Accepted excessive entries")?;
+    assert!(
+        err.to_string().contains("Too many Horizon archive entries"),
+        "{err}"
+    );
     Ok(())
 }
