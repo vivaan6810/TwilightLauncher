@@ -85,6 +85,9 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
     if (facts.level_name && facts.level_name !== title) factsList.push({ label: "Level name", value: facts.level_name });
     if (facts.game_mode) {
       factsList.push({ label: "Game mode", value: facts.hardcore ? `${facts.game_mode} · Hardcore` : facts.game_mode });
+    } else if (facts.hardcore) {
+      // The game type may be missing or unknown; the recorded Hardcore flag is not.
+      factsList.push({ label: "Hardcore", value: "On" });
     }
     if (facts.spawn) factsList.push({ label: "Spawn point", value: `${facts.spawn.x}, ${facts.spawn.y}, ${facts.spawn.z}` });
   }

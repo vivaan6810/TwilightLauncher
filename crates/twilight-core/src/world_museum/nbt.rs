@@ -100,8 +100,58 @@ impl<'a> Reader<'a> {
     fn string(&mut self) -> Result<String> {
         let len = self.u16()? as usize;
         ensure!(len <= MAX_STRING_BYTES, "level.dat stores an oversized string");
-        Ok(String::from_utf8_lossy(self.take(len)?).into_owned())
+        Ok(decode_modified_utf8(self.take(len)?))
     }
+}
+
+/// Java's modified UTF-8: `U+0000` is stored as `C0 80`, and characters outside
+/// the BMP are stored as two encoded surrogates. Decode both instead of showing
+/// replacement characters for names the game itself can display.
+fn decode_modified_utf8(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let first = bytes[index];
+        if first < 0x80 {
+            out.push(first as char);
+            index += 1;
+        } else if first == 0xC0 && bytes.get(index + 1) == Some(&0x80) {
+            out.push('\0');
+            index += 2;
+        } else if (0xE0..0xF0).contains(&first) && index + 2 < bytes.len() {
+            let second = bytes[index + 1];
+            let third = bytes[index + 2];
+            let code = ((first as u32 & 0x0F) << 12) | ((second as u32 & 0x3F) << 6) | (third as u32 & 0x3F);
+            if (0xD800..=0xDBFF).contains(&code) {
+                // A surrogate pair written as two 3-byte sequences.
+                let next = bytes.get(index + 3..index + 6);
+                let low = next
+                    .filter(|next| next[0] & 0xF0 == 0xE0)
+                    .map(|next| ((next[0] as u32 & 0x0F) << 12) | ((next[1] as u32 & 0x3F) << 6) | (next[2] as u32 & 0x3F));
+                let combined = low
+                    .filter(|low| (0xDC00..=0xDFFF).contains(low))
+                    .and_then(|low| char::from_u32(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)));
+                match combined {
+                    Some(character) => { out.push(character); index += 6; }
+                    None => { out.push('\u{fffd}'); index += 3; }
+                }
+            } else {
+                out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                index += 3;
+            }
+        } else if (0xF0..0xF8).contains(&first) && index + 3 < bytes.len() {
+            let code = ((first as u32 & 0x07) << 18)
+                | ((bytes[index + 1] as u32 & 0x3F) << 12)
+                | ((bytes[index + 2] as u32 & 0x3F) << 6)
+                | (bytes[index + 3] as u32 & 0x3F);
+            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+            index += 4;
+        } else {
+            out.push('\u{fffd}');
+            index += 1;
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -145,6 +195,12 @@ pub fn parse_uncompressed(tree: &[u8]) -> Result<LevelData> {
     let _root_name = reader.string()?;
     let mut builder = Builder::default();
     read_payload(&mut reader, tag, 0, Scope::Root, &mut builder)?;
+    // A complete root followed by arbitrary bytes is not a file this reader can
+    // vouch for. Zero padding is tolerated because it carries no data.
+    ensure!(
+        tree[reader.pos..].iter().all(|byte| *byte == 0),
+        "level.dat has trailing data after its root compound"
+    );
     Ok(builder.finish())
 }
 
@@ -186,6 +242,8 @@ fn read_payload(
         9 => {
             let inner = reader.u8()?;
             let len = reader.i32()?;
+            ensure!(inner <= 12, "level.dat list uses an unknown tag ({inner})");
+            ensure!(inner != 0 || len == 0, "level.dat stores a list of end tags");
             ensure!(len >= 0 && len <= MAX_LIST_ITEMS, "level.dat stores an oversized list");
             for _ in 0..len {
                 read_payload(reader, inner, depth + 1, Scope::Skip, builder)?;
@@ -224,9 +282,9 @@ fn read_named(
 ) -> Result<()> {
     match (scope, name, tag) {
         (Scope::Root, "Data", TAG_COMPOUND) => read_payload(reader, tag, depth, Scope::Data, builder),
-        (Scope::Root, "Version", TAG_COMPOUND) | (Scope::Data, "Version", TAG_COMPOUND) => {
-            read_payload(reader, tag, depth, Scope::Version, builder)
-        }
+        // Only the version recorded under Data counts; a root-level compound with
+        // the same name is a different value.
+        (Scope::Data, "Version", TAG_COMPOUND) => read_payload(reader, tag, depth, Scope::Version, builder),
         (Scope::Data, "LevelName", TAG_STRING) => {
             builder.level.level_name = Some(reader.string()?);
             Ok(())
@@ -375,6 +433,87 @@ mod tests {
             inner.push(0);
         }
         assert!(parse_level_bytes(&level_file(&data_compound(&inner))).is_err());
+    }
+
+    fn raw_string_field(name: &str, value: &[u8]) -> Vec<u8> {
+        let mut out = vec![TAG_STRING];
+        out.extend((name.len() as u16).to_be_bytes());
+        out.extend(name.as_bytes());
+        out.extend((value.len() as u16).to_be_bytes());
+        out.extend(value);
+        out
+    }
+
+    /// Root compound with `Data` holding a single string field written as raw bytes.
+    fn level_with_raw_name(bytes: &[u8]) -> Vec<u8> {
+        let inner = raw_string_field("LevelName", bytes);
+        let mut data = vec![TAG_COMPOUND];
+        data.extend((4u16).to_be_bytes());
+        data.extend(b"Data");
+        data.extend(inner);
+        data.push(0);
+        let mut tree = vec![TAG_COMPOUND, 0, 0];
+        tree.extend(data);
+        tree.push(0);
+        tree
+    }
+
+    #[test]
+    fn reads_modified_utf8_names() {
+        // Supplementary U+1F600 written as two encoded surrogates, and NUL as C0 80.
+        let bytes = [0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80, 0xC0, 0x80, b'a'];
+        let level = parse_uncompressed(&level_with_raw_name(&bytes)).unwrap();
+        assert_eq!(level.level_name.as_deref(), Some("\u{1F600}\0a"));
+    }
+
+    #[test]
+    fn trailing_data_after_the_root_is_refused() {
+        let mut tree = level_with_raw_name(b"ok");
+        tree.extend(b"garbage");
+        assert!(parse_uncompressed(&tree).is_err());
+        // Zero padding carries no data and is accepted.
+        let mut padded = level_with_raw_name(b"ok");
+        padded.extend([0u8; 8]);
+        assert_eq!(parse_uncompressed(&padded).unwrap().level_name.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn root_level_version_is_not_recorded() {
+        let mut inner = Vec::new();
+        inner.extend(string(TAG_STRING, "LevelName", "Harbour"));
+        let mut data = vec![TAG_COMPOUND];
+        data.extend((4u16).to_be_bytes());
+        data.extend(b"Data");
+        data.extend(inner);
+        data.push(0);
+        let mut root_version = vec![TAG_COMPOUND];
+        root_version.extend((7u16).to_be_bytes());
+        root_version.extend(b"Version");
+        root_version.extend(string(TAG_STRING, "Name", "999.0"));
+        root_version.push(0);
+        let mut tree = vec![TAG_COMPOUND, 0, 0];
+        tree.extend(data);
+        tree.extend(root_version);
+        tree.push(0);
+        assert_eq!(parse_uncompressed(&tree).unwrap().version_name, None);
+    }
+
+    #[test]
+    fn empty_list_with_an_unknown_tag_is_refused() {
+        let mut list = vec![9u8];
+        list.extend((4u16).to_be_bytes());
+        list.extend(b"List");
+        list.push(200); // unknown element tag
+        list.extend(0i32.to_be_bytes()); // empty
+        let mut data = vec![TAG_COMPOUND];
+        data.extend((4u16).to_be_bytes());
+        data.extend(b"Data");
+        data.extend(list);
+        data.push(0);
+        let mut tree = vec![TAG_COMPOUND, 0, 0];
+        tree.extend(data);
+        tree.push(0);
+        assert!(parse_uncompressed(&tree).is_err());
     }
 
     #[test]

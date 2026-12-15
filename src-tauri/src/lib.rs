@@ -642,22 +642,46 @@ fn list_profile_screenshots_cmd(
 }
 
 #[tauri::command]
-fn world_museum_world_cmd(
+async fn world_museum_world_cmd(
     ctx: State<'_, AppContext>,
     profile_id: String,
     world: String,
 ) -> Result<twilight_core::world_museum::WorldFacts, String> {
-    twilight_core::world_museum::world_facts(&ctx.paths, &profile_id, &world)
-        .map_err(|e| e.to_string())
+    // Hold the profile reservation when the profile is idle, so a launch or a save
+    // cannot replace level.dat mid-read. A profile in use does not block the museum:
+    // the answer then says the facts were read while the world may be changing.
+    let reserved = reserve_profile(&ctx, &profile_id).ok();
+    let stable = reserved.is_some();
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let _activity = reserved;
+        let mut facts = twilight_core::world_museum::world_facts(&paths, &profile_id, &world)
+            .map_err(|error| error.to_string())?;
+        if !stable {
+            facts.warnings.push(
+                "The profile is in use, so this world may still be changing while its facts were read."
+                    .to_string(),
+            );
+        }
+        Ok::<_, String>(facts)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn world_museum_backup_cmd(
+async fn world_museum_backup_cmd(
     ctx: State<'_, AppContext>,
     id: String,
 ) -> Result<twilight_core::world_museum::WorldFacts, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let paths = ctx.paths.clone();
     let id: uuid::Uuid = id.parse().map_err(|_| "Invalid backup ID".to_string())?;
-    twilight_core::world_museum::backup_facts(&ctx.paths, id).map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || twilight_core::world_museum::backup_facts(&paths, id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

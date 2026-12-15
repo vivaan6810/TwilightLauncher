@@ -93,21 +93,21 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         # Rust has no local toolchain on every machine that opens this pull
         # request, and the run log is not always downloadable, so a failure also
-        # reposts cargo's own diagnosis as one check annotation. A failing test
+        # reposts cargo's own diagnosis as a check annotation. A failing test
         # must still fail the job: this only makes the reason readable.
         run: |
-          set +e
           log=/tmp/twilight-core-tests.log
-          cargo test --locked -p twilight-core 2>&1 | tee "$log"
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
+          if ! cargo test --locked -p twilight-core > "$log" 2>&1; then
             {
-              grep -E "^error(\[|:)|^ *-->|panicked at|^test result:" "$log" | head -12
-              sed -n '/^failures:$/,/^test result:/p' "$log" | head -16
+              grep -E "^error(\[|:)|^ *-->|panicked at|^test result:|^failures:" "$log" | head -12
+              sed -n '/^failures:$/,/^test result:/p' "$log" | head -20
             } | awk '!seen[$0]++' > /tmp/twilight-core-summary.txt
-            body=$(sed 's/%/%25/g; s/\r//g' /tmp/twilight-core-summary.txt | awk 'BEGIN{ORS="%0A"} {print}')
-            echo "::error title=twilight-core tests failed::$body"
-            exit "$status"
+            if [ ! -s /tmp/twilight-core-summary.txt ]; then
+              tail -c 1200 "$log" > /tmp/twilight-core-summary.txt
+            fi
+            echo "::error title=twilight-core tests failed::$(tr '\n' ' ' < /tmp/twilight-core-summary.txt | tail -c 1200)"
+            cat "$log"
+            exit 1
           fi
 
       - name: Install frontend dependencies

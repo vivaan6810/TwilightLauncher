@@ -22,6 +22,13 @@ use self::nbt::LevelData;
 
 /// Largest world icon accepted, before base64 encoding.
 const MAX_ICON_BYTES: usize = 128 * 1024;
+/// Largest icon surface accepted, so a tiny file cannot ask the renderer for
+/// gigabytes of pixels.
+const MAX_ICON_PIXELS: u64 = 4096 * 4096;
+/// A backup ZIP is indexed before any entry is read, so refuse an archive that
+/// could make that index expensive.
+const MAX_BACKUP_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_BACKUP_ENTRIES: usize = 50_000;
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct SpawnPoint {
@@ -80,7 +87,7 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
         path.symlink_metadata().is_ok_and(|meta| meta.is_file()),
         "This backup is no longer available"
     );
-    let mut archive = ZipArchive::new(File::open(&path)?).context("Opening the backup")?;
+    let mut archive = open_backup(&path)?;
     let (level, read_from, recovered, warnings) = match read_zip_level(&mut archive, "level.dat") {
         Ok(level) => (level, "level.dat", false, Vec::new()),
         Err(primary) => match read_zip_level(&mut archive, "level.dat_old") {
@@ -104,6 +111,19 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
             .and_then(|bytes| png_bytes_data_url(&bytes));
     }
     Ok(facts_from(level, read_from, recovered, icon, warnings))
+}
+
+fn open_backup(path: &Path) -> Result<ZipArchive<File>> {
+    ensure!(
+        path.metadata()?.len() <= MAX_BACKUP_BYTES,
+        "This backup is larger than 8 GiB"
+    );
+    let archive = ZipArchive::new(File::open(path)?).context("Opening the backup")?;
+    ensure!(
+        archive.len() <= MAX_BACKUP_ENTRIES,
+        "This backup stores more than 50,000 entries"
+    );
+    Ok(archive)
 }
 
 fn facts_from(
@@ -227,8 +247,25 @@ fn png_data_url(encoded: &str) -> Option<String> {
     png_bytes_data_url(&bytes)
 }
 
+/// Width and height from a PNG's IHDR, or nothing when the header is not one.
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || &bytes[12..16] != b"IHDR"
+    {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
 fn png_bytes_data_url(bytes: &[u8]) -> Option<String> {
-    if bytes.len() > MAX_ICON_BYTES || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if bytes.len() > MAX_ICON_BYTES {
+        return None;
+    }
+    let (width, height) = png_dimensions(bytes)?;
+    if u64::from(width) * u64::from(height) > MAX_ICON_PIXELS {
         return None;
     }
     Some(format!(
@@ -245,7 +282,21 @@ mod tests {
     use flate2::Compression;
     use std::io::Write;
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a png";
+    /// Signature plus an IHDR chunk; the museum only reads that header.
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        out.extend(13u32.to_be_bytes());
+        out.extend(b"IHDR");
+        out.extend(width.to_be_bytes());
+        out.extend(height.to_be_bytes());
+        out.extend([8u8, 6, 0, 0, 0]);
+        out.extend([0u8; 4]);
+        out
+    }
+
+    fn sample_png() -> Vec<u8> {
+        png(16, 16)
+    }
 
     fn named(tag: u8, name: &str, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![tag];
@@ -299,7 +350,7 @@ mod tests {
         use base64::Engine;
         string_field(
             "Icon",
-            &base64::engine::general_purpose::STANDARD.encode(PNG),
+            &base64::engine::general_purpose::STANDARD.encode(sample_png()),
         )
     }
 
@@ -394,5 +445,31 @@ mod tests {
     fn missing_backup_is_an_error() {
         let (_temp, paths) = world_root();
         assert!(backup_facts(&paths, Uuid::new_v4()).is_err());
+    }
+
+    #[test]
+    fn reads_the_icon_stored_in_a_backup_archive() {
+        let (_temp, paths) = world_root();
+        let icon = sample_png();
+        let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[string_field("LevelName", "Harbour")]));
+        std::fs::write(dir.join("icon.png"), &icon).unwrap();
+        let save = crate::snapshots::save(&paths, "p1", "Played", "Harbour").unwrap();
+
+        let facts = backup_facts(&paths, save.id).unwrap();
+        assert_eq!(facts.icon.as_deref(), png_bytes_data_url(&icon).as_deref());
+    }
+
+    #[test]
+    fn refuses_icons_with_absurd_dimensions() {
+        use base64::Engine;
+        let huge = png(100_000, 100_000);
+        let field = string_field(
+            "Icon",
+            &base64::engine::general_purpose::STANDARD.encode(huge),
+        );
+        let (_temp, paths) = world_root();
+        write_world(&paths, "Harbour", "level.dat", &level_dat(&[field]));
+
+        assert_eq!(world_facts(&paths, "p1", "Harbour").unwrap().icon, None);
     }
 }
