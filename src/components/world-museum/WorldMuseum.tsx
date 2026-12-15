@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../../types/launcher";
 import type { ProfileWorld, WorldSave } from "../../lib/bridge";
 import { LauncherBridge } from "../../lib/bridge";
-import type { MuseumChunkMap, MuseumDimensionMap, MuseumStatEntry, MuseumWorldFacts } from "../../types/worldMuseum";
+import type {
+  MuseumChunkMap, MuseumDimensionMap, MuseumStatEntry, MuseumSurfaceWindow, MuseumWorldFacts,
+} from "../../types/worldMuseum";
 import { RepoIcon } from "../RepoIcon";
 
 /** The two ways into the museum: a profile's Java world, or a Java backup. */
@@ -115,10 +117,49 @@ function DimensionGrid({ dimension }: { dimension: MuseumDimensionMap }) {
   );
 }
 
+/** Chunks per edge beyond which the coloured window is not drawn. */
+const SURFACE_LIMIT = 160;
+
+function SurfaceWindowView({ window }: { window: MuseumSurfaceWindow }) {
+  const wide = window.max_chunk_x - window.min_chunk_x + 1;
+  const high = window.max_chunk_z - window.min_chunk_z + 1;
+  const drawn = wide <= SURFACE_LIMIT && high <= SURFACE_LIMIT;
+  const cell = Math.max(2, Math.min(6, Math.floor(384 / Math.max(wide, high, 1))));
+  const colours = new Map(window.cells.map(item => [`${item.x},${item.z}`, item.color]));
+  return (
+    <section className="min-w-0 space-y-1">
+      <h3 className="text-xs text-muted">Surface colours</h3>
+      {drawn
+        ? <div className="overflow-x-auto">
+          <div
+            role="img"
+            aria-label={`Surface map of ${formatCount(window.sampled)} chunks`}
+            className="grid gap-px"
+            style={{ gridTemplateColumns: `repeat(${wide}, ${cell}px)` }}>
+            {Array.from({ length: wide * high }, (_, index) => {
+              const x = window.min_chunk_x + (index % wide);
+              const z = window.min_chunk_z + Math.floor(index / wide);
+              const colour = colours.get(`${x},${z}`);
+              return <span key={index} className="rounded-[1px] bg-elevated"
+                style={{ height: cell, backgroundColor: colour }} />;
+            })}
+          </div>
+        </div>
+        : <p className="text-xs text-muted">Covers {formatCount(wide)} × {formatCount(high)} chunks, too wide to draw here.</p>}
+      <p className="text-xs text-muted">
+        Coloured from the top block of {formatCount(window.sampled)} of {formatCount(window.available)} chunks
+        in the {formatCount(window.regions)} regions nearest the world's origin. The palette is Twilight's;
+        the blocks are the world's own.
+      </p>
+    </section>
+  );
+}
+
 function ChunkMapView({ map }: { map: MuseumChunkMap }) {
   return (
     <section className="min-w-0 space-y-3">
       <h2 className="text-xs text-muted">Chunk map</h2>
+      {map.surface && <SurfaceWindowView window={map.surface} />}
       {map.dimensions.slice(0, MAP_DIMENSIONS).map(dimension =>
         <DimensionGrid key={dimension.source} dimension={dimension} />)}
       <p className="text-xs text-muted">
