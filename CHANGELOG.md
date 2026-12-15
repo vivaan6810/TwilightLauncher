@@ -4,7 +4,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 
 ## 1.5.0
 
-- New `src/components/world-museum/WorldMuseum.tsx` renders one world read-only: name, icon when the save has one, source (`Instance world · <profile>` or `Backup · <profile>`), edition and the recorded date. It focuses `Back` on open, closes on `Escape`, and hands focus back to the row that opened it.
+- New `src/components/world-museum/WorldMuseum.tsx` renders one world read-only: name, icon when the save has one, source (`Instance world · <profile>` or `Backup · <profile>`), the recorded date, and the edition for instance worlds only — a backup's ZIP metadata does not record which edition produced it, so no edition is claimed for a backup. It focuses `Back` on open, closes on `Escape`, and hands focus back to the row that opened it.
 - Exactly two entry points, no new button or screen: the row body of a Java world in an instance's Worlds tab (`ProfileWorlds`) and the row body of a backup in `SavesView`. Row actions (Save/Delete/Restore) are unchanged siblings of that body.
 - Rust Edition profiles (`profile.horizon`) keep a plain, non-clickable row: the museum is Minecraft Java only.
 - `MuseumPlaceholder` and both “Coming soon” rows were deleted.
