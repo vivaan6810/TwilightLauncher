@@ -1,4 +1,14 @@
 {
+  "1.5.5": {
+    "added": [
+      "The World Museum shows how many of a world's recorded advancements are completed, and names the file those flags came from.",
+      "A chunk map: one square per region of 32 × 32 chunks, darker where more chunks were written, with the generated-chunk and region totals for the world."
+    ],
+    "changed": [
+      "Backups get the same advancements and chunk map, read from the entries inside the ZIP."
+    ],
+    "removed": []
+  },
   "1.5.4": {
     "added": [
       "The World Museum now breaks down the two totals it has entries for: the five blocks the world mined most and the five mobs it killed most."

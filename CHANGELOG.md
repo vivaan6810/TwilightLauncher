@@ -2,6 +2,18 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.5
+
+One release for the two slices that follow the totals: **advancements** and the **chunk map**. Folding them here keeps the roadmap's original numbering, so the next release is 1.5.6 (uNmINeD) as planned.
+
+- New `crates/twilight-core/src/world_museum/advancements.rs`: reads the single `advancements/<player>.json` (4 MiB cap, 20,000-entry cap) and counts what the file records — entries flagged `done: true` are completed, every entry carrying criteria or a done flag is recorded. The `DataVersion` key is not progress. Twilight does not download the game's advancement list, so the museum says "N of M recorded" and never a fraction of the whole game.
+- New `crates/twilight-core/src/world_museum/chunks.rs`: a map built from **region headers only**. A region file starts with a 4 KiB location table where a zero entry means the chunk was never written, so the table alone says where a world has been without reading a single block. The museum draws one square per region, darker where more of its 1024 chunks were written, and reports the generated-chunk and region totals. Block colours are the uNmINeD slice, not this one.
+- Caps: 2,048 regions per world (8 MiB of header reads), reported rather than exceeded; a region file shorter than its header, or a ZIP entry that is not one, is named in a warning instead of being drawn.
+- Grids wider than 64 × 64 regions show the totals and say the map is too wide to draw, rather than pretending to be complete at a postage-stamp size.
+- New `crates/twilight-core/src/world_museum/single_file.rs`: the `stats` and `advancements` folders now share one picker, so both follow the same rules — a linked folder or file is not this world's own record, more than one player file means no single set is shown, and an unreadable folder is reported instead of looking empty.
+- The museum adds an Advancements row and the chunk map below the statistics, and names `advancements/<player>.json` next to the statistics line.
+- Rust tests: completed versus recorded counts, the `DataVersion` exclusion, a non-object document, an oversized file, the two-player refusal, an absent folder, occupied-chunk counting and bounds, region-name parsing, a broken region file, and both new facts coming out of a real backup ZIP.
+
 ## 1.5.4
 
 - The two statistics totals that the file also breaks down by entry now show their five busiest entries: **Most mined** from `minecraft:mined` (or `stat.mineBlock.<block>` in the older flat layout) and **Most killed** from `minecraft:killed` (or `stat.killEntity.<mob>`).
