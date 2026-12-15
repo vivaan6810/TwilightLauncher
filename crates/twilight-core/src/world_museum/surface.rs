@@ -119,19 +119,26 @@ pub(super) fn sample_regions(regions: &[RegionImage<'_>]) -> (Option<SurfaceWind
                 skipped += 1;
                 continue;
             };
-            match region
+            let parsed = region
                 .body
                 .chunk(&region.header, index)
-                .and_then(|bytes| spread(&bytes))
-            {
-                Ok((color, found)) => {
-                    cells.push(SurfaceCell { x: chunk_x, z: chunk_z, color });
-                    for marker in found {
-                        if markers.len() < MAX_MARKERS && !markers.contains(&marker) {
-                            markers.push(marker);
-                        }
-                    }
+                .and_then(|bytes| nbt_tree::parse(&bytes));
+            let chunk = match parsed {
+                Ok(chunk) => chunk,
+                Err(_) => {
+                    skipped += 1;
+                    continue;
                 }
+            };
+            // A chunk that records a structure keeps that fact even when its
+            // surface cannot be coloured.
+            for marker in markers_of_chunk(&chunk) {
+                if markers.len() < MAX_MARKERS && !markers.contains(&marker) {
+                    markers.push(marker);
+                }
+            }
+            match colour_of_chunk(&chunk) {
+                Ok(color) => cells.push(SurfaceCell { x: chunk_x, z: chunk_z, color }),
                 Err(_) => skipped += 1,
             }
         }
@@ -272,12 +279,6 @@ fn inflate(compression: u8, compressed: &[u8]) -> Result<Vec<u8>> {
     Ok(raw)
 }
 
-/// Average colour of the chunk's surface, and the structures it recorded.
-fn spread(bytes: &[u8]) -> Result<(String, Vec<SurfaceMarker>)> {
-    let chunk = nbt_tree::parse(bytes)?;
-    Ok((colour_of_chunk(&chunk)?, markers_of_chunk(&chunk)))
-}
-
 /// The points `level.dat` itself records: the spawn and where the player stood.
 pub(super) fn markers_from_level(level: &super::nbt::LevelData) -> Vec<SurfaceMarker> {
     let mut out = Vec::new();
@@ -302,12 +303,19 @@ pub(super) fn markers_from_level(level: &super::nbt::LevelData) -> Vec<SurfaceMa
 
 /// Structures this chunk started, in either layout the game has used.
 fn markers_of_chunk(chunk: &Nbt) -> Vec<SurfaceMarker> {
-    let Some(starts) = chunk.get("structures").and_then(|held| held.get("starts")) else {
-        return Vec::new();
-    };
+    let modern = chunk.get("structures").and_then(|held| held.get("starts"));
+    let legacy = chunk
+        .get("Level")
+        .and_then(|level| level.get("Structures"))
+        .and_then(|held| held.get("Starts"));
     let mut out = Vec::new();
-    // 1.18+ keys starts by name in a compound; 1.13-1.17 used a list of entries
-    // carrying their own `id`.
+    // 1.18+ keys starts by name in a compound at the root; 1.13-1.17 kept a list
+    // of entries carrying their own `id` under Level.Structures.Starts.
+    let starts = match (modern, legacy) {
+        (Some(starts), _) => starts,
+        (None, Some(starts)) => starts,
+        (None, None) => return out,
+    };
     if let Some(entries) = starts.entries() {
         for (name, value) in entries {
             if let Some(marker) = marker_of(name, value) {
@@ -702,16 +710,40 @@ mod tests {
     fn reads_a_structure_from_an_older_chunk() {
         let mut chunk = chunk(vec![section(0, &["minecraft:stone"])]);
         let Nbt::Compound(entries) = &mut chunk else { panic!("a compound") };
-        let Nbt::Compound(held) = starts(Nbt::List(vec![Nbt::Compound(vec![
-            ("id".to_string(), Nbt::String("minecraft:fortress".to_string())),
-            ("ChunkX".to_string(), Nbt::Int(1)),
-            ("ChunkZ".to_string(), Nbt::Int(2)),
-        ])])) else { panic!("a compound") };
-        entries.extend(held);
+        // 1.13-1.17 nests the list under Level.Structures.Starts.
+        let level = Nbt::Compound(vec![(
+            "Structures".to_string(),
+            Nbt::Compound(vec![(
+                "Starts".to_string(),
+                Nbt::List(vec![Nbt::Compound(vec![
+                    ("id".to_string(), Nbt::String("minecraft:fortress".to_string())),
+                    ("ChunkX".to_string(), Nbt::Int(1)),
+                    ("ChunkZ".to_string(), Nbt::Int(2)),
+                ])]),
+            )]),
+        )]);
+        entries.push(("Level".to_string(), level));
 
         let found = markers_of_chunk(&chunk);
         assert_eq!(found[0].name, "minecraft:fortress");
         assert_eq!((found[0].x, found[0].z), (24.0, 40.0));
+    }
+
+    #[test]
+    fn a_structure_survives_a_chunk_that_cannot_be_coloured() {
+        // A chunk whose surface is only air still records where a village began.
+        let mut air = chunk(vec![section(0, &["minecraft:air"])]);
+        let Nbt::Compound(entries) = &mut air else { panic!("a compound") };
+        let Nbt::Compound(held) = starts(Nbt::Compound(vec![(
+            "minecraft:village".to_string(),
+            Nbt::Compound(vec![
+                ("ChunkX".to_string(), Nbt::Int(0)),
+                ("ChunkZ".to_string(), Nbt::Int(0)),
+            ]),
+        )])) else { panic!("a compound") };
+        entries.extend(held);
+        assert!(colour_of_chunk(&air).is_err());
+        assert_eq!(markers_of_chunk(&air).len(), 1);
     }
 
     #[test]

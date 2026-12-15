@@ -80,8 +80,6 @@ export interface MuseumChunkMap {
   regions: number;
   /** Absent when no chunk blocks could be read. */
   surface: MuseumSurfaceWindow | null;
-  /** Points the level data records: spawn and player. */
-  markers: MuseumSurfaceMarker[];
 }
 
 /** Totals from `stats/<player>.json`; every total is null when not recorded. */
@@ -118,5 +116,6 @@ export interface MuseumWorldFacts {
   read_from: string;
   /** True when the newer file was unreadable and the older copy was used. */
   recovered: boolean;
-  warnings: string[];
+  warnings: string[];  /** Points the world records: spawn and player, even without a chunk map. */
+  markers: MuseumSurfaceMarker[];
 }

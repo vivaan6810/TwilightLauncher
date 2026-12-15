@@ -148,23 +148,33 @@ function SurfaceWindowView(
       <h3 className="text-xs text-muted">Surface colours</h3>
       {drawn
         ? <div className="overflow-x-auto">
-          <div
-            role="img"
-            aria-label={`Surface map of ${formatCount(window.sampled)} chunks`}
-            className="grid gap-px"
-            style={{ gridTemplateColumns: `repeat(${wide}, ${cell}px)` }}>
-            {Array.from({ length: wide * high }, (_, index) => {
-              const x = window.min_chunk_x + (index % wide);
-              const z = window.min_chunk_z + Math.floor(index / wide);
-              const colour = colours.get(`${x},${z}`);
-              return <span key={index} className="rounded-[1px] bg-elevated"
-                style={{ height: cell, backgroundColor: colour }} />;
-            })}
+          {/* Markers sit in an overlay, not in the grid: a grid item placed by
+              row and column would reserve that cell and shift every square. */}
+          <div className="relative inline-block">
+            <div
+              role="img"
+              aria-label={`Surface map of ${formatCount(window.sampled)} chunks`}
+              className="grid gap-px"
+              style={{ gridTemplateColumns: `repeat(${wide}, ${cell}px)` }}>
+              {Array.from({ length: wide * high }, (_, index) => {
+                const x = window.min_chunk_x + (index % wide);
+                const z = window.min_chunk_z + Math.floor(index / wide);
+                const colour = colours.get(`${x},${z}`);
+                return <span key={index} className="rounded-[1px] bg-elevated"
+                  style={{ height: cell, backgroundColor: colour }} />;
+              })}
+            </div>
             {inside.map(spot => <span
               key={`${spot.marker.kind}:${spot.marker.name}:${spot.marker.x}:${spot.marker.z}`}
               aria-hidden="true"
-              className="rounded-[1px] bg-background ring-1 ring-foreground"
-              style={{ gridColumn: spot.column, gridRow: spot.row, height: cell, width: cell }} />)}
+              title={`${spot.marker.name} ${Math.round(spot.marker.x)}, ${Math.round(spot.marker.z)}`}
+              className="pointer-events-none absolute rounded-[1px] bg-background ring-1 ring-foreground"
+              style={{
+                left: (spot.column - 1) * (cell + 1),
+                top: (spot.row - 1) * (cell + 1),
+                height: cell,
+                width: cell,
+              }} />)}
           </div>
         </div>
         : <p className="text-xs text-muted">Covers {formatCount(wide)} × {formatCount(high)} chunks, too wide to draw here.</p>}
@@ -185,19 +195,19 @@ function SurfaceWindowView(
   );
 }
 
-function ChunkMapView({ map }: { map: MuseumChunkMap }) {
+function ChunkMapView({ map, markers }: { map: MuseumChunkMap; markers: MuseumSurfaceMarker[] }) {
   return (
     <section className="min-w-0 space-y-3">
       <h2 className="text-xs text-muted">Chunk map</h2>
       {map.surface
         ? <SurfaceWindowView
           window={map.surface}
-          markers={[...map.markers, ...map.surface.markers]} />
+          markers={[...markers, ...map.surface.markers]} />
         : <p className="text-xs text-muted">
           No chunk near the world's origin could be coloured, so this map shows regions only.
         </p>}
-      {!map.surface && map.markers.length > 0 && <p className="text-xs text-muted">
-        Recorded points: {map.markers.map(marker =>
+      {!map.surface && markers.length > 0 && <p className="text-xs text-muted">
+        Recorded points: {markers.map(marker =>
           `${marker.name} ${formatCount(Math.round(marker.x))}, ${formatCount(Math.round(marker.z))}`,
         ).join(" · ")}
       </p>}
@@ -351,7 +361,12 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       {readFrom && <p className="text-xs text-muted">{readFrom}</p>}
       {statsFrom && <p className="text-xs text-muted">{statsFrom}</p>}
       {advancementsFrom && <p className="text-xs text-muted">{advancementsFrom}</p>}
-      {facts?.chunks && <ChunkMapView map={facts.chunks} />}
+      {facts?.chunks && <ChunkMapView map={facts.chunks} markers={facts.markers} />}
+      {facts && !facts.chunks && facts.markers.length > 0 && <p className="text-xs text-muted">
+        Recorded points: {facts.markers.map(marker =>
+          `${marker.name} ${formatCount(Math.round(marker.x))}, ${formatCount(Math.round(marker.z))}`,
+        ).join(" · ")}
+      </p>}
       {facts && !facts.chunks && facts.warnings.length === 0 &&
         <p className="text-xs text-muted">
           No chunks are recorded in {container}, so there is no chunk map.

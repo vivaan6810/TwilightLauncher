@@ -62,6 +62,9 @@ pub struct WorldFacts {
     pub advancements: Option<advancements::AdvancementFacts>,
     /// Where the world has generated chunks, from region headers only.
     pub chunks: Option<chunks::ChunkMap>,
+    /// Points the world records: its spawn and where the player stood. Present
+    /// even when no chunk map could be built, because they do not depend on one.
+    pub markers: Vec<surface::SurfaceMarker>,
     /// `data:image/png;base64,…` when the save carries an icon.
     pub icon: Option<String>,
     /// `level.dat` or `level.dat_old`.
@@ -98,11 +101,9 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::world_advancements(&dir);
     warnings.extend(advancement_warnings);
-    let (mut chunks, chunk_warnings) = chunks::world_chunks(paths, &dir);
+    let (chunks, chunk_warnings) = chunks::world_chunks(paths, &dir);
     warnings.extend(chunk_warnings);
-    if let Some(map) = chunks.as_mut() {
-        map.markers = surface::markers_from_level(&level);
-    }
+    let markers = surface::markers_from_level(&level);
     Ok(facts_from(
         level,
         read_from,
@@ -112,6 +113,7 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
             stats,
             advancements: advanced,
             chunks,
+            markers,
         },
         warnings,
     ))
@@ -151,11 +153,9 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::backup_advancements(&mut archive);
     warnings.extend(advancement_warnings);
-    let (mut chunks, chunk_warnings) = chunks::backup_chunks(paths, &path, &mut archive);
+    let (chunks, chunk_warnings) = chunks::backup_chunks(paths, &path, &mut archive);
     warnings.extend(chunk_warnings);
-    if let Some(map) = chunks.as_mut() {
-        map.markers = surface::markers_from_level(&level);
-    }
+    let markers = surface::markers_from_level(&level);
     Ok(facts_from(
         level,
         read_from,
@@ -165,6 +165,7 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
             stats,
             advancements: advanced,
             chunks,
+            markers,
         },
         warnings,
     ))
@@ -186,6 +187,7 @@ fn open_backup(path: &Path) -> Result<ZipArchive<File>> {
 /// Everything the museum read beside the level data.
 #[derive(Default)]
 struct Extras {
+    markers: Vec<surface::SurfaceMarker>,
     icon: Option<String>,
     stats: Option<stats::WorldStats>,
     advancements: Option<advancements::AdvancementFacts>,
@@ -208,6 +210,7 @@ fn facts_from(
         stats: extras.stats,
         advancements: extras.advancements,
         chunks: extras.chunks,
+        markers: extras.markers,
         icon: extras.icon,
         read_from: read_from.to_string(),
         recovered,
@@ -628,10 +631,9 @@ mod tests {
         std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
 
         let facts = world_facts(&paths, "p1", "Harbour").unwrap();
-        let chunks = facts.chunks.unwrap();
-        assert_eq!(chunks.markers.len(), 1);
-        assert_eq!(chunks.markers[0].kind, "spawn");
-        assert_eq!((chunks.markers[0].x, chunks.markers[0].z), (128.0, -96.0));
+        assert_eq!(facts.markers.len(), 1);
+        assert_eq!(facts.markers[0].kind, "spawn");
+        assert_eq!((facts.markers[0].x, facts.markers[0].z), (128.0, -96.0));
     }
 
     #[test]
