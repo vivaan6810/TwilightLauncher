@@ -165,8 +165,8 @@ function ChunkMapView({ map }: { map: MuseumChunkMap }) {
       <p className="text-xs text-muted">
         {formatCount(map.chunks)} generated chunks in {formatCount(map.regions)} regions across
         {" "}{formatCount(map.dimensions.length)} {map.dimensions.length === 1 ? "dimension" : "dimensions"}.
-        Each square is a region of 32 × 32 chunks, darker where more of them were written; Twilight reads
-        the region headers, not the blocks inside.
+        Each square is a region of 32 × 32 chunks, darker where more of them were written. The grid comes
+        from the region headers; only the coloured window above it reads the blocks inside.
       </p>
     </section>
   );
