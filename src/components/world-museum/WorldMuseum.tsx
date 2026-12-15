@@ -86,7 +86,7 @@ export function formatDimension(source: string): string {
     "dimensions/minecraft/the_end/region": "The End",
   };
   if (known[source]) return known[source];
-  const custom = /^dimensions\/[^/]+\/([^/]+)\/region$/.exec(source);
+  const custom = /^dimensions\/[^/]+\/(.+)\/region$/.exec(source);
   return custom ? custom[1].replace(/_/g, " ") : source;
 }
 
@@ -300,9 +300,19 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
     if (facts.version_name && facts.version_name !== (entry.kind === "world" ? entry.profile.mc_version : "")) {
       factsList.push({ label: "Minecraft version", value: facts.version_name });
     }
+    // Statistics and advancements live in their own files, so they are named
+    // alongside the level data rather than hidden behind it.
+    const sources = [
+      ...new Set(
+        [facts.read_from, facts.stats?.read_from, facts.advancements?.read_from]
+          .filter((value): value is string => Boolean(value)),
+      ),
+    ];
     factsList.push({
       label: "Read from",
-      value: facts.recovered ? `${facts.read_from} (older copy)` : facts.read_from,
+      value: facts.recovered
+        ? [`${sources[0]} (older copy)`, ...sources.slice(1)].join(", ")
+        : sources.join(", "),
     });
     if (facts.level_name && facts.level_name !== title) factsList.push({ label: "Level name", value: facts.level_name });
     if (facts.game_mode) {
