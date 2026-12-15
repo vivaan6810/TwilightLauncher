@@ -214,7 +214,8 @@ fn chunk_from_bytes(bytes: &[u8], header: &[u8], index: usize) -> Result<Vec<u8>
         .context("the chunk ended early")?
         .try_into()?;
     let length = chunk_length(&head, sectors)?;
-    let begin = start + 4;
+    // Past the four-byte length and the one-byte compression type.
+    let begin = start + 5;
     let end = begin + usize::try_from(length - 1)?;
     let compressed = bytes.get(begin..end).context("the chunk ended early")?;
     inflate(head[4], compressed)
