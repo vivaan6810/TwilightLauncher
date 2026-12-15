@@ -39,6 +39,10 @@ pub struct SpawnPoint {
 }
 
 /// Fields recorded in `level.dat`, plus how the museum obtained them.
+///
+/// Only this crate builds it; the attribute keeps a later field from breaking an
+/// out-of-tree caller that constructs it.
+#[non_exhaustive]
 #[derive(Debug, PartialEq, Serialize)]
 pub struct WorldFacts {
     pub level_name: Option<String>,

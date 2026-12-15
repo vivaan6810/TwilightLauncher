@@ -19,6 +19,9 @@ const MAX_STATS_BYTES: usize = 4 * 1024 * 1024;
 /// Counting a per-block map is only worth it while it stays small; a larger one
 /// is reported as not counted rather than silently truncated.
 const MAX_COUNTED_ENTRIES: usize = 100_000;
+/// Largest total the museum shows. Beyond this a JSON number stops being exact
+/// in the browser, so printing it as a whole number would be a lie.
+const MAX_EXACT_TOTAL: i64 = 9_007_199_254_740_991;
 
 /// Totals recorded in one `stats/<player>.json`.
 #[derive(Debug, PartialEq, Serialize)]
@@ -39,13 +42,46 @@ pub struct WorldStats {
 /// Statistics for a world in a profile's save folder, plus any warnings.
 pub(super) fn world_stats(dir: &Path) -> (Option<WorldStats>, Vec<String>) {
     let folder = dir.join("stats");
-    let Ok(entries) = std::fs::read_dir(&folder) else {
-        return (None, Vec::new());
+    let mut warnings = Vec::new();
+    match folder.symlink_metadata() {
+        Ok(meta) if meta.is_symlink() => return (None, vec![linked_folder_warning()]),
+        Ok(meta) if meta.is_dir() => {}
+        _ => return (None, Vec::new()),
+    }
+    // The world folder itself is canonical, so a folder that resolves elsewhere
+    // is a link even when the entry above does not look like one.
+    match folder.canonicalize() {
+        Ok(resolved) if resolved == folder => {}
+        Ok(_) => return (None, vec![linked_folder_warning()]),
+        Err(_) => return (None, Vec::new()),
+    }
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return (
+                None,
+                vec![format!("The statistics folder could not be listed ({error}).")],
+            )
+        }
     };
-    let mut files: Vec<PathBuf> = Vec::new();
-    for entry in entries.flatten() {
+    // Only zero, one, or more than one matters, so stop at the second file
+    // instead of holding every path a folder could contain.
+    let mut single: Option<PathBuf> = None;
+    let mut found = 0usize;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                warnings.push(format!(
+                    "Part of the statistics folder could not be read ({error})."
+                ));
+                continue;
+            }
+        };
         let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
+        let Some(name) = name.to_str() else {
+            continue;
+        };
         if !is_stats_name(name) {
             continue;
         }
@@ -53,29 +89,43 @@ pub(super) fn world_stats(dir: &Path) -> (Option<WorldStats>, Vec<String>) {
         if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
             continue;
         }
-        files.push(path);
+        found += 1;
+        if found == 1 {
+            single = Some(path);
+        } else {
+            break;
+        }
     }
-    match files.len() {
-        0 => (None, Vec::new()),
-        1 => read_one(
-            &files[0],
-            &format!("stats/{}", file_name(&files[0])),
-        ),
-        count => (
-            None,
-            vec![format!(
-                "This world records statistics for {count} players, so no single set is shown."
-            )],
-        ),
-    }
+    let Some(path) = single.filter(|_| found == 1) else {
+        if found > 1 {
+            warnings.push(
+                "This world records statistics for more than one player, so no single set is shown."
+                    .to_string(),
+            );
+        }
+        return (None, warnings);
+    };
+    let read_from = format!("stats/{}", file_name(&path));
+    let (stats, mut stats_warnings) = read_one(&path, &read_from);
+    warnings.append(&mut stats_warnings);
+    (stats, warnings)
+}
+
+fn linked_folder_warning() -> String {
+    "The statistics folder is a link, so statistics are not shown.".to_string()
 }
 
 /// Statistics from a backup ZIP, plus any warnings.
 pub(super) fn backup_stats(archive: &mut ZipArchive<File>) -> (Option<WorldStats>, Vec<String>) {
     let mut names = Vec::new();
+    let mut warnings = Vec::new();
     for index in 0..archive.len() {
-        let Ok(entry) = archive.by_index(index) else {
-            continue;
+        let entry = match archive.by_index(index) {
+            Ok(entry) => entry,
+            Err(error) => {
+                warnings.push(format!("Part of the backup could not be read ({error})."));
+                continue;
+            }
         };
         let Ok(name) = entry.name() else {
             continue;
@@ -87,24 +137,27 @@ pub(super) fn backup_stats(archive: &mut ZipArchive<File>) -> (Option<WorldStats
             }
         }
     }
-    match names.len() {
-        0 => (None, Vec::new()),
-        1 => {
-            let name = names.remove(0);
-            match super::read_zip_entry(archive, &name, MAX_STATS_BYTES) {
-                Ok(bytes) => match parse_document(&bytes, &name) {
-                    Ok((stats, warnings)) => (Some(stats), warnings),
-                    Err(error) => (None, vec![format!("{name} could not be read ({error:#}).")]),
-                },
-                Err(error) => (None, vec![format!("{name} could not be read ({error:#}).")]),
-            }
+    if names.len() > 1 {
+        warnings.push(
+            "This backup records statistics for more than one player, so no single set is shown."
+                .to_string(),
+        );
+        return (None, warnings);
+    }
+    let Some(name) = names.pop() else {
+        return (None, warnings);
+    };
+    let read = super::read_zip_entry(archive, &name, MAX_STATS_BYTES)
+        .and_then(|bytes| parse_document(&bytes, &name));
+    match read {
+        Ok((stats, mut stats_warnings)) => {
+            warnings.append(&mut stats_warnings);
+            (Some(stats), warnings)
         }
-        count => (
-            None,
-            vec![format!(
-                "This backup records statistics for {count} players, so no single set is shown."
-            )],
-        ),
+        Err(error) => {
+            warnings.push(format!("{name} could not be read ({error:#})."));
+            (None, warnings)
+        }
     }
 }
 
@@ -195,7 +248,7 @@ fn non_negative(value: &Value) -> Option<i64> {
     let number = value
         .as_i64()
         .or_else(|| value.as_u64().and_then(|number| i64::try_from(number).ok()))?;
-    (number >= 0).then_some(number)
+    (0..=MAX_EXACT_TOTAL).contains(&number).then_some(number)
 }
 
 fn too_many_blocks(warnings: &mut Vec<String>) {
@@ -210,36 +263,55 @@ fn count_entries(entries: &Map<String, Value>, warnings: &mut Vec<String>) -> Op
         too_many_blocks(warnings);
         return None;
     }
-    let mut total: i64 = 0;
-    for value in entries.values() {
-        if let Some(count) = non_negative(value) {
-            total = total.saturating_add(count);
-        }
-    }
-    Some(total)
+    sum_exact(entries.values(), warnings)
 }
 
 /// Older files record `stat.mineBlock.<block>` keys at the top of `stats`.
 fn count_legacy_mined(stats: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<i64> {
-    let mined: Vec<&Value> = stats
+    let mut matches = stats
         .iter()
         .filter(|(key, _)| key.starts_with("stat.mineBlock."))
-        .map(|(_, value)| value)
-        .collect();
-    if mined.is_empty() {
+        .peekable();
+    if matches.peek().is_none() {
         return None;
     }
-    if mined.len() > MAX_COUNTED_ENTRIES {
+    if matches.count() > MAX_COUNTED_ENTRIES {
         too_many_blocks(warnings);
         return None;
     }
-    let mut total: i64 = 0;
-    for value in mined {
-        if let Some(count) = non_negative(value) {
-            total = total.saturating_add(count);
-        }
+    sum_exact(
+        stats
+            .iter()
+            .filter(|(key, _)| key.starts_with("stat.mineBlock."))
+            .map(|(_, value)| value),
+        warnings,
+    )
+}
+
+/// A total only when at least one count was recorded and the sum stayed exact.
+fn sum_exact<'a>(
+    values: impl Iterator<Item = &'a Value>,
+    warnings: &mut Vec<String>,
+) -> Option<i64> {
+    let mut total: Option<i64> = None;
+    for value in values {
+        let Some(count) = non_negative(value) else {
+            continue;
+        };
+        total = match total {
+            None => Some(count),
+            Some(sum) => match sum.checked_add(count) {
+                Some(next) if next <= MAX_EXACT_TOTAL => Some(next),
+                _ => {
+                    warnings.push(
+                        "The recorded block count is larger than Twilight will show.".to_string(),
+                    );
+                    return None;
+                }
+            },
+        };
     }
-    Some(total)
+    total
 }
 
 #[cfg(test)]
@@ -303,8 +375,39 @@ mod tests {
 
     #[test]
     fn refuses_an_oversized_statistics_file() {
-        let document = vec![b' '; MAX_STATS_BYTES + 1];
+        // A valid document padded past the cap: without the size check this
+        // parses, so the test only passes while the cap is enforced.
+        let mut document = modern(400, 2, 300);
+        document.resize(MAX_STATS_BYTES + 1, b' ');
         assert!(parse_document(&document, "stats/e.json").is_err());
+    }
+
+    #[test]
+    fn a_map_without_a_count_has_no_total() {
+        let mut warnings = Vec::new();
+        assert_eq!(count_entries(&Map::new(), &mut warnings), None);
+        assert!(warnings.is_empty());
+        let mut ignored = Map::new();
+        ignored.insert("minecraft:stone".to_string(), Value::from(-4));
+        assert_eq!(count_entries(&ignored, &mut warnings), None);
+        assert!(warnings.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_linked_statistics_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_owned()).unwrap();
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("a.json"), modern(400, 2, 300)).unwrap();
+        let world = paths.saves_dir("p1").unwrap().join("Harbour");
+        std::fs::create_dir_all(&world).unwrap();
+        std::os::unix::fs::symlink(&outside, world.join("stats")).unwrap();
+
+        let (stats, warnings) = world_stats(&world);
+        assert!(stats.is_none());
+        assert_eq!(warnings.len(), 1);
     }
 
     #[test]

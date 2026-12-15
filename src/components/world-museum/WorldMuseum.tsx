@@ -36,10 +36,13 @@ export function formatPlayTime(ticks: number): string {
 
 /** Centimetres as metres, or kilometres once the walk passes a kilometre. */
 export function formatDistance(centimetres: number): string {
+  // Shorter than a metre is shown in centimetres rather than rounded to 0 m.
+  if (centimetres < 100) return `${formatCount(centimetres)} cm`;
   const metres = Math.floor(centimetres / 100);
   if (metres < 1000) return `${formatCount(metres)} m`;
-  const kilometres = (metres / 1000).toFixed(1).replace(/\.0$/, "");
-  return `${kilometres} km`;
+  // Floor to the tenth rather than toFixed, which would round 1,999 m up to 2 km.
+  const tenths = Math.floor(metres / 100);
+  return `${(tenths / 10).toFixed(1).replace(/\.0$/, "")} km`;
 }
 
 const button = "inline-flex min-h-11 items-center gap-2 rounded-xl bg-elevated px-3 py-2 text-xs sm:min-h-9";
