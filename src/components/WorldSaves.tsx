@@ -4,11 +4,12 @@ import type { Profile } from "../types/launcher";
 import { isTauriDesktop, LauncherBridge, type WorldSave, type ProfileWorld } from "../lib/bridge";
 
 import { RepoIcon } from "./RepoIcon";
-import { WorldMuseum } from "./world-museum/WorldMuseum";
+import { WorldMuseum, formatRecordedDate } from "./world-museum/WorldMuseum";
 
 const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
-// A world row body opens the museum; the row's own buttons keep working as before.
-const rowBody = "flex min-w-0 flex-1 basis-32 items-center gap-3 rounded-xl text-left hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent";
+// The row's own name opens the museum. It stays inside the row heading, so the
+// name is still navigable as a heading and is not hidden behind a label.
+const museumTarget = "block max-w-full break-all rounded text-left hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
 // The list is unmounted while the museum is open, so the row that opened it is a
 // new element afterwards: look it up again instead of focusing a detached node.
@@ -116,23 +117,22 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     {!ready && !error && <p className="text-sm text-muted">Loading worlds…</p>}
     {ready && !worlds.length && <p className="py-6 text-center text-sm text-muted">No worlds yet. Create one in Minecraft or restore a copy from Saves.</p>}
     <div className="divide-y divide-border">
-      {worlds.map((world) => <article key={world.name} className="py-3">
+      {worlds.map((world, index) => {
+        const metaId = "world-meta-" + index;
+        return <article key={world.name} className="py-3">
         <div className="flex flex-wrap items-center gap-3">
-          {(() => {
-            const body = <>
-              {world.icon ? <img className="size-12 shrink-0 rounded-lg object-cover" src={world.icon} alt="" />
-                : <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
-              <span className="min-w-0 flex-1 basis-32">
-                <span className="block break-all text-sm font-medium">{world.name}</span>
-                {world.modified_at && <span className="mt-1 block text-xs text-muted">Modified {new Date(world.modified_at).toLocaleString()}</span>}
-              </span>
-            </>;
-            return museumAvailable
-              ? <button type="button" className={rowBody} data-museum-row={world.name}
-                  aria-label={world.name} disabled={locked || !!pending}
-                  onClick={() => openMuseum(world)}>{body}</button>
-              : <div className={rowBody}>{body}</div>;
-          })()}
+          {world.icon ? <img className="size-12 shrink-0 rounded-lg object-cover" src={world.icon} alt="" />
+            : <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
+          <div className="min-w-0 flex-1 basis-32">
+            <h3 className="break-all text-sm font-medium">
+              {museumAvailable
+                ? <button type="button" className={museumTarget} data-museum-row={world.name}
+                    aria-describedby={metaId} disabled={locked || !!pending}
+                    onClick={() => openMuseum(world)}>{world.name}</button>
+                : world.name}
+            </h3>
+            <p id={metaId} className="mt-1 text-xs text-muted">Modified {formatRecordedDate(world.modified_at)}</p>
+          </div>
           <div className="flex items-center gap-2">
             <button className={button + " inline-flex items-center gap-2 hover:text-accent"} aria-label={"Save " + world.name}
               disabled={locked || !!pending} onClick={() => void save([world])}>
@@ -155,7 +155,8 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
               onClick={() => void remove(world.name)}>{backup ? "Save and delete" : "Delete permanently"}</button>
           </div>
         </div>}
-      </article>)}
+      </article>;
+      })}
     </div>
     <p role="status" className="break-words text-xs text-muted empty:hidden">{message}</p>
   </section>;
@@ -171,6 +172,10 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   const [museum, setMuseum] = useState<WorldSave | null>(null);
   const museumKey = useRef("");
   const dialog = useRef<HTMLDialogElement>(null);
+  // A backup records the profile name it came from, not the edition. When that
+  // profile is a Rust Edition profile, the Java-only museum stays closed for it.
+  const rustProfiles = new Set(profiles.filter(p => p.horizon).map(p => p.name.toLowerCase()));
+  const museumAvailable = (save: WorldSave) => !rustProfiles.has(save.profile.toLowerCase());
   useEffect(() => {
     let active = true;
     LauncherBridge.listWorldSaves().then(items => {
@@ -222,16 +227,21 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
         {!profiles.length && <option value="">Create a profile first</option>}
         {profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>}
-    {!!saves.length && <p className="text-xs text-muted">Open a backup to see it in the World Museum.</p>}
-    {saves.map(save => <article key={save.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
-      <button type="button" onClick={() => {
-        museumKey.current = save.id;
-        setMuseum(save);
-      }} data-museum-row={save.id} aria-label={save.world} disabled={busy}
-        className="min-w-0 max-w-full flex-1 space-y-1 break-words rounded-xl text-left hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-        <h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
+    {saves.some(museumAvailable) && <p className="text-xs text-muted">Open a backup to see it in the World Museum.</p>}
+    {saves.map((save, index) => {
+      const metaId = "backup-meta-" + index;
+      return <article key={save.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
+      <div className="min-w-0 max-w-full flex-1 space-y-1 break-words">
+        <h2 className="font-medium">
+          {museumAvailable(save)
+            ? <button type="button" className={museumTarget} data-museum-row={save.id}
+                aria-describedby={metaId} disabled={busy}
+                onClick={() => { museumKey.current = save.id; setMuseum(save); }}>{save.world}</button>
+            : save.world}
+        </h2>
+        <p id={metaId} className="text-xs text-muted">{save.profile} · {formatRecordedDate(save.created_at)}</p>
         {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}
-      </button>
+      </div>
       <div className="flex flex-wrap gap-2">
         <button disabled={!target || busy} className={button} onClick={() => void restore(save.id)}>Restore as copy</button>
         <button disabled={busy} aria-label={"Delete backup of " + save.world}
@@ -240,13 +250,14 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
           <RepoIcon name="trash" className="size-4" />Delete
         </button>
       </div>
-    </article>)}
+    </article>;
+    })}
     <dialog ref={dialog} aria-labelledby="delete-backup-title" aria-describedby="delete-backup-detail"
       className="m-auto w-[min(92vw,26rem)] rounded-2xl border border-border bg-surface p-5 text-fg backdrop:bg-black/70"
       onCancel={event => { if (busy) event.preventDefault(); }} onClose={() => setPending(null)}>
       <h2 id="delete-backup-title" className="font-semibold">Delete backup?</h2>
       {pending && <p id="delete-backup-detail" className="my-4 break-words text-sm">
-        Permanently delete the backup of <strong>{pending.world}</strong> from {pending.profile} created on {new Date(pending.created_at).toLocaleString()}?
+        Permanently delete the backup of <strong>{pending.world}</strong> from {pending.profile} created on {formatRecordedDate(pending.created_at)}?
         Your playable world and other backups will stay intact.
       </p>}
       <div className="flex justify-end gap-2">

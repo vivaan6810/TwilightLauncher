@@ -8,6 +8,13 @@ export type MuseumEntry =
   | { kind: "world"; profile: Profile; world: ProfileWorld }
   | { kind: "backup"; save: WorldSave };
 
+/** A timestamp recorded in the save, or an explicit "we do not have one". */
+export function formatRecordedDate(value: string | null | undefined): string {
+  if (!value) return "Not recorded";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Not recorded" : date.toLocaleString();
+}
+
 const button = "inline-flex min-h-11 items-center gap-2 rounded-xl bg-elevated px-3 py-2 text-xs sm:min-h-9";
 
 function Fact({ label, value }: { label: string; value: string }) {
@@ -37,11 +44,17 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
   const source = entry.kind === "world"
     ? `Instance world · ${entry.profile.name}`
     : `Backup · ${entry.save.profile}`;
-  // A backup's ZIP metadata names the profile but not the edition it came from,
-  // so only an instance world can claim to be Minecraft Java.
-  const edition = entry.kind === "world" ? `Minecraft Java ${entry.profile.mc_version}` : null;
-  const date = entry.kind === "world" ? entry.world.modified_at : entry.save.created_at;
-  const dateLabel = entry.kind === "world" ? "Last modified" : "Backed up";
+  // A backup's ZIP metadata records the profile it came from but not the edition
+  // that produced it, so a backup says what it is instead of claiming an edition.
+  const facts = entry.kind === "world"
+    ? [
+      { label: "Edition", value: `Minecraft Java ${entry.profile.mc_version}` },
+      { label: "Last modified", value: formatRecordedDate(entry.world.modified_at) },
+    ]
+    : [
+      { label: "Kind", value: "World backup" },
+      { label: "Backed up", value: formatRecordedDate(entry.save.created_at) },
+    ];
 
   return <section aria-label="World Museum" className="max-w-3xl space-y-4">
     <header className="flex flex-wrap items-center gap-3">
@@ -61,8 +74,7 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
         </div>
       </div>
       <dl className="grid gap-3 sm:grid-cols-2">
-        {edition && <Fact label="Edition" value={edition} />}
-        <Fact label={dateLabel} value={date ? new Date(date).toLocaleString() : "Not recorded"} />
+        {facts.map(fact => <Fact key={fact.label} label={fact.label} value={fact.value} />)}
       </dl>
       <p className="text-xs text-muted">
         Twilight reads this world without changing it. The save files stay exactly where Minecraft keeps them.
