@@ -642,6 +642,25 @@ fn list_profile_screenshots_cmd(
 }
 
 #[tauri::command]
+fn world_museum_world_cmd(
+    ctx: State<'_, AppContext>,
+    profile_id: String,
+    world: String,
+) -> Result<twilight_core::world_museum::WorldFacts, String> {
+    twilight_core::world_museum::world_facts(&ctx.paths, &profile_id, &world)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn world_museum_backup_cmd(
+    ctx: State<'_, AppContext>,
+    id: String,
+) -> Result<twilight_core::world_museum::WorldFacts, String> {
+    let id: uuid::Uuid = id.parse().map_err(|_| "Invalid backup ID".to_string())?;
+    twilight_core::world_museum::backup_facts(&ctx.paths, id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_portable_javas_cmd(ctx: State<'_, AppContext>) -> Vec<JavaRuntimeInfo> {
     twilight_core::java_manager::list_installed_portable_javas(&ctx.paths)
 }
@@ -942,6 +961,8 @@ pub fn run() {
             explorer_delete_entry,
             config_read_text,
             config_write_text,
+            world_museum_world_cmd,
+            world_museum_backup_cmd,
             list_profile_worlds_cmd,
             list_profile_screenshots_cmd,
             list_portable_javas_cmd,
