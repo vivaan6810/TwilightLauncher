@@ -37,9 +37,9 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
   const source = entry.kind === "world"
     ? `Instance world · ${entry.profile.name}`
     : `Backup · ${entry.save.profile}`;
-  const edition = entry.kind === "world"
-    ? `Minecraft Java ${entry.profile.mc_version}`
-    : "Minecraft Java world backup";
+  // A backup's ZIP metadata names the profile but not the edition it came from,
+  // so only an instance world can claim to be Minecraft Java.
+  const edition = entry.kind === "world" ? `Minecraft Java ${entry.profile.mc_version}` : null;
   const date = entry.kind === "world" ? entry.world.modified_at : entry.save.created_at;
   const dateLabel = entry.kind === "world" ? "Last modified" : "Backed up";
 
@@ -61,7 +61,7 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
         </div>
       </div>
       <dl className="grid gap-3 sm:grid-cols-2">
-        <Fact label="Edition" value={edition} />
+        {edition && <Fact label="Edition" value={edition} />}
         <Fact label={dateLabel} value={date ? new Date(date).toLocaleString() : "Not recorded"} />
       </dl>
       <p className="text-xs text-muted">

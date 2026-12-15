@@ -87,6 +87,7 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     try {
       await LauncherBridge.deleteWorld(profile, name, backup);
       setWorlds(current => current.filter(item => item.name !== name));
+      setMuseum(current => (current?.name === name ? null : current));
       setMessage(`Deleted ${name}.${backup ? " A copy is in Saves." : ""}`);
     } catch (cause) {
       setMessage("");
@@ -128,7 +129,7 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
             </>;
             return museumAvailable
               ? <button type="button" className={rowBody} data-museum-row={world.name}
-                  aria-label={"Open " + world.name + " in the World Museum"}
+                  aria-label={world.name} disabled={locked || !!pending}
                   onClick={() => openMuseum(world)}>{body}</button>
               : <div className={rowBody}>{body}</div>;
           })()}
@@ -226,7 +227,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
       <button type="button" onClick={() => {
         museumKey.current = save.id;
         setMuseum(save);
-      }} data-museum-row={save.id} aria-label={"Open " + save.world + " in the World Museum"}
+      }} data-museum-row={save.id} aria-label={save.world} disabled={busy}
         className="min-w-0 max-w-full flex-1 space-y-1 break-words rounded-xl text-left hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
         <h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
         {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}
