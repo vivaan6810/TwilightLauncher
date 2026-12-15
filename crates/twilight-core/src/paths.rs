@@ -58,6 +58,12 @@ impl LauncherPaths {
         self.root.join("state.json")
     }
 
+    /// Launcher-owned scratch space for derived data that can always be rebuilt.
+    /// Nothing in the world or the backup folder is ever written through here.
+    pub fn cache_dir(&self) -> PathBuf {
+        self.root.join("cache")
+    }
+
     // --- 1. Strictly Common Shared Engine Directories ---
     pub fn shared_dir(&self) -> PathBuf {
         self.root.join("shared")

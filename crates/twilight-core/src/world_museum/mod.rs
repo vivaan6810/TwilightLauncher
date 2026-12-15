@@ -11,6 +11,7 @@ mod nbt_tree;
 mod single_file;
 pub mod stats;
 pub mod surface;
+mod tiles;
 
 use std::fs::File;
 use std::io::Read;
@@ -97,7 +98,7 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::world_advancements(&dir);
     warnings.extend(advancement_warnings);
-    let (chunks, chunk_warnings) = chunks::world_chunks(&dir);
+    let (chunks, chunk_warnings) = chunks::world_chunks(paths, &dir);
     warnings.extend(chunk_warnings);
     Ok(facts_from(
         level,
@@ -147,7 +148,7 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::backup_advancements(&mut archive);
     warnings.extend(advancement_warnings);
-    let (chunks, chunk_warnings) = chunks::backup_chunks(&mut archive);
+    let (chunks, chunk_warnings) = chunks::backup_chunks(paths, &path, &mut archive);
     warnings.extend(chunk_warnings);
     Ok(facts_from(
         level,
