@@ -2,6 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.2
+
+- New `crates/twilight-core/src/world_museum/stats.rs`: reads the single `stats/<player>.json` a world keeps beside its level data (4 MiB cap, parsed with the same bounded JSON reader the launcher already uses) and reports play time in ticks, deaths, centimetres walked, blocks mined, mob kills and jumps.
+- Blocks mined are the sum of the recorded per-block counts: the `minecraft:mined` map in current files, or `stat.mineBlock.<block>` keys in the older flat layout. The older layout's `stat.playOneMinute`, `stat.deaths`, `stat.walkOneCm`, `stat.mobKills` and `stat.jump` are understood too.
+- Only recorded values are shown. A missing total is left out, a negative or non-numeric one is ignored, and nothing is rounded up to look better.
+- No guessing between players: if the folder or the backup holds statistics for more than one player, the museum shows no totals and says how many it found. A `minecraft:mined` map with more than 100,000 entries is likewise not counted instead of truncated, and says so.
+- Backups read the `stats/<player>.json` entry straight out of the ZIP with the same cap and the same rules.
+- The museum adds Play time, Deaths, Distance walked, Blocks mined, Mobs killed and Jumps, plus a line naming the file they came from. Formatting is locale-independent: `3d 4h`, `1,234`, `1.2 km`.
+- Read-only as before: nothing is written, and the seed, chunk data and player inventories are not read.
+
 ## 1.5.1
 
 - New `crates/twilight-core/src/world_museum/`: a bounded NBT reader for `level.dat` (`nbt.rs`) and the facts it feeds (`mod.rs`). Only `Data`-level fields are recorded — `LevelName`, `Version/Name`, `GameType`, `hardcore`, `SpawnX/Y/Z`, `Icon` — while every other tag is read and discarded. The seed is deliberately not read.

@@ -1,4 +1,14 @@
 {
+  "1.5.2": {
+    "added": [
+      "The World Museum shows the statistics a world records: play time, deaths, distance walked, blocks mined, mobs killed and jumps.",
+      "The museum names the statistics file those totals came from."
+    ],
+    "changed": [
+      "A world or backup that records statistics for more than one player shows none of them, because choosing one player would be a guess."
+    ],
+    "removed": []
+  },
   "1.5.1": {
     "added": [
       "The World Museum reads each world's own level data and shows the Minecraft version, level name, game mode, spawn point and the icon the save carries — for instance worlds and for backups alike."

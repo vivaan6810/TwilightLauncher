@@ -5,12 +5,27 @@ export interface MuseumSpawnPoint {
   z: number;
 }
 
+/** Totals from `stats/<player>.json`; every value is null when not recorded. */
+export interface MuseumWorldStats {
+  /** Ticks played, 20 to the second. */
+  play_ticks: number | null;
+  deaths: number | null;
+  walk_centimetres: number | null;
+  blocks_mined: number | null;
+  mobs_killed: number | null;
+  jumps: number | null;
+  /** `stats/<player>.json` these totals came from. */
+  read_from: string;
+}
+
 export interface MuseumWorldFacts {
   level_name: string | null;
   version_name: string | null;
   game_mode: string | null;
   hardcore: boolean | null;
   spawn: MuseumSpawnPoint | null;
+  /** Absent when the world records no single player's statistics. */
+  stats: MuseumWorldStats | null;
   icon: string | null;
   /** `level.dat` or `level.dat_old`. */
   read_from: string;

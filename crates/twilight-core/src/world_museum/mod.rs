@@ -5,6 +5,7 @@
 //! instead of guessed values.
 
 mod nbt;
+pub mod stats;
 
 use std::fs::File;
 use std::io::Read;
@@ -38,6 +39,10 @@ pub struct SpawnPoint {
 }
 
 /// Fields recorded in `level.dat`, plus how the museum obtained them.
+///
+/// Only this crate builds it; the attribute keeps a later field from breaking an
+/// out-of-tree caller that constructs it.
+#[non_exhaustive]
 #[derive(Debug, PartialEq, Serialize)]
 pub struct WorldFacts {
     pub level_name: Option<String>,
@@ -45,6 +50,8 @@ pub struct WorldFacts {
     pub game_mode: Option<String>,
     pub hardcore: Option<bool>,
     pub spawn: Option<SpawnPoint>,
+    /// Player totals from `stats/<player>.json`, when exactly one is recorded.
+    pub stats: Option<stats::WorldStats>,
     /// `data:image/png;base64,…` when the save carries an icon.
     pub icon: Option<String>,
     /// `level.dat` or `level.dat_old`.
@@ -57,7 +64,7 @@ pub struct WorldFacts {
 /// Facts for a world in a profile's save folder.
 pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Result<WorldFacts> {
     let dir = world_directory(paths, profile_id, world)?;
-    let (level, read_from, recovered, warnings) = match read_local_level(&dir, "level.dat") {
+    let (level, read_from, recovered, mut warnings) = match read_local_level(&dir, "level.dat") {
         Ok(level) => (level, "level.dat", false, Vec::new()),
         Err(primary) => match read_local_level(&dir, "level.dat_old") {
             Ok(level) => (
@@ -77,7 +84,9 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
     if icon.is_none() {
         icon = read_icon_file(&dir.join("icon.png"));
     }
-    Ok(facts_from(level, read_from, recovered, icon, warnings))
+    let (stats, stats_warnings) = stats::world_stats(&dir);
+    warnings.extend(stats_warnings);
+    Ok(facts_from(level, read_from, recovered, icon, stats, warnings))
 }
 
 /// Facts for a world stored in a backup ZIP.
@@ -88,7 +97,7 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
         "This backup is no longer available"
     );
     let mut archive = open_backup(&path)?;
-    let (level, read_from, recovered, warnings) = match read_zip_level(&mut archive, "level.dat") {
+    let (level, read_from, recovered, mut warnings) = match read_zip_level(&mut archive, "level.dat") {
         Ok(level) => (level, "level.dat", false, Vec::new()),
         Err(primary) => match read_zip_level(&mut archive, "level.dat_old") {
             Ok(level) => (
@@ -110,7 +119,9 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
             .ok()
             .and_then(|bytes| png_bytes_data_url(&bytes));
     }
-    Ok(facts_from(level, read_from, recovered, icon, warnings))
+    let (stats, stats_warnings) = stats::backup_stats(&mut archive);
+    warnings.extend(stats_warnings);
+    Ok(facts_from(level, read_from, recovered, icon, stats, warnings))
 }
 
 fn open_backup(path: &Path) -> Result<ZipArchive<File>> {
@@ -131,6 +142,7 @@ fn facts_from(
     read_from: &str,
     recovered: bool,
     icon: Option<String>,
+    stats: Option<stats::WorldStats>,
     warnings: Vec<String>,
 ) -> WorldFacts {
     WorldFacts {
@@ -139,6 +151,7 @@ fn facts_from(
         game_mode: level.game_type.and_then(game_mode_name).map(str::to_string),
         hardcore: level.hardcore,
         spawn: level.spawn.map(|[x, y, z]| SpawnPoint { x, y, z }),
+        stats,
         icon,
         read_from: read_from.to_string(),
         recovered,
@@ -346,6 +359,12 @@ mod tests {
         dir
     }
 
+    fn write_stats(directory: &Path, name: &str, document: &str) {
+        let folder = directory.join("stats");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(name), document).unwrap();
+    }
+
     fn icon_field() -> Vec<u8> {
         use base64::Engine;
         string_field(
@@ -439,6 +458,42 @@ mod tests {
         assert_eq!(facts.game_mode.as_deref(), Some("Creative"));
         assert_eq!(facts.read_from, "level.dat");
         assert!(facts.icon.is_some());
+    }
+
+    #[test]
+    fn reads_the_statistics_recorded_beside_the_level() {
+        let (_temp, paths) = world_root();
+        let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+        write_stats(
+            &dir,
+            "069a.json",
+            r#"{"stats":{"minecraft:custom":{"minecraft:play_time":72000,"minecraft:deaths":4}}}"#,
+        );
+
+        let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+        let stats = facts.stats.unwrap();
+        assert_eq!(stats.play_ticks, Some(72_000));
+        assert_eq!(stats.deaths, Some(4));
+        assert_eq!(stats.read_from, "stats/069a.json");
+        assert!(facts.warnings.is_empty());
+    }
+
+    #[test]
+    fn reads_the_statistics_stored_in_a_backup_archive() {
+        let (_temp, paths) = world_root();
+        let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+        write_stats(
+            &dir,
+            "069a.json",
+            r#"{"stats":{"minecraft:custom":{"minecraft:deaths":2,"minecraft:jump":5}}}"#,
+        );
+        let save = crate::snapshots::save(&paths, "p1", "Played", "Harbour").unwrap();
+
+        let facts = backup_facts(&paths, save.id).unwrap();
+        let stats = facts.stats.unwrap();
+        assert_eq!(stats.deaths, Some(2));
+        assert_eq!(stats.jumps, Some(5));
+        assert_eq!(stats.read_from, "stats/069a.json");
     }
 
     #[test]
