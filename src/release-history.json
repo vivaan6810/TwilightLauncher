@@ -1,4 +1,12 @@
 {
+  "1.4.9": {
+    "added": [],
+    "changed": [
+      "Settings now rechecks which Java runtimes are installed after a failed or cancelled download, instead of keeping the list from before the attempt.",
+      "Rust Edition no longer replaces its progress text or re-enables its buttons while an install, update or status check is still running."
+    ],
+    "removed": []
+  },
   "1.4.8": {
     "added": [
       "View Rust Edition mod types and status, switch mods on or off, and uninstall them from Content."

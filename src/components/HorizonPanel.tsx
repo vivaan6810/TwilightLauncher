@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop } from "../lib/bridge";
@@ -55,12 +55,43 @@ function InstalledMod({ pack, nativeAllowed, change }: {
 
 // Tabs remount the panel while the helper still holds its profile reservation.
 const profileQueues = new Map<string, Promise<void>>();
+// Queued Horizon work per profile, kept outside the component: a panel that is
+// reopened while the previous one's request is still queued must stay locked.
+const profileDepth = new Map<string, number>();
+const depthListeners = new Set<() => void>();
+
+function setDepth(profileId: string, delta: number) {
+  const next = (profileDepth.get(profileId) ?? 0) + delta;
+  if (next > 0) profileDepth.set(profileId, next);
+  else profileDepth.delete(profileId);
+  for (const listener of depthListeners) listener();
+}
+
+const drainListeners = new Map<string, Set<() => void>>();
+
+function onDrain(profileId: string, listener: () => void) {
+  const set = drainListeners.get(profileId) ?? new Set();
+  set.add(listener);
+  drainListeners.set(profileId, set);
+  return () => {
+    set.delete(listener);
+    if (!set.size) drainListeners.delete(profileId);
+  };
+}
+
+function subscribeDepth(listener: () => void) {
+  depthListeners.add(listener);
+  return () => { depthListeners.delete(listener); };
+}
 
 function enqueue(profileId: string, work: () => Promise<unknown>) {
   const previous = profileQueues.get(profileId) ?? Promise.resolve();
+  setDepth(profileId, 1);
   const result = previous.then(work);
   const cleanup = () => {
+    setDepth(profileId, -1);
     if (profileQueues.get(profileId) === tail) profileQueues.delete(profileId);
+    if (!profileDepth.get(profileId)) for (const listener of drainListeners.get(profileId) ?? []) listener();
   };
   const tail = result.then(cleanup, cleanup);
   profileQueues.set(profileId, tail);
@@ -110,7 +141,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
   useEffect(() => { setMutationError(""); }, [showInstalled, kind, visible, content]);
 
   function changeMod(pack: InstalledPack, action: ModAction) {
-    if (running || busy) return;
+    if (running || busy || waiting) return;
     const label = { enable: "Enabling", disable: "Disabling", uninstall: "Uninstalling" }[action];
     void run(label + " " + pack.title, async () => {
       setMutationError("");
@@ -126,6 +157,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     }, "");
   }
   function applyContent(hit: Hit, action: CatalogueAction) {
+    if (running || busy || waiting) return;
     if (action === "Retry status") {
       invalidateMods();
       setSearchSerial(n => n + 1);
@@ -166,22 +198,57 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     const status = await request<Setup>("setup");
     setSetup(status);
   }
+  // Only the newest run may report progress. A tab switch starts a setup check
+  // behind an install, and the install used to finish by clearing the busy state
+  // of the later check, re-enabling the buttons while a mutation was still queued.
+  const currentRun = useRef(0);
+  const inFlight = useRef(0);
+  // Set when the setup check had to step aside for a running operation, so the
+  // panel still refreshes its setup status once that operation finishes.
+  const setupStale = useRef(false);
+  const queued = useSyncExternalStore(subscribeDepth, () => profileDepth.get(profile.id) ?? 0);
+  // Work that outlived a previous mount: this panel has no label for it, but its
+  // controls must stay locked until the queue drains.
+  const waiting = queued > 0 && !busy;
   async function run(label: string, work: () => Promise<unknown>, success: string) {
+    const token = ++currentRun.current;
+    const mine = () => token === currentRun.current;
+    inFlight.current++;
     setLogLines([]);
     setRetry(null);
     setBusy(label); setMessage(label);
-    try { await enqueue(profile.id, work); setMessage(success); return true; }
+    try { await enqueue(profile.id, work); if (mine()) setMessage(success); return true; }
     catch (err) {
-      setMessage(String(err));
-      setRetry(() => () => void run(label, work, success));
+      if (mine()) {
+        setMessage(String(err));
+        setRetry(() => () => void run(label, work, success));
+      }
       return false;
     }
-    finally { setBusy(""); }
+    finally {
+      inFlight.current--;
+      if (mine()) {
+        setBusy("");
+        if (setupStale.current) {
+          setupStale.current = false;
+          void loadSetup().catch(() => {});
+        }
+      }
+    }
   }
   useEffect(() => {
+    // Do not replace the progress of an operation that is already running.
     if (!desktop || !visible || content || running) return;
+    if (inFlight.current) { setupStale.current = true; return; }
     void run("Checking Rust Edition setup…", loadSetup, "");
   }, [desktop, visible, content, running, profile.id, accountSignal]);
+  // A setup check that stepped aside for queued work runs once that queue is empty.
+  useEffect(() => onDrain(profile.id, () => {
+    if (!setupStale.current) return;
+    setupStale.current = false;
+    if (!visible || content || running) return;
+    void run("Checking Rust Edition setup…", loadSetup, "");
+  }), [profile.id, visible, content, running]);
   useEffect(() => {
     if (running) { invalidateMods(); catalogue.current = undefined; return; }
     if (!visible || !content || !desktop) return;
@@ -315,7 +382,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
   }, [visible, content, profile.id, kind, submitted, searchSerial, desktop, running, showInstalled, installedWorld]); // Search submits the current text.
   if (!desktop) return <p>Horizon profiles run in the desktop launcher.</p>;
   return <section className="space-y-3 rounded-2xl border border-border bg-surface p-4">
-  <fieldset disabled={running || !!busy} className="space-y-3">
+  <fieldset disabled={running || !!busy || waiting} className="space-y-3">
     <h2 className="font-semibold">{content ? "Horizon content" : "Rust Edition setup"}</h2>
     {content ? <>
       <form className="flex flex-wrap gap-2" onSubmit={e => {
@@ -389,6 +456,7 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
     {logLines.length > 0 && <pre aria-label="Horizon task output" className="max-h-56 overflow-auto select-text whitespace-pre-wrap break-words text-xs">{logLines.join("\n")}</pre>}
     {content && mutationError && <p role="alert" className="select-text break-words text-sm">{mutationError}</p>}
     {message && <p role="status" className="select-text whitespace-pre-wrap break-words text-sm">{message}</p>}
+    {waiting && <p role="status" className="text-sm text-muted">Waiting for a Rust Edition operation that was started earlier…</p>}
     {retry && <button type="button" className={control} onClick={retry}>Retry</button>}
   </fieldset>
   </section>;
