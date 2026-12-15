@@ -244,7 +244,7 @@ fn colour_of_chunk(chunk: &Nbt) -> Result<String> {
         counted += 1;
     }
     ensure!(counted > 0, "the chunk surface is only air");
-    let shade = shade_for(f64::from(height) / f64::from(counted));
+    let shade = shade_for(height as f64 / f64::from(counted));
     let mix = |sum: u32| {
         let average = f64::from(sum) / f64::from(counted) * shade;
         average.clamp(0.0, 255.0).round() as u8
