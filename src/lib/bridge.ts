@@ -269,6 +269,8 @@ export interface WorldSave {
   created_at: string;
 }
 
+import type { MuseumWorldFacts } from "../types/worldMuseum";
+
 const editableExtensions = new Set(["toml", "json", "json5", "properties", "txt", "cfg", "conf", "yml", "yaml", "ini", "mcmeta"]);
 const previewSaveKey = "twilight_world_saves_v1";
 function previewSaves(): Array<WorldSave & { zip: string }> {
@@ -1068,6 +1070,18 @@ export const LauncherBridge = {
       localStorage.setItem(previewSaveKey, JSON.stringify([{ ...info, zip }, ...previewSaves()]));
     });
     return info;
+  },
+
+  /** Level data recorded in a world, or null when this runtime cannot read it. */
+  async worldMuseumWorld(profileId: string, world: string): Promise<MuseumWorldFacts | null> {
+    if (isTauriDesktop()) return invoke("world_museum_world_cmd", { profileId, world });
+    // The browser preview has no NBT reader; the museum shows only what it knows.
+    return null;
+  },
+
+  async worldMuseumBackup(id: string): Promise<MuseumWorldFacts | null> {
+    if (isTauriDesktop()) return invoke("world_museum_backup_cmd", { id });
+    return null;
   },
 
   async listWorldSaves(): Promise<WorldSave[]> {
