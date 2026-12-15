@@ -5,24 +5,27 @@
 //! chunk of every region would take as long as the game itself, so this samples
 //! a bounded window around the world's first region and says exactly how much it
 //! looked at. Colours are Twilight's own: the palette is presentation, not data.
+//!
+//! The window is sampled from region headers the counting pass already read, so
+//! the grid and the window always describe the same snapshot of the world, and
+//! so a backup ZIP can be coloured from the same code as a save folder.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use flate2::read::{GzDecoder, ZlibDecoder};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::chunks::region_coordinates;
 use super::nbt_tree::{self, Nbt};
 
 /// One region file sector, the unit every chunk offset is counted in.
-const SECTOR: u64 = 4096;
+pub(super) const SECTOR: u64 = 4096;
 /// The location table at the start of a region file.
-const HEADER_BYTES: usize = 4096;
+pub(super) const HEADER_BYTES: usize = 4096;
 /// How many regions the window covers, nearest to the world's first region.
-const WINDOW_REGIONS: usize = 9;
+pub(super) const WINDOW_REGIONS: usize = 9;
 /// How many chunks are sampled per region.
 const SAMPLE_PER_REGION: usize = 32;
 /// Largest chunk payload accepted after inflating.
@@ -33,7 +36,7 @@ const MAX_SECTIONS: usize = 64;
 const MAX_PALETTE: usize = 4096;
 
 /// One sampled chunk and the colour of its surface.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct SurfaceCell {
     /// Chunk coordinates.
     pub x: i32,
@@ -43,7 +46,7 @@ pub struct SurfaceCell {
 }
 
 /// A bounded window of coloured chunks.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct SurfaceWindow {
     pub cells: Vec<SurfaceCell>,
     /// Chunks whose blocks were read.
@@ -59,69 +62,45 @@ pub struct SurfaceWindow {
     pub max_chunk_z: i32,
 }
 
-/// Colour the surface of the chunks near the world's first region.
-pub(super) fn sample(dir: &Path) -> (Option<SurfaceWindow>, Vec<String>) {
-    let folder = dir.join("region");
-    match folder.symlink_metadata() {
-        Ok(meta) if meta.is_dir() && !meta.is_symlink() => {}
-        _ => return (None, Vec::new()),
-    }
-    match folder.canonicalize() {
-        Ok(resolved) if resolved == folder => {}
-        _ => return (None, Vec::new()),
-    }
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(_) => return (None, Vec::new()),
-    };
-    let mut regions: Vec<(i32, i32, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let Some((x, z)) = region_coordinates(name) else {
-            continue;
-        };
-        let path = entry.path();
-        if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
-            continue;
-        }
-        regions.push((x, z, path));
-    }
-    if regions.is_empty() {
-        return (None, Vec::new());
-    }
-    // The window is the regions nearest to the first one by name order, which is
-    // where a world usually started and stays the same between opens. The
-    // distances are 64-bit so a hostile file name cannot overflow them.
-    regions.sort_by_key(|(x, z, _)| (i64::from(*x).abs() + i64::from(*z).abs(), *x, *z));
-    regions.truncate(WINDOW_REGIONS);
+/// One region whose header was already read by the pass that counted it.
+pub(super) struct RegionImage<'a> {
+    pub x: i32,
+    pub z: i32,
+    pub header: Vec<u8>,
+    pub body: Body<'a>,
+}
 
-    let mut warnings = Vec::new();
+/// Where the rest of a region's bytes come from.
+pub(super) enum Body<'a> {
+    /// A region file in a world folder, read on demand.
+    File(&'a Path),
+    /// A region entry already in memory, as a backup ZIP hands it over.
+    Bytes(&'a [u8]),
+}
+
+/// Colour the surface of the regions the caller captured.
+pub(super) fn sample_regions(regions: &[RegionImage<'_>]) -> (Option<SurfaceWindow>, Vec<String>) {
     let mut cells = Vec::new();
     let mut available = 0i64;
     let mut skipped = 0usize;
-    let mut unreadable = 0usize;
-    for (region_x, region_z, path) in &regions {
-        let header = match read_header(path) {
-            Ok(header) => header,
-            Err(_) => {
-                unreadable += 1;
-                continue;
-            }
-        };
-        let present: Vec<usize> = (0..1024).filter(|index| is_recorded(&header, *index)).collect();
+    for region in regions {
+        if region.header.len() != HEADER_BYTES {
+            skipped += 1;
+            continue;
+        }
+        let present: Vec<usize> = (0..1024)
+            .filter(|index| is_recorded(&region.header, *index))
+            .collect();
         available += present.len() as i64;
         for index in spread_out(&present) {
             let (Some(chunk_x), Some(chunk_z)) = (
-                chunk_coordinate(*region_x, index as i64 % 32),
-                chunk_coordinate(*region_z, index as i64 / 32),
+                chunk_coordinate(region.x, index as i64 % 32),
+                chunk_coordinate(region.z, index as i64 / 32),
             ) else {
                 skipped += 1;
                 continue;
             };
-            match read_chunk(path, &header, index).and_then(|bytes| spread(&bytes)) {
+            match region.body.chunk(&region.header, index).and_then(|bytes| spread(&bytes)) {
                 Ok(color) => cells.push(SurfaceCell { x: chunk_x, z: chunk_z, color }),
                 Err(_) => skipped += 1,
             }
@@ -132,15 +111,10 @@ pub(super) fn sample(dir: &Path) -> (Option<SurfaceWindow>, Vec<String>) {
     if cells.is_empty() {
         return (None, Vec::new());
     }
+    let mut warnings = Vec::new();
     if skipped > 0 {
         warnings.push(format!(
             "{skipped} chunks could not be coloured, so the surface window has gaps."
-        ));
-    }
-    if unreadable > 0 {
-        warnings.push(format!(
-            "{unreadable} of the {} regions nearest the world's origin could not be read, so the surface window covers less of the world.",
-            regions.len()
         ));
     }
     let min_chunk_x = cells.iter().map(|cell| cell.x).min().unwrap_or(0);
@@ -163,6 +137,16 @@ pub(super) fn sample(dir: &Path) -> (Option<SurfaceWindow>, Vec<String>) {
     )
 }
 
+impl Body<'_> {
+    /// Inflate one chunk out of this region.
+    fn chunk(&self, header: &[u8], index: usize) -> Result<Vec<u8>> {
+        match self {
+            Body::File(path) => chunk_from_file(path, header, index),
+            Body::Bytes(bytes) => chunk_from_bytes(bytes, header, index),
+        }
+    }
+}
+
 /// The chunk coordinate a local position inside a region maps to, when it fits.
 fn chunk_coordinate(region: i32, local: i64) -> Option<i32> {
     i32::try_from(i64::from(region) * 32 + local).ok()
@@ -179,37 +163,38 @@ fn spread_out(present: &[usize]) -> Vec<usize> {
         .collect()
 }
 
-fn read_header(path: &Path) -> Result<Vec<u8>> {
-    let mut header = Vec::with_capacity(HEADER_BYTES);
-    File::open(path)?
-        .take(HEADER_BYTES as u64)
-        .read_to_end(&mut header)?;
-    ensure!(header.len() == HEADER_BYTES, "this is not a region file");
-    Ok(header)
-}
-
 fn is_recorded(header: &[u8], index: usize) -> bool {
     let entry = &header[index * 4..index * 4 + 4];
     entry[3] >= 1 && u32::from_be_bytes([0, entry[0], entry[1], entry[2]]) >= 2
 }
 
-/// Inflate one chunk out of a region file.
-fn read_chunk(path: &Path, header: &[u8], index: usize) -> Result<Vec<u8>> {
+/// Where a chunk lives and how much room it claims, from the location table.
+fn locate(header: &[u8], index: usize) -> Result<(u64, u64)> {
     let entry = &header[index * 4..index * 4 + 4];
     let sectors = u64::from(entry[3]);
     let offset = u64::from(u32::from_be_bytes([0, entry[0], entry[1], entry[2]])) * SECTOR;
     ensure!(sectors >= 1 && offset >= 2 * SECTOR, "the chunk is not recorded");
-    let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(offset))?;
-    let mut head = [0u8; 5];
-    file.read_exact(&mut head)?;
+    Ok((offset, sectors))
+}
+
+/// A chunk's length counts the compression byte and the payload, but not its own
+/// four bytes, and it has to stay inside the sectors it claims.
+fn chunk_length(head: &[u8; 5], sectors: u64) -> Result<u64> {
     let length = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
-    // The length counts the compression byte and the payload, but not its own
-    // four bytes, so it has to stay inside the sectors it claims.
     ensure!(
         length >= 1 && length + 4 <= sectors * SECTOR,
         "the chunk length is impossible"
     );
+    Ok(length)
+}
+
+fn chunk_from_file(path: &Path, header: &[u8], index: usize) -> Result<Vec<u8>> {
+    let (offset, sectors) = locate(header, index)?;
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    let mut head = [0u8; 5];
+    file.read_exact(&mut head)?;
+    let length = chunk_length(&head, sectors)?;
     let mut compressed = Vec::new();
     file.by_ref()
         .take(length - 1)
@@ -218,19 +203,38 @@ fn read_chunk(path: &Path, header: &[u8], index: usize) -> Result<Vec<u8>> {
         compressed.len() as u64 == length - 1,
         "the chunk ended early"
     );
+    inflate(head[4], &compressed)
+}
+
+fn chunk_from_bytes(bytes: &[u8], header: &[u8], index: usize) -> Result<Vec<u8>> {
+    let (offset, sectors) = locate(header, index)?;
+    let start = usize::try_from(offset)?;
+    let head: [u8; 5] = bytes
+        .get(start..start + 5)
+        .context("the chunk ended early")?
+        .try_into()?;
+    let length = chunk_length(&head, sectors)?;
+    // Past the four-byte length and the one-byte compression type.
+    let begin = start + 5;
+    let end = begin + usize::try_from(length - 1)?;
+    let compressed = bytes.get(begin..end).context("the chunk ended early")?;
+    inflate(head[4], compressed)
+}
+
+fn inflate(compression: u8, compressed: &[u8]) -> Result<Vec<u8>> {
     let mut raw = Vec::new();
-    match head[4] {
+    match compression {
         1 => {
-            GzDecoder::new(&compressed[..])
+            GzDecoder::new(compressed)
                 .take(MAX_CHUNK_BYTES as u64)
                 .read_to_end(&mut raw)?;
         }
         2 => {
-            ZlibDecoder::new(&compressed[..])
+            ZlibDecoder::new(compressed)
                 .take(MAX_CHUNK_BYTES as u64)
                 .read_to_end(&mut raw)?;
         }
-        3 => raw = compressed,
+        3 => raw = compressed.to_vec(),
         other => bail!("the chunk uses compression {other}, which Twilight does not read"),
     }
     ensure!(!raw.is_empty(), "the chunk is empty");
@@ -446,6 +450,55 @@ fn colour_of(name: &str) -> (u8, u8, u8) {
     }
 }
 
+/// A complete region file holding one zlib-compressed stone chunk at chunk 0,
+/// so tests exercise the same path a real world does.
+#[cfg(test)]
+pub(crate) fn test_region_file() -> Vec<u8> {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    fn string(out: &mut Vec<u8>, value: &str) {
+        out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        out.extend_from_slice(value.as_bytes());
+    }
+    fn named(out: &mut Vec<u8>, tag: u8, name: &str) {
+        out.push(tag);
+        string(out, name);
+    }
+
+    let mut payload = vec![10];
+    string(&mut payload, "");
+    named(&mut payload, 9, "sections");
+    payload.push(10);
+    payload.extend_from_slice(&1i32.to_be_bytes());
+    named(&mut payload, 1, "Y");
+    payload.push(0);
+    named(&mut payload, 10, "block_states");
+    named(&mut payload, 9, "palette");
+    payload.push(10);
+    payload.extend_from_slice(&1i32.to_be_bytes());
+    named(&mut payload, 8, "Name");
+    string(&mut payload, "minecraft:stone");
+    payload.extend_from_slice(&[0, 0, 0, 0]);
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&payload).unwrap();
+    let compressed = encoder.finish().unwrap();
+
+    // Two header sectors, then the chunk at sector 2 claiming one sector.
+    let mut file = vec![0u8; SECTOR as usize * 2];
+    file[2] = 2;
+    file[3] = 1;
+    let mut body = Vec::new();
+    body.extend_from_slice(&((compressed.len() + 1) as u32).to_be_bytes());
+    body.push(2);
+    body.extend_from_slice(&compressed);
+    assert!(body.len() + 4 <= SECTOR as usize);
+    file.extend_from_slice(&body);
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -479,6 +532,15 @@ mod tests {
 
     fn chunk(layers: Vec<Nbt>) -> Nbt {
         Nbt::Compound(vec![("sections".to_string(), Nbt::List(layers))])
+    }
+
+    fn image<'a>(bytes: &'a [u8]) -> RegionImage<'a> {
+        RegionImage {
+            x: 0,
+            z: 0,
+            header: bytes[..HEADER_BYTES].to_vec(),
+            body: Body::Bytes(bytes),
+        }
     }
 
     #[test]
@@ -612,90 +674,45 @@ mod tests {
         assert_eq!(colour_of("minecraft:water"), (58, 110, 165));
     }
 
-    /// A chunk payload with one section of stone at y = 0, as NBT bytes.
-    fn chunk_payload() -> Vec<u8> {
-        fn string(out: &mut Vec<u8>, value: &str) {
-            out.extend_from_slice(&(value.len() as u16).to_be_bytes());
-            out.extend_from_slice(value.as_bytes());
-        }
-        fn named(out: &mut Vec<u8>, tag: u8, name: &str) {
-            out.push(tag);
-            string(out, name);
-        }
-        let mut out = vec![10];
-        string(&mut out, "");
-        named(&mut out, 9, "sections");
-        out.push(10);
-        out.extend_from_slice(&1i32.to_be_bytes());
-        named(&mut out, 1, "Y");
-        out.push(0);
-        named(&mut out, 10, "block_states");
-        named(&mut out, 9, "palette");
-        out.push(10);
-        out.extend_from_slice(&1i32.to_be_bytes());
-        named(&mut out, 8, "Name");
-        string(&mut out, "minecraft:stone");
-        out.extend_from_slice(&[0, 0, 0, 0]);
-        out
-    }
-
     #[test]
-    fn colours_a_chunk_out_of_a_region_file() {
-        use flate2::write::ZlibEncoder;
-        use flate2::Compression;
-        use std::io::Write;
-
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-        encoder.write_all(&chunk_payload()).unwrap();
-        let compressed = encoder.finish().unwrap();
-
-        // Two header sectors, then the chunk at sector 2 claiming one sector.
-        let mut file = vec![0u8; SECTOR as usize * 2];
-        file[2] = 2;
-        file[3] = 1;
-        let mut body = Vec::new();
-        body.extend_from_slice(&((compressed.len() + 1) as u32).to_be_bytes());
-        body.push(2);
-        body.extend_from_slice(&compressed);
-        assert!(body.len() + 4 <= SECTOR as usize);
-        file.extend_from_slice(&body);
-
-        let temp = tempfile::tempdir().unwrap();
-        let region = temp.path().join("region");
-        std::fs::create_dir(&region).unwrap();
-        std::fs::write(region.join("r.0.0.mca"), &file).unwrap();
-
-        let (window, warnings) = sample(temp.path());
-        let window = window.expect("the region has one readable chunk");
+    fn colours_a_chunk_out_of_region_bytes() {
+        let bytes = test_region_file();
+        let (window, warnings) = sample_regions(&[image(&bytes)]);
+        let window = window.expect("one readable chunk");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(window.regions, 1);
         assert_eq!(window.available, 1);
         assert_eq!(window.sampled, 1);
-        assert_eq!(window.cells.len(), 1);
         assert_eq!((window.cells[0].x, window.cells[0].z), (0, 0));
         assert_eq!(window.cells[0].color, "#747478");
     }
 
     #[test]
-    fn a_region_without_readable_chunks_warns_about_nothing() {
+    fn colours_a_chunk_out_of_a_region_file() {
         let temp = tempfile::tempdir().unwrap();
-        let region = temp.path().join("region");
-        std::fs::create_dir(&region).unwrap();
-        // An entry that claims a chunk the file does not contain.
-        let mut header = vec![0u8; SECTOR as usize];
-        header[2] = 2;
-        header[3] = 1;
-        std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
+        let path = temp.path().join("r.0.0.mca");
+        let bytes = test_region_file();
+        std::fs::write(&path, &bytes).unwrap();
 
-        let (window, warnings) = sample(temp.path());
-        assert!(window.is_none());
-        assert!(warnings.is_empty());
+        let region = RegionImage {
+            x: 0,
+            z: 0,
+            header: bytes[..HEADER_BYTES].to_vec(),
+            body: Body::File(&path),
+        };
+        let (window, warnings) = sample_regions(&[region]);
+        let window = window.expect("one readable chunk");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(window.sampled, 1);
     }
 
     #[test]
-    fn a_missing_region_folder_is_simply_absent() {
-        let temp = tempfile::tempdir().unwrap();
-        let (window, warnings) = sample(temp.path());
+    fn a_region_whose_chunk_bytes_are_missing_returns_no_window() {
+        // A location entry that claims a chunk the region does not contain.
+        let mut bytes = vec![0u8; HEADER_BYTES];
+        bytes[2] = 2;
+        bytes[3] = 1;
+        let (window, warnings) = sample_regions(&[image(&bytes)]);
         assert!(window.is_none());
         assert!(warnings.is_empty());
     }

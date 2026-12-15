@@ -1,4 +1,15 @@
 {
+  "1.5.7": {
+    "added": [
+      "The coloured surface appears for backups as well as instance worlds, read from the same region files inside the ZIP.",
+      "Reopening a world reuses the recorded surface window when none of its region files changed, so the museum opens without inflating chunks again."
+    ],
+    "changed": [
+      "The chunk map and the surface window come from one read of the region headers, so the two views can no longer disagree about a world being played.",
+      "When a world or a backup has no readable region files, or its chunks cannot be coloured, the museum says so instead of showing nothing."
+    ],
+    "removed": []
+  },
   "1.5.6": {
     "added": [
       "The chunk map shows the real surface: a window of chunks coloured from the top block of every column, read from the world's own block data."

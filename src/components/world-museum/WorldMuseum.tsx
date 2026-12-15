@@ -159,7 +159,11 @@ function ChunkMapView({ map }: { map: MuseumChunkMap }) {
   return (
     <section className="min-w-0 space-y-3">
       <h2 className="text-xs text-muted">Chunk map</h2>
-      {map.surface && <SurfaceWindowView window={map.surface} />}
+      {map.surface
+        ? <SurfaceWindowView window={map.surface} />
+        : <p className="text-xs text-muted">
+          No chunk near the world's origin could be coloured, so this map shows regions only.
+        </p>}
       {map.dimensions.slice(0, MAP_DIMENSIONS).map(dimension =>
         <DimensionGrid key={dimension.source} dimension={dimension} />)}
       <p className="text-xs text-muted">
@@ -311,6 +315,10 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       {statsFrom && <p className="text-xs text-muted">{statsFrom}</p>}
       {advancementsFrom && <p className="text-xs text-muted">{advancementsFrom}</p>}
       {facts?.chunks && <ChunkMapView map={facts.chunks} />}
+      {facts && !facts.chunks && facts.warnings.length === 0 &&
+        <p className="text-xs text-muted">
+          No chunks are recorded in {container}, so there is no chunk map.
+        </p>}
       {facts?.warnings.map(warning => <p key={warning} role="status" className="break-words text-xs text-amber-400">{warning}</p>)}
       <p className="text-xs text-muted">
         Twilight reads this world without changing it. The save files stay exactly where Minecraft keeps them.
