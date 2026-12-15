@@ -2,6 +2,18 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.1
+
+- New `crates/twilight-core/src/world_museum/`: a bounded NBT reader for `level.dat` (`nbt.rs`) and the facts it feeds (`mod.rs`). Only `Data`-level fields are recorded — `LevelName`, `Version/Name`, `GameType`, `hardcore`, `SpawnX/Y/Z`, `Icon` — while every other tag is read and discarded. The seed is deliberately not read.
+- Limits: 8 MiB compressed and inflated, 64 levels of nesting, 1,048,576 entries per list, 1 MiB per string, 128 KiB per icon. A truncated, oversized or non-compound file is an error, never a partial guess.
+- Recovery: when `level.dat` is missing or unreadable, the older `level.dat_old` copy is read and the answer says so (`read_from`, `recovered`, plus a warning naming the original failure). If neither reads, the error names both reasons.
+- Provenance: every answer states which file it came from; the museum prints it next to the facts.
+- IPC: `world_museum_world_cmd` / `world_museum_backup_cmd` (`profile_id` + `world`, or the backup id), read-only, no storage lock needed because nothing is written.
+- Backups: `level.dat` (or `level.dat_old`) and `icon.png` are read straight out of the ZIP with the same caps, so a backup finally shows the world's own icon.
+- The museum adds Minecraft version, level name when it differs from the folder, game mode with Hardcore, and the spawn point; the icon falls back from the save folder to the one recorded in `level.dat`.
+- Browser preview returns no facts at all (there is no NBT reader there) and the museum shows nothing extra rather than inventing values.
+- Rust tests cover: recorded fields, partial spawn data, corrupt/truncated trees, non-compound roots, 66-level nesting, oversized files, fallback to `level.dat_old` with both failure reasons, path traversal, a real backup ZIP, and a missing backup.
+
 ## 1.5.0
 
 - New `src/components/world-museum/WorldMuseum.tsx` renders one world read-only: name, icon when the save has one, source (`Instance world · <profile>` or `Backup · <profile>`), the recorded date, and the edition for instance worlds only — a backup's ZIP metadata does not record which edition produced it, so no edition is claimed for a backup. It focuses `Back` on open, closes on `Escape`, and hands focus back to the row that opened it.
