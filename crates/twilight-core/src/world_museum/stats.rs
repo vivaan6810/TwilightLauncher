@@ -34,6 +34,10 @@ pub struct StatEntry {
 }
 
 /// Totals recorded in one `stats/<player>.json`.
+///
+/// Only this crate builds it, and the attribute keeps a later field from
+/// breaking an out-of-tree literal.
+#[non_exhaustive]
 #[derive(Debug, PartialEq, Serialize)]
 pub struct WorldStats {
     /// Ticks played, at 20 ticks to the second.
@@ -227,21 +231,8 @@ pub(super) fn parse_document(bytes: &[u8], read_from: &str) -> Result<(WorldStat
         .and_then(Value::as_object)
         .unwrap_or(stats);
     let mut warnings = Vec::new();
-    let (blocks_mined, mined_top) = match stats.get("minecraft:mined").and_then(Value::as_object) {
-        Some(mined) => {
-            let total = count_entries(mined, &mut warnings);
-            let top = top_entries(mined.iter().map(|(id, value)| (id.clone(), value)));
-            (total, top)
-        }
-        None => (
-            count_legacy_mined(stats, &mut warnings),
-            top_entries(legacy_entries(stats, "stat.mineBlock.")),
-        ),
-    };
-    let killed_top = match stats.get("minecraft:killed").and_then(Value::as_object) {
-        Some(killed) => top_entries(killed.iter().map(|(id, value)| (id.clone(), value))),
-        None => top_entries(legacy_entries(stats, "stat.killEntity.")),
-    };
+    let (blocks_mined, mined_top) = mined_breakdown(stats, &mut warnings);
+    let killed_top = killed_breakdown(stats, &mut warnings);
     Ok((
         WorldStats {
             play_ticks: custom_int(
@@ -278,41 +269,65 @@ fn non_negative(value: &Value) -> Option<i64> {
     (0..=MAX_EXACT_TOTAL).contains(&number).then_some(number)
 }
 
+fn too_many_mobs(warnings: &mut Vec<String>) {
+    warnings.push(format!(
+        "More than {MAX_COUNTED_ENTRIES} mobs are listed, so the most killed are not shown."
+    ));
+}
+
 fn too_many_blocks(warnings: &mut Vec<String>) {
     warnings.push(format!(
         "More than {MAX_COUNTED_ENTRIES} blocks are listed, so mined blocks are not shown."
     ));
 }
 
-/// Add up a per-block map, refusing to count an unreasonably long one.
-fn count_entries(entries: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<i64> {
-    if entries.len() > MAX_COUNTED_ENTRIES {
-        too_many_blocks(warnings);
-        return None;
+/// The mined total and the busiest blocks, in one place so the entry cap is
+/// applied to both. An oversized map yields neither.
+fn mined_breakdown(
+    stats: &Map<String, Value>,
+    warnings: &mut Vec<String>,
+) -> (Option<i64>, Vec<StatEntry>) {
+    match stats.get("minecraft:mined").and_then(Value::as_object) {
+        Some(mined) if mined.len() <= MAX_COUNTED_ENTRIES => (
+            sum_exact(mined.values(), warnings),
+            top_entries(mined.iter().map(|(id, value)| (id.clone(), value))),
+        ),
+        Some(_) => {
+            too_many_blocks(warnings);
+            (None, Vec::new())
+        }
+        None => {
+            if legacy_entries(stats, "stat.mineBlock.").count() > MAX_COUNTED_ENTRIES {
+                too_many_blocks(warnings);
+                return (None, Vec::new());
+            }
+            let total = sum_exact(
+                legacy_entries(stats, "stat.mineBlock.").map(|(_, value)| value),
+                warnings,
+            );
+            (total, top_entries(legacy_entries(stats, "stat.mineBlock.")))
+        }
     }
-    sum_exact(entries.values(), warnings)
 }
 
-/// Older files record `stat.mineBlock.<block>` keys at the top of `stats`.
-fn count_legacy_mined(stats: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<i64> {
-    let mut matches = stats
-        .iter()
-        .filter(|(key, _)| key.starts_with("stat.mineBlock."))
-        .peekable();
-    if matches.peek().is_none() {
-        return None;
+/// The busiest killed mobs, refusing an unreasonably long map the same way.
+fn killed_breakdown(stats: &Map<String, Value>, warnings: &mut Vec<String>) -> Vec<StatEntry> {
+    match stats.get("minecraft:killed").and_then(Value::as_object) {
+        Some(killed) if killed.len() <= MAX_COUNTED_ENTRIES => {
+            top_entries(killed.iter().map(|(id, value)| (id.clone(), value)))
+        }
+        Some(_) => {
+            too_many_mobs(warnings);
+            Vec::new()
+        }
+        None => {
+            if legacy_entries(stats, "stat.killEntity.").count() > MAX_COUNTED_ENTRIES {
+                too_many_mobs(warnings);
+                return Vec::new();
+            }
+            top_entries(legacy_entries(stats, "stat.killEntity."))
+        }
     }
-    if matches.count() > MAX_COUNTED_ENTRIES {
-        too_many_blocks(warnings);
-        return None;
-    }
-    sum_exact(
-        stats
-            .iter()
-            .filter(|(key, _)| key.starts_with("stat.mineBlock."))
-            .map(|(_, value)| value),
-        warnings,
-    )
 }
 
 /// Entries of the older flat layout whose keys start with `prefix`, keyed by the
@@ -477,12 +492,16 @@ mod tests {
 
     #[test]
     fn a_map_without_a_count_has_no_total() {
-        let mut warnings = Vec::new();
-        assert_eq!(count_entries(&Map::new(), &mut warnings), None);
-        assert!(warnings.is_empty());
+        let mut stats = Map::new();
+        stats.insert("minecraft:mined".to_string(), Value::Object(Map::new()));
         let mut ignored = Map::new();
         ignored.insert("minecraft:stone".to_string(), Value::from(-4));
-        assert_eq!(count_entries(&ignored, &mut warnings), None);
+        stats.insert("minecraft:dummy".to_string(), Value::Object(ignored));
+
+        let mut warnings = Vec::new();
+        let (total, top) = mined_breakdown(&stats, &mut warnings);
+        assert_eq!(total, None);
+        assert!(top.is_empty());
         assert!(warnings.is_empty());
     }
 
@@ -504,14 +523,21 @@ mod tests {
     }
 
     #[test]
-    fn counts_a_map_that_is_too_long_as_not_counted() {
-        let mut entries = Map::new();
+    fn an_oversized_map_yields_no_total_and_no_breakdown() {
+        let mut mined = Map::new();
         for index in 0..=MAX_COUNTED_ENTRIES {
-            entries.insert(format!("minecraft:block{index}"), Value::from(1));
+            mined.insert(format!("minecraft:block{index}"), Value::from(1));
         }
+        let mut stats = Map::new();
+        stats.insert("minecraft:mined".to_string(), Value::Object(mined.clone()));
+        stats.insert("minecraft:killed".to_string(), Value::Object(mined));
+
         let mut warnings = Vec::new();
-        assert_eq!(count_entries(&entries, &mut warnings), None);
-        assert_eq!(warnings.len(), 1);
+        let (total, top) = mined_breakdown(&stats, &mut warnings);
+        assert_eq!(total, None);
+        assert!(top.is_empty());
+        assert!(killed_breakdown(&stats, &mut warnings).is_empty());
+        assert_eq!(warnings.len(), 2);
     }
 
     #[test]

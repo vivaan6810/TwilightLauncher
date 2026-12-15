@@ -5,13 +5,13 @@ export interface MuseumSpawnPoint {
   z: number;
 }
 
-/** Totals from `stats/<player>.json`; every value is null when not recorded. */
 /** One entry of a breakdown, identified exactly as the file records it. */
 export interface MuseumStatEntry {
   id: string;
   count: number;
 }
 
+/** Totals from `stats/<player>.json`; every total is null when not recorded. */
 export interface MuseumWorldStats {
   /** Ticks played, 20 to the second. */
   play_ticks: number | null;

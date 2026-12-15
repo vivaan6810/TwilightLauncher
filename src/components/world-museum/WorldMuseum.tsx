@@ -47,7 +47,8 @@ export function formatDistance(centimetres: number): string {
 
 /** The identifier without its namespace: the file's own words, nothing added. */
 export function formatStatId(id: string): string {
-  return id.replace(/^minecraft[:.]/, "").replace(/^stat\./, "");
+  // Only the namespace goes; the rest of the identifier is the file's own path.
+  return id.replace(/^minecraft[:.]/, "");
 }
 
 const button = "inline-flex min-h-11 items-center gap-2 rounded-xl bg-elevated px-3 py-2 text-xs sm:min-h-9";
