@@ -2,6 +2,18 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.6
+
+The uNmINeD slice: real surface colours instead of a presence map. Still read-only, still no block-entity or entity data, and still nothing guessed.
+
+- New `crates/twilight-core/src/world_museum/nbt_tree.rs`: a bounded NBT reader for chunk payloads — 48 levels of nesting, 1 MiB byte arrays, 1,048,576 collection entries, 64 KiB strings. It builds a tree, unlike the `level.dat` reader that only keeps the fields the museum shows.
+- New `crates/twilight-core/src/world_museum/surface.rs`: reads region headers, inflates the chunks (gzip, zlib or stored; 4 MiB cap), and finds the topmost non-air block of all 256 columns from `sections[].block_states.palette` plus its packed `data`, including the one-entry palette that stores no data at all.
+- Every chunk becomes one colour: the average of its columns, shaded lighter high up and darker deep down. Sure **bounded**: the 9 regions nearest the world's origin, at most 32 chunks each, 64 sections, 4,096 palette entries.
+- Colours come from Twilight's own palette — forty named blocks plus rules for leaves, logs, terracotta, concrete, wool, ores, water and lava — and anything unrecognised is drawn neutral grey rather than invented. The note under the map says the palette is Twilight's and the blocks are the world's.
+- A chunk that cannot be inflated, or that uses a compression or layout Twilight does not read (LZ4, or a pre-1.13 chunk), is counted in one warning instead of leaving a silent hole; the window also states how many of the available chunks it coloured.
+- The museum draws the coloured window as a chunk grid above the existing region grid, so coverage and colour sit side by side.
+- Read from the world folder in this release; a backup still shows the presence map, and reading surface colours out of a ZIP arrives with the tiles/cache slice.
+
 ## 1.5.5
 
 One release for the two slices that follow the totals: **advancements** and the **chunk map**. Folding them here keeps the roadmap's original numbering, so the next release is 1.5.6 (uNmINeD) as planned.

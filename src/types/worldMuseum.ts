@@ -40,11 +40,33 @@ export interface MuseumDimensionMap {
   max_chunk_z: number;
 }
 
+/** One sampled chunk and the colour of its surface. */
+export interface MuseumSurfaceCell {
+  x: number;
+  z: number;
+  /** `#rrggbb` from the topmost block of every column. */
+  color: string;
+}
+
+/** A bounded window of chunks coloured from the world's own blocks. */
+export interface MuseumSurfaceWindow {
+  cells: MuseumSurfaceCell[];
+  sampled: number;
+  available: number;
+  regions: number;
+  min_chunk_x: number;
+  max_chunk_x: number;
+  min_chunk_z: number;
+  max_chunk_z: number;
+}
+
 /** Every dimension a world has generated chunks in. */
 export interface MuseumChunkMap {
   dimensions: MuseumDimensionMap[];
   chunks: number;
   regions: number;
+  /** Absent when no chunk blocks could be read. */
+  surface: MuseumSurfaceWindow | null;
 }
 
 /** Totals from `stats/<player>.json`; every total is null when not recorded. */

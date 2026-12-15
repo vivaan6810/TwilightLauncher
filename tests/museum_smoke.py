@@ -60,6 +60,10 @@ with sync_playwright() as p:
     expect(museum).not_to_contain_text("Most killed")
     expect(museum).not_to_contain_text("Advancements")
     expect(museum).not_to_contain_text("Chunk map")
+    # Surface colours need readable chunk blocks, which a backup in the preview
+    # cannot offer, so the museum must not claim any.
+    expect(museum).not_to_contain_text("Surface colours")
+    expect(museum).not_to_contain_text("Coloured from the top block")
     page.keyboard.press("Escape")
     expect(museum).to_have_count(0)
     expect(page.get_by_role("button", name="Old Harbour", exact=True)).to_be_focused()
@@ -78,6 +82,8 @@ with sync_playwright() as p:
     expect(museum.get_by_role("heading", name="Harbour")).to_be_visible()
     expect(museum).to_contain_text("Instance world · Curated")
     expect(museum).to_contain_text("Minecraft Java 1.21.4")
+    expect(museum).not_to_contain_text("Surface colours")
+    expect(museum).not_to_contain_text("The palette is Twilight's")
     expect(museum).to_contain_text("Last modified")
     expect(museum).to_contain_text(page.evaluate("new Date('2026-01-02T03:04:05Z').toLocaleString()"))
     expect(museum.get_by_role("button")).to_have_count(1)

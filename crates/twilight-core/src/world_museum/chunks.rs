@@ -12,6 +12,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
+
+use super::surface::{self, SurfaceWindow};
 use serde::Serialize;
 use zip::ZipArchive;
 
@@ -59,6 +61,8 @@ pub struct ChunkMap {
     pub dimensions: Vec<DimensionMap>,
     pub chunks: i64,
     pub regions: i64,
+    /// Coloured chunks from the world's own block data, when they could be read.
+    pub surface: Option<SurfaceWindow>,
 }
 
 impl DimensionMap {
@@ -129,7 +133,13 @@ pub(super) fn world_chunks(dir: &Path) -> (Option<ChunkMap>, Vec<String>) {
             return (None, vec![error]);
         }
     }
-    map.finish(warnings)
+    let (built, mut warnings) = map.finish(warnings);
+    let (surface, surface_warnings) = surface::sample(dir);
+    warnings.extend(surface_warnings);
+    (built.map(|mut built| {
+        built.surface = surface;
+        built
+    }), warnings)
 }
 
 /// The map for a world stored in a backup ZIP.
@@ -295,6 +305,7 @@ impl MapBuilder {
                 dimensions,
                 chunks,
                 regions,
+                surface: None,
             }),
             warnings,
         )
@@ -302,7 +313,7 @@ impl MapBuilder {
 }
 
 /// `r.<x>.<z>.mca`, the name vanilla gives a region file.
-fn region_coordinates(name: &str) -> Option<(i32, i32)> {
+pub(super) fn region_coordinates(name: &str) -> Option<(i32, i32)> {
     let rest = name.strip_prefix("r.")?.strip_suffix(".mca")?;
     let mut parts = rest.split('.');
     let x = parts.next()?.parse().ok()?;
