@@ -56,6 +56,8 @@ with sync_playwright() as p:
     expect(museum).not_to_contain_text("Play time")
     expect(museum).not_to_contain_text("Blocks mined")
     expect(museum).not_to_contain_text("Statistics read from")
+    expect(museum).not_to_contain_text("Most mined")
+    expect(museum).not_to_contain_text("Most killed")
     page.keyboard.press("Escape")
     expect(museum).to_have_count(0)
     expect(page.get_by_role("button", name="Old Harbour", exact=True)).to_be_focused()
