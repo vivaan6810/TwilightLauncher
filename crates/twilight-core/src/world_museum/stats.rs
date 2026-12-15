@@ -7,12 +7,14 @@
 //! picking one would be a guess.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use zip::ZipArchive;
+
+use super::single_file::{self, Picked};
 
 /// Largest statistics file accepted. A vanilla file is a few kilobytes.
 const MAX_STATS_BYTES: usize = 4 * 1024 * 1024;
@@ -59,78 +61,27 @@ pub struct WorldStats {
 
 /// Statistics for a world in a profile's save folder, plus any warnings.
 pub(super) fn world_stats(dir: &Path) -> (Option<WorldStats>, Vec<String>) {
-    let folder = dir.join("stats");
     let mut warnings = Vec::new();
-    match folder.symlink_metadata() {
-        Ok(meta) if meta.is_symlink() => return (None, vec![linked_folder_warning()]),
-        Ok(meta) if meta.is_dir() => {}
-        _ => return (None, Vec::new()),
-    }
-    // The world folder itself is canonical, so a folder that resolves elsewhere
-    // is a link even when the entry above does not look like one.
-    match folder.canonicalize() {
-        Ok(resolved) if resolved == folder => {}
-        Ok(_) => return (None, vec![linked_folder_warning()]),
-        Err(_) => return (None, Vec::new()),
-    }
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(error) => {
-            return (
-                None,
-                vec![format!("The statistics folder could not be listed ({error}).")],
-            )
+    match single_file::pick(&dir.join("stats"), &mut warnings) {
+        Picked::Absent => (None, warnings),
+        Picked::Unreadable(message) => {
+            warnings.push(message);
+            (None, warnings)
         }
-    };
-    // Only zero, one, or more than one matters, so stop at the second file
-    // instead of holding every path a folder could contain.
-    let mut single: Option<PathBuf> = None;
-    let mut found = 0usize;
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                warnings.push(format!(
-                    "Part of the statistics folder could not be read ({error})."
-                ));
-                continue;
-            }
-        };
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !is_stats_name(name) {
-            continue;
-        }
-        let path = entry.path();
-        if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
-            continue;
-        }
-        found += 1;
-        if found == 1 {
-            single = Some(path);
-        } else {
-            break;
-        }
-    }
-    let Some(path) = single.filter(|_| found == 1) else {
-        if found > 1 {
+        Picked::Many => {
             warnings.push(
                 "This world records statistics for more than one player, so no single set is shown."
                     .to_string(),
             );
+            (None, warnings)
         }
-        return (None, warnings);
-    };
-    let read_from = format!("stats/{}", file_name(&path));
-    let (stats, mut stats_warnings) = read_one(&path, &read_from);
-    warnings.append(&mut stats_warnings);
-    (stats, warnings)
-}
-
-fn linked_folder_warning() -> String {
-    "The statistics folder is a link, so statistics are not shown.".to_string()
+        Picked::One { path, name } => {
+            let read_from = format!("stats/{name}");
+            let (stats, mut more) = read_one(&path, &read_from);
+            warnings.append(&mut more);
+            (stats, warnings)
+        }
+    }
 }
 
 /// Statistics from a backup ZIP, plus any warnings.
@@ -150,7 +101,7 @@ pub(super) fn backup_stats(archive: &mut ZipArchive<File>) -> (Option<WorldStats
         };
         let name = name.replace('\\', "/");
         if let Some(rest) = name.strip_prefix("stats/") {
-            if is_stats_name(rest) {
+            if single_file::is_player_file(rest) {
                 names.push(name);
             }
         }
@@ -196,20 +147,6 @@ fn read_one(path: &Path, read_from: &str) -> (Option<WorldStats>, Vec<String>) {
             vec![format!("{read_from} could not be read ({error:#}).")],
         ),
     }
-}
-
-/// Only `stats/<player>.json` at the top of the folder is a statistics file.
-fn is_stats_name(name: &str) -> bool {
-    name.ends_with(".json")
-        && !name.contains(['/', '\\'])
-        && name.len() > ".json".len()
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// Read the totals out of one statistics document.
@@ -387,6 +324,7 @@ fn sum_exact<'a>(
 mod tests {
     use super::*;
     use crate::paths::LauncherPaths;
+    use std::path::PathBuf;
 
     fn modern(play_ticks: i64, deaths: i64, walk: i64) -> Vec<u8> {
         format!(
