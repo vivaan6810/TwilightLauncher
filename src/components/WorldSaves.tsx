@@ -4,16 +4,11 @@ import type { Profile } from "../types/launcher";
 import { isTauriDesktop, LauncherBridge, type WorldSave, type ProfileWorld } from "../lib/bridge";
 
 import { RepoIcon } from "./RepoIcon";
+import { WorldMuseum } from "./world-museum/WorldMuseum";
 
 const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
-
-function MuseumPlaceholder() {
-  return <div className="flex items-center gap-3 rounded-2xl bg-elevated px-4 py-3 text-sm">
-    <RepoIcon name="world" className="size-5 text-muted" />
-    <span>World Museum</span>
-    <span className="ml-auto rounded-full bg-surface px-3 py-1 text-xs text-muted">Coming soon</span>
-  </div>;
-}
+// A world row body opens the museum; the row's own buttons keep working as before.
+const rowBody = "flex min-w-0 flex-1 basis-32 items-center gap-3 rounded-xl text-left hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent";
 
 export function ProfileWorlds({ profile, running, openSaves }: { profile: Profile; running: boolean; openSaves: () => void }) {
   const [worlds, setWorlds] = useState<ProfileWorld[]>([]);
@@ -23,10 +18,23 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
   const [error, setError] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [backup, setBackup] = useState(true);
+  const [museum, setMuseum] = useState<ProfileWorld | null>(null);
+  const museumTrigger = useRef<HTMLElement | null>(null);
   const locked = busy || running || !ready;
+  // Rust Edition worlds are not Minecraft Java saves, so the museum stays closed for them.
+  const museumAvailable = !profile.horizon;
+  function openMuseum(world: ProfileWorld) {
+    museumTrigger.current = document.activeElement as HTMLElement | null;
+    setMuseum(world);
+  }
+  function closeMuseum() {
+    setMuseum(null);
+    requestAnimationFrame(() => museumTrigger.current?.focus());
+  }
   useEffect(() => {
     let active = true;
     setPending(null);
+    setMuseum(null);
     setReady(false);
     setError("");
     LauncherBridge.profileWorlds(profile.id).then(items => {
@@ -76,11 +84,15 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     } finally { setPending(null); setBusy(false); }
   }
 
+  if (museum) return <WorldMuseum entry={{ kind: "world", profile, world: museum }} onBack={closeMuseum} />;
   return <section className="space-y-4 rounded-2xl border border-border bg-surface p-4">
     <header className="flex flex-wrap items-center gap-2">
       <div className="mr-auto">
         <h2 className="font-semibold">Worlds{ready && <span className="ml-2 text-sm text-muted">{worlds.length}</span>}</h2>
-        <p className="mt-1 text-xs text-muted">Save a ZIP backup to restore later in any profile.</p>
+        <p className="mt-1 text-xs text-muted">
+          Save a ZIP backup to restore later in any profile.
+          {museumAvailable && worlds.length ? " Open a world to see it in the World Museum." : ""}
+        </p>
       </div>
       <button className={button} disabled={busy} onClick={openSaves}>Open Saves</button>
       <button className="inline-flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs font-medium text-accent-fg disabled:opacity-50"
@@ -88,40 +100,47 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
         <RepoIcon name="save" className="size-4" />Save all worlds
       </button>
     </header>
-    <MuseumPlaceholder />
     {running && <p className="text-xs text-muted">Close the game to save or delete worlds.</p>}
     {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}
     {!ready && !error && <p className="text-sm text-muted">Loading worlds…</p>}
     {ready && !worlds.length && <p className="py-6 text-center text-sm text-muted">No worlds yet. Create one in Minecraft or restore a copy from Saves.</p>}
     <div className="divide-y divide-border">
-      {worlds.map(({ name, icon, modified_at }) => <article key={name} className="py-3">
+      {worlds.map((world) => <article key={world.name} className="py-3">
         <div className="flex flex-wrap items-center gap-3">
-          {icon ? <img className="size-12 rounded-lg object-cover" src={icon} alt="" />
-            : <span className="grid size-12 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
-          <div className="min-w-0 flex-1 basis-32">
-            <h3 className="break-all text-sm font-medium">{name}</h3>
-            {modified_at && <p className="mt-1 text-xs text-muted">Modified {new Date(modified_at).toLocaleString()}</p>}
-          </div>
+          {(() => {
+            const body = <>
+              {world.icon ? <img className="size-12 shrink-0 rounded-lg object-cover" src={world.icon} alt="" />
+                : <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
+              <span className="min-w-0 flex-1 basis-32">
+                <h3 className="break-all text-sm font-medium">{world.name}</h3>
+                {world.modified_at && <span className="mt-1 block text-xs text-muted">Modified {new Date(world.modified_at).toLocaleString()}</span>}
+              </span>
+            </>;
+            return museumAvailable
+              ? <button type="button" className={rowBody} aria-label={"Open " + world.name + " in the World Museum"}
+                  onClick={() => openMuseum(world)}>{body}</button>
+              : <div className={rowBody}>{body}</div>;
+          })()}
           <div className="flex items-center gap-2">
-            <button className={button + " inline-flex items-center gap-2 hover:text-accent"} aria-label={"Save " + name}
-              disabled={locked || !!pending} onClick={() => void save([{ name, icon, modified_at }])}>
+            <button className={button + " inline-flex items-center gap-2 hover:text-accent"} aria-label={"Save " + world.name}
+              disabled={locked || !!pending} onClick={() => void save([world])}>
               <RepoIcon name="save" className="size-4" />Save
             </button>
-            <button className={button + " inline-flex items-center gap-2 text-red-400 hover:bg-red-500/10"} aria-label={"Delete " + name}
-              disabled={locked || !!pending} onClick={() => { setPending(name); setBackup(true); setMessage(""); setError(""); }}>
+            <button className={button + " inline-flex items-center gap-2 text-red-400 hover:bg-red-500/10"} aria-label={"Delete " + world.name}
+              disabled={locked || !!pending} onClick={() => { setPending(world.name); setBackup(true); setMessage(""); setError(""); }}>
               <RepoIcon name="trash" className="size-4" />Delete
             </button>
           </div>
         </div>
-        {pending === name && <div role="alertdialog" aria-label={"Delete " + name + "?"} className="mt-3 space-y-3 rounded-xl border border-red-500/30 p-3 text-sm"
+        {pending === world.name && <div role="alertdialog" aria-label={"Delete " + world.name + "?"} className="mt-3 space-y-3 rounded-xl border border-red-500/30 p-3 text-sm"
           onKeyDown={e => { if (e.key === "Escape" && !busy) setPending(null); }}>
-          <p className="break-words">Permanently delete <strong>{name}</strong> from {profile.name}? Existing backups in Saves will stay intact.</p>
+          <p className="break-words">Permanently delete <strong>{world.name}</strong> from {profile.name}? Existing backups in Saves will stay intact.</p>
           <label className="flex items-center gap-2"><input type="checkbox" checked={backup} disabled={locked}
             onChange={e => setBackup(e.target.checked)} />Save a backup first</label>
           <div className="flex flex-wrap justify-end gap-2">
             <button autoFocus className={button} disabled={busy} onClick={() => setPending(null)}>Cancel</button>
             <button className="rounded-xl bg-red-700 px-3 py-2 text-xs text-white disabled:opacity-50" disabled={locked}
-              onClick={() => void remove(name)}>{backup ? "Save and delete" : "Delete permanently"}</button>
+              onClick={() => void remove(world.name)}>{backup ? "Save and delete" : "Delete permanently"}</button>
           </div>
         </div>}
       </article>)}
@@ -137,6 +156,8 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState<WorldSave | null>(null);
+  const [museum, setMuseum] = useState<WorldSave | null>(null);
+  const museumTrigger = useRef<HTMLElement | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     let active = true;
@@ -175,20 +196,30 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
     catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
   }
+  if (museum) return <WorldMuseum entry={{ kind: "backup", save: museum }} onBack={() => {
+    setMuseum(null);
+    requestAnimationFrame(() => museumTrigger.current?.focus());
+  }} />;
   return <section className="max-w-3xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="launcher-heading text-3xl">Saves</h1>
       {isTauriDesktop() && <button className={button} onClick={() => void LauncherBridge.openWorldSavesFolder().catch(e => setMessage(String(e)))}>Open ZIP folder</button>}
     </header>
-    <MuseumPlaceholder />
     {ready && !saves.length && <p className="rounded-2xl bg-surface p-5 text-sm text-muted">Open a profile and choose Worlds to save a backup here.</p>}
     {!!saves.length && <label className="flex flex-wrap items-center gap-3 text-sm">Restore into
       <select className={button} value={target} onChange={e => setTarget(e.target.value)}>
         {!profiles.length && <option value="">Create a profile first</option>}
         {profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>}
+    {!!saves.length && <p className="text-xs text-muted">Open a backup to see it in the World Museum.</p>}
     {saves.map(save => <article key={save.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
-      <div className="min-w-0 max-w-full space-y-1 break-words"><h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
-        {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}</div>
+      <button type="button" onClick={() => {
+        museumTrigger.current = document.activeElement as HTMLElement | null;
+        setMuseum(save);
+      }} aria-label={"Open " + save.world + " in the World Museum"}
+        className="min-w-0 max-w-full flex-1 space-y-1 break-words rounded-xl text-left hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+        <h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
+        {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}
+      </button>
       <div className="flex flex-wrap gap-2">
         <button disabled={!target || busy} className={button} onClick={() => void restore(save.id)}>Restore as copy</button>
         <button disabled={busy} aria-label={"Delete backup of " + save.world}
