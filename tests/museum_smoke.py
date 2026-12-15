@@ -46,6 +46,11 @@ with sync_playwright() as p:
     expect(museum).to_contain_text("Read-only")
     # Nothing in the museum may write to the world it shows: Back is the only control.
     expect(museum.get_by_role("button")).to_have_count(1)
+    # The browser preview has no NBT reader, so the record facts must stay absent
+    # instead of being filled in with invented values.
+    expect(museum).not_to_contain_text("Spawn point")
+    expect(museum).not_to_contain_text("Game mode")
+    expect(museum).not_to_contain_text("Invalid Date")
     page.keyboard.press("Escape")
     expect(museum).to_have_count(0)
     expect(page.get_by_role("button", name="Old Harbour", exact=True)).to_be_focused()
