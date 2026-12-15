@@ -1,4 +1,14 @@
 {
+  "1.5.1": {
+    "added": [
+      "The World Museum reads each world's own level data and shows the Minecraft version, level name, game mode, spawn point and the icon the save carries — for instance worlds and for backups alike."
+    ],
+    "changed": [
+      "If a world's level.dat cannot be read, the museum falls back to the older level.dat_old copy and says which file it used instead of guessing.",
+      "Backups now show the world's own icon and level facts from inside the ZIP."
+    ],
+    "removed": []
+  },
   "1.5.0": {
     "added": [
       "World Museum opens from a Java world's row in an instance's Worlds tab, or from a backup row in Saves, and shows the world's own name, its icon when the save has one, the instance or backup it came from, the recorded date, and the edition for instance worlds.",

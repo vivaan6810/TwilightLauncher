@@ -1,6 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../../types/launcher";
 import type { ProfileWorld, WorldSave } from "../../lib/bridge";
+import { LauncherBridge } from "../../lib/bridge";
+import type { MuseumWorldFacts } from "../../types/worldMuseum";
 import { RepoIcon } from "../RepoIcon";
 
 /** The two ways into the museum: a profile's Java world, or a Java backup. */
@@ -28,6 +30,10 @@ function Fact({ label, value }: { label: string; value: string }) {
 
 export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () => void }) {
   const back = useRef<HTMLButtonElement>(null);
+  const [facts, setFacts] = useState<MuseumWorldFacts | null>(null);
+  const [factsLoading, setFactsLoading] = useState(true);
+  const [factsError, setFactsError] = useState("");
+
   useEffect(() => { back.current?.focus(); }, []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -39,14 +45,33 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onBack]);
 
+  const entryKey = entry.kind === "world"
+    ? `world:${entry.profile.id}:${entry.world.name}`
+    : `backup:${entry.save.id}`;
+  useEffect(() => {
+    let active = true;
+    setFacts(null);
+    setFactsError("");
+    setFactsLoading(true);
+    const request = entry.kind === "world"
+      ? LauncherBridge.worldMuseumWorld(entry.profile.id, entry.world.name)
+      : LauncherBridge.worldMuseumBackup(entry.save.id);
+    request
+      .then(next => { if (active) setFacts(next); })
+      .catch(cause => { if (active) setFactsError(String(cause)); })
+      .finally(() => { if (active) setFactsLoading(false); });
+    return () => { active = false; };
+    // The key identifies the entry; the record itself is a fresh object each render.
+  }, [entryKey]);
+
   const title = entry.kind === "world" ? entry.world.name : entry.save.world;
-  const icon = entry.kind === "world" ? entry.world.icon : null;
   const source = entry.kind === "world"
     ? `Instance world · ${entry.profile.name}`
     : `Backup · ${entry.save.profile}`;
+  const container = entry.kind === "world" ? "this world's folder" : "this backup";
   // A backup's ZIP metadata records the profile it came from but not the edition
   // that produced it, so a backup says what it is instead of claiming an edition.
-  const facts = entry.kind === "world"
+  const factsList = entry.kind === "world"
     ? [
       { label: "Edition", value: `Minecraft Java ${entry.profile.mc_version}` },
       { label: "Last modified", value: formatRecordedDate(entry.world.modified_at) },
@@ -55,6 +80,23 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       { label: "Kind", value: "World backup" },
       { label: "Backed up", value: formatRecordedDate(entry.save.created_at) },
     ];
+  if (facts) {
+    if (facts.version_name) factsList.push({ label: "Minecraft version", value: facts.version_name });
+    if (facts.level_name && facts.level_name !== title) factsList.push({ label: "Level name", value: facts.level_name });
+    if (facts.game_mode) {
+      factsList.push({ label: "Game mode", value: facts.hardcore ? `${facts.game_mode} · Hardcore` : facts.game_mode });
+    } else if (facts.hardcore) {
+      // The game type may be missing or unknown; the recorded Hardcore flag is not.
+      factsList.push({ label: "Hardcore", value: "On" });
+    }
+    if (facts.spawn) factsList.push({ label: "Spawn point", value: `${facts.spawn.x}, ${facts.spawn.y}, ${facts.spawn.z}` });
+  }
+  const readFrom = facts
+    ? facts.recovered
+      ? `Read from the older ${facts.read_from} copy in ${container}.`
+      : `Read from ${facts.read_from} in ${container}.`
+    : "";
+  const icon = (entry.kind === "world" ? entry.world.icon : null) ?? facts?.icon ?? null;
 
   return <section aria-label="World Museum" className="max-w-3xl space-y-4">
     <header className="flex flex-wrap items-center gap-3">
@@ -74,8 +116,12 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
         </div>
       </div>
       <dl className="grid gap-3 sm:grid-cols-2">
-        {facts.map(fact => <Fact key={fact.label} label={fact.label} value={fact.value} />)}
+        {factsList.map(fact => <Fact key={fact.label} label={fact.label} value={fact.value} />)}
       </dl>
+      {factsLoading && <p className="text-xs text-muted">Reading the level data…</p>}
+      {factsError && <p role="alert" className="break-words text-xs text-red-400">{factsError}</p>}
+      {readFrom && <p className="text-xs text-muted">{readFrom}</p>}
+      {facts?.warnings.map(warning => <p key={warning} role="status" className="break-words text-xs text-amber-400">{warning}</p>)}
       <p className="text-xs text-muted">
         Twilight reads this world without changing it. The save files stay exactly where Minecraft keeps them.
       </p>
