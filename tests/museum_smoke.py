@@ -59,6 +59,11 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
     expect(museum).to_have_count(0)
     expect(page.get_by_role("button", name="Old Harbour", exact=True)).to_be_focused()
+    # The whole row body opens the museum, not only the name text.
+    page.locator('[data-museum-row-target="2b1c9f8e-0000-4000-8000-000000000001"]').click(position={"x": 6, "y": 6})
+    expect(museum.get_by_role("heading", name="Old Harbour")).to_be_visible()
+    museum.get_by_role("button", name="Back").click()
+    expect(museum).to_have_count(0)
     # Entry point 2: the body of an existing Java world row in an instance's Worlds tab.
     page.get_by_role("button", name="Profiles", exact=True).click()
     page.get_by_role("button", name="Curated", exact=True).first.click()
@@ -75,5 +80,11 @@ with sync_playwright() as p:
     museum.get_by_role("button", name="Back").click()
     expect(museum).to_have_count(0)
     expect(page.get_by_role("button", name="Harbour", exact=True)).to_be_focused()
+    # Same for an instance world: the row body is the target, and it stays
+    # clickable while the game runs because reading does not need the lock.
+    page.locator('[data-museum-row-target="Harbour"]').click(position={"x": 6, "y": 6})
+    expect(museum.get_by_role("heading", name="Harbour")).to_be_visible()
+    museum.get_by_role("button", name="Back").click()
+    expect(museum).to_have_count(0)
     # The museum never offers a way to write to the world it shows.
     expect(page.get_by_role("button", name="Harbour", exact=True)).to_be_visible()

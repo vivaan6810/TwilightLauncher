@@ -1,4 +1,11 @@
 {
+  "1.5.3": {
+    "added": [],
+    "changed": [
+      "The World Museum now opens from anywhere on a world's row, not only from its name, and it opens while the game is running instead of waiting for the profile to be idle."
+    ],
+    "removed": []
+  },
   "1.5.2": {
     "added": [
       "The World Museum shows the statistics a world records: play time, deaths, distance walked, blocks mined, mobs killed and jumps.",

@@ -1,5 +1,5 @@
 import { activity, notify } from "../lib/notifications";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop, LauncherBridge, type WorldSave, type ProfileWorld } from "../lib/bridge";
 
@@ -41,6 +41,14 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
   function closeMuseum() {
     setMuseum(null);
     focusMuseumRow(museumKey.current);
+  }
+  // The name is the control; the rest of the row is the same target for a
+  // mouse. Reading is allowed while the game runs, so opening the museum is not
+  // gated on the lock that guards writes.
+  function openFromRow(event: ReactMouseEvent<HTMLElement>, world: ProfileWorld) {
+    if (pending) return;
+    if ((event.target as HTMLElement | null)?.closest("button, a, input, label, select")) return;
+    openMuseum(world);
   }
   useEffect(() => {
     let active = true;
@@ -120,14 +128,17 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
       {worlds.map((world, index) => {
         const metaId = "world-meta-" + index;
         return <article key={world.name} className="py-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div
+          className={museumAvailable ? "flex cursor-pointer flex-wrap items-center gap-3" : "flex flex-wrap items-center gap-3"}
+          data-museum-row-target={museumAvailable ? world.name : undefined}
+          onClick={museumAvailable ? event => openFromRow(event, world) : undefined}>
           {world.icon ? <img className="size-12 shrink-0 rounded-lg object-cover" src={world.icon} alt="" />
             : <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
           <div className="min-w-0 flex-1 basis-32">
             <h3 className="break-all text-sm font-medium">
               {museumAvailable
                 ? <button type="button" className={museumTarget} data-museum-row={world.name}
-                    aria-describedby={metaId} disabled={locked || !!pending}
+                    aria-describedby={metaId} disabled={!!pending}
                     onClick={() => openMuseum(world)}>{world.name}</button>
                 : world.name}
             </h3>
@@ -207,6 +218,12 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   useEffect(() => {
     if (!profiles.some(p => p.id === target)) setTarget(profiles[0]?.id ?? "");
   }, [profiles, target]);
+  function openBackupFromRow(event: ReactMouseEvent<HTMLElement>, save: WorldSave) {
+    if (busy || pending) return;
+    if ((event.target as HTMLElement | null)?.closest("button, a, input, label, select, dialog")) return;
+    museumKey.current = save.id;
+    setMuseum(save);
+  }
   async function restore(id: string) {
     setBusy(true);
     try { setMessage("Restored as " + await LauncherBridge.restoreWorldSave(target, id)); }
@@ -230,12 +247,15 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
     {saves.some(museumAvailable) && <p className="text-xs text-muted">Open a backup to see it in the World Museum.</p>}
     {saves.map((save, index) => {
       const metaId = "backup-meta-" + index;
-      return <article key={save.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
+      return <article key={save.id}
+        className={"flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4" + (museumAvailable(save) ? " cursor-pointer" : "")}
+        data-museum-row-target={museumAvailable(save) ? save.id : undefined}
+        onClick={museumAvailable(save) ? event => openBackupFromRow(event, save) : undefined}>
       <div className="min-w-0 max-w-full flex-1 space-y-1 break-words">
         <h2 className="font-medium">
           {museumAvailable(save)
             ? <button type="button" className={museumTarget} data-museum-row={save.id}
-                aria-describedby={metaId} disabled={busy}
+                aria-describedby={metaId}
                 onClick={() => { museumKey.current = save.id; setMuseum(save); }}>{save.world}</button>
             : save.world}
         </h2>

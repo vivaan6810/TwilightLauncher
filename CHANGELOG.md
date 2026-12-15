@@ -2,6 +2,14 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.3
+
+- Fixed: the World Museum often seemed not to open at all. Only the world's name text was the control, so a click on the icon, the `Modified …` line or the space beside them did nothing, and the name itself was disabled while the profile was running or the world list was still loading.
+- The whole row body now opens the museum on both entry points. The name stays the accessible control and keeps the heading semantics; the row is a pointer shortcut to the same action, and it ignores clicks on Save, Delete and Restore.
+- Opening no longer waits on the lock that guards saving and deleting: reading a world needs no lock, the reader already copes with a file the game is rewriting (falling back to `level.dat_old` with a warning), and `world_museum_world_cmd` still reports "profile is in use" when it has to.
+- Backups behave the same: the whole row opens the museum and it no longer waits for a restore or delete to finish.
+- `tests/museum_smoke.py` now clicks the row body on both entry points instead of only the name, so this cannot regress silently.
+
 ## 1.5.2
 
 - New `crates/twilight-core/src/world_museum/stats.rs`: reads the single `stats/<player>.json` a world keeps beside its level data (4 MiB cap, parsed with the same bounded JSON reader the launcher already uses) and reports play time in ticks, deaths, centimetres walked, blocks mined, mob kills and jumps.
