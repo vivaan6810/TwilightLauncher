@@ -2,6 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.7
+
+Tiles and cache. The coloured window is now captured from the same read the counts come from, read out of backup ZIPs as well as save folders, and recorded so the next open does not inflate a single chunk.
+
+- **One capture, two views.** The counting pass keeps the 4 KiB location table of the nine regions nearest the world's origin; the surface window is sampled from those exact tables. The grid and the window can no longer describe different moments of a world that is being played, which was the one deferred finding from 1.5.6.
+- **Backup colours.** A backup stores the same `region/*.mca` entries, so `backup_chunks` now reads the nine nearest out of the archive (16 MiB per region, 64 MiB per pass) and samples them from memory. A Saves museum shows a coloured window too, and the chunks it could not read are named in a warning rather than narrowing the map silently.
+- **Cache.** `cache/world-museum/<fingerprint>.json`, under the launcher's own root, holds the window keyed by the source and by each region file's name, length and modification time. A matching fingerprint skips sampling entirely; any touched region file misses the cache. Nothing is ever written into a world or a backup — the world stays exactly as the game left it.
+- **Absence explains itself.** No readable region files now says so, and a map whose chunks cannot be coloured says that instead of looking half-drawn.
+- `SurfaceWindow` is plain serializable JSON, so the cache can be inspected or deleted by hand; a version field means a future change to sampling ignores old entries instead of serving them.
+
 ## 1.5.6
 
 The uNmINeD slice: real surface colours instead of a presence map. Still read-only, still no block-entity or entity data, and still nothing guessed.

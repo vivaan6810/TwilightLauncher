@@ -2,7 +2,7 @@
 
 Version ladder, newest first. Each version ships as one PR, merged and released before the next.
 
-## In flight — 1.5.7 tiles and cache
+## 1.5.7 tiles and cache
 
 - **One capture, two views.** The region headers the chunk map counts are the same ones the surface window samples, so the grid and the window can never disagree about what the world contained.
 - **Surface colours from a backup ZIP.** A backup stores the same `region/*.mca` entries, so the coloured window can be read out of the archive instead of only from a world folder.
