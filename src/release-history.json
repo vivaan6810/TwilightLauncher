@@ -1,4 +1,14 @@
 {
+  "1.5.9": {
+    "added": [
+      "Surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, which newer worlds do."
+    ],
+    "changed": [
+      "The museum says less: provenance is a fact row, the chunk map is a totals line, and absence is one short sentence instead of a paragraph.",
+      "Dimension grids are labelled Overworld, Nether or The End for the modern folder layout too."
+    ],
+    "removed": []
+  },
   "1.5.8": {
     "added": [
       "Markers on the surface window: the spawn point, where the player was standing, and the structures the world recorded in the sampled chunks."

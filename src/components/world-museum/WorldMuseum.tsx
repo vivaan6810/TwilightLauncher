@@ -77,10 +77,17 @@ const MAP_DIMENSIONS = 4;
 
 /** The folder name in the world as the dimension players know it. */
 export function formatDimension(source: string): string {
-  if (source === "region") return "Overworld";
-  if (source === "DIM-1/region") return "Nether";
-  if (source === "DIM1/region") return "The End";
-  return source;
+  const known: Record<string, string> = {
+    "region": "Overworld",
+    "DIM-1/region": "Nether",
+    "DIM1/region": "The End",
+    "dimensions/minecraft/overworld/region": "Overworld",
+    "dimensions/minecraft/the_nether/region": "Nether",
+    "dimensions/minecraft/the_end/region": "The End",
+  };
+  if (known[source]) return known[source];
+  const custom = /^dimensions\/[^/]+\/([^/]+)\/region$/.exec(source);
+  return custom ? custom[1].replace(/_/g, " ") : source;
 }
 
 function DimensionGrid({ dimension }: { dimension: MuseumDimensionMap }) {
@@ -177,11 +184,9 @@ function SurfaceWindowView(
               }} />)}
           </div>
         </div>
-        : <p className="text-xs text-muted">Covers {formatCount(wide)} × {formatCount(high)} chunks, too wide to draw here.</p>}
+        : <p className="text-xs text-muted">Too wide to draw.</p>}
       <p className="text-xs text-muted">
-        Coloured from the top block of {formatCount(window.sampled)} of {formatCount(window.available)} chunks
-        in the {formatCount(window.regions)} regions nearest the world's origin. The palette is Twilight's;
-        the blocks are the world's own.
+        {formatCount(window.sampled)} of {formatCount(window.available)} chunks coloured.
       </p>
       {markers.length > 0 && <p className="text-xs text-muted">
         Markers: {markers.slice(0, MARKER_LIMIT).map(marker =>
@@ -204,7 +209,7 @@ function ChunkMapView({ map, markers }: { map: MuseumChunkMap; markers: MuseumSu
           window={map.surface}
           markers={[...markers, ...map.surface.markers]} />
         : <p className="text-xs text-muted">
-          No chunk near the world's origin could be coloured, so this map shows regions only.
+          No surface colours could be read.
         </p>}
       {!map.surface && markers.length > 0 && <p className="text-xs text-muted">
         Recorded points: {markers.map(marker =>
@@ -214,10 +219,10 @@ function ChunkMapView({ map, markers }: { map: MuseumChunkMap; markers: MuseumSu
       {map.dimensions.slice(0, MAP_DIMENSIONS).map(dimension =>
         <DimensionGrid key={dimension.source} dimension={dimension} />)}
       <p className="text-xs text-muted">
-        {formatCount(map.chunks)} generated chunks in {formatCount(map.regions)} regions across
-        {" "}{formatCount(map.dimensions.length)} {map.dimensions.length === 1 ? "dimension" : "dimensions"}.
-        Each square is a region of 32 × 32 chunks, darker where more of them were written. The grid comes
-        from the region headers; only the coloured window above it reads the blocks inside.
+        {formatCount(map.chunks)} chunks · {formatCount(map.regions)} regions
+        {map.dimensions.length > 1
+          ? ` · ${formatCount(map.dimensions.length)} dimensions`
+          : ""}
       </p>
     </section>
   );
@@ -279,7 +284,6 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
   const source = entry.kind === "world"
     ? `Instance world · ${entry.profile.name}`
     : `Backup · ${entry.save.profile}`;
-  const container = entry.kind === "world" ? "this world's folder" : "this backup";
   // A backup's ZIP metadata records the profile it came from but not the edition
   // that produced it, so a backup says what it is instead of claiming an edition.
   const factsList = entry.kind === "world"
@@ -292,7 +296,14 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       { label: "Backed up", value: formatRecordedDate(entry.save.created_at) },
     ];
   if (facts) {
-    if (facts.version_name) factsList.push({ label: "Minecraft version", value: facts.version_name });
+    // A world's edition already names the version; a backup's does not.
+    if (facts.version_name && facts.version_name !== (entry.kind === "world" ? entry.profile.mc_version : "")) {
+      factsList.push({ label: "Minecraft version", value: facts.version_name });
+    }
+    factsList.push({
+      label: "Read from",
+      value: facts.recovered ? `${facts.read_from} (older copy)` : facts.read_from,
+    });
     if (facts.level_name && facts.level_name !== title) factsList.push({ label: "Level name", value: facts.level_name });
     if (facts.game_mode) {
       factsList.push({ label: "Game mode", value: facts.hardcore ? `${facts.game_mode} · Hardcore` : facts.game_mode });
@@ -318,17 +329,6 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       if (stats.jumps !== null) factsList.push({ label: "Jumps", value: formatCount(stats.jumps) });
     }
   }
-  const readFrom = facts
-    ? facts.recovered
-      ? `Read from the older ${facts.read_from} copy in ${container}.`
-      : `Read from ${facts.read_from} in ${container}.`
-    : "";
-  const statsFrom = facts?.stats
-    ? `Statistics read from ${facts.stats.read_from} in ${container}.`
-    : "";
-  const advancementsFrom = facts?.advancements
-    ? `Advancements read from ${facts.advancements.read_from} in ${container}.`
-    : "";
   const icon = (entry.kind === "world" ? entry.world.icon : null) ?? facts?.icon ?? null;
 
   return <section aria-label="World Museum" className="max-w-3xl space-y-4">
@@ -358,9 +358,6 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
         </div>}
       {factsLoading && <p className="text-xs text-muted">Reading the level data…</p>}
       {factsError && <p role="alert" className="break-words text-xs text-red-400">{factsError}</p>}
-      {readFrom && <p className="text-xs text-muted">{readFrom}</p>}
-      {statsFrom && <p className="text-xs text-muted">{statsFrom}</p>}
-      {advancementsFrom && <p className="text-xs text-muted">{advancementsFrom}</p>}
       {facts?.chunks && <ChunkMapView map={facts.chunks} markers={facts.markers} />}
       {facts && !facts.chunks && facts.markers.length > 0 && <p className="text-xs text-muted">
         Recorded points: {facts.markers.map(marker =>
@@ -368,13 +365,8 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
         ).join(" · ")}
       </p>}
       {facts && !facts.chunks && facts.warnings.length === 0 &&
-        <p className="text-xs text-muted">
-          No chunks are recorded in {container}, so there is no chunk map.
-        </p>}
+        <p className="text-xs text-muted">No chunks recorded.</p>}
       {facts?.warnings.map(warning => <p key={warning} role="status" className="break-words text-xs text-amber-400">{warning}</p>)}
-      <p className="text-xs text-muted">
-        Twilight reads this world without changing it. The save files stay exactly where Minecraft keeps them.
-      </p>
     </div>
   </section>;
 }

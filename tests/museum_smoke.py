@@ -55,7 +55,7 @@ with sync_playwright() as p:
     # does not have either.
     expect(museum).not_to_contain_text("Play time")
     expect(museum).not_to_contain_text("Blocks mined")
-    expect(museum).not_to_contain_text("Statistics read from")
+    expect(museum).not_to_contain_text("Read from")
     expect(museum).not_to_contain_text("Most mined")
     expect(museum).not_to_contain_text("Most killed")
     expect(museum).not_to_contain_text("Advancements")
@@ -63,7 +63,7 @@ with sync_playwright() as p:
     # Surface colours need readable chunk blocks, which a backup in the preview
     # cannot offer, so the museum must not claim any.
     expect(museum).not_to_contain_text("Surface colours")
-    expect(museum).not_to_contain_text("Coloured from the top block")
+    expect(museum).not_to_contain_text("chunks coloured")
     expect(museum).not_to_contain_text("Markers:")
     expect(museum).not_to_contain_text("Recorded points")
     page.keyboard.press("Escape")

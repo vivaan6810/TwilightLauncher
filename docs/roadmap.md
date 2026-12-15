@@ -6,10 +6,12 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 - **1.5.7 tiles and cache** — one capture for the grid and the window, surface colours from backup ZIPs, and a cache under the launcher's own root.
 - **1.5.8 markers** — spawn, player position and recorded structures on the surface window, named only by the world itself.
+- **1.5.9 modern overworld layout** — surface colours for worlds whose overworld lives under `dimensions/minecraft/overworld`, and a quieter museum.
 
 ## Queued
 
-- **1.5.9 history** — how a world grew over time, from what the save already records.
+- **1.5.10 full world map** — every region rendered in the background to cached tiles, drawn on a canvas with pan and zoom, instead of the sampled window.
+- **1.5.11 history** — how a world grew over time, from what the save already records.
 - **1.6.0 acceptance matrix** — every museum row, on every fixture, asserted end to end.
 - **1.6.1 Linux launch toggles audit** — the five toggles under Settings → LINUX are stored and partly applied, but none of them can currently be trusted:
 
