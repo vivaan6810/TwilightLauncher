@@ -1,4 +1,11 @@
 {
+  "1.5.4": {
+    "added": [
+      "The World Museum now breaks down the two totals it has entries for: the five blocks the world mined most and the five mobs it killed most."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.5.3": {
     "added": [],
     "changed": [
