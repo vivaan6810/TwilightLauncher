@@ -315,9 +315,9 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       {statsFrom && <p className="text-xs text-muted">{statsFrom}</p>}
       {advancementsFrom && <p className="text-xs text-muted">{advancementsFrom}</p>}
       {facts?.chunks && <ChunkMapView map={facts.chunks} />}
-      {facts && !facts.chunks &&
+      {facts && !facts.chunks && facts.warnings.length === 0 &&
         <p className="text-xs text-muted">
-          No readable region files were found in {container}, so there is no chunk map.
+          No chunks are recorded in {container}, so there is no chunk map.
         </p>}
       {facts?.warnings.map(warning => <p key={warning} role="status" className="break-words text-xs text-amber-400">{warning}</p>)}
       <p className="text-xs text-muted">

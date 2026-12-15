@@ -145,16 +145,13 @@ pub(super) fn world_chunks(
     let Some(mut built) = built else {
         return (None, warnings);
     };
-    let fingerprint: Vec<(String, u64, u64)> = captured
-        .iter()
-        .filter_map(|item| match &item.at {
-            Where::File(path) => Some(fingerprint(path)),
-            Where::Zip(_) => None,
-        })
-        .collect();
-    let key = tiles::key(&format!("world:{}", dir.display()), fingerprint);
-    built.surface = match tiles::load(paths, &key) {
-        Some(window) => Some(window),
+    let source = format!("world:{}", dir.display());
+    let fingerprint = fingerprints(&captured);
+    match tiles::load(paths, &source, &fingerprint) {
+        Some(entry) => {
+            warnings.extend(entry.warnings);
+            built.surface = Some(entry.window);
+        }
         None => {
             let images: Vec<RegionImage> = captured
                 .iter()
@@ -168,9 +165,23 @@ pub(super) fn world_chunks(
                     Where::Zip(_) => None,
                 })
                 .collect();
-            sample_and_store(paths, &key, &images, &mut warnings)
+            let (window, sampling) = surface::sample_regions(&images);
+            if fingerprints(&captured) != fingerprint {
+                // The game wrote a region while it was being sampled, so the
+                // header and the bytes no longer describe one file state.
+                warnings.push(
+                    "The world changed while its chunks were read, so the coloured surface was left out. Open it again to retry.".to_string(),
+                );
+                warnings.extend(sampling);
+            } else {
+                if let Some(window) = &window {
+                    tiles::store(paths, &source, &fingerprint, window, &sampling);
+                }
+                warnings.extend(sampling);
+                built.surface = window;
+            }
         }
-    };
+    }
     (Some(built), warnings)
 }
 
@@ -188,35 +199,47 @@ pub(super) fn backup_chunks(
     let Some(mut built) = built else {
         return (None, warnings);
     };
-    // A backup ZIP never changes in place, so its own length and timestamp are
-    // enough to know whether the cached window still describes it.
-    let key = tiles::key(
-        &format!("backup:{}", archive_path.display()),
-        vec![fingerprint(archive_path)],
-    );
-    if let Some(window) = tiles::load(paths, &key) {
-        built.surface = Some(window);
+    // A backup ZIP never changes in place, so its own length, timestamp and
+    // nanosecond precision are enough to know the cached window still describes it.
+    let source = format!("backup:{}", archive_path.display());
+    let fingerprint = vec![fingerprint(archive_path)];
+    if let Some(entry) = tiles::load(paths, &source, &fingerprint) {
+        warnings.extend(entry.warnings);
+        built.surface = Some(entry.window);
         return (Some(built), warnings);
     }
     let mut owned: Vec<(i32, i32, Vec<u8>, Vec<u8>)> = Vec::new();
-    let mut too_large = 0usize;
+    let mut surface_warnings: Vec<String> = Vec::new();
+    let mut too_large: Vec<String> = Vec::new();
+    let mut unreadable: Vec<String> = Vec::new();
     let mut budget = MAX_TILE_BYTES;
     for item in &captured {
         let index = match &item.at {
             Where::Zip(index) => *index,
             Where::File(_) => continue,
         };
+        let name = format!("r.{}.{}.mca", item.x, item.z);
         match read_zip_region(archive, index, budget) {
             Ok(bytes) => {
                 budget = budget.saturating_sub(bytes.len() as u64);
                 owned.push((item.x, item.z, bytes, item.header.clone()));
             }
-            Err(_) => too_large += 1,
+            Err(RegionError::TooLarge) => too_large.push(name),
+            Err(RegionError::Unreadable) => unreadable.push(name),
         }
     }
-    if too_large > 0 {
-        warnings.push(format!(
-            "{too_large} regions in this backup are too large to colour, so the surface window covers less of it."
+    if !too_large.is_empty() {
+        surface_warnings.push(format!(
+            "{} regions in this backup are too large to colour ({}), so the surface window covers less of it.",
+            too_large.len(),
+            name_list(&too_large)
+        ));
+    }
+    if !unreadable.is_empty() {
+        surface_warnings.push(format!(
+            "{} regions in this backup could not be read ({}), so the surface window has gaps.",
+            unreadable.len(),
+            name_list(&unreadable)
         ));
     }
     let images: Vec<RegionImage> = owned
@@ -228,7 +251,17 @@ pub(super) fn backup_chunks(
             body: Body::Bytes(bytes),
         })
         .collect();
-    built.surface = sample_and_store(paths, &key, &images, &mut warnings);
+    warnings.extend(surface_warnings.iter().cloned());
+    if images.is_empty() {
+        return (Some(built), warnings);
+    }
+    let (window, sampling) = surface::sample_regions(&images);
+    if let Some(window) = &window {
+        let cached: Vec<String> = surface_warnings.iter().chain(sampling.iter()).cloned().collect();
+        tiles::store(paths, &source, &fingerprint, window, &cached);
+    }
+    warnings.extend(sampling);
+    built.surface = window;
     (Some(built), warnings)
 }
 
@@ -254,33 +287,69 @@ fn fingerprint(path: &Path) -> (String, u64, u64) {
         Ok(meta) => (
             name,
             meta.len(),
+            // Nanoseconds, because a region rewritten inside the same second
+            // keeps its length and would otherwise look unchanged.
             meta.modified()
                 .ok()
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|since| since.as_secs())
+                .map(|since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX))
                 .unwrap_or(0),
         ),
         Err(_) => (name, 0, 0),
     }
 }
 
-/// Sample the captured regions and record the result. The cache is an
-/// optimisation, never a source of facts: sampling is what makes a window true.
-fn sample_and_store(
-    paths: &LauncherPaths,
-    key: &str,
-    images: &[RegionImage<'_>],
-    warnings: &mut Vec<String>,
-) -> Option<SurfaceWindow> {
-    if images.is_empty() {
-        return None;
+/// Fingerprints of every region file a window was sampled from.
+fn fingerprints(captured: &[Captured]) -> Vec<tiles::Part> {
+    captured
+        .iter()
+        .filter_map(|item| match &item.at {
+            Where::File(path) => Some(fingerprint(path)),
+            Where::Zip(_) => None,
+        })
+        .collect()
+}
+
+/// A few names out of a list, for a warning that stays readable.
+fn name_list(names: &[String]) -> String {
+    const SHOWN: usize = 6;
+    let mut listed = names.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
+    if names.len() > SHOWN {
+        listed.push_str(", …");
     }
-    let (window, sampling) = surface::sample_regions(images);
-    warnings.extend(sampling);
-    if let Some(window) = &window {
-        tiles::store(paths, key, window);
+    listed
+}
+
+/// Why one region of a backup was left out of a sampling pass.
+enum RegionError {
+    /// Larger than this pass will hold in memory.
+    TooLarge,
+    /// Present but not readable as a region file.
+    Unreadable,
+}
+
+/// Read one region entry out of a backup, within the caps of the pass.
+fn read_zip_region(
+    archive: &mut ZipArchive<File>,
+    index: usize,
+    budget: u64,
+) -> std::result::Result<Vec<u8>, RegionError> {
+    let mut entry = archive.by_index(index).map_err(|_| RegionError::Unreadable)?;
+    let size = entry.size();
+    if size < HEADER_BYTES as u64 {
+        return Err(RegionError::Unreadable);
     }
-    window
+    if size > MAX_REGION_BYTES || size > budget {
+        return Err(RegionError::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    if entry.by_ref().take(size).read_to_end(&mut bytes).is_err() {
+        return Err(RegionError::Unreadable);
+    }
+    if bytes.len() < HEADER_BYTES {
+        return Err(RegionError::Unreadable);
+    }
+    Ok(bytes)
 }
 
 /// Folds region files from every source into one map, with the caps applied
@@ -462,6 +531,13 @@ impl MapBuilder {
             .iter()
             .map(|dimension| dimension.regions.len() as i64)
             .sum();
+        let mut capture = self.capture;
+        // Nearest to the origin first, so a budget spent over a backup colours
+        // the middle of the world before its outskirts.
+        capture.sort_by_key(|item| {
+            (i64::from(item.x).abs() + i64::from(item.z).abs(), item.x, item.z)
+        });
+        capture.truncate(WINDOW_REGIONS);
         (
             Some(ChunkMap {
                 dimensions,
@@ -470,7 +546,7 @@ impl MapBuilder {
                 surface: None,
             }),
             warnings,
-            self.capture,
+            capture,
         )
     }
 }
@@ -524,22 +600,6 @@ fn read_header(path: &Path) -> Result<Vec<u8>> {
     Ok(header)
 }
 
-/// Read one region entry out of a backup, within the cap and what is left of the
-/// pass budget.
-fn read_zip_region(archive: &mut ZipArchive<File>, index: usize, budget: u64) -> Result<Vec<u8>> {
-    let mut entry = archive
-        .by_index(index)
-        .with_context(|| format!("entry {index} is missing from the backup"))?;
-    let size = entry.size();
-    ensure!(
-        size >= HEADER_BYTES as u64 && size <= MAX_REGION_BYTES && size <= budget,
-        "this region is too large to colour"
-    );
-    let mut bytes = Vec::with_capacity(size as usize);
-    entry.by_ref().take(size).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() >= HEADER_BYTES, "this is not a region file");
-    Ok(bytes)
-}
 
 fn read_zip_header(archive: &mut ZipArchive<File>, index: usize) -> Result<Vec<u8>> {
     let mut entry = archive
@@ -734,29 +794,41 @@ mod tests {
     fn a_window_is_reused_from_the_cache() {
         let temp = tempfile::tempdir().unwrap();
         let (paths, world) = world_with(&temp);
-        write_region(
-            &paths,
-            "Harbour",
-            "region",
-            "r.0.0.mca",
-            &surface::test_region_file(),
-        );
-        let sampled = world_chunks(&paths, &world)
-            .0
-            .unwrap()
-            .surface
-            .expect("the first read samples");
+        // A header claiming a chunk the file does not contain: sampling this
+        // region can only ever produce no window, never a colour.
+        let mut header = vec![0u8; 4096];
+        header[2] = 2;
+        header[3] = 1;
+        write_region(&paths, "Harbour", "region", "r.0.0.mca", &header);
+        assert!(world_chunks(&paths, &world).0.unwrap().surface.is_none());
 
-        // Replace the cached window with a colour sampling cannot produce. If the
-        // second open still reports it, the cache was used and no chunk was read.
         let path = world.join("region").join("r.0.0.mca");
-        let key = tiles::key(&format!("world:{}", world.display()), vec![fingerprint(&path)]);
-        let mut forged = sampled.clone();
-        forged.cells[0].color = "#123456".to_string();
-        tiles::store(&paths, &key, &forged);
+        let forged = SurfaceWindow {
+            cells: vec![surface::SurfaceCell {
+                x: 0,
+                z: 0,
+                color: "#123456".to_string(),
+            }],
+            sampled: 1,
+            available: 1,
+            regions: 1,
+            min_chunk_x: 0,
+            max_chunk_x: 0,
+            min_chunk_z: 0,
+            max_chunk_z: 0,
+        };
+        tiles::store(
+            &paths,
+            &format!("world:{}", world.display()),
+            &[fingerprint(&path)],
+            &forged,
+            &["a cached gap".to_string()],
+        );
 
-        let again = world_chunks(&paths, &world).0.unwrap().surface.unwrap();
-        assert_eq!(again.cells[0].color, "#123456");
+        let (map, warnings) = world_chunks(&paths, &world);
+        let surface = map.unwrap().surface.expect("served from the cache");
+        assert_eq!(surface.cells[0].color, "#123456");
+        assert!(warnings.iter().any(|line| line == "a cached gap"));
     }
 
     #[test]
