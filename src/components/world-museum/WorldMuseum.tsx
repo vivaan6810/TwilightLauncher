@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../../types/launcher";
 import type { ProfileWorld, WorldSave } from "../../lib/bridge";
 import { LauncherBridge } from "../../lib/bridge";
-import type { MuseumWorldFacts } from "../../types/worldMuseum";
+import type { MuseumStatEntry, MuseumWorldFacts } from "../../types/worldMuseum";
 import { RepoIcon } from "../RepoIcon";
 
 /** The two ways into the museum: a profile's Java world, or a Java backup. */
@@ -45,6 +45,12 @@ export function formatDistance(centimetres: number): string {
   return `${(tenths / 10).toFixed(1).replace(/\.0$/, "")} km`;
 }
 
+/** The identifier without its namespace: the file's own words, nothing added. */
+export function formatStatId(id: string): string {
+  // Only the namespace goes; the rest of the identifier is the file's own path.
+  return id.replace(/^minecraft[:.]/, "");
+}
+
 const button = "inline-flex min-h-11 items-center gap-2 rounded-xl bg-elevated px-3 py-2 text-xs sm:min-h-9";
 
 function Fact({ label, value }: { label: string; value: string }) {
@@ -53,6 +59,22 @@ function Fact({ label, value }: { label: string; value: string }) {
       <dt className="text-xs text-muted">{label}</dt>
       <dd className="break-words text-sm">{value}</dd>
     </div>
+  );
+}
+
+function Breakdown({ title, entries }: { title: string; entries: MuseumStatEntry[] }) {
+  return (
+    <section className="min-w-0">
+      <h2 className="text-xs text-muted">{title}</h2>
+      <ul className="mt-1 space-y-1 text-sm">
+        {entries.map(entry => (
+          <li key={entry.id} className="flex justify-between gap-3">
+            <span className="break-all">{formatStatId(entry.id)}</span>
+            <span className="shrink-0 text-muted">{formatCount(entry.count)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -159,6 +181,11 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       <dl className="grid gap-3 sm:grid-cols-2">
         {factsList.map(fact => <Fact key={fact.label} label={fact.label} value={fact.value} />)}
       </dl>
+      {facts?.stats && (facts.stats.mined_top.length > 0 || facts.stats.killed_top.length > 0) &&
+        <div className="grid gap-4 sm:grid-cols-2">
+          {facts.stats.mined_top.length > 0 && <Breakdown title="Most mined" entries={facts.stats.mined_top} />}
+          {facts.stats.killed_top.length > 0 && <Breakdown title="Most killed" entries={facts.stats.killed_top} />}
+        </div>}
       {factsLoading && <p className="text-xs text-muted">Reading the level data…</p>}
       {factsError && <p role="alert" className="break-words text-xs text-red-400">{factsError}</p>}
       {readFrom && <p className="text-xs text-muted">{readFrom}</p>}

@@ -467,13 +467,16 @@ mod tests {
         write_stats(
             &dir,
             "069a.json",
-            r#"{"stats":{"minecraft:custom":{"minecraft:play_time":72000,"minecraft:deaths":4}}}"#,
+            r#"{"stats":{"minecraft:custom":{"minecraft:play_time":72000,"minecraft:deaths":4},"minecraft:mined":{"minecraft:stone":64,"minecraft:dirt":36}}}"#,
         );
 
         let facts = world_facts(&paths, "p1", "Harbour").unwrap();
         let stats = facts.stats.unwrap();
         assert_eq!(stats.play_ticks, Some(72_000));
         assert_eq!(stats.deaths, Some(4));
+        assert_eq!(stats.blocks_mined, Some(100));
+        assert_eq!(stats.mined_top[0].id, "minecraft:stone");
+        assert_eq!(stats.mined_top[0].count, 64);
         assert_eq!(stats.read_from, "stats/069a.json");
         assert!(facts.warnings.is_empty());
     }

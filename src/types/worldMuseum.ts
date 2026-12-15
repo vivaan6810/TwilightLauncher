@@ -5,7 +5,13 @@ export interface MuseumSpawnPoint {
   z: number;
 }
 
-/** Totals from `stats/<player>.json`; every value is null when not recorded. */
+/** One entry of a breakdown, identified exactly as the file records it. */
+export interface MuseumStatEntry {
+  id: string;
+  count: number;
+}
+
+/** Totals from `stats/<player>.json`; every total is null when not recorded. */
 export interface MuseumWorldStats {
   /** Ticks played, 20 to the second. */
   play_ticks: number | null;
@@ -14,6 +20,10 @@ export interface MuseumWorldStats {
   blocks_mined: number | null;
   mobs_killed: number | null;
   jumps: number | null;
+  /** The busiest recorded blocks, longest first. */
+  mined_top: MuseumStatEntry[];
+  /** The most killed recorded mobs, longest first. */
+  killed_top: MuseumStatEntry[];
   /** `stats/<player>.json` these totals came from. */
   read_from: string;
 }

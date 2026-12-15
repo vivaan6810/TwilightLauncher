@@ -2,6 +2,15 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.4
+
+- The two statistics totals that the file also breaks down by entry now show their five busiest entries: **Most mined** from `minecraft:mined` (or `stat.mineBlock.<block>` in the older flat layout) and **Most killed** from `minecraft:killed` (or `stat.killEntity.<mob>`).
+- Ordering is by recorded count, ties by identifier, so the same file always reads the same. Entries recorded as zero, negative or absent are left out rather than padding the list, and only five are shown — the rest are still recorded, just not displayed.
+- Identifiers are printed as the file words them, minus the `minecraft:` namespace: `stone`, `oak_log`, `diamond_ore`. No translation table, no renamed blocks, nothing invented. The older layout's `Zombie` stays `Zombie`.
+- Both lists are compact, two columns, and only appear when the file actually lists entries; a world with totals but no per-entry map shows neither.
+- Caps unchanged: the 4 MiB file cap still bounds the work, and a per-entry map over 100,000 entries still yields no total and no breakdown instead of a truncated one.
+- Rust tests: busiest blocks with a tie, the older `stat.killEntity.*` layout, and entries without a usable count being dropped. The world facts test now also covers a mined map.
+
 ## 1.5.3
 
 - Fixed: the World Museum often seemed not to open at all. Only the world's name text was the control, so a click on the icon, the `Modified …` line or the space beside them did nothing, and the name itself was disabled while the profile was running or the world list was still loading.
