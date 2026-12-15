@@ -7,8 +7,10 @@
 pub mod advancements;
 pub mod chunks;
 mod nbt;
+mod nbt_tree;
 mod single_file;
 pub mod stats;
+pub mod surface;
 
 use std::fs::File;
 use std::io::Read;
