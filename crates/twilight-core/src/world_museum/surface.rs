@@ -25,7 +25,7 @@ const HEADER_BYTES: usize = 4096;
 const WINDOW_REGIONS: usize = 9;
 /// How many chunks are sampled per region.
 const SAMPLE_PER_REGION: usize = 32;
-/// Largest chunk payload accepted before and after inflating.
+/// Largest chunk payload accepted after inflating.
 const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// Sections are 16 blocks tall; more than this is not a world.
 const MAX_SECTIONS: usize = 64;
@@ -93,27 +93,34 @@ pub(super) fn sample(dir: &Path) -> (Option<SurfaceWindow>, Vec<String>) {
         return (None, Vec::new());
     }
     // The window is the regions nearest to the first one by name order, which is
-    // where a world usually started and stays the same between opens.
-    regions.sort_by_key(|(x, z, _)| (x.abs().saturating_add(z.abs()), *x, *z));
+    // where a world usually started and stays the same between opens. The
+    // distances are 64-bit so a hostile file name cannot overflow them.
+    regions.sort_by_key(|(x, z, _)| (i64::from(*x).abs() + i64::from(*z).abs(), *x, *z));
     regions.truncate(WINDOW_REGIONS);
 
     let mut warnings = Vec::new();
     let mut cells = Vec::new();
     let mut available = 0i64;
     let mut skipped = 0usize;
+    let mut unreadable = 0usize;
     for (region_x, region_z, path) in &regions {
         let header = match read_header(path) {
             Ok(header) => header,
             Err(_) => {
-                skipped += 1;
+                unreadable += 1;
                 continue;
             }
         };
         let present: Vec<usize> = (0..1024).filter(|index| is_recorded(&header, *index)).collect();
         available += present.len() as i64;
-        for index in present.into_iter().take(SAMPLE_PER_REGION) {
-            let chunk_x = region_x * 32 + (index as i32 % 32);
-            let chunk_z = region_z * 32 + (index as i32 / 32);
+        for index in spread_out(&present) {
+            let (Some(chunk_x), Some(chunk_z)) = (
+                chunk_coordinate(*region_x, index as i64 % 32),
+                chunk_coordinate(*region_z, index as i64 / 32),
+            ) else {
+                skipped += 1;
+                continue;
+            };
             match read_chunk(path, &header, index).and_then(|bytes| spread(&bytes)) {
                 Ok(color) => cells.push(SurfaceCell { x: chunk_x, z: chunk_z, color }),
                 Err(_) => skipped += 1,
@@ -128,6 +135,12 @@ pub(super) fn sample(dir: &Path) -> (Option<SurfaceWindow>, Vec<String>) {
     if skipped > 0 {
         warnings.push(format!(
             "{skipped} chunks could not be coloured, so the surface window has gaps."
+        ));
+    }
+    if unreadable > 0 {
+        warnings.push(format!(
+            "{unreadable} of the {} regions nearest the world's origin could not be read, so the surface window covers less of the world.",
+            regions.len()
         ));
     }
     let min_chunk_x = cells.iter().map(|cell| cell.x).min().unwrap_or(0);
@@ -148,6 +161,22 @@ pub(super) fn sample(dir: &Path) -> (Option<SurfaceWindow>, Vec<String>) {
         }),
         warnings,
     )
+}
+
+/// The chunk coordinate a local position inside a region maps to, when it fits.
+fn chunk_coordinate(region: i32, local: i64) -> Option<i32> {
+    i32::try_from(i64::from(region) * 32 + local).ok()
+}
+
+/// Up to `SAMPLE_PER_REGION` of the recorded chunks, evenly spaced, so a sample
+/// covers the region instead of its first row of chunks.
+fn spread_out(present: &[usize]) -> Vec<usize> {
+    if present.len() <= SAMPLE_PER_REGION {
+        return present.to_vec();
+    }
+    (0..SAMPLE_PER_REGION)
+        .map(|slot| present[slot * present.len() / SAMPLE_PER_REGION])
+        .collect()
 }
 
 fn read_header(path: &Path) -> Result<Vec<u8>> {
@@ -175,8 +204,10 @@ fn read_chunk(path: &Path, header: &[u8], index: usize) -> Result<Vec<u8>> {
     let mut head = [0u8; 5];
     file.read_exact(&mut head)?;
     let length = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
+    // The length counts the compression byte and the payload, but not its own
+    // four bytes, so it has to stay inside the sectors it claims.
     ensure!(
-        length >= 1 && length <= sectors * SECTOR,
+        length >= 1 && length + 4 <= sectors * SECTOR,
         "the chunk length is impossible"
     );
     let mut compressed = Vec::new();
@@ -212,9 +243,9 @@ fn spread(bytes: &[u8]) -> Result<String> {
 }
 
 fn colour_of_chunk(chunk: &Nbt) -> Result<String> {
-    let sections = sections(chunk);
+    let sections = sections(chunk)?;
     ensure!(!sections.is_empty(), "the chunk stores no block sections");
-    let mut columns: Vec<Option<(String, i32)>> = vec![None; 256];
+    let mut columns: Vec<Option<(&str, i32)>> = vec![None; 256];
     for section in sections.iter().rev() {
         for z in 0..16usize {
             for x in 0..16usize {
@@ -222,13 +253,7 @@ fn colour_of_chunk(chunk: &Nbt) -> Result<String> {
                 if columns[column].is_some() {
                     continue;
                 }
-                let Some(name) = block_at(section, x, z) else {
-                    continue;
-                };
-                if is_air(name) {
-                    continue;
-                }
-                columns[column] = Some((name.to_string(), section.y.saturating_mul(16)));
+                columns[column] = column_top(section, x, z)?;
             }
         }
     }
@@ -265,36 +290,59 @@ struct Section {
     data: Vec<i64>,
 }
 
-fn sections(chunk: &Nbt) -> Vec<Section> {
-    let mut out = Vec::new();
-    let Some(list) = chunk.get("sections").and_then(Nbt::as_list) else {
-        return out;
+fn sections(chunk: &Nbt) -> Result<Vec<Section>> {
+    let modern = chunk.get("sections").and_then(Nbt::as_list);
+    let legacy = chunk
+        .get("Level")
+        .and_then(|level| level.get("Sections"))
+        .and_then(Nbt::as_list);
+    let list = match (modern, legacy) {
+        (Some(list), _) => list,
+        (None, Some(list)) => list,
+        (None, None) => return Ok(Vec::new()),
     };
-    for value in list.iter().take(MAX_SECTIONS) {
-        let Some(blocks) = value.get("block_states") else {
+    ensure!(
+        list.len() <= MAX_SECTIONS,
+        "the chunk stores more than {MAX_SECTIONS} sections"
+    );
+    let mut out = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        // 1.18+ keeps the palette under block_states; 1.13-1.17 keeps it on the
+        // section itself. A section with neither is an empty one, not an error.
+        let blocks = value.get("block_states");
+        let palette = match blocks {
+            Some(blocks) => blocks.get("palette"),
+            None => value.get("Palette"),
+        };
+        let Some(palette) = palette.and_then(Nbt::as_list) else {
             continue;
         };
-        let Some(palette) = blocks.get("palette").and_then(Nbt::as_list) else {
-            continue;
-        };
-        let names: Vec<String> = palette
-            .iter()
-            .filter_map(|entry| entry.get("Name").and_then(Nbt::as_str).map(str::to_string))
-            .take(MAX_PALETTE)
-            .collect();
+        ensure!(
+            palette.len() <= MAX_PALETTE,
+            "the chunk stores a palette of more than {MAX_PALETTE} blocks"
+        );
+        let mut names = Vec::with_capacity(palette.len());
+        for entry in palette {
+            let Some(name) = entry.get("Name").and_then(Nbt::as_str) else {
+                bail!("the chunk stores a block without a name");
+            };
+            names.push(name.to_string());
+        }
         if names.is_empty() {
             continue;
         }
-        let data = blocks
-            .get("data")
-            .and_then(Nbt::as_longs)
-            .map(<[i64]>::to_vec)
-            .unwrap_or_default();
-        let y = value
-            .get("Y")
-            .and_then(Nbt::as_byte)
-            .map(i32::from)
-            .unwrap_or(0);
+        let data = match blocks {
+            Some(blocks) => blocks.get("data"),
+            None => value.get("BlockStates"),
+        }
+        .and_then(Nbt::as_longs)
+        .map(<[i64]>::to_vec)
+        .unwrap_or_default();
+        // Older sections carry no height, so their place in the list has to do.
+        let y = match value.get("Y").and_then(Nbt::as_byte) {
+            Some(y) => i32::from(y),
+            None => i32::try_from(index).unwrap_or(0),
+        };
         out.push(Section {
             y,
             palette: names,
@@ -302,14 +350,20 @@ fn sections(chunk: &Nbt) -> Vec<Section> {
         });
     }
     out.sort_by_key(|section| section.y);
-    out
+    Ok(out)
 }
 
-/// The topmost block of a column inside one section.
-fn block_at(section: &Section, x: usize, z: usize) -> Option<&str> {
+/// The topmost block of one column, and the height it sits at.
+///
+/// Block data that does not add up is an error rather than an absence: a chunk
+/// with a truncated or out-of-range section must be skipped, not coloured from
+/// whatever readable block happens to sit below the damage.
+fn column_top(section: &Section, x: usize, z: usize) -> Result<Option<(&str, i32)>> {
+    let base = section.y.saturating_mul(16);
     // A one-entry palette means the whole section is that block, with no data.
     if section.palette.len() == 1 {
-        return section.palette.first().map(String::as_str);
+        let name = section.palette[0].as_str();
+        return Ok(if is_air(name) { None } else { Some((name, base + 15)) });
     }
     let bits = bits_for(section.palette.len());
     let per_long = 64 / bits;
@@ -317,17 +371,18 @@ fn block_at(section: &Section, x: usize, z: usize) -> Option<&str> {
     for local_y in (0..16usize).rev() {
         let index = (local_y * 16 + z) * 16 + x;
         let Some(long) = section.data.get(index / per_long) else {
-            return None;
+            bail!("the chunk stores less block data than its sections need");
         };
         let shift = (index % per_long) * bits;
-        let value = usize::try_from(((*long as u64) >> shift) & mask).ok()?;
-        if let Some(name) = section.palette.get(value) {
-            if !is_air(name) {
-                return Some(name);
-            }
+        let value = usize::try_from(((*long as u64) >> shift) & mask)?;
+        let Some(name) = section.palette.get(value) else {
+            bail!("the chunk stores a block outside its palette");
+        };
+        if !is_air(name) {
+            return Ok(Some((name, base + local_y as i32)));
         }
     }
-    None
+    Ok(None)
 }
 
 fn bits_for(len: usize) -> usize {
@@ -395,19 +450,27 @@ fn colour_of(name: &str) -> (u8, u8, u8) {
 mod tests {
     use super::*;
 
+    fn palette_of(names: &[&str]) -> Nbt {
+        Nbt::List(
+            names
+                .iter()
+                .map(|name| {
+                    Nbt::Compound(vec![(
+                        "Name".to_string(),
+                        Nbt::String((*name).to_string()),
+                    )])
+                })
+                .collect(),
+        )
+    }
+
     fn section(y: i8, blocks: &[&str]) -> Nbt {
-        let palette = blocks
-            .iter()
-            .map(|name| {
-                Nbt::Compound(vec![("Name".to_string(), Nbt::String((*name).to_string()))])
-            })
-            .collect();
         Nbt::Compound(vec![
             ("Y".to_string(), Nbt::Byte(y)),
             (
                 "block_states".to_string(),
                 Nbt::Compound(vec![
-                    ("palette".to_string(), Nbt::List(palette)),
+                    ("palette".to_string(), palette_of(blocks)),
                     ("data".to_string(), Nbt::LongArray(Vec::new())),
                 ]),
             ),
@@ -421,8 +484,8 @@ mod tests {
     #[test]
     fn colours_a_chunk_from_its_top_block() {
         let colour = colour_of_chunk(&chunk(vec![section(0, &["minecraft:stone"])])).unwrap();
-        // Stone at y=0, shaded down for being at the bottom of the world.
-        assert_eq!(colour, "#6f6f72");
+        // Stone topping out at y = 15, shaded down for being at the bottom.
+        assert_eq!(colour, "#747478");
     }
 
     #[test]
@@ -432,8 +495,25 @@ mod tests {
             section(4, &["minecraft:grass_block"]),
         ]))
         .unwrap();
-        assert!(colour.starts_with('#'));
-        assert_ne!(colour, "#6f6f72");
+        // Grass topping out at y = 79, near enough unshaded.
+        assert_eq!(colour, "#6a9c3a");
+    }
+
+    #[test]
+    fn reads_the_older_section_layout() {
+        let stone = Nbt::Compound(vec![
+            ("Palette".to_string(), palette_of(&["minecraft:stone"])),
+            ("BlockStates".to_string(), Nbt::LongArray(Vec::new())),
+        ]);
+        let older = Nbt::Compound(vec![(
+            "Level".to_string(),
+            Nbt::Compound(vec![(
+                "Sections".to_string(),
+                Nbt::List(vec![Nbt::Compound(Vec::new()), Nbt::Compound(Vec::new()), stone]),
+            )]),
+        )]);
+        // Two empty sections first, so the stone one sits at y = 32.
+        assert_eq!(colour_of_chunk(&older).unwrap(), "#808083");
     }
 
     #[test]
@@ -447,11 +527,82 @@ mod tests {
     }
 
     #[test]
+    fn shortened_block_data_rejects_the_chunk() {
+        let broken = Nbt::Compound(vec![
+            ("Y".to_string(), Nbt::Byte(0)),
+            (
+                "block_states".to_string(),
+                Nbt::Compound(vec![
+                    (
+                        "palette".to_string(),
+                        palette_of(&["minecraft:stone", "minecraft:dirt"]),
+                    ),
+                    ("data".to_string(), Nbt::LongArray(Vec::new())),
+                ]),
+            ),
+        ]);
+        assert!(colour_of_chunk(&chunk(vec![broken])).is_err());
+    }
+
+    #[test]
+    fn a_palette_index_outside_the_palette_rejects_the_chunk() {
+        let broken = Nbt::Compound(vec![
+            ("Y".to_string(), Nbt::Byte(0)),
+            (
+                "block_states".to_string(),
+                Nbt::Compound(vec![
+                    (
+                        "palette".to_string(),
+                        palette_of(&["minecraft:stone", "minecraft:dirt"]),
+                    ),
+                    ("data".to_string(), Nbt::LongArray(vec![3i64; 256])),
+                ]),
+            ),
+        ]);
+        assert!(colour_of_chunk(&chunk(vec![broken])).is_err());
+    }
+
+    #[test]
+    fn a_block_without_a_name_rejects_the_chunk() {
+        let entry = Nbt::Compound(vec![("Properties".to_string(), Nbt::Compound(Vec::new()))]);
+        let broken = Nbt::Compound(vec![
+            ("Y".to_string(), Nbt::Byte(0)),
+            (
+                "block_states".to_string(),
+                Nbt::Compound(vec![("palette".to_string(), Nbt::List(vec![entry]))]),
+            ),
+        ]);
+        assert!(colour_of_chunk(&chunk(vec![broken])).is_err());
+    }
+
+    #[test]
+    fn a_chunk_with_absurdly_many_sections_is_rejected() {
+        let layers = (0..=MAX_SECTIONS).map(|_| Nbt::Compound(Vec::new())).collect();
+        assert!(colour_of_chunk(&chunk(layers)).is_err());
+    }
+
+    #[test]
     fn packing_widths_follow_the_palette() {
         assert_eq!(bits_for(1), 4);
         assert_eq!(bits_for(16), 4);
         assert_eq!(bits_for(17), 5);
         assert_eq!(bits_for(4096), 12);
+    }
+
+    #[test]
+    fn a_sample_is_spread_over_the_region() {
+        let present: Vec<usize> = (0..256).collect();
+        let picked = spread_out(&present);
+        assert_eq!(picked.len(), SAMPLE_PER_REGION);
+        assert!(picked.windows(2).all(|pair| pair[0] < pair[1]));
+        // One row of a region is 32 chunks; a sample must reach past the first.
+        assert!(picked.iter().any(|index| *index >= 32));
+    }
+
+    #[test]
+    fn a_smaller_region_is_taken_whole() {
+        let present = vec![3usize, 40, 900];
+        assert_eq!(spread_out(&present), present);
     }
 
     #[test]
@@ -464,7 +615,7 @@ mod tests {
     /// A chunk payload with one section of stone at y = 0, as NBT bytes.
     fn chunk_payload() -> Vec<u8> {
         fn string(out: &mut Vec<u8>, value: &str) {
-            out.extend_from_slice(&(value.len() as i16).to_be_bytes());
+            out.extend_from_slice(&(value.len() as u16).to_be_bytes());
             out.extend_from_slice(value.as_bytes());
         }
         fn named(out: &mut Vec<u8>, tag: u8, name: &str) {
@@ -506,7 +657,7 @@ mod tests {
         body.extend_from_slice(&((compressed.len() + 1) as u32).to_be_bytes());
         body.push(2);
         body.extend_from_slice(&compressed);
-        assert!(body.len() < SECTOR as usize);
+        assert!(body.len() + 4 <= SECTOR as usize);
         file.extend_from_slice(&body);
 
         let temp = tempfile::tempdir().unwrap();
@@ -522,7 +673,7 @@ mod tests {
         assert_eq!(window.sampled, 1);
         assert_eq!(window.cells.len(), 1);
         assert_eq!((window.cells[0].x, window.cells[0].z), (0, 0));
-        assert_eq!(window.cells[0].color, "#6f6f72");
+        assert_eq!(window.cells[0].color, "#747478");
     }
 
     #[test]

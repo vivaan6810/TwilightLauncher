@@ -122,9 +122,9 @@ impl<'a> Reader<'a> {
     }
 
     fn string(&mut self) -> Result<String> {
-        let len = self.i16()?;
-        ensure!(len >= 0, "the chunk stores a negative string length");
-        let len = len as usize;
+        // NBT stores a string length as an unsigned short, so 32,768 bytes and up
+        // are valid strings rather than negative ones.
+        let len = usize::from(u16::from_be_bytes(self.take(2)?.try_into()?));
         ensure!(len <= MAX_STRING_BYTES, "the chunk stores an oversized string");
         Ok(String::from_utf8_lossy(self.take(len)?).into_owned())
     }
