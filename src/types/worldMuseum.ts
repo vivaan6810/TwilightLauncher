@@ -40,6 +40,17 @@ export interface MuseumDimensionMap {
   max_chunk_z: number;
 }
 
+/** A point the world itself records: the spawn, the player, or a structure. */
+export interface MuseumSurfaceMarker {
+  /** `spawn`, `player` or `structure`. */
+  kind: string;
+  /** The world's own name for it, never one Twilight invented. */
+  name: string;
+  /** Block coordinates. */
+  x: number;
+  z: number;
+}
+
 /** One sampled chunk and the colour of its surface. */
 export interface MuseumSurfaceCell {
   x: number;
@@ -58,6 +69,8 @@ export interface MuseumSurfaceWindow {
   max_chunk_x: number;
   min_chunk_z: number;
   max_chunk_z: number;
+  /** Structures the sampled chunks recorded. */
+  markers: MuseumSurfaceMarker[];
 }
 
 /** Every dimension a world has generated chunks in. */
@@ -67,6 +80,8 @@ export interface MuseumChunkMap {
   regions: number;
   /** Absent when no chunk blocks could be read. */
   surface: MuseumSurfaceWindow | null;
+  /** Points the level data records: spawn and player. */
+  markers: MuseumSurfaceMarker[];
 }
 
 /** Totals from `stats/<player>.json`; every total is null when not recorded. */

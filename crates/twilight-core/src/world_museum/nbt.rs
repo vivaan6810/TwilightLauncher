@@ -18,7 +18,9 @@ const MAX_STRING_BYTES: usize = 1024 * 1024;
 
 const TAG_BYTE: u8 = 1;
 const TAG_INT: u8 = 3;
+const TAG_DOUBLE: u8 = 6;
 const TAG_STRING: u8 = 8;
+const TAG_LIST: u8 = 9;
 const TAG_COMPOUND: u8 = 10;
 
 /// The recorded fields, each present only when the file actually stores it.
@@ -29,6 +31,9 @@ pub struct LevelData {
     pub game_type: Option<i32>,
     pub hardcore: Option<bool>,
     pub spawn: Option<[i32; 3]>,
+    /// Where the player was standing when the world was last saved, when the
+    /// save records it. Never inferred from anything else.
+    pub player: Option<[f64; 3]>,
     pub icon_base64: Option<String>,
 }
 
@@ -37,6 +42,7 @@ pub struct LevelData {
 enum Scope {
     Root,
     Data,
+    Player,
     Version,
     Skip,
 }
@@ -158,6 +164,7 @@ fn decode_modified_utf8(bytes: &[u8]) -> String {
 struct Builder {
     level: LevelData,
     spawn: [Option<i32>; 3],
+    player: Option<[f64; 3]>,
 }
 
 impl Builder {
@@ -166,6 +173,8 @@ impl Builder {
             [Some(x), Some(y), Some(z)] => Some([x, y, z]),
             _ => None,
         };
+        // A position that is not a real number is not a place in a world.
+        self.level.player = self.player.filter(|pos| pos.iter().all(|axis| axis.is_finite()));
         self.level
     }
 }
@@ -285,6 +294,7 @@ fn read_named(
         // Only the version recorded under Data counts; a root-level compound with
         // the same name is a different value.
         (Scope::Data, "Version", TAG_COMPOUND) => read_payload(reader, tag, depth, Scope::Version, builder),
+        (Scope::Data, "Player", TAG_COMPOUND) => read_payload(reader, tag, depth, Scope::Player, builder),
         (Scope::Data, "LevelName", TAG_STRING) => {
             builder.level.level_name = Some(reader.string()?);
             Ok(())
@@ -307,6 +317,25 @@ fn read_named(
         }
         (Scope::Data, "SpawnZ", TAG_INT) => {
             builder.spawn[2] = Some(reader.i32()?);
+            Ok(())
+        }
+        (Scope::Player, "Pos", TAG_LIST) => {
+            let inner = reader.u8()?;
+            let len = reader.i32()?;
+            ensure!(inner <= 12, "level.dat list uses an unknown tag ({inner})");
+            ensure!(inner != 0 || len == 0, "level.dat stores a list of end tags");
+            ensure!(len >= 0 && len <= MAX_LIST_ITEMS, "level.dat stores an oversized list");
+            if inner == TAG_DOUBLE && len == 3 {
+                let x = reader.f64()?;
+                let y = reader.f64()?;
+                let z = reader.f64()?;
+                builder.player = Some([x, y, z]);
+                return Ok(());
+            }
+            // Any other shape is some other value that happens to be called Pos.
+            for _ in 0..len {
+                read_payload(reader, inner, depth + 1, Scope::Skip, builder)?;
+            }
             Ok(())
         }
         (Scope::Data, "Icon", TAG_STRING) => {
@@ -401,6 +430,62 @@ mod tests {
         assert_eq!(level.hardcore, Some(false));
         assert_eq!(level.spawn, Some([100, 64, -20]));
         assert_eq!(level.icon_base64, None);
+    }
+
+    fn doubles(name: &str, values: [f64; 3]) -> Vec<u8> {
+        let mut out = vec![TAG_LIST];
+        out.extend((name.len() as u16).to_be_bytes());
+        out.extend(name.as_bytes());
+        out.push(TAG_DOUBLE);
+        out.extend(3i32.to_be_bytes());
+        for value in values {
+            out.extend(value.to_be_bytes());
+        }
+        out
+    }
+
+    fn player_field(pos: [f64; 3]) -> Vec<u8> {
+        let mut inner = doubles("Pos", pos);
+        inner.push(0);
+        let mut out = vec![TAG_COMPOUND];
+        out.extend((6u16).to_be_bytes());
+        out.extend(b"Player");
+        out.extend(inner);
+        out
+    }
+
+    #[test]
+    fn reads_where_the_player_stood() {
+        let inner = player_field([12.5, 70.0, -34.25]);
+        let level = parse_level_bytes(&level_file(&data_compound(&inner))).unwrap();
+        assert_eq!(level.player, Some([12.5, 70.0, -34.25]));
+    }
+
+    #[test]
+    fn a_position_that_is_not_a_number_is_not_reported() {
+        let inner = player_field([f64::NAN, 0.0, 0.0]);
+        let level = parse_level_bytes(&level_file(&data_compound(&inner))).unwrap();
+        assert_eq!(level.player, None);
+    }
+
+    #[test]
+    fn a_pos_of_another_shape_is_not_a_position() {
+        // Two doubles is not a position in a world.
+        let mut pos = vec![TAG_LIST];
+        pos.extend((3u16).to_be_bytes());
+        pos.extend(b"Pos");
+        pos.push(TAG_DOUBLE);
+        pos.extend(2i32.to_be_bytes());
+        pos.extend(1.0f64.to_be_bytes());
+        pos.extend(2.0f64.to_be_bytes());
+        pos.push(0);
+        let mut inner = vec![TAG_COMPOUND];
+        inner.extend((6u16).to_be_bytes());
+        inner.extend(b"Player");
+        inner.extend(pos);
+
+        let level = parse_level_bytes(&level_file(&data_compound(&inner))).unwrap();
+        assert_eq!(level.player, None);
     }
 
     #[test]

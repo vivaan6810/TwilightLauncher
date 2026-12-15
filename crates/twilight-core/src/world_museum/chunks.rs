@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
 
-use super::surface::{self, Body, RegionImage, SurfaceWindow, WINDOW_REGIONS};
+use super::surface::{self, Body, RegionImage, SurfaceMarker, SurfaceWindow, WINDOW_REGIONS};
 use super::tiles;
 use crate::paths::LauncherPaths;
 use serde::Serialize;
@@ -69,6 +69,8 @@ pub struct ChunkMap {
     pub regions: i64,
     /// Coloured chunks from the world's own block data, when they could be read.
     pub surface: Option<SurfaceWindow>,
+    /// Points the level data records, filled in by the caller that read it.
+    pub markers: Vec<SurfaceMarker>,
 }
 
 impl DimensionMap {
@@ -544,6 +546,7 @@ impl MapBuilder {
                 chunks,
                 regions,
                 surface: None,
+                markers: Vec::new(),
             }),
             warnings,
             capture,
@@ -816,6 +819,7 @@ mod tests {
             max_chunk_x: 0,
             min_chunk_z: 0,
             max_chunk_z: 0,
+            markers: Vec::new(),
         };
         tiles::store(
             &paths,

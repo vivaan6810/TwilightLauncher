@@ -98,8 +98,11 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::world_advancements(&dir);
     warnings.extend(advancement_warnings);
-    let (chunks, chunk_warnings) = chunks::world_chunks(paths, &dir);
+    let (mut chunks, chunk_warnings) = chunks::world_chunks(paths, &dir);
     warnings.extend(chunk_warnings);
+    if let Some(map) = chunks.as_mut() {
+        map.markers = surface::markers_from_level(&level);
+    }
     Ok(facts_from(
         level,
         read_from,
@@ -148,8 +151,11 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::backup_advancements(&mut archive);
     warnings.extend(advancement_warnings);
-    let (chunks, chunk_warnings) = chunks::backup_chunks(paths, &path, &mut archive);
+    let (mut chunks, chunk_warnings) = chunks::backup_chunks(paths, &path, &mut archive);
     warnings.extend(chunk_warnings);
+    if let Some(map) = chunks.as_mut() {
+        map.markers = surface::markers_from_level(&level);
+    }
     Ok(facts_from(
         level,
         read_from,
@@ -599,6 +605,33 @@ mod tests {
         assert_eq!(advanced.completed, 1);
         assert_eq!(advanced.recorded, 2);
         assert_eq!(facts.chunks.unwrap().chunks, 2);
+    }
+
+    #[test]
+    fn the_chunk_map_carries_the_recorded_points() {
+        let (_temp, paths) = world_root();
+        let dir = write_world(
+            &paths,
+            "Harbour",
+            "level.dat",
+            &level_dat(&[
+                int_field("SpawnX", 128),
+                int_field("SpawnY", 64),
+                int_field("SpawnZ", -96),
+            ]),
+        );
+        let region = dir.join("region");
+        std::fs::create_dir_all(&region).unwrap();
+        let mut header = vec![0u8; 4096];
+        header[2] = 2;
+        header[3] = 1;
+        std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
+
+        let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+        let chunks = facts.chunks.unwrap();
+        assert_eq!(chunks.markers.len(), 1);
+        assert_eq!(chunks.markers[0].kind, "spawn");
+        assert_eq!((chunks.markers[0].x, chunks.markers[0].z), (128.0, -96.0));
     }
 
     #[test]

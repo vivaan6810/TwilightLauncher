@@ -3,7 +3,12 @@ import type { Profile } from "../../types/launcher";
 import type { ProfileWorld, WorldSave } from "../../lib/bridge";
 import { LauncherBridge } from "../../lib/bridge";
 import type {
-  MuseumChunkMap, MuseumDimensionMap, MuseumStatEntry, MuseumSurfaceWindow, MuseumWorldFacts,
+  MuseumChunkMap,
+  MuseumDimensionMap,
+  MuseumStatEntry,
+  MuseumSurfaceMarker,
+  MuseumSurfaceWindow,
+  MuseumWorldFacts,
 } from "../../types/worldMuseum";
 import { RepoIcon } from "../RepoIcon";
 
@@ -120,12 +125,24 @@ function DimensionGrid({ dimension }: { dimension: MuseumDimensionMap }) {
 /** Chunks per edge beyond which the coloured window is not drawn. */
 const SURFACE_LIMIT = 160;
 
-function SurfaceWindowView({ window }: { window: MuseumSurfaceWindow }) {
+/** Markers beyond this many are counted rather than listed. */
+const MARKER_LIMIT = 8;
+
+function SurfaceWindowView(
+  { window, markers }: { window: MuseumSurfaceWindow; markers: MuseumSurfaceMarker[] },
+) {
   const wide = window.max_chunk_x - window.min_chunk_x + 1;
   const high = window.max_chunk_z - window.min_chunk_z + 1;
   const drawn = wide <= SURFACE_LIMIT && high <= SURFACE_LIMIT;
   const cell = Math.max(2, Math.min(6, Math.floor(384 / Math.max(wide, high, 1))));
   const colours = new Map(window.cells.map(item => [`${item.x},${item.z}`, item.color]));
+  // A marker sits in the chunk that holds it, and is only drawn when that chunk
+  // is inside the window: a point outside it belongs in the list, not on the map.
+  const inside = markers.map(marker => ({
+    marker,
+    column: Math.floor(marker.x / 16) - window.min_chunk_x + 1,
+    row: Math.floor(marker.z / 16) - window.min_chunk_z + 1,
+  })).filter(spot => spot.column >= 1 && spot.column <= wide && spot.row >= 1 && spot.row <= high);
   return (
     <section className="min-w-0 space-y-1">
       <h3 className="text-xs text-muted">Surface colours</h3>
@@ -143,6 +160,11 @@ function SurfaceWindowView({ window }: { window: MuseumSurfaceWindow }) {
               return <span key={index} className="rounded-[1px] bg-elevated"
                 style={{ height: cell, backgroundColor: colour }} />;
             })}
+            {inside.map(spot => <span
+              key={`${spot.marker.kind}:${spot.marker.name}:${spot.marker.x}:${spot.marker.z}`}
+              aria-hidden="true"
+              className="rounded-[1px] bg-background ring-1 ring-foreground"
+              style={{ gridColumn: spot.column, gridRow: spot.row, height: cell, width: cell }} />)}
           </div>
         </div>
         : <p className="text-xs text-muted">Covers {formatCount(wide)} × {formatCount(high)} chunks, too wide to draw here.</p>}
@@ -151,6 +173,14 @@ function SurfaceWindowView({ window }: { window: MuseumSurfaceWindow }) {
         in the {formatCount(window.regions)} regions nearest the world's origin. The palette is Twilight's;
         the blocks are the world's own.
       </p>
+      {markers.length > 0 && <p className="text-xs text-muted">
+        Markers: {markers.slice(0, MARKER_LIMIT).map(marker =>
+          `${marker.name} ${formatCount(Math.round(marker.x))}, ${formatCount(Math.round(marker.z))}`,
+        ).join(" · ")}
+        {markers.length > MARKER_LIMIT
+          ? ` · and ${formatCount(markers.length - MARKER_LIMIT)} more`
+          : ""}
+      </p>}
     </section>
   );
 }
@@ -160,10 +190,17 @@ function ChunkMapView({ map }: { map: MuseumChunkMap }) {
     <section className="min-w-0 space-y-3">
       <h2 className="text-xs text-muted">Chunk map</h2>
       {map.surface
-        ? <SurfaceWindowView window={map.surface} />
+        ? <SurfaceWindowView
+          window={map.surface}
+          markers={[...map.markers, ...map.surface.markers]} />
         : <p className="text-xs text-muted">
           No chunk near the world's origin could be coloured, so this map shows regions only.
         </p>}
+      {!map.surface && map.markers.length > 0 && <p className="text-xs text-muted">
+        Recorded points: {map.markers.map(marker =>
+          `${marker.name} ${formatCount(Math.round(marker.x))}, ${formatCount(Math.round(marker.z))}`,
+        ).join(" · ")}
+      </p>}
       {map.dimensions.slice(0, MAP_DIMENSIONS).map(dimension =>
         <DimensionGrid key={dimension.source} dimension={dimension} />)}
       <p className="text-xs text-muted">

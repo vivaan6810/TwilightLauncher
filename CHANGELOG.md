@@ -2,6 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.8
+
+Markers, so the coloured window says where things are as well as what the ground looks like. Every point comes from the save; Twilight names nothing itself.
+
+- **Spawn and player.** `level.dat` already gave the museum the spawn; it now also reads `Data.Player.Pos`, when the save records one. Both are listed with their block coordinates and drawn on the window.
+- **Structures.** Each sampled chunk is parsed once for colour and once for its `structures.starts`, in both layouts the game has used: the 1.18+ compound keyed by name, and the 1.13-1.17 list of entries carrying their own `id`. That yields names like `minecraft:village` at the chunk the world recorded, so a marker is a fact rather than a classifier.
+- **Inside the window or beside it.** A marker is drawn only when its chunk falls inside the coloured window; otherwise it stays in the list with its coordinates, because a point off the map is still a fact.
+- Bounded: at most 64 structure markers per window, and the list names eight before counting the rest.
+- A position that is not a real number, or a `Pos` list of the wrong shape, is not reported — no marker rather than a wrong one. Markers are cached with the window; spawn and player are read from `level.dat` on every open, so they never go stale.
+
 ## 1.5.7
 
 Tiles and cache. The coloured window is now captured from the same read the counts come from, read out of backup ZIPs as well as save folders, and recorded so the next open does not inflate a single chunk.

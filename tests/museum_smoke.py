@@ -64,6 +64,8 @@ with sync_playwright() as p:
     # cannot offer, so the museum must not claim any.
     expect(museum).not_to_contain_text("Surface colours")
     expect(museum).not_to_contain_text("Coloured from the top block")
+    expect(museum).not_to_contain_text("Markers:")
+    expect(museum).not_to_contain_text("Recorded points")
     page.keyboard.press("Escape")
     expect(museum).to_have_count(0)
     expect(page.get_by_role("button", name="Old Harbour", exact=True)).to_be_focused()
