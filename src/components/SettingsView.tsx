@@ -84,6 +84,9 @@ export const SettingsView: React.FC<Props> = ({
   const [uninstallOpen, setUninstallOpen] = useState(false);
   const [uninstallBusy, setUninstallBusy] = useState(false);
   const restoreAvailabilityRevision = useRef(0);
+  // Bumped whenever a portable Java install succeeds, so an older inventory read
+  // cannot overwrite the runtime that install added.
+  const javaRevision = useRef(0);
 
   useEffect(() => {
     if (!isTauriDesktop()) return;
@@ -409,6 +412,7 @@ export const SettingsView: React.FC<Props> = ({
                       const finish = beginActivity(`Installing OpenJDK ${major}`);
                       try {
                         const info = await LauncherBridge.installPortableJava(major);
+                        javaRevision.current++;
                         setJavas((prev) => [
                           ...prev.filter((x) => x.major_version !== major),
                           info,
@@ -418,9 +422,15 @@ export const SettingsView: React.FC<Props> = ({
                         onToast(String(err));
                         // An interrupted download can still leave files behind, so
                         // show what the launcher actually has instead of the list
-                        // from before the attempt.
+                        // from before the attempt. The revision check discards a
+                        // snapshot taken before a concurrent install finished, and an
+                        // empty answer is skipped because the native scanner reports
+                        // an unreadable Java folder as an empty list rather than as
+                        // an error.
+                        const revision = javaRevision.current;
                         try {
-                          setJavas(await LauncherBridge.listPortableJavas());
+                          const list = await LauncherBridge.listPortableJavas();
+                          if (list.length && revision === javaRevision.current) setJavas(list);
                         } catch {
                           /* Keep the current list when it cannot be read. */
                         }
