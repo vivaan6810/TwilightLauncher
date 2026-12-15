@@ -22,6 +22,16 @@ const MAX_COUNTED_ENTRIES: usize = 100_000;
 /// Largest total the museum shows. Beyond this a JSON number stops being exact
 /// in the browser, so printing it as a whole number would be a lie.
 const MAX_EXACT_TOTAL: i64 = 9_007_199_254_740_991;
+/// How many entries a breakdown lists. The rest are recorded, just not shown.
+const TOP_ENTRIES: usize = 5;
+
+/// One recorded entry of a breakdown, exactly as the file names it.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct StatEntry {
+    /// The recorded identifier, e.g. `minecraft:stone`.
+    pub id: String,
+    pub count: i64,
+}
 
 /// Totals recorded in one `stats/<player>.json`.
 #[derive(Debug, PartialEq, Serialize)]
@@ -35,6 +45,10 @@ pub struct WorldStats {
     pub blocks_mined: Option<i64>,
     pub mobs_killed: Option<i64>,
     pub jumps: Option<i64>,
+    /// The busiest recorded blocks, longest first.
+    pub mined_top: Vec<StatEntry>,
+    /// The most killed recorded mobs, longest first.
+    pub killed_top: Vec<StatEntry>,
     /// `stats/<player>.json`, the file these numbers came from.
     pub read_from: String,
 }
@@ -213,9 +227,20 @@ pub(super) fn parse_document(bytes: &[u8], read_from: &str) -> Result<(WorldStat
         .and_then(Value::as_object)
         .unwrap_or(stats);
     let mut warnings = Vec::new();
-    let blocks_mined = match stats.get("minecraft:mined").and_then(Value::as_object) {
-        Some(mined) => count_entries(mined, &mut warnings),
-        None => count_legacy_mined(stats, &mut warnings),
+    let (blocks_mined, mined_top) = match stats.get("minecraft:mined").and_then(Value::as_object) {
+        Some(mined) => {
+            let total = count_entries(mined, &mut warnings);
+            let top = top_entries(mined.iter().map(|(id, value)| (id.clone(), value)));
+            (total, top)
+        }
+        None => (
+            count_legacy_mined(stats, &mut warnings),
+            top_entries(legacy_entries(stats, "stat.mineBlock.")),
+        ),
+    };
+    let killed_top = match stats.get("minecraft:killed").and_then(Value::as_object) {
+        Some(killed) => top_entries(killed.iter().map(|(id, value)| (id.clone(), value))),
+        None => top_entries(legacy_entries(stats, "stat.killEntity.")),
     };
     Ok((
         WorldStats {
@@ -232,6 +257,8 @@ pub(super) fn parse_document(bytes: &[u8], read_from: &str) -> Result<(WorldStat
             blocks_mined,
             mobs_killed: custom_int(custom, &["minecraft:mob_kills", "stat.mobKills"]),
             jumps: custom_int(custom, &["minecraft:jump", "stat.jump"]),
+            mined_top,
+            killed_top,
             read_from: read_from.to_string(),
         },
         warnings,
@@ -286,6 +313,33 @@ fn count_legacy_mined(stats: &Map<String, Value>, warnings: &mut Vec<String>) ->
             .map(|(_, value)| value),
         warnings,
     )
+}
+
+/// Entries of the older flat layout whose keys start with `prefix`, keyed by the
+/// rest of the key.
+fn legacy_entries<'a>(
+    stats: &'a Map<String, Value>,
+    prefix: &'static str,
+) -> impl Iterator<Item = (String, &'a Value)> {
+    stats
+        .iter()
+        .filter_map(move |(key, value)| {
+            key.strip_prefix(prefix).map(|rest| (rest.to_string(), value))
+        })
+}
+
+/// The busiest recorded entries, longest first, ties by identifier so the same
+/// file always reads the same. Entries with no positive count are left out.
+fn top_entries<'a>(entries: impl Iterator<Item = (String, &'a Value)>) -> Vec<StatEntry> {
+    let mut counted: Vec<StatEntry> = entries
+        .filter_map(|(id, value)| {
+            let count = non_negative(value)?;
+            (count > 0).then_some(StatEntry { id, count })
+        })
+        .collect();
+    counted.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.id.cmp(&b.id)));
+    counted.truncate(TOP_ENTRIES);
+    counted
 }
 
 /// A total only when at least one count was recorded and the sum stayed exact.
@@ -365,6 +419,45 @@ mod tests {
         assert_eq!(stats.deaths, None);
         assert_eq!(stats.jumps, None);
         assert_eq!(stats.play_ticks, None);
+    }
+
+    #[test]
+    fn lists_the_busiest_mined_blocks() {
+        let document = br#"{"stats":{"minecraft:mined":{"minecraft:stone":64,"minecraft:dirt":120,"minecraft:oak_log":120,"minecraft:sand":3,"minecraft:gravel":1,"minecraft:coal_ore":9,"minecraft:iron_ore":2}}}"#;
+        let (stats, warnings) = parse_document(document, "stats/f.json").unwrap();
+        let ids: Vec<&str> = stats.mined_top.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "minecraft:dirt",
+                "minecraft:oak_log",
+                "minecraft:stone",
+                "minecraft:coal_ore",
+                "minecraft:sand"
+            ]
+        );
+        assert_eq!(stats.mined_top[0].count, 120);
+        assert_eq!(stats.blocks_mined, Some(319));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn lists_the_most_killed_mobs_from_the_older_layout() {
+        let document = br#"{"stats":{"stat.killEntity.Zombie":12,"stat.killEntity.Creeper":30,"stat.mobKills":42}}"#;
+        let (stats, _) = parse_document(document, "stats/g.json").unwrap();
+        assert_eq!(stats.killed_top.len(), 2);
+        assert_eq!(stats.killed_top[0].id, "Creeper");
+        assert_eq!(stats.killed_top[0].count, 30);
+        assert_eq!(stats.mobs_killed, Some(42));
+    }
+
+    #[test]
+    fn a_breakdown_leaves_out_entries_without_a_count() {
+        let document = br#"{"stats":{"minecraft:killed":{"minecraft:zombie":0,"minecraft:skeleton":-2,"minecraft:creeper":4}}}"#;
+        let (stats, _) = parse_document(document, "stats/h.json").unwrap();
+        assert_eq!(stats.killed_top.len(), 1);
+        assert_eq!(stats.killed_top[0].id, "minecraft:creeper");
+        assert_eq!(stats.killed_top[0].count, 4);
     }
 
     #[test]
