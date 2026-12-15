@@ -11,6 +11,42 @@ export interface MuseumStatEntry {
   count: number;
 }
 
+/** Progress from `advancements/<player>.json`. */
+export interface MuseumAdvancements {
+  /** Advancements the file records as done. */
+  completed: number;
+  /** Every advancement the file has progress for, done or not. */
+  recorded: number;
+  read_from: string;
+}
+
+/** One drawn square of the chunk map: a region and its written chunks. */
+export interface MuseumRegionCell {
+  /** Region coordinates, not chunk coordinates. */
+  x: number;
+  z: number;
+  chunks: number;
+}
+
+/** Where one dimension of a world has generated chunks. */
+export interface MuseumDimensionMap {
+  /** The folder the regions came from: `region`, `DIM-1/region`, … */
+  source: string;
+  regions: MuseumRegionCell[];
+  chunks: number;
+  min_chunk_x: number;
+  max_chunk_x: number;
+  min_chunk_z: number;
+  max_chunk_z: number;
+}
+
+/** Every dimension a world has generated chunks in. */
+export interface MuseumChunkMap {
+  dimensions: MuseumDimensionMap[];
+  chunks: number;
+  regions: number;
+}
+
 /** Totals from `stats/<player>.json`; every total is null when not recorded. */
 export interface MuseumWorldStats {
   /** Ticks played, 20 to the second. */
@@ -36,6 +72,10 @@ export interface MuseumWorldFacts {
   spawn: MuseumSpawnPoint | null;
   /** Absent when the world records no single player's statistics. */
   stats: MuseumWorldStats | null;
+  /** Absent when the world records no single player's advancements. */
+  advancements: MuseumAdvancements | null;
+  /** Absent when the world has no region files to read. */
+  chunks: MuseumChunkMap | null;
   icon: string | null;
   /** `level.dat` or `level.dat_old`. */
   read_from: string;

@@ -4,7 +4,10 @@
 //! a world whose level data cannot be read produces an error with both reasons
 //! instead of guessed values.
 
+pub mod advancements;
+pub mod chunks;
 mod nbt;
+mod single_file;
 pub mod stats;
 
 use std::fs::File;
@@ -52,6 +55,10 @@ pub struct WorldFacts {
     pub spawn: Option<SpawnPoint>,
     /// Player totals from `stats/<player>.json`, when exactly one is recorded.
     pub stats: Option<stats::WorldStats>,
+    /// Progress from `advancements/<player>.json`, when exactly one is recorded.
+    pub advancements: Option<advancements::AdvancementFacts>,
+    /// Where the world has generated chunks, from region headers only.
+    pub chunks: Option<chunks::ChunkMap>,
     /// `data:image/png;base64,…` when the save carries an icon.
     pub icon: Option<String>,
     /// `level.dat` or `level.dat_old`.
@@ -86,7 +93,22 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
     }
     let (stats, stats_warnings) = stats::world_stats(&dir);
     warnings.extend(stats_warnings);
-    Ok(facts_from(level, read_from, recovered, icon, stats, warnings))
+    let (advanced, advancement_warnings) = advancements::world_advancements(&dir);
+    warnings.extend(advancement_warnings);
+    let (chunks, chunk_warnings) = chunks::world_chunks(&dir);
+    warnings.extend(chunk_warnings);
+    Ok(facts_from(
+        level,
+        read_from,
+        recovered,
+        Extras {
+            icon,
+            stats,
+            advancements: advanced,
+            chunks,
+        },
+        warnings,
+    ))
 }
 
 /// Facts for a world stored in a backup ZIP.
@@ -121,7 +143,22 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
     }
     let (stats, stats_warnings) = stats::backup_stats(&mut archive);
     warnings.extend(stats_warnings);
-    Ok(facts_from(level, read_from, recovered, icon, stats, warnings))
+    let (advanced, advancement_warnings) = advancements::backup_advancements(&mut archive);
+    warnings.extend(advancement_warnings);
+    let (chunks, chunk_warnings) = chunks::backup_chunks(&mut archive);
+    warnings.extend(chunk_warnings);
+    Ok(facts_from(
+        level,
+        read_from,
+        recovered,
+        Extras {
+            icon,
+            stats,
+            advancements: advanced,
+            chunks,
+        },
+        warnings,
+    ))
 }
 
 fn open_backup(path: &Path) -> Result<ZipArchive<File>> {
@@ -137,12 +174,20 @@ fn open_backup(path: &Path) -> Result<ZipArchive<File>> {
     Ok(archive)
 }
 
+/// Everything the museum read beside the level data.
+#[derive(Default)]
+struct Extras {
+    icon: Option<String>,
+    stats: Option<stats::WorldStats>,
+    advancements: Option<advancements::AdvancementFacts>,
+    chunks: Option<chunks::ChunkMap>,
+}
+
 fn facts_from(
     level: LevelData,
     read_from: &str,
     recovered: bool,
-    icon: Option<String>,
-    stats: Option<stats::WorldStats>,
+    extras: Extras,
     warnings: Vec<String>,
 ) -> WorldFacts {
     WorldFacts {
@@ -151,8 +196,10 @@ fn facts_from(
         game_mode: level.game_type.and_then(game_mode_name).map(str::to_string),
         hardcore: level.hardcore,
         spawn: level.spawn.map(|[x, y, z]| SpawnPoint { x, y, z }),
-        stats,
-        icon,
+        stats: extras.stats,
+        advancements: extras.advancements,
+        chunks: extras.chunks,
+        icon: extras.icon,
         read_from: read_from.to_string(),
         recovered,
         warnings,
@@ -497,6 +544,58 @@ mod tests {
         assert_eq!(stats.deaths, Some(2));
         assert_eq!(stats.jumps, Some(5));
         assert_eq!(stats.read_from, "stats/069a.json");
+    }
+
+    #[test]
+    fn reads_the_advancements_and_the_chunk_map_of_a_world() {
+        let (_temp, paths) = world_root();
+        let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+        let advanced = dir.join("advancements");
+        std::fs::create_dir_all(&advanced).unwrap();
+        std::fs::write(
+            advanced.join("069a.json"),
+            br#"{"minecraft:story/root":{"done":true}}"#,
+        )
+        .unwrap();
+        let region = dir.join("region");
+        std::fs::create_dir_all(&region).unwrap();
+        let mut header = vec![0u8; 4096];
+        header[2] = 2;
+        header[3] = 1;
+        std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
+
+        let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+        assert_eq!(facts.advancements.unwrap().completed, 1);
+        assert_eq!(facts.chunks.unwrap().chunks, 1);
+        assert!(facts.warnings.is_empty());
+    }
+
+    #[test]
+    fn reads_the_chunk_map_and_advancements_of_a_backup() {
+        let (_temp, paths) = world_root();
+        let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+        let advanced = dir.join("advancements");
+        std::fs::create_dir_all(&advanced).unwrap();
+        std::fs::write(
+            advanced.join("069a.json"),
+            br#"{"minecraft:story/root":{"done":true},"minecraft:story/mine_stone":{"done":false}}"#,
+        )
+        .unwrap();
+        let region = dir.join("region");
+        std::fs::create_dir_all(&region).unwrap();
+        let mut header = vec![0u8; 4096];
+        header[2] = 2;
+        header[3] = 1;
+        header[6] = 2;
+        header[7] = 1;
+        std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
+        let save = crate::snapshots::save(&paths, "p1", "Played", "Harbour").unwrap();
+
+        let facts = backup_facts(&paths, save.id).unwrap();
+        let advanced = facts.advancements.unwrap();
+        assert_eq!(advanced.completed, 1);
+        assert_eq!(advanced.recorded, 2);
+        assert_eq!(facts.chunks.unwrap().chunks, 2);
     }
 
     #[test]
