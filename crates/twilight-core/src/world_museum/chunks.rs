@@ -122,24 +122,24 @@ fn usable_chunks(header: &[u8]) -> impl Iterator<Item = usize> + '_ {
 
 /// The map for a world in a profile's save folder.
 pub(super) fn world_chunks(dir: &Path) -> (Option<ChunkMap>, Vec<String>) {
-    let mut warnings = Vec::new();
+    let warnings = Vec::new();
     let mut map = MapBuilder::new();
     for (source, folder) in dimension_folders(dir) {
         if let Err(error) = map.add_world_folder(&source, &folder) {
             return (None, vec![error]);
         }
     }
-    map.finish(&mut warnings)
+    map.finish(warnings)
 }
 
 /// The map for a world stored in a backup ZIP.
 pub(super) fn backup_chunks(archive: &mut ZipArchive<File>) -> (Option<ChunkMap>, Vec<String>) {
-    let mut warnings = Vec::new();
+    let warnings = Vec::new();
     let mut map = MapBuilder::new();
     if let Err(error) = map.add_backup(archive) {
         return (None, vec![error]);
     }
-    map.finish(&mut warnings)
+    map.finish(warnings)
 }
 
 /// Folds region files from every source into one map, with the caps applied
@@ -259,7 +259,7 @@ impl MapBuilder {
         Ok(())
     }
 
-    fn finish(self, warnings: &mut Vec<String>) -> (Option<ChunkMap>, Vec<String>) {
+    fn finish(self, mut warnings: Vec<String>) -> (Option<ChunkMap>, Vec<String>) {
         if !self.unreadable.is_empty() {
             let mut listed = self.unreadable.join(", ");
             if listed.len() > MAX_NAMED_FILES {
