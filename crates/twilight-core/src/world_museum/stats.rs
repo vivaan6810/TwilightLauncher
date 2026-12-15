@@ -77,7 +77,10 @@ pub(super) fn backup_stats(archive: &mut ZipArchive<File>) -> (Option<WorldStats
         let Ok(entry) = archive.by_index(index) else {
             continue;
         };
-        let name = entry.name().replace('\\', "/");
+        let Ok(name) = entry.name() else {
+            continue;
+        };
+        let name = name.replace('\\', "/");
         if let Some(rest) = name.strip_prefix("stats/") {
             if is_stats_name(rest) {
                 names.push(name);
