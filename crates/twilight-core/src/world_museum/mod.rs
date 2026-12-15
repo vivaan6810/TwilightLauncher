@@ -560,7 +560,8 @@ mod tests {
         let region = dir.join("region");
         std::fs::create_dir_all(&region).unwrap();
         let mut header = vec![0u8; 4096];
-        header[2] = 1;
+        header[2] = 2;
+        header[3] = 1;
         std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
 
         let facts = world_facts(&paths, "p1", "Harbour").unwrap();
@@ -583,8 +584,10 @@ mod tests {
         let region = dir.join("region");
         std::fs::create_dir_all(&region).unwrap();
         let mut header = vec![0u8; 4096];
-        header[2] = 1;
-        header[6] = 1;
+        header[2] = 2;
+        header[3] = 1;
+        header[6] = 2;
+        header[7] = 1;
         std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
         let save = crate::snapshots::save(&paths, "p1", "Played", "Harbour").unwrap();
 

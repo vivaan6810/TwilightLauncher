@@ -28,14 +28,23 @@ export interface MuseumRegionCell {
   chunks: number;
 }
 
-/** Where a world has generated chunks, read from region headers only. */
-export interface MuseumChunkMap {
+/** Where one dimension of a world has generated chunks. */
+export interface MuseumDimensionMap {
+  /** The folder the regions came from: `region`, `DIM-1/region`, … */
+  source: string;
   regions: MuseumRegionCell[];
   chunks: number;
   min_chunk_x: number;
   max_chunk_x: number;
   min_chunk_z: number;
   max_chunk_z: number;
+}
+
+/** Every dimension a world has generated chunks in. */
+export interface MuseumChunkMap {
+  dimensions: MuseumDimensionMap[];
+  chunks: number;
+  regions: number;
 }
 
 /** Totals from `stats/<player>.json`; every total is null when not recorded. */

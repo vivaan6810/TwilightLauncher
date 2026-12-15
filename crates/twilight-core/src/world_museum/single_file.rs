@@ -20,32 +20,30 @@ pub(super) enum Picked {
 }
 
 /// Pick the single `<player>.json` in `folder`, if the folder offers exactly one.
-pub(super) fn pick(folder: &Path, warnings: &mut Vec<String>) -> Picked {
+pub(super) fn pick(folder: &Path) -> Picked {
     match folder.symlink_metadata() {
-        Ok(meta) if meta.is_symlink() => {
+        Ok(meta) if meta.is_symlink() => return Picked::Unreadable(linked(folder)),
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
             return Picked::Unreadable(format!(
-                "The {} folder is a link, so it is not read.",
-                name_of(folder)
+                "{} is not a folder, so nothing is read from it.",
+                folder.display()
             ))
         }
-        Ok(meta) if meta.is_dir() => {}
-        _ => return Picked::Absent,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Picked::Absent,
+        Err(error) => return Picked::Unreadable(unreadable(folder, &error.to_string())),
     }
     // The world folder itself is canonical, so a folder that resolves elsewhere
     // is a link even when the entry above does not look like one.
     match folder.canonicalize() {
         Ok(resolved) if resolved == folder => {}
-        Ok(_) => {
-            return Picked::Unreadable(format!(
-                "The {} folder is a link, so it is not read.",
-                name_of(folder)
-            ))
-        }
-        Err(_) => return Picked::Absent,
+        Ok(_) => return Picked::Unreadable(linked(folder)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Picked::Absent,
+        Err(error) => return Picked::Unreadable(unreadable(folder, &error.to_string())),
     }
     let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
-        Err(error) => return Picked::Unreadable(format!("{} could not be listed ({error}).", name_of(folder))),
+        Err(error) => return Picked::Unreadable(unreadable(folder, &error.to_string())),
     };
     // Only zero, one, or more than one matters, so stop at the second file
     // instead of holding every path a folder could contain.
@@ -54,13 +52,9 @@ pub(super) fn pick(folder: &Path, warnings: &mut Vec<String>) -> Picked {
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
-            Err(error) => {
-                warnings.push(format!(
-                    "Part of the {} folder could not be read ({error}).",
-                    name_of(folder)
-                ));
-                continue;
-            }
+            // An entry that cannot be read could have been another player's
+            // file, so nothing is offered rather than a maybe-single one.
+            Err(error) => return Picked::Unreadable(unreadable(folder, &error.to_string())),
         };
         let file_name = entry.file_name();
         let Some(file_name) = file_name.to_str() else {
@@ -87,6 +81,14 @@ pub(super) fn pick(folder: &Path, warnings: &mut Vec<String>) -> Picked {
         }
         None => Picked::Absent,
     }
+}
+
+fn linked(folder: &Path) -> String {
+    format!("{} is a link, so nothing is read from it.", folder.display())
+}
+
+fn unreadable(folder: &Path, reason: &str) -> String {
+    format!("{} could not be read ({reason}).", folder.display())
 }
 
 /// Only `<player>.json` at the top of the folder is a player file.

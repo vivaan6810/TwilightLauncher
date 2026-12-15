@@ -62,7 +62,7 @@ pub struct WorldStats {
 /// Statistics for a world in a profile's save folder, plus any warnings.
 pub(super) fn world_stats(dir: &Path) -> (Option<WorldStats>, Vec<String>) {
     let mut warnings = Vec::new();
-    match single_file::pick(&dir.join("stats"), &mut warnings) {
+    match single_file::pick(&dir.join("stats")) {
         Picked::Absent => (None, warnings),
         Picked::Unreadable(message) => {
             warnings.push(message);
@@ -88,11 +88,13 @@ pub(super) fn world_stats(dir: &Path) -> (Option<WorldStats>, Vec<String>) {
 pub(super) fn backup_stats(archive: &mut ZipArchive<File>) -> (Option<WorldStats>, Vec<String>) {
     let mut names = Vec::new();
     let mut warnings = Vec::new();
+    let mut incomplete = false;
     for index in 0..archive.len() {
         let entry = match archive.by_index(index) {
             Ok(entry) => entry,
             Err(error) => {
                 warnings.push(format!("Part of the backup could not be read ({error})."));
+                incomplete = true;
                 continue;
             }
         };
@@ -105,6 +107,10 @@ pub(super) fn backup_stats(archive: &mut ZipArchive<File>) -> (Option<WorldStats
                 names.push(name);
             }
         }
+    }
+    if incomplete {
+        // An unreadable entry could have been another player's file.
+        return (None, warnings);
     }
     if names.len() > 1 {
         warnings.push(

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../../types/launcher";
 import type { ProfileWorld, WorldSave } from "../../lib/bridge";
 import { LauncherBridge } from "../../lib/bridge";
-import type { MuseumChunkMap, MuseumStatEntry, MuseumWorldFacts } from "../../types/worldMuseum";
+import type { MuseumChunkMap, MuseumDimensionMap, MuseumStatEntry, MuseumWorldFacts } from "../../types/worldMuseum";
 import { RepoIcon } from "../RepoIcon";
 
 /** The two ways into the museum: a profile's Java world, or a Java backup. */
@@ -65,10 +65,20 @@ function Fact({ label, value }: { label: string; value: string }) {
 const MAP_CELL = 9;
 /** Beyond this many regions on one edge the grid stops being a map. */
 const MAP_LIMIT = 64;
+/** How many dimensions get a drawn grid before only their totals are listed. */
+const MAP_DIMENSIONS = 4;
 
-function ChunkMapView({ map }: { map: MuseumChunkMap }) {
-  const xs = map.regions.map(cell => cell.x);
-  const zs = map.regions.map(cell => cell.z);
+/** The folder name in the world as the dimension players know it. */
+export function formatDimension(source: string): string {
+  if (source === "region") return "Overworld";
+  if (source === "DIM-1/region") return "Nether";
+  if (source === "DIM1/region") return "The End";
+  return source;
+}
+
+function DimensionGrid({ dimension }: { dimension: MuseumDimensionMap }) {
+  const xs = dimension.regions.map(cell => cell.x);
+  const zs = dimension.regions.map(cell => cell.z);
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs);
   const minZ = Math.min(...zs);
@@ -76,15 +86,15 @@ function ChunkMapView({ map }: { map: MuseumChunkMap }) {
   const wide = maxX - minX + 1;
   const high = maxZ - minZ + 1;
   const drawn = wide <= MAP_LIMIT && high <= MAP_LIMIT;
-  const chunksAt = new Map(map.regions.map(cell => [`${cell.x},${cell.z}`, cell.chunks]));
+  const chunksAt = new Map(dimension.regions.map(cell => [`${cell.x},${cell.z}`, cell.chunks]));
   return (
-    <section className="min-w-0 space-y-2">
-      <h2 className="text-xs text-muted">Chunk map</h2>
+    <section className="min-w-0 space-y-1">
+      <h3 className="text-xs text-muted">{formatDimension(dimension.source)}</h3>
       {drawn
         ? <div className="overflow-x-auto">
           <div
             role="img"
-            aria-label={`Chunk map: ${formatCount(map.regions.length)} regions, ${formatCount(map.chunks)} generated chunks`}
+            aria-label={`${formatDimension(dimension.source)} chunk map: ${formatCount(dimension.regions.length)} regions, ${formatCount(dimension.chunks)} generated chunks`}
             className="grid gap-px"
             style={{ gridTemplateColumns: `repeat(${wide}, ${MAP_CELL}px)` }}>
             {Array.from({ length: wide * high }, (_, index) => {
@@ -97,10 +107,25 @@ function ChunkMapView({ map }: { map: MuseumChunkMap }) {
             })}
           </div>
         </div>
-        : <p className="text-xs text-muted">This world covers {formatCount(wide)} × {formatCount(high)} regions, which is too wide to draw here.</p>}
+        : <p className="text-xs text-muted">Covers {formatCount(wide)} × {formatCount(high)} regions, too wide to draw here.</p>}
       <p className="text-xs text-muted">
-        {formatCount(map.chunks)} generated chunks in {formatCount(map.regions.length)} regions. Each square is a region of
-        32 × 32 chunks, darker where more of them were written; Twilight reads the region headers, not the blocks inside.
+        {formatCount(dimension.chunks)} chunks in {formatCount(dimension.regions.length)} regions.
+      </p>
+    </section>
+  );
+}
+
+function ChunkMapView({ map }: { map: MuseumChunkMap }) {
+  return (
+    <section className="min-w-0 space-y-3">
+      <h2 className="text-xs text-muted">Chunk map</h2>
+      {map.dimensions.slice(0, MAP_DIMENSIONS).map(dimension =>
+        <DimensionGrid key={dimension.source} dimension={dimension} />)}
+      <p className="text-xs text-muted">
+        {formatCount(map.chunks)} generated chunks in {formatCount(map.regions)} regions across
+        {" "}{formatCount(map.dimensions.length)} {map.dimensions.length === 1 ? "dimension" : "dimensions"}.
+        Each square is a region of 32 × 32 chunks, darker where more of them were written; Twilight reads
+        the region headers, not the blocks inside.
       </p>
     </section>
   );
