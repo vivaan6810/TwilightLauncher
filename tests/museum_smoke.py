@@ -51,6 +51,11 @@ with sync_playwright() as p:
     expect(museum).not_to_contain_text("Spawn point")
     expect(museum).not_to_contain_text("Game mode")
     expect(museum).not_to_contain_text("Invalid Date")
+    # Player statistics are read from the world's stats file, which the preview
+    # does not have either.
+    expect(museum).not_to_contain_text("Play time")
+    expect(museum).not_to_contain_text("Blocks mined")
+    expect(museum).not_to_contain_text("Statistics read from")
     page.keyboard.press("Escape")
     expect(museum).to_have_count(0)
     expect(page.get_by_role("button", name="Old Harbour", exact=True)).to_be_focused()

@@ -17,6 +17,31 @@ export function formatRecordedDate(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "Not recorded" : date.toLocaleString();
 }
 
+/** Whole number with thousands separators, the same in every locale. */
+export function formatCount(value: number): string {
+  return String(Math.trunc(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/** Ticks at 20 to the second, as a compact duration. */
+export function formatPlayTime(ticks: number): string {
+  const minutes = Math.floor(ticks / 1200);
+  if (minutes < 1) return "Less than a minute";
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const rest = minutes % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return rest > 0 ? `${hours}h ${rest}m` : `${hours}h`;
+  return `${rest}m`;
+}
+
+/** Centimetres as metres, or kilometres once the walk passes a kilometre. */
+export function formatDistance(centimetres: number): string {
+  const metres = Math.floor(centimetres / 100);
+  if (metres < 1000) return `${formatCount(metres)} m`;
+  const kilometres = (metres / 1000).toFixed(1).replace(/\.0$/, "");
+  return `${kilometres} km`;
+}
+
 const button = "inline-flex min-h-11 items-center gap-2 rounded-xl bg-elevated px-3 py-2 text-xs sm:min-h-9";
 
 function Fact({ label, value }: { label: string; value: string }) {
@@ -90,11 +115,24 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       factsList.push({ label: "Hardcore", value: "On" });
     }
     if (facts.spawn) factsList.push({ label: "Spawn point", value: `${facts.spawn.x}, ${facts.spawn.y}, ${facts.spawn.z}` });
+    const stats = facts.stats;
+    if (stats) {
+      // Only what the file records: a missing total is left out, not shown as zero.
+      if (stats.play_ticks !== null) factsList.push({ label: "Play time", value: formatPlayTime(stats.play_ticks) });
+      if (stats.deaths !== null) factsList.push({ label: "Deaths", value: formatCount(stats.deaths) });
+      if (stats.walk_centimetres !== null) factsList.push({ label: "Distance walked", value: formatDistance(stats.walk_centimetres) });
+      if (stats.blocks_mined !== null) factsList.push({ label: "Blocks mined", value: formatCount(stats.blocks_mined) });
+      if (stats.mobs_killed !== null) factsList.push({ label: "Mobs killed", value: formatCount(stats.mobs_killed) });
+      if (stats.jumps !== null) factsList.push({ label: "Jumps", value: formatCount(stats.jumps) });
+    }
   }
   const readFrom = facts
     ? facts.recovered
       ? `Read from the older ${facts.read_from} copy in ${container}.`
       : `Read from ${facts.read_from} in ${container}.`
+    : "";
+  const statsFrom = facts?.stats
+    ? `Statistics read from ${facts.stats.read_from} in ${container}.`
     : "";
   const icon = (entry.kind === "world" ? entry.world.icon : null) ?? facts?.icon ?? null;
 
@@ -121,6 +159,7 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       {factsLoading && <p className="text-xs text-muted">Reading the level data…</p>}
       {factsError && <p role="alert" className="break-words text-xs text-red-400">{factsError}</p>}
       {readFrom && <p className="text-xs text-muted">{readFrom}</p>}
+      {statsFrom && <p className="text-xs text-muted">{statsFrom}</p>}
       {facts?.warnings.map(warning => <p key={warning} role="status" className="break-words text-xs text-amber-400">{warning}</p>)}
       <p className="text-xs text-muted">
         Twilight reads this world without changing it. The save files stay exactly where Minecraft keeps them.
