@@ -120,13 +120,15 @@ pub(super) fn sample(dir: &Path) -> (Option<SurfaceWindow>, Vec<String>) {
             }
         }
     }
+    // No coloured chunk at all means no surface window, and then a warning about
+    // gaps in it would describe something the museum does not show.
+    if cells.is_empty() {
+        return (None, Vec::new());
+    }
     if skipped > 0 {
         warnings.push(format!(
             "{skipped} chunks could not be coloured, so the surface window has gaps."
         ));
-    }
-    if cells.is_empty() {
-        return (None, warnings);
     }
     let min_chunk_x = cells.iter().map(|cell| cell.x).min().unwrap_or(0);
     let max_chunk_x = cells.iter().map(|cell| cell.x).max().unwrap_or(0);
@@ -521,6 +523,22 @@ mod tests {
         assert_eq!(window.cells.len(), 1);
         assert_eq!((window.cells[0].x, window.cells[0].z), (0, 0));
         assert_eq!(window.cells[0].color, "#6f6f72");
+    }
+
+    #[test]
+    fn a_region_without_readable_chunks_warns_about_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let region = temp.path().join("region");
+        std::fs::create_dir(&region).unwrap();
+        // An entry that claims a chunk the file does not contain.
+        let mut header = vec![0u8; SECTOR as usize];
+        header[2] = 2;
+        header[3] = 1;
+        std::fs::write(region.join("r.0.0.mca"), &header).unwrap();
+
+        let (window, warnings) = sample(temp.path());
+        assert!(window.is_none());
+        assert!(warnings.is_empty());
     }
 
     #[test]
