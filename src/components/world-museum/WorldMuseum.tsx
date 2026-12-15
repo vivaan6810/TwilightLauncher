@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../../types/launcher";
 import type { ProfileWorld, WorldSave } from "../../lib/bridge";
 import { LauncherBridge } from "../../lib/bridge";
-import type { MuseumStatEntry, MuseumWorldFacts } from "../../types/worldMuseum";
+import type { MuseumChunkMap, MuseumStatEntry, MuseumWorldFacts } from "../../types/worldMuseum";
 import { RepoIcon } from "../RepoIcon";
 
 /** The two ways into the museum: a profile's Java world, or a Java backup. */
@@ -59,6 +59,50 @@ function Fact({ label, value }: { label: string; value: string }) {
       <dt className="text-xs text-muted">{label}</dt>
       <dd className="break-words text-sm">{value}</dd>
     </div>
+  );
+}
+
+const MAP_CELL = 9;
+/** Beyond this many regions on one edge the grid stops being a map. */
+const MAP_LIMIT = 64;
+
+function ChunkMapView({ map }: { map: MuseumChunkMap }) {
+  const xs = map.regions.map(cell => cell.x);
+  const zs = map.regions.map(cell => cell.z);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const wide = maxX - minX + 1;
+  const high = maxZ - minZ + 1;
+  const drawn = wide <= MAP_LIMIT && high <= MAP_LIMIT;
+  const chunksAt = new Map(map.regions.map(cell => [`${cell.x},${cell.z}`, cell.chunks]));
+  return (
+    <section className="min-w-0 space-y-2">
+      <h2 className="text-xs text-muted">Chunk map</h2>
+      {drawn
+        ? <div className="overflow-x-auto">
+          <div
+            role="img"
+            aria-label={`Chunk map: ${formatCount(map.regions.length)} regions, ${formatCount(map.chunks)} generated chunks`}
+            className="grid gap-px"
+            style={{ gridTemplateColumns: `repeat(${wide}, ${MAP_CELL}px)` }}>
+            {Array.from({ length: wide * high }, (_, index) => {
+              const x = minX + (index % wide);
+              const z = minZ + Math.floor(index / wide);
+              const chunks = chunksAt.get(`${x},${z}`) ?? 0;
+              return <span key={index}
+                className={chunks > 0 ? "rounded-[1px] bg-accent" : "rounded-[1px] bg-elevated"}
+                style={chunks > 0 ? { height: MAP_CELL, opacity: 0.2 + 0.8 * (chunks / 1024) } : { height: MAP_CELL }} />;
+            })}
+          </div>
+        </div>
+        : <p className="text-xs text-muted">This world covers {formatCount(wide)} × {formatCount(high)} regions, which is too wide to draw here.</p>}
+      <p className="text-xs text-muted">
+        {formatCount(map.chunks)} generated chunks in {formatCount(map.regions.length)} regions. Each square is a region of
+        32 × 32 chunks, darker where more of them were written; Twilight reads the region headers, not the blocks inside.
+      </p>
+    </section>
   );
 }
 
@@ -140,6 +184,12 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       factsList.push({ label: "Hardcore", value: "On" });
     }
     if (facts.spawn) factsList.push({ label: "Spawn point", value: `${facts.spawn.x}, ${facts.spawn.y}, ${facts.spawn.z}` });
+    if (facts.advancements) {
+      factsList.push({
+        label: "Advancements",
+        value: `${formatCount(facts.advancements.completed)} of ${formatCount(facts.advancements.recorded)} recorded`,
+      });
+    }
     const stats = facts.stats;
     if (stats) {
       // Only what the file records: a missing total is left out, not shown as zero.
@@ -158,6 +208,9 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
     : "";
   const statsFrom = facts?.stats
     ? `Statistics read from ${facts.stats.read_from} in ${container}.`
+    : "";
+  const advancementsFrom = facts?.advancements
+    ? `Advancements read from ${facts.advancements.read_from} in ${container}.`
     : "";
   const icon = (entry.kind === "world" ? entry.world.icon : null) ?? facts?.icon ?? null;
 
@@ -190,6 +243,8 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
       {factsError && <p role="alert" className="break-words text-xs text-red-400">{factsError}</p>}
       {readFrom && <p className="text-xs text-muted">{readFrom}</p>}
       {statsFrom && <p className="text-xs text-muted">{statsFrom}</p>}
+      {advancementsFrom && <p className="text-xs text-muted">{advancementsFrom}</p>}
+      {facts?.chunks && <ChunkMapView map={facts.chunks} />}
       {facts?.warnings.map(warning => <p key={warning} role="status" className="break-words text-xs text-amber-400">{warning}</p>)}
       <p className="text-xs text-muted">
         Twilight reads this world without changing it. The save files stay exactly where Minecraft keeps them.
