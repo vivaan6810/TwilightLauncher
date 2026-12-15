@@ -10,6 +10,16 @@ const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated p
 // A world row body opens the museum; the row's own buttons keep working as before.
 const rowBody = "flex min-w-0 flex-1 basis-32 items-center gap-3 rounded-xl text-left hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent";
 
+// The list is unmounted while the museum is open, so the row that opened it is a
+// new element afterwards: look it up again instead of focusing a detached node.
+function focusMuseumRow(key: string) {
+  requestAnimationFrame(() => {
+    const row = Array.from(document.querySelectorAll<HTMLElement>("[data-museum-row]"))
+      .find(node => node.dataset.museumRow === key);
+    row?.focus();
+  });
+}
+
 export function ProfileWorlds({ profile, running, openSaves }: { profile: Profile; running: boolean; openSaves: () => void }) {
   const [worlds, setWorlds] = useState<ProfileWorld[]>([]);
   const [ready, setReady] = useState(false);
@@ -19,17 +29,17 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
   const [pending, setPending] = useState<string | null>(null);
   const [backup, setBackup] = useState(true);
   const [museum, setMuseum] = useState<ProfileWorld | null>(null);
-  const museumTrigger = useRef<HTMLElement | null>(null);
+  const museumKey = useRef("");
   const locked = busy || running || !ready;
   // Rust Edition worlds are not Minecraft Java saves, so the museum stays closed for them.
   const museumAvailable = !profile.horizon;
   function openMuseum(world: ProfileWorld) {
-    museumTrigger.current = document.activeElement as HTMLElement | null;
+    museumKey.current = world.name;
     setMuseum(world);
   }
   function closeMuseum() {
     setMuseum(null);
-    requestAnimationFrame(() => museumTrigger.current?.focus());
+    focusMuseumRow(museumKey.current);
   }
   useEffect(() => {
     let active = true;
@@ -112,12 +122,13 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
               {world.icon ? <img className="size-12 shrink-0 rounded-lg object-cover" src={world.icon} alt="" />
                 : <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
               <span className="min-w-0 flex-1 basis-32">
-                <h3 className="break-all text-sm font-medium">{world.name}</h3>
+                <span className="block break-all text-sm font-medium">{world.name}</span>
                 {world.modified_at && <span className="mt-1 block text-xs text-muted">Modified {new Date(world.modified_at).toLocaleString()}</span>}
               </span>
             </>;
             return museumAvailable
-              ? <button type="button" className={rowBody} aria-label={"Open " + world.name + " in the World Museum"}
+              ? <button type="button" className={rowBody} data-museum-row={world.name}
+                  aria-label={"Open " + world.name + " in the World Museum"}
                   onClick={() => openMuseum(world)}>{body}</button>
               : <div className={rowBody}>{body}</div>;
           })()}
@@ -157,7 +168,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState<WorldSave | null>(null);
   const [museum, setMuseum] = useState<WorldSave | null>(null);
-  const museumTrigger = useRef<HTMLElement | null>(null);
+  const museumKey = useRef("");
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     let active = true;
@@ -198,7 +209,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   }
   if (museum) return <WorldMuseum entry={{ kind: "backup", save: museum }} onBack={() => {
     setMuseum(null);
-    requestAnimationFrame(() => museumTrigger.current?.focus());
+    focusMuseumRow(museumKey.current);
   }} />;
   return <section className="max-w-3xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="launcher-heading text-3xl">Saves</h1>
@@ -213,9 +224,9 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
     {!!saves.length && <p className="text-xs text-muted">Open a backup to see it in the World Museum.</p>}
     {saves.map(save => <article key={save.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
       <button type="button" onClick={() => {
-        museumTrigger.current = document.activeElement as HTMLElement | null;
+        museumKey.current = save.id;
         setMuseum(save);
-      }} aria-label={"Open " + save.world + " in the World Museum"}
+      }} data-museum-row={save.id} aria-label={"Open " + save.world + " in the World Museum"}
         className="min-w-0 max-w-full flex-1 space-y-1 break-words rounded-xl text-left hover:bg-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
         <h2 className="font-medium">{save.world}</h2><p className="text-xs text-muted">{save.profile} · {new Date(save.created_at).toLocaleString()}</p>
         {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}
