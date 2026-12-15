@@ -816,6 +816,7 @@ mod tests {
             max_chunk_x: 0,
             min_chunk_z: 0,
             max_chunk_z: 0,
+            markers: Vec::new(),
         };
         tiles::store(
             &paths,

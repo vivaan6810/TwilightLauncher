@@ -1,4 +1,13 @@
 {
+  "1.5.8": {
+    "added": [
+      "Markers on the surface window: the spawn point, where the player was standing, and the structures the world recorded in the sampled chunks."
+    ],
+    "changed": [
+      "Markers are listed with their coordinates, and drawn on the map only when their chunk is inside the coloured window."
+    ],
+    "removed": []
+  },
   "1.5.7": {
     "added": [
       "The coloured surface appears for backups as well as instance worlds, read from the same region files inside the ZIP.",
