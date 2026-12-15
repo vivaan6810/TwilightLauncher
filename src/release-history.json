@@ -1,4 +1,13 @@
 {
+  "1.5.6": {
+    "added": [
+      "The chunk map shows the real surface: a window of chunks coloured from the top block of every column, read from the world's own block data."
+    ],
+    "changed": [
+      "The surface window says how many of the available chunks it coloured, and counts any it could not read in a warning instead of leaving a silent gap."
+    ],
+    "removed": []
+  },
   "1.5.5": {
     "added": [
       "The World Museum shows how many of a world's recorded advancements are completed, and names the file those flags came from.",
