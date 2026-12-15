@@ -455,7 +455,8 @@ mod tests {
         assert_eq!(map.dimensions.len(), 2);
         assert_eq!(map.dimensions[0].source, "region");
         assert_eq!(map.dimensions[1].source, "DIM-1/region");
-        assert_eq!(map.chunks, 4);
+        assert_eq!(map.dimensions[0].chunks, 2);
+        assert_eq!(map.chunks, 3);
         assert_eq!(map.regions, 2);
         assert_eq!(map.dimensions[1].min_chunk_x, 5);
         assert!(warnings.is_empty());
