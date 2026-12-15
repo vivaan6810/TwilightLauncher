@@ -2,6 +2,15 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.5.0
+
+- New `src/components/world-museum/WorldMuseum.tsx` renders one world read-only: name, icon when the save has one, source (`Instance world · <profile>` or `Backup · <profile>`), the recorded date, and the edition for instance worlds only — a backup's ZIP metadata does not record which edition produced it, so no edition is claimed for a backup. It focuses `Back` on open, closes on `Escape`, and hands focus back to the row that opened it.
+- Exactly two entry points, no new button or screen: the row body of a Java world in an instance's Worlds tab (`ProfileWorlds`) and the row body of a backup in `SavesView`. Row actions (Save/Delete/Restore) are unchanged siblings of that body.
+- Rust Edition profiles (`profile.horizon`) keep a plain, non-clickable row: the museum is Minecraft Java only.
+- `MuseumPlaceholder` and both “Coming soon” rows were deleted.
+- `tests/museum_smoke.py` drives both entry points, the Back/Escape behaviour and focus return in the preview build, and runs in the Linux CI job.
+- Not in this release, on purpose: backup icons and world metadata read from `level.dat` (bounded NBT arrives in 1.5.1), statistics, advancements, map and timeline. Nothing is fabricated to fill those panels.
+
 ## 1.4.9
 
 - `HorizonPanel` tags each run with a token and tracks in-flight work, so a setup check started by a tab switch can no longer clear the busy state or overwrite the result of an install that is still queued. The setup check also skips while an operation is running.

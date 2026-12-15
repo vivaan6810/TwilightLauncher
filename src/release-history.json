@@ -1,4 +1,14 @@
 {
+  "1.5.0": {
+    "added": [
+      "World Museum opens from a Java world's row in an instance's Worlds tab, or from a backup row in Saves, and shows the world's own name, its icon when the save has one, the instance or backup it came from, the recorded date, and the edition for instance worlds.",
+      "Back or Escape returns to the list you came from, with your place in it kept."
+    ],
+    "changed": [
+      "The two World Museum “Coming soon” rows are gone; the museum now opens from the worlds and backups themselves."
+    ],
+    "removed": []
+  },
   "1.4.9": {
     "added": [],
     "changed": [
