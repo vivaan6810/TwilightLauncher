@@ -143,8 +143,11 @@ with sync_playwright() as p:
     def click(label):
         page.get_by_role("button", name=label, exact=True).click()
     click("Worlds")
-    expect(page.get_by_text("World Museum", exact=True)).to_be_visible()
-    expect(page.get_by_text("Coming soon", exact=True)).to_be_visible()
+    # The placeholder is gone: the world row body is the museum entry point, and
+    # only real saves (with level.dat, not a directory named level.dat) get one.
+    expect(page.get_by_role("button", name="Open Island in the World Museum", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Open Notes in the World Museum", exact=True)).to_have_count(0)
+    expect(page.get_by_text("Coming soon", exact=True)).to_have_count(0)
     expect(page.get_by_role("button", name="Save Island", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Delete Notes")).to_have_count(0)
     click("Save Island")
@@ -159,8 +162,8 @@ with sync_playwright() as p:
     click("Save all worlds")
     expect(page.get_by_text("Island 2 is in Saves.")).to_be_visible()
     click("Open Saves")
-    expect(page.get_by_text("World Museum", exact=True)).to_be_visible()
-    expect(page.get_by_text("Coming soon", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Open Island in the World Museum", exact=True).first).to_be_visible()
+    expect(page.get_by_text("Coming soon", exact=True)).to_have_count(0)
     expect(page.get_by_role("heading", name="Island", exact=True)).to_have_count(2)
     page.get_by_label("Restore into").select_option("Fresh")
     assert page.evaluate("""!document.body.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))""")
