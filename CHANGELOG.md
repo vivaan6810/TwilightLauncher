@@ -2,6 +2,27 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.8
+
+`resolve_inside_profile` answered two questions wrongly: whether a path stays inside the profile, and whether a lookup may create things.
+
+- **Containment was lexical.** The function joined the profile root and the user's relative path, popped `..` textually, and checked `starts_with`. A symlink inside the profile defeated it completely: `mods/link -> /etc` made `mods/link/passwd` pass the check, and the caller then read, wrote or deleted `/etc/passwd` through the link. Some read paths had grown their own `canonicalize() == path` checks to defend themselves (`read_profile_text_file`, `config_write_text`); the writers had not.
+  - Containment is now decided on real paths. `..` is still refused lexically first, because a path that climbs must be refused whatever the filesystem would do with it. Then `deepest_existing` walks up to the deepest part of the path that exists, that part is canonicalized, and it must sit inside the canonical profile; the part that does not exist yet is appended to it.
+  - `deepest_existing` uses `symlink_metadata`, not `exists`: a broken link *is* there as a link, and treating it as absent would hand back a path that a write follows to a target outside the profile. A link that cannot be resolved is refused rather than guessed at.
+  - A link that stays inside the profile is still usable, which is the case the old code also allowed and this keeps.
+- **A lookup created the layout.** The function started with `ensure_profile_layout(profile_id)?.canonicalize()`, which creates `mods`, `config`, `resourcepacks`, `shaderpacks`, `saves`, `screenshots`, `datapacks_global` and `logs` — eight `mkdir` calls — before answering a question that is usually a read. Listing a directory created the directory tree being listed.
+  - `resolve_inside_profile` now creates nothing. Every writer already calls `create_dir_all` on the result (`create_profile_subfolder`, `write_uploaded_bytes_into_profile`, `extract_archive_inside_profile`, `rename_or_move_profile_entry`, the pack installer), so nothing was relying on it.
+  - `list_profile_directory` drops its own `ensure_profile_layout` call and returns an empty list for a profile that does not exist yet; `delete_profile_entry` compares against `real_profile_dir` instead of creating the layout in order to delete from it.
+  - New `real_profile_dir` is the read-only counterpart of `ensure_profile_layout`: canonical path, created nothing.
+- **Answered in review, before merge.** Sourcery's sharper note was that a resolver which follows links changes what *deleting* and *renaming* mean: returning the referent made `delete_profile_entry` delete the directory a link pointed at, and `rename_or_move_profile_entry` move it. The two needs are different, so there are now two resolvers.
+  - `resolve_entry_inside_profile` joins lexically through the shared `join_without_climbing` and returns the entry, link and all. Deleting and renaming use it, which is also the safer direction: nothing is followed, so nothing outside can be touched.
+  - `delete_profile_entry` asks `symlink_metadata` what the entry is. `is_dir()` follows the link, so a link to a folder used to be answered with `remove_dir_all` and failed; a link is a file for removal purposes.
+  - Its root guard compares two lexical paths, so it no longer depends on the profile existing to be checked at all.
+  - `list_profile_directory` treats only `NotFound` as an empty listing; a permission error is now an error instead of an empty folder.
+  - The "creates nothing" test checks all eight layout folders, not four.
+  - Three notes are declined and recorded rather than silently dropped: a profile folder that is itself a link (the profile simply lives where the link points), path swaps between check and use (a real TOCTOU class that needs `openat`-style plumbing, not a string check), and the first config write into a profile that does not exist yet — unchanged by this PR, and only reachable for a profile that is already being edited.
+- **Tests.** `resolving_a_path_inside_a_profile_creates_nothing` asserts the resolved path and that none of the eight folders appeared, and that a profile which does not exist resolves without being created. `a_link_inside_a_profile_cannot_lead_out_of_it` builds a link out of the profile and asserts both the link itself and a path through it are refused, while a link that points inside the profile still resolves.
+
 ## 1.6.7
 
 A latent failure in the playtime session: one panic in the wrong place and the session was gone.

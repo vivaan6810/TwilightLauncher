@@ -4,6 +4,21 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## Shipped
 
+- **1.6.7 launch lock hygiene** — the playtime session stops dying with the panic that poisoned it.
+
+  What was wrong, and what it does now:
+
+  1. **Three `lock().unwrap()` calls and one silent `let Ok(..) else`** in `launch.rs` meant a poisoned mutex took the session with it: no checkpoints, no final write, no named world, and no exit status returning to the launcher.
+  2. **`lock_activity` recovers the guard** and carries on, saying once that a session lost the log lines that panicked. Recovering loses nothing that the panic did not already take.
+
+- **1.6.6 silent failures** — two reads that failed and were answered with "empty" as if nothing had ever been there.
+
+  What was wrong, and what it does now:
+
+  1. **`state.json`.** An unreadable file was backed up, replaced with defaults, and never mentioned: no profiles, no accounts, default settings, no explanation. The backup's name now reaches the window as a persistent notification with its full path, taken once per launch through `take_state_recovery`.
+  2. **`InstanceLibrary`.** `catch { return {}; }` on the layout and the undo history meant the next write stored emptiness over the user's data. The unreadable text is copied to `<key>.unreadable.<timestamp>` first, and the view says what happened.
+  3. **Cover.** A Rust test names the backup and proves the second load is quiet; the library smoke test corrupts the layout, reloads, and asserts both the message and the kept copy.
+
 - **1.6.5 dead code** — six things nothing called, deleted, and one smoke test taught to notice a button it was blind to.
 
   What went, and why it was nobody's:
@@ -49,25 +64,17 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## In review
 
-- **1.6.7 launch lock hygiene** — the playtime session stops dying with the panic that poisoned it.
+- **1.6.8 the path resolver** — containment decided on real paths, and lookups that stop creating the thing they look at.
 
   What was wrong, and what it does now:
 
-  1. **Three `lock().unwrap()` calls and one silent `let Ok(..) else`** in `launch.rs` meant a poisoned mutex took the session with it: no checkpoints, no final write, no named world, and no exit status returning to the launcher.
-  2. **`lock_activity` recovers the guard** and carries on, saying once that a session lost the log lines that panicked. Recovering loses nothing that the panic did not already take.
-
-- **1.6.6 silent failures** — two reads that failed and were answered with "empty" as if nothing had ever been there.
-
-  What was wrong, and what it does now:
-
-  1. **`state.json`.** An unreadable file was backed up, replaced with defaults, and never mentioned: no profiles, no accounts, default settings, no explanation. The backup's name now reaches the window as a persistent notification with its full path, taken once per launch through `take_state_recovery`.
-  2. **`InstanceLibrary`.** `catch { return {}; }` on the layout and the undo history meant the next write stored emptiness over the user's data. The unreadable text is copied to `<key>.unreadable.<timestamp>` first, and the view says what happened.
-  3. **Cover.** A Rust test names the backup and proves the second load is quiet; the library smoke test corrupts the layout, reloads, and asserts both the message and the kept copy.
+  1. **A symlink beat the check.** `mods/link -> /etc` made `mods/link/passwd` pass a string comparison, so a caller read, wrote or deleted outside the profile. The deepest existing part of the path is now canonicalized and must sit inside the canonical profile, and `..` is still refused lexically first.
+  2. **A broken link is refused, not skipped.** `symlink_metadata` decides what exists, because a write through a broken link creates its target wherever the link points.
+  3. **A lookup created eight folders.** `ensure_profile_layout` ran on every resolution, so listing a directory built the tree being listed. Resolution creates nothing now, and `real_profile_dir` is the read-only counterpart.
 
 ## Queued
 
-- **1.6.8 the path resolver** — `resolve_inside_profile` checks containment lexically and calls `ensure_profile_layout(..).canonicalize()` on every resolution, which creates eight directories to answer a read-only question and lets a symlink inside a profile point outside it. Canonicalise once, compare real paths, and stop creating directories to look something up.
-- **1.6.9 a whole-codebase scan and quiet anims** — every file read again for bugs rather than the ones this ladder already named, plus the small motion work that makes the launcher feel quicker without moving anything that carries information.
+- **1.6.9 a whole-codebase scan and quiet anims** — every file read again for bugs rather than the ones this ladder already named, plus the small motion work that makes the launcher feel quicker without moving anything that carries information. Known first item: `extract_archive_inside_profile` writes through a link that already exists inside the destination (found by review on 1.6.8), and `resolve_inside_profile` cannot close the check-then-use gap on its own — that needs per-component checks like `config_write_text` already does.
 - **1.7.0 the command palette, audited** — `Ctrl + K` gets the same treatment the Worlds tab got: keyboard traps, focus return, stale results, and the states it never drew.
 - **the world map, on `conic-worldmap`** (ships between 1.7.0 and 1.8.0) — right-clicking a world row in Worlds opens that world in a map: wheel zoom, drag pan, and the block coordinates under the cursor, as the museum's map did. No new folders and no placeholder screens. The renderer is settled: [`conic-apps/conic-worldmap`](https://github.com/conic-apps/conic-worldmap), pure Rust and MIT, one block per pixel with biome tints, water blending and slope/altitude shading, reading a save read-only. The work the launcher owes is a bounded render around the spawn, a resumable background job with progress and cancel because a first render of a large world takes minutes (0.5–1.5 ms per chunk: 100–300 regions is 1–5 minutes), and a canvas that pans and zooms without rendering again.
 - **CurseForge as a second content source** — search and install CurseForge Minecraft content next to Modrinth, once the API key is granted. Constraints that come with the key: it is never committed and never shipped in the repository, no API response is cached to disk, no proxy or relay, and every download uses the `downloadUrl` the file record returns — a file that is not open to third-party clients is refused rather than found somewhere else.

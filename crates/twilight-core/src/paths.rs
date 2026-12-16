@@ -189,30 +189,65 @@ impl LauncherPaths {
         Ok(base)
     }
 
-    /// Safely resolves a user-supplied relative path inside a profile directory,
-    /// blocking any `..` traversal outside the profile directory.
+    /// The profile's real path, without creating anything.
+    ///
+    /// `ensure_profile_layout` is for the code that is about to write a profile;
+    /// anything that only looks something up asks here instead, so a read does not
+    /// leave eight new directories behind.
+    pub fn real_profile_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        let root = self.profile_dir(profile_id)?;
+        root.canonicalize()
+            .with_context(|| format!("Could not resolve {}", root.display()))
+    }
+
+    /// Safely resolves a user-supplied relative path inside a profile directory.
+    ///
+    /// Two things were wrong with the version that just compared strings. It
+    /// answered a read-only question by calling `ensure_profile_layout`, so every
+    /// lookup created the whole profile layout first; and it decided containment
+    /// lexically, so `mods/link/file` passed the check when `link` pointed outside
+    /// the profile, and the caller then read, wrote or deleted through the link.
+    ///
+    /// Containment is now decided on real paths. The `..` check comes first and is
+    /// still lexical, because a path that climbs must be refused whatever the
+    /// filesystem would do with it; then the deepest part of the path that exists
+    /// is canonicalized, must still sit inside the canonical profile, and the part
+    /// that does not exist yet is appended to it. Nothing is created here — the
+    /// writers already create what they need — and a link that cannot be resolved
+    /// is refused rather than guessed at.
     pub fn resolve_inside_profile(&self, profile_id: &str, rel: &str) -> Result<PathBuf> {
-        let profile_root = self.ensure_profile_layout(profile_id)?.canonicalize()?;
-        let cleaned = rel.trim_start_matches(['/', '\\']);
-        let candidate = profile_root.join(cleaned);
+        let root = self.profile_dir(profile_id)?;
+        let joined = join_without_climbing(&root, rel)?;
 
-        // Normalize parent components before existence check
-        let mut normalized = PathBuf::new();
-        for comp in candidate.components() {
-            match comp {
-                std::path::Component::ParentDir => {
-                    normalized.pop();
-                }
-                std::path::Component::CurDir => {}
-                other => normalized.push(other.as_os_str()),
-            }
+        // A profile that does not exist holds no links, and the caller is about to
+        // create it; a profile that does exist must keep the path inside it.
+        if !root.exists() {
+            return Ok(joined);
         }
-
+        let real_root = self.real_profile_dir(profile_id)?;
+        let (existing, tail) = deepest_existing(&joined)?;
+        let real_existing = existing
+            .canonicalize()
+            .with_context(|| format!("Could not resolve {}", existing.display()))?;
         anyhow::ensure!(
-            normalized.starts_with(&profile_root),
+            real_existing.starts_with(&real_root),
             "Access outside profile directory is forbidden"
         );
-        Ok(normalized)
+        // `join("")` appends a separator instead of changing nothing, and a path
+        // ending in one is not the file it names: every stat on `<file>/` answers
+        // ENOTDIR, which turned reading any existing config file into an error.
+        Ok(if tail.as_os_str().is_empty() { real_existing } else { real_existing.join(tail) })
+    }
+
+    /// The entry itself, with any link left in place.
+    ///
+    /// `resolve_inside_profile` follows links, which is what a reader or a writer of
+    /// file *contents* needs. Deleting and renaming act on the entry: a link inside
+    /// the profile is a thing the user can remove, and following it would delete or
+    /// move whatever it points at instead. Climbing with `..` is refused here too, so
+    /// an entry path cannot name anything outside the profile.
+    pub fn resolve_entry_inside_profile(&self, profile_id: &str, rel: &str) -> Result<PathBuf> {
+        join_without_climbing(&self.profile_dir(profile_id)?, rel)
     }
 
     // --- 4. Wardrobe & Auxiliary Tools (authlib-injector) ---
@@ -234,6 +269,55 @@ impl LauncherPaths {
 
     pub fn root_path(&self) -> &Path {
         &self.root
+    }
+}
+
+/// Joins a user-supplied relative path under `root`, refusing to climb out of it.
+///
+/// This is the lexical half of both resolvers: `..` may not go above `root`,
+/// whatever the filesystem would do with it, and an absolute path is not a relative
+/// path. Nothing here touches the filesystem.
+fn join_without_climbing(root: &Path, rel: &str) -> Result<PathBuf> {
+    let mut joined = root.to_path_buf();
+    for comp in Path::new(rel.trim_start_matches(['/', '\\'])).components() {
+        match comp {
+            std::path::Component::Normal(name) => joined.push(name),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                anyhow::ensure!(
+                    joined.pop() && joined.starts_with(root),
+                    "Access outside profile directory is forbidden"
+                );
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                anyhow::bail!("Access outside profile directory is forbidden")
+            }
+        }
+    }
+    Ok(joined)
+}
+
+/// The deepest ancestor of `path` that exists, and the part that does not exist yet.
+///
+/// `symlink_metadata` is deliberate: a broken link exists as a link, and treating it
+/// as absent would hand back a path that a write then follows to wherever the link
+/// points. A broken link therefore fails this walk's caller rather than being skipped.
+fn deepest_existing(path: &Path) -> Result<(PathBuf, PathBuf)> {
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        if current.symlink_metadata().is_ok() {
+            let mut rest = PathBuf::new();
+            for part in tail.iter().rev() {
+                rest.push(part);
+            }
+            return Ok((current, rest));
+        }
+        let Some(name) = current.file_name().map(|name| name.to_os_string()) else {
+            anyhow::bail!("Path has no existing ancestor: {}", path.display());
+        };
+        anyhow::ensure!(current.pop(), "Path has no existing ancestor: {}", path.display());
+        tail.push(name);
     }
 }
 
