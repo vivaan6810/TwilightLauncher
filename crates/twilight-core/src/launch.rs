@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -297,7 +298,7 @@ pub(crate) async fn track_game(
         session
     });
     let track_log = |line: String| {
-        lock_activity(&activity).observe(&line, now());
+        guarded("a log line", || lock_activity(&activity).observe(&line, now()));
         on_log_line(line);
     };
     let wait_game = wait_for_game(child, stop);
@@ -308,8 +309,11 @@ pub(crate) async fn track_game(
     let status = loop {
         tokio::select! {
             result = &mut wait => break result,
-            _ = timer.tick() => if let Err(error) = lock_activity(&activity).checkpoint(now()) {
-                eprintln!("Could not save playtime: {error}");
+            _ = timer.tick() => {
+                let saved = guarded("a checkpoint", || lock_activity(&activity).checkpoint(now()));
+                if let Some(Err(error)) = saved {
+                    eprintln!("Could not save playtime: {error}");
+                }
             },
         }
     };
@@ -322,7 +326,7 @@ pub(crate) async fn track_game(
     if read_game_log {
         if let Some(path) = game_log(paths, profile_id, wall_start) {
             replay_log(&path, wall_start, |line, at| {
-                lock_activity(&activity).observe(line, at);
+                guarded("a replayed log line", || lock_activity(&activity).observe(line, at));
             });
         }
     }
@@ -333,7 +337,8 @@ pub(crate) async fn track_game(
         eprintln!("{line}");
         on_log_line(line);
     }
-    if let Err(error) = lock_activity(&activity).checkpoint(now()) {
+    let saved = guarded("the final checkpoint", || lock_activity(&activity).checkpoint(now()));
+    if let Some(Err(error)) = saved {
         eprintln!("Could not save final playtime: {error}");
     }
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
@@ -412,6 +417,25 @@ fn replay_log(path: &Path, wall_start: i64, mut observe: impl FnMut(&str, i64)) 
     }
 }
 
+/// Runs one step of playtime tracking, and keeps the launch alive if it panics.
+///
+/// A panic inside the session would otherwise unwind through the launch task: the
+/// checkpoints after it never run and the exit status never returns, which is how a
+/// single bad log line used to cost a whole session. The panic is still reported by
+/// the panic hook; what it must not do is take the exit code with it.
+fn guarded<T>(step: &str, task: impl FnOnce() -> T) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(task)) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "Playtime tracking skipped {step} after a panic; the session continues."
+            );
+            None
+        }
+    }
+}
+
 /// The playtime session, behind a lock that survives a panic.
 ///
 /// If anything panics while holding this mutex, the mutex is poisoned and every
@@ -430,7 +454,10 @@ fn lock_activity(
             static REPORTED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!(
+                // `eprintln!` panics when stderr cannot be written, and this is the
+                // one place that must not panic: the guard is still inside `poisoned`.
+                let _ = writeln!(
+                    std::io::stderr(),
                     "Playtime tracking recovered from an earlier panic and continues; \
                      the log lines that panicked may be missing from this session."
                 );
@@ -705,6 +732,14 @@ mod tests {
         assert_eq!(records[0].profile, "demo");
         assert_eq!(records[0].end - records[0].start, 600, "the minutes are kept: {records:?}");
         Ok(())
+    }
+
+    #[test]
+    fn a_panicking_session_step_does_not_leave_the_launch() {
+        // Nothing here is caught by the launch task: `guarded` is the only thing
+        // between a parser panic and an exit code that never returns.
+        assert_eq!(guarded("a test step", || 7), Some(7));
+        assert!(guarded::<()>("a test step", || panic!("a session step panic")).is_none());
     }
 
     #[test]
