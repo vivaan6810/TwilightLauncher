@@ -5,6 +5,7 @@ import { LauncherBridge } from "../../lib/bridge";
 import type {
   MuseumAdvancements,
   MuseumChunkMap,
+  MuseumDimensionMap,
   MuseumManualMarker,
   MuseumRegionCell,
   MuseumStatEntry,
@@ -218,11 +219,42 @@ interface LayerBounds {
   maxZ: number;
 }
 
-/** Chunk extent of a region grid: each region covers 32 × 32 chunks. */
-function regionBounds(regions: MuseumRegionCell[]): LayerBounds | null {
-  if (regions.length === 0) return null;
-  const xs = regions.map(region => region.x);
-  const zs = regions.map(region => region.z);
+/**
+ * The chunk extent a layer is drawn in.
+ *
+ * A sampled window is exactly what was coloured; a dimension without colours is
+ * framed by the chunks the world actually recorded, not by whole regions, so the
+ * coordinates under the cursor never name a chunk that was never written.
+ */
+function layerBounds(dimension: MuseumDimensionMap, surface: MuseumSurfaceWindow | null): LayerBounds | null {
+  const growing = dimension.min_chunk_x <= dimension.max_chunk_x && dimension.min_chunk_z <= dimension.max_chunk_z
+    ? {
+      minX: dimension.min_chunk_x,
+      maxX: dimension.max_chunk_x,
+      minZ: dimension.min_chunk_z,
+      maxZ: dimension.max_chunk_z,
+    }
+    : null;
+  if (surface) {
+    const sampled = {
+      minX: surface.min_chunk_x,
+      maxX: surface.max_chunk_x,
+      minZ: surface.min_chunk_z,
+      maxZ: surface.max_chunk_z,
+    };
+    if (!growing) return sampled;
+    return {
+      minX: Math.min(sampled.minX, growing.minX),
+      maxX: Math.max(sampled.maxX, growing.maxX),
+      minZ: Math.min(sampled.minZ, growing.minZ),
+      maxZ: Math.max(sampled.maxZ, growing.maxZ),
+    };
+  }
+  if (growing) return growing;
+  // No bounds recorded: fall back to whole regions, which is all a header says.
+  if (dimension.regions.length === 0) return null;
+  const xs = dimension.regions.map(region => region.x);
+  const zs = dimension.regions.map(region => region.z);
   return {
     minX: Math.min(...xs) * 32,
     maxX: Math.max(...xs) * 32 + 31,
@@ -272,19 +304,33 @@ function WorldMap({
   onRemove: (id: string) => void;
 }) {
   const layers = useMemo<MapLayer[]>(() => {
+    const chunkOf = (block: number) => Math.floor(block / 16);
     const built: MapLayer[] = [];
     for (const dimension of map.dimensions) {
       const label = formatDimension(dimension.source);
-      const surface = label === "Overworld" ? map.surface : null;
-      const fromSurface = surface
-        ? { minX: surface.min_chunk_x, maxX: surface.max_chunk_x, minZ: surface.min_chunk_z, maxZ: surface.max_chunk_z }
-        : null;
-      const bounds = fromSurface ?? regionBounds(dimension.regions);
-      if (!bounds) continue;
+      // The sampler colours one source, not every tab that happens to be called
+      // Overworld: a world can hold regions in both overworld folders.
+      const sampled = map.surface_source
+        ? map.surface_source === dimension.source
+        : label === "Overworld";
+      const surface = sampled ? map.surface : null;
+      const loose = layerBounds(dimension, surface);
+      if (!loose) continue;
+      // The frame has to hold the points that are drawn, or a spawn outside the
+      // sampled window would sit past the edge of its own map.
+      const extra: Array<{ x: number; z: number }> = [];
+      if (label === "Overworld") extra.push(...recorded.map(marker => ({ x: chunkOf(marker.x), z: chunkOf(marker.z) })));
+      extra.push(...manual.filter(marker => marker.dimension === dimension.source).map(marker => ({ x: chunkOf(marker.x), z: chunkOf(marker.z) })));
+      const bounds = extra.reduce((box, point) => ({
+        minX: Math.min(box.minX, point.x),
+        maxX: Math.max(box.maxX, point.x),
+        minZ: Math.min(box.minZ, point.z),
+        maxZ: Math.max(box.maxZ, point.z),
+      }), loose);
       built.push({ source: dimension.source, label, chunks: dimension.chunks, regions: dimension.regions, surface, bounds });
     }
     return built;
-  }, [map]);
+  }, [map, recorded, manual]);
 
   const [active, setActive] = useState(0);
   const layer = layers[Math.min(active, layers.length - 1)];
@@ -299,11 +345,25 @@ function WorldMap({
   const high = layer ? layer.bounds.maxZ - layer.bounds.minZ + 1 : 1;
   const cell = Math.max(1, Math.min(10, Math.floor(MAP_PIXELS / Math.max(wide, high, 1))));
 
+  /** Scale and offset that put the whole layer inside the viewport, centred. */
+  const fit = useCallback(() => {
+    const box = viewport.current;
+    if (!box) return;
+    const contentW = wide * cell;
+    const contentH = high * cell;
+    const scale = Math.min(1, Math.min(box.clientWidth / contentW, box.clientHeight / contentH));
+    setView({
+      scale,
+      x: (box.clientWidth - contentW * scale) / 2,
+      y: (box.clientHeight - contentH * scale) / 2,
+    });
+  }, [wide, high, cell]);
+
   // A new dimension starts fitted, so switching tabs never leaves the map off-screen.
   useEffect(() => {
-    setView({ scale: 1, x: 0, y: 0 });
+    fit();
     setCursor(null);
-  }, [layer?.source]);
+  }, [fit, layer?.source]);
 
   const zoomAt = useCallback((factor: number, atX?: number, atY?: number) => {
     const box = viewport.current;
@@ -347,6 +407,9 @@ function WorldMap({
     const rect = box.getBoundingClientRect();
     const baseX = (clientX - rect.left - view.x) / view.scale;
     const baseY = (clientY - rect.top - view.y) / view.scale;
+    // Blank space beside the map is not part of the map: a click there would
+    // otherwise store a coordinate the map cannot draw.
+    if (baseX < 0 || baseY < 0 || baseX >= wide * cell || baseY >= high * cell) return null;
     const column = Math.floor(baseX / cell);
     const row = Math.floor(baseY / cell);
     const chunkX = layer.bounds.minX + column;
@@ -357,7 +420,7 @@ function WorldMap({
       blockX: chunkX * 16 + clamp(Math.floor((baseX / cell - column) * 16), 0, 15),
       blockZ: chunkZ * 16 + clamp(Math.floor((baseY / cell - row) * 16), 0, 15),
     };
-  }, [layer, cell, view]);
+  }, [layer, cell, view, wide, high]);
 
   if (!layer) {
     return <p className="rounded-2xl bg-surface p-5 text-xs text-muted">No chunk map was recorded for this world.</p>;
@@ -385,7 +448,7 @@ function WorldMap({
         <span className="ml-auto flex items-center gap-1">
           <button type="button" className={iconButton} aria-label="Zoom out" title="Zoom out" onClick={() => zoomAt(1 / 1.4)}>−</button>
           <button type="button" className={iconButton} aria-label="Zoom in" title="Zoom in" onClick={() => zoomAt(1.4)}>+</button>
-          <button type="button" className={iconButton} aria-label="Fit the map" title="Fit" onClick={() => setView({ scale: 1, x: 0, y: 0 })}>⤢</button>
+          <button type="button" className={iconButton} aria-label="Fit the map" title="Fit" onClick={fit}>⤢</button>
         </span>
       </div>
 
@@ -438,7 +501,7 @@ function WorldMap({
             zoomAt(1 / 1.4);
           } else if (event.key === "0") {
             event.preventDefault();
-            setView({ scale: 1, x: 0, y: 0 });
+            fit();
           }
         }}>
         {/* Borderless: the surface fills its frame, with the region grid only
@@ -581,25 +644,32 @@ export function WorldMuseum({ entry, onBack }: { entry: MuseumEntry; onBack: () 
   // The stored markers come with the facts; later changes come back from the store.
   useEffect(() => { setManual(facts?.manual_markers ?? []); }, [facts]);
 
+  // A marker request outlives the entry it was made for, so its result is only
+  // applied while that same entry is still the one on screen.
+  const shown = useRef(entryKey);
+  useEffect(() => { shown.current = entryKey; }, [entryKey]);
+
   const addMarker = useCallback((name: string, dimension: string, x: number, z: number) => {
     if (!facts) return;
+    const request = entryKey;
     setMarkerBusy(true);
     setMarkerError("");
     LauncherBridge.worldMuseumMarkerAdd(facts.markers_key, name, dimension, x, z)
-      .then(next => setManual(next))
-      .catch(error => setMarkerError(String(error)))
-      .finally(() => setMarkerBusy(false));
-  }, [facts]);
+      .then(next => { if (shown.current === request) setManual(next); })
+      .catch(error => { if (shown.current === request) setMarkerError(String(error)); })
+      .finally(() => { if (shown.current === request) setMarkerBusy(false); });
+  }, [facts, entryKey]);
 
   const removeMarker = useCallback((id: string) => {
     if (!facts) return;
+    const request = entryKey;
     setMarkerBusy(true);
     setMarkerError("");
     LauncherBridge.worldMuseumMarkerRemove(facts.markers_key, id)
-      .then(next => setManual(next))
-      .catch(error => setMarkerError(String(error)))
-      .finally(() => setMarkerBusy(false));
-  }, [facts]);
+      .then(next => { if (shown.current === request) setManual(next); })
+      .catch(error => { if (shown.current === request) setMarkerError(String(error)); })
+      .finally(() => { if (shown.current === request) setMarkerBusy(false); });
+  }, [facts, entryKey]);
 
   const title = entry.kind === "world" ? entry.world.name : entry.save.world;
   const source = entry.kind === "world"

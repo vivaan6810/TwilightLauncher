@@ -18,8 +18,12 @@ const FOLDER: &str = "world-museum-markers";
 const MAX_MARKERS: usize = 200;
 /// Longest marker name accepted, in characters.
 const MAX_NAME: usize = 48;
-/// Longest dimension folder name accepted, e.g. `DIM-1`.
-const MAX_DIMENSION: usize = 32;
+/// Longest dimension source accepted. A custom dimension under
+/// `dimensions/<namespace>/<path>/region` is longer than a vanilla folder.
+const MAX_DIMENSION: usize = 128;
+/// Serialises the read-modify-write of every entry, so two overlapping requests
+/// cannot each load the same list and overwrite the other's edit.
+static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Largest distance from the world centre a marker may sit at, in blocks.
 const MAX_COORDINATE: f64 = 30_000_000.0;
 /// Longest entry key accepted, so a caller cannot name an arbitrary file.
@@ -69,20 +73,52 @@ fn file(paths: &LauncherPaths, key: &str) -> PathBuf {
 
 /// Every marker this entry has, plus a warning when its file could not be read.
 ///
-/// A missing file is not a problem: it means the user placed nothing yet.
+/// A missing file is not a problem: it means the user placed nothing yet. A file
+/// that exists but cannot be read is reported, and `add`/`remove` refuse to touch
+/// it, so a broken file can never be replaced by an empty list.
 pub fn load(paths: &LauncherPaths, key: &str) -> (Vec<ManualMarker>, Vec<String>) {
+    match read(paths, key) {
+        Ok(markers) => (markers, Vec::new()),
+        Err(ReadError::Missing) => (Vec::new(), Vec::new()),
+        Err(ReadError::Unreadable(message)) => (Vec::new(), vec![message]),
+    }
+}
+
+/// Why a marker file could not be used.
+enum ReadError {
+    /// No file yet: nothing has been placed.
+    Missing,
+    /// A file is there, but what it holds cannot be trusted.
+    Unreadable(String),
+}
+
+fn read(paths: &LauncherPaths, key: &str) -> Result<Vec<ManualMarker>, ReadError> {
     let path = file(paths, key);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return (Vec::new(), Vec::new());
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ReadError::Missing);
+        }
+        Err(error) => {
+            return Err(ReadError::Unreadable(format!(
+                "The markers saved for this world could not be read ({error})."
+            )));
+        }
     };
     match serde_json::from_str::<Vec<ManualMarker>>(&text) {
-        Ok(markers) => (markers.into_iter().take(MAX_MARKERS).collect(), Vec::new()),
-        Err(error) => (
-            Vec::new(),
-            vec![format!(
-                "The markers saved for this world could not be read ({error})."
-            )],
-        ),
+        Ok(markers) => Ok(markers.into_iter().take(MAX_MARKERS).collect()),
+        Err(error) => Err(ReadError::Unreadable(format!(
+            "The markers saved for this world could not be read ({error}). Clear or repair that file before placing another."
+        ))),
+    }
+}
+
+/// The markers an edit starts from: refusing to continue over a broken file.
+fn editable(paths: &LauncherPaths, key: &str) -> Result<Vec<ManualMarker>> {
+    match read(paths, key) {
+        Ok(markers) => Ok(markers),
+        Err(ReadError::Missing) => Ok(Vec::new()),
+        Err(ReadError::Unreadable(message)) => Err(anyhow::anyhow!(message)),
     }
 }
 
@@ -118,7 +154,8 @@ pub fn add(
         x.abs() <= MAX_COORDINATE && z.abs() <= MAX_COORDINATE,
         "That position is outside any world"
     );
-    let (mut markers, _) = load(paths, key);
+    let _guard = WRITES.lock().map_err(|_| anyhow::anyhow!("The marker list is busy"))?;
+    let mut markers = editable(paths, key)?;
     ensure!(
         markers.len() < MAX_MARKERS,
         "This world already has {MAX_MARKERS} markers"
@@ -140,7 +177,8 @@ pub fn remove(paths: &LauncherPaths, key: &str, id: &str) -> Result<Vec<ManualMa
         !key.is_empty() && key.len() <= MAX_KEY,
         "This entry has no marker store"
     );
-    let (mut markers, _) = load(paths, key);
+    let _guard = WRITES.lock().map_err(|_| anyhow::anyhow!("The marker list is busy"))?;
+    let mut markers = editable(paths, key)?;
     let before = markers.len();
     markers.retain(|marker| marker.id != id);
     ensure!(markers.len() != before, "That marker is no longer there");
@@ -158,7 +196,13 @@ fn store(paths: &LauncherPaths, key: &str, markers: &[ManualMarker]) -> Result<(
     // cannot leave half a marker list behind.
     let staged = path.with_extension("json.part");
     std::fs::write(&staged, text).context("Writing the markers")?;
-    std::fs::rename(&staged, &path).context("Saving the markers")?;
+    // `rename` replaces an existing file on Unix but not on Windows, where it
+    // fails with "already exists"; removing first keeps the staged write and
+    // works on both.
+    if std::fs::rename(&staged, &path).is_err() {
+        let _ = std::fs::remove_file(&path);
+        std::fs::rename(&staged, &path).context("Saving the markers")?;
+    }
     Ok(())
 }
 
@@ -235,6 +279,26 @@ mod tests {
         assert!(add(&paths, KEY, "Nowhere", "", 0.0, 0.0).is_err());
         assert!(add(&paths, KEY, "Nowhere", "region; drop table", 0.0, 0.0).is_err());
         assert!(load(&paths, KEY).0.is_empty());
+    }
+
+    #[test]
+    fn a_broken_file_is_reported_and_never_replaced() {
+        let (_temp, paths) = root();
+        let path = file(&paths, KEY);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not json").unwrap();
+        // Reading says so, and an edit refuses to throw the file away.
+        assert_eq!(load(&paths, KEY).1.len(), 1);
+        assert!(add(&paths, KEY, "One", "region", 0.0, 0.0).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+    }
+
+    #[test]
+    fn a_custom_dimension_path_is_a_valid_dimension() {
+        let (_temp, paths) = root();
+        let source = "dimensions/twilight/village/surface/region";
+        let placed = add(&paths, KEY, "Port", source, 8.0, 8.0).unwrap();
+        assert_eq!(placed[0].dimension, source);
     }
 
     #[test]

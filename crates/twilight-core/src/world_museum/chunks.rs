@@ -69,6 +69,10 @@ pub struct ChunkMap {
     pub regions: i64,
     /// Coloured chunks from the world's own block data, when they could be read.
     pub surface: Option<SurfaceWindow>,
+    /// The dimension folder `surface` was sampled from. A world can hold regions
+    /// in both the legacy and the modern overworld folder, and only one of them
+    /// was sampled, so the map has to know which tab the colours belong to.
+    pub surface_source: Option<String>,
 }
 
 impl DimensionMap {
@@ -559,6 +563,7 @@ impl MapBuilder {
                 best = usable;
             }
         }
+        let surface_source = overworld.map(str::to_string);
         let mut capture: Vec<Captured> = match overworld {
             Some(source) => self
                 .capture
@@ -579,6 +584,7 @@ impl MapBuilder {
                 chunks,
                 regions,
                 surface: None,
+                surface_source,
             }),
             warnings,
             capture,

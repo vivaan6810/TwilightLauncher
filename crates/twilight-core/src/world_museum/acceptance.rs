@@ -196,8 +196,14 @@ fn body(facts: &WorldFacts) -> Vec<String> {
         out.push(dimension_name(&dimension.source));
     }
     let first = layers[0];
-    match (dimension_name(&first.source).as_str(), &map.surface) {
-        ("Overworld", Some(window)) => out.push(format!(
+    // The sampler colours one source; a second tab that is also the overworld
+    // must not claim those colours.
+    let sampled = map.surface_source.as_deref().map_or_else(
+        || dimension_name(&first.source) == "Overworld",
+        |source| source == first.source,
+    );
+    match (sampled, &map.surface) {
+        (true, Some(window)) => out.push(format!(
             "{} of {} coloured in {}. Colours are Twilight's own palette, read from this world's blocks.",
             count(window.sampled),
             plural(window.available, "chunk", "chunks"),
@@ -815,6 +821,41 @@ fn a_marker_the_user_placed_is_drawn_on_its_own_dimension() {
     assert!(!lines.iter().any(|line| line.contains("Nether Hub")), "{lines:?}");
     // The world itself is never written to: only the launcher's cache changed.
     assert!(facts.markers.iter().all(|marker| marker.kind != "manual"));
+}
+
+#[test]
+fn colours_belong_to_the_folder_that_was_sampled() {
+    let (_temp, paths) = world_root();
+    write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+    // Both overworld layouts, each with its own chunk. The sampler picks one,
+    // and only that tab may draw the colours it read.
+    write_region(&paths, "Harbour", "region", "r.0.0.mca", &region_file(&[0]));
+    write_region(
+        &paths,
+        "Harbour",
+        "dimensions/minecraft/overworld/region",
+        "r.0.0.mca",
+        &region_bytes(&[0], false),
+    );
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    let map = facts.chunks.unwrap();
+    let sources: Vec<&str> = map.dimensions.iter().map(|dimension| dimension.source.as_str()).collect();
+    assert!(sources.contains(&"region"), "{sources:?}");
+    assert!(sources.contains(&"dimensions/minecraft/overworld/region"), "{sources:?}");
+    let sampled = map.surface_source.expect("one overworld folder was sampled");
+    assert!(sources.contains(&sampled.as_str()), "{sampled} is a real dimension");
+    // The other overworld tab reports no colours instead of borrowing them.
+    let lines = body(&facts);
+    let first = map.dimensions[0].source.as_str();
+    if first == sampled {
+        assert!(lines.iter().any(|line| line.contains("coloured in")), "{lines:?}");
+    } else {
+        assert!(
+            lines.iter().any(|line| line.contains("No block colours could be read")),
+            "{lines:?}"
+        );
+    }
 }
 
 #[test]

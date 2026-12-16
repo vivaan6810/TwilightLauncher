@@ -70,6 +70,10 @@ The museum draws four panels, and the mirror follows them: the facts panel
   the map: the only points drawn are the spawn and last player position from
   `level.dat`, plus the markers the user placed. F1 and F3 carry a recorded
   village and show none of it.
+- **Colours belong to the folder that was sampled.** A world can hold regions in
+  both `region/` and `dimensions/minecraft/overworld/region/`; the sampler colours
+  one of them and `surface_source` says which, so the other tab reports no
+  colours instead of borrowing them.
 - **Every sample is spread over both axes.** A region is up to 32 × 32 chunks and
   the sample steps in `x` and in `z`, 64 samples per region. Taking every *n*th
   index of a region instead walks one column, which is how a full region used to

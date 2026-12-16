@@ -718,9 +718,16 @@ mod tests {
         assert!(picked.len() >= 20, "a full region keeps a grid: {picked:?}");
         let columns: std::collections::HashSet<usize> = picked.iter().map(|index| index % 32).collect();
         let rows: std::collections::HashSet<usize> = picked.iter().map(|index| index / 32).collect();
-        // Stepping through the index list would give one column; a map needs both.
+        // Stepping through the index list would give one column; a map needs both,
+        // and it needs them across the whole extent, not in one corner.
         assert!(columns.len() >= 4, "columns: {columns:?}");
         assert!(rows.len() >= 4, "rows: {rows:?}");
+        let left = columns.iter().min().copied().unwrap();
+        let right = columns.iter().max().copied().unwrap();
+        let top = rows.iter().min().copied().unwrap();
+        let bottom = rows.iter().max().copied().unwrap();
+        assert!(left < 8 && right > 23, "columns {left}..{right} do not span the region");
+        assert!(top < 8 && bottom > 23, "rows {top}..{bottom} do not span the region");
     }
 
     #[test]
@@ -730,6 +737,10 @@ mod tests {
         let picked = spread_out(&present);
         let columns: std::collections::HashSet<usize> = picked.iter().map(|index| index % 32).collect();
         assert!(columns.len() >= 4, "columns: {columns:?}");
+        assert!(
+            columns.iter().min().copied().unwrap() < 8 && columns.iter().max().copied().unwrap() > 23,
+            "columns: {columns:?}"
+        );
     }
 
     #[test]

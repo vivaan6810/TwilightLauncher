@@ -90,6 +90,11 @@ export interface MuseumChunkMap {
   regions: number;
   /** Absent when no chunk blocks could be read. */
   surface: MuseumSurfaceWindow | null;
+  /**
+   * The dimension folder `surface` was sampled from. A world can hold regions in
+   * both the legacy and the modern overworld folder, and only one is coloured.
+   */
+  surface_source: string | null;
 }
 
 /** Totals from `stats/<player>.json`; every total is null when not recorded. */
