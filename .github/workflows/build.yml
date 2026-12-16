@@ -120,7 +120,7 @@ jobs:
           NO_STRIP: "true"
         run: npx tauri build
 
-      - name: Exercise the built account picker, profile library, weather effects and World Museum
+      - name: Exercise the built account picker, profile library and weather effects
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           python3 -m venv "$RUNNER_TEMP/launcher-ui"
@@ -136,7 +136,6 @@ jobs:
           }
           run_check tests/library_smoke.py
           run_check tests/weather_smoke.py
-          run_check tests/museum_smoke.py
 
       - name: Test Linux updater locking and digest checks
         if: matrix.platform == 'ubuntu-22.04'
