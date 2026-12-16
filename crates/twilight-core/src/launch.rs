@@ -297,7 +297,7 @@ pub(crate) async fn track_game(
         session
     });
     let track_log = |line: String| {
-        activity.lock().unwrap().observe(&line, now());
+        lock_activity(&activity).observe(&line, now());
         on_log_line(line);
     };
     let wait_game = wait_for_game(child, stop);
@@ -308,7 +308,7 @@ pub(crate) async fn track_game(
     let status = loop {
         tokio::select! {
             result = &mut wait => break result,
-            _ = timer.tick() => if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
+            _ = timer.tick() => if let Err(error) = lock_activity(&activity).checkpoint(now()) {
                 eprintln!("Could not save playtime: {error}");
             },
         }
@@ -322,9 +322,7 @@ pub(crate) async fn track_game(
     if read_game_log {
         if let Some(path) = game_log(paths, profile_id, wall_start) {
             replay_log(&path, wall_start, |line, at| {
-                if let Ok(mut session) = activity.lock() {
-                    session.observe(line, at);
-                }
+                lock_activity(&activity).observe(line, at);
             });
         }
     }
@@ -335,7 +333,7 @@ pub(crate) async fn track_game(
         eprintln!("{line}");
         on_log_line(line);
     }
-    if let Err(error) = activity.lock().unwrap().checkpoint(now()) {
+    if let Err(error) = lock_activity(&activity).checkpoint(now()) {
         eprintln!("Could not save final playtime: {error}");
     }
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
@@ -414,6 +412,34 @@ fn replay_log(path: &Path, wall_start: i64, mut observe: impl FnMut(&str, i64)) 
     }
 }
 
+/// The playtime session, behind a lock that survives a panic.
+///
+/// If anything panics while holding this mutex, the mutex is poisoned and every
+/// later `lock().unwrap()` panics as well. In this function that means the final
+/// checkpoint never runs (the whole session's minutes are dropped) and the exit
+/// status is never returned (the launcher never learns the game stopped). The
+/// session is a plain value — a list of visits and a path — so it is still readable
+/// and still worth finishing; losing a played session is worse than the panic that
+/// came before it. The poisoning itself is worth knowing about, so it is said once.
+fn lock_activity(
+    activity: &std::sync::Mutex<crate::activity::Session>,
+) -> std::sync::MutexGuard<'_, crate::activity::Session> {
+    match activity.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            static REPORTED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "Playtime tracking recovered from an earlier panic and continues; \
+                     the log lines that panicked may be missing from this session."
+                );
+            }
+            poisoned.into_inner()
+        }
+    }
+}
+
 /// Name the world the player was in, from the save that was written during the
 /// session. Used when nothing named the destination: a Rust Edition world opened
 /// from Horizon's own title screen leaves no line the launcher can read, but the
@@ -450,7 +476,7 @@ fn attribute_played_world(
         }
     }
     let Some((name, _)) = newest else { return Ok(None) };
-    let Ok(mut session) = activity.lock() else { return Ok(None) };
+    let mut session = lock_activity(activity);
     if !session.unidentified() {
         return Ok(None);
     }
@@ -656,6 +682,28 @@ mod tests {
         let session = Mutex::new(crate::activity::Session::new(root.path(), "demo", started));
         assert_eq!(attribute_played_world(&paths, "demo", started, &session, started + 60)?, None);
         assert!(session.lock().unwrap().unidentified(), "the session stays unnamed");
+        Ok(())
+    }
+
+    #[test]
+    fn a_poisoned_playtime_lock_still_saves_the_session() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let activity = Mutex::new(crate::activity::Session::new(root.path(), "demo", 0));
+        // Anything panicking while it holds the session poisons the mutex. Before
+        // the guard above, the final checkpoint then panicked too and the session
+        // died with it.
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = activity.lock().unwrap();
+            panic!("a log line the parser did not survive");
+        }));
+        assert!(poisoned.is_err());
+        assert!(activity.is_poisoned(), "the mutex is poisoned");
+
+        lock_activity(&activity).checkpoint(600)?;
+        let records = crate::activity::history(root.path())?;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].profile, "demo");
+        assert_eq!(records[0].end - records[0].start, 600, "the minutes are kept: {records:?}");
         Ok(())
     }
 
