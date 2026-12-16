@@ -2,6 +2,17 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.4
+
+The World Museum is deleted, not repaired. 1.6.3 shipped a real map and it still read as flat coloured chunks next to a statistics page nobody opened twice, so the whole feature goes rather than getting a fourth release of polish.
+
+- **Deleted, in full.** `crates/twilight-core/src/world_museum/` (11 files, 5,701 lines: `nbt`, `nbt_tree`, `chunks`, `surface`, `tiles`, `markers`, `stats`, `advancements`, `acceptance`, `single_file`, `mod`), `src/components/world-museum/WorldMuseum.tsx` (811 lines), `src/types/worldMuseum.ts` (140 lines), `docs/museum-acceptance.md`, `tests/museum_smoke.py`, and the `world_museum` line in `crates/twilight-core/src/lib.rs`.
+- **Commands gone.** `world_museum_world_cmd`, `world_museum_backup_cmd`, `world_museum_marker_add_cmd` and `world_museum_marker_remove_cmd` leave the `invoke_handler` list and `src-tauri/src/lib.rs`. `reserve_profile` stays: eight other commands use it.
+- **Bridge gone.** `worldMuseumWorld`, `worldMuseumBackup`, `worldMuseumMarkerAdd`, `worldMuseumMarkerRemove`, the `MuseumManualMarker`/`MuseumWorldFacts` import and the browser-preview marker store that backed `localStorage` keys `twilight.preview.markers.*`.
+- **Rows are rows.** `ProfileWorlds` loses the museum state, `openMuseum`/`closeMuseum`, `openFromRow`, `museumAvailable`, `data-museum-row`/`data-museum-row-target`, the conditional `cursor-pointer`, and the sentence "Open a world to see it in the World Museum."; the world name is a plain `<h3>` again. `SavesView` loses the same wiring, `rustProfiles` and `museumAvailable(save)`, and its name is a plain `<h2>`. `formatRecordedDate` — which the rows still need for "Modified" and "Created" — moves to `src/lib/format.ts` rather than dying with its file.
+- **Tests.** `tests/museum_smoke.py` is deleted and drops off the CI matrix. `tests/library_smoke.py` asserted that a world name was a *button*; it now asserts a *heading*, which is the behaviour the deletion restores, and keeps asserting that a directory named `level.dat` is not a world.
+- **Leftovers are inert.** Marker files and sampled tiles an older install wrote under the launcher's app-data are no longer read or written. No migration deletes them, because nothing points at them any more.
+
 ## 1.6.3
 
 The museum's map is a map now, and the museum stops classifying a world for you.
