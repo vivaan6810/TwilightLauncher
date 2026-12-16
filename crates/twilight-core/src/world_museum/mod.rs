@@ -6,6 +6,7 @@
 
 pub mod advancements;
 pub mod chunks;
+pub mod markers;
 mod nbt;
 mod nbt_tree;
 mod single_file;
@@ -69,6 +70,12 @@ pub struct WorldFacts {
     /// Points the world records: its spawn and where the player stood. Present
     /// even when no chunk map could be built, because they do not depend on one.
     pub markers: Vec<surface::SurfaceMarker>,
+    /// Markers the user placed on the map, kept in Twilight's own cache folder.
+    /// Unlike `markers`, these are the user's own points, not the world's.
+    pub manual_markers: Vec<markers::ManualMarker>,
+    /// The key `manual_markers` is stored under, unchanged from what the world is
+    /// called: the UI needs it to place and remove one.
+    pub markers_key: String,
     /// `data:image/png;base64,…` when the save carries an icon.
     pub icon: Option<String>,
     /// `level.dat` or `level.dat_old`.
@@ -105,9 +112,13 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::world_advancements(&dir);
     warnings.extend(advancement_warnings);
+    warnings.extend(mixed_player_warning(&stats, &advanced));
     let (chunks, chunk_warnings) = chunks::world_chunks(paths, &dir);
     warnings.extend(chunk_warnings);
     let markers = surface::markers_from_level(&level);
+    let markers_key = markers::key_for_world(profile_id, world);
+    let (manual_markers, marker_warnings) = markers::load(paths, &markers_key);
+    warnings.extend(marker_warnings);
     Ok(facts_from(
         level,
         read_from,
@@ -118,6 +129,8 @@ pub fn world_facts(paths: &LauncherPaths, profile_id: &str, world: &str) -> Resu
             advancements: advanced,
             chunks,
             markers,
+            manual_markers,
+            markers_key,
         },
         warnings,
     ))
@@ -157,9 +170,13 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
     warnings.extend(stats_warnings);
     let (advanced, advancement_warnings) = advancements::backup_advancements(&mut archive);
     warnings.extend(advancement_warnings);
+    warnings.extend(mixed_player_warning(&stats, &advanced));
     let (chunks, chunk_warnings) = chunks::backup_chunks(paths, &path, &mut archive);
     warnings.extend(chunk_warnings);
     let markers = surface::markers_from_level(&level);
+    let markers_key = markers::key_for_backup(id);
+    let (manual_markers, marker_warnings) = markers::load(paths, &markers_key);
+    warnings.extend(marker_warnings);
     Ok(facts_from(
         level,
         read_from,
@@ -170,6 +187,8 @@ pub fn backup_facts(paths: &LauncherPaths, id: Uuid) -> Result<WorldFacts> {
             advancements: advanced,
             chunks,
             markers,
+            manual_markers,
+            markers_key,
         },
         warnings,
     ))
@@ -192,6 +211,8 @@ fn open_backup(path: &Path) -> Result<ZipArchive<File>> {
 #[derive(Default)]
 struct Extras {
     markers: Vec<surface::SurfaceMarker>,
+    manual_markers: Vec<markers::ManualMarker>,
+    markers_key: String,
     icon: Option<String>,
     stats: Option<stats::WorldStats>,
     advancements: Option<advancements::AdvancementFacts>,
@@ -215,11 +236,32 @@ fn facts_from(
         advancements: extras.advancements,
         chunks: extras.chunks,
         markers: extras.markers,
+        manual_markers: extras.manual_markers,
+        markers_key: extras.markers_key,
         icon: extras.icon,
         read_from: read_from.to_string(),
         recovered,
         warnings,
     }
+}
+
+/// The museum shows one player's statistics and one player's advancements. A world
+/// that keeps two different players on disk would otherwise have those rows
+/// describe two different people without saying so.
+fn mixed_player_warning(
+    stats: &Option<stats::WorldStats>,
+    advancements: &Option<advancements::AdvancementFacts>,
+) -> Option<String> {
+    let stats = stats.as_ref()?;
+    let advancements = advancements.as_ref()?;
+    let stats_file = stats.read_from.rsplit('/').next()?;
+    let advancement_file = advancements.read_from.rsplit('/').next()?;
+    (stats_file != advancement_file).then(|| {
+        format!(
+            "These rows are two players: statistics from {} and advancements from {}.",
+            stats.read_from, advancements.read_from
+        )
+    })
 }
 
 fn game_mode_name(kind: i32) -> Option<&'static str> {
@@ -521,6 +563,37 @@ mod tests {
         assert_eq!(facts.game_mode.as_deref(), Some("Creative"));
         assert_eq!(facts.read_from, "level.dat");
         assert!(facts.icon.is_some());
+    }
+
+    #[test]
+    fn names_the_two_players_when_the_files_disagree() {
+        let (_temp, paths) = world_root();
+        let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+        write_stats(&dir, "069a.json", r#"{"stats":{"minecraft:custom":{"minecraft:deaths":3}}}"#);
+        let folder = dir.join("advancements");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("8c1b.json"), r#"{"minecraft:story/root":{"done":true}}"#).unwrap();
+
+        let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+        assert!(facts.stats.is_some());
+        assert!(facts.advancements.is_some());
+        assert_eq!(facts.warnings.len(), 1, "{:?}", facts.warnings);
+        assert!(facts.warnings[0].contains("two players"), "{:?}", facts.warnings);
+        assert!(facts.warnings[0].contains("stats/069a.json"));
+        assert!(facts.warnings[0].contains("advancements/8c1b.json"));
+    }
+
+    #[test]
+    fn the_same_player_in_both_files_is_not_worth_a_warning() {
+        let (_temp, paths) = world_root();
+        let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+        write_stats(&dir, "069a.json", r#"{"stats":{"minecraft:custom":{"minecraft:deaths":3}}}"#);
+        let folder = dir.join("advancements");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("069a.json"), r#"{"minecraft:story/root":{"done":true}}"#).unwrap();
+
+        let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+        assert!(facts.warnings.is_empty(), "{:?}", facts.warnings);
     }
 
     #[test]

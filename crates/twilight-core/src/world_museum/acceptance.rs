@@ -24,15 +24,6 @@ use flate2::Compression;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Chunks per edge beyond which the component does not draw the surface window.
-/// Mirrors `SURFACE_LIMIT`.
-const SURFACE_LIMIT: i32 = 160;
-/// Markers listed before the component counts the rest. Mirrors `MARKER_LIMIT`.
-const MARKER_LIMIT: usize = 8;
-/// Dimension grids drawn before only their totals are listed. Mirrors
-/// `MAP_DIMENSIONS`.
-const MAP_DIMENSIONS: usize = 4;
-
 // ---------------------------------------------------------------------------
 // The component, as text
 // ---------------------------------------------------------------------------
@@ -87,120 +78,151 @@ fn rows(facts: &WorldFacts, title: &str, edition: Option<&str>) -> Vec<String> {
     if let Some(spawn) = &facts.spawn {
         out.push(format!("Spawn point: {}, {}, {}", spawn.x, spawn.y, spawn.z));
     }
-    if let Some(advancements) = &facts.advancements {
-        out.push(format!(
-            "Advancements: {} of {} recorded",
-            count(advancements.completed),
-            count(advancements.recorded)
-        ));
-    }
-    if let Some(stats) = &facts.stats {
-        // Only what the file records: a missing total is left out, not shown as 0.
-        if let Some(ticks) = stats.play_ticks {
-            out.push(format!("Play time: {}", play_time(ticks)));
-        }
-        if let Some(deaths) = stats.deaths {
-            out.push(format!("Deaths: {}", count(deaths)));
-        }
-        if let Some(walked) = stats.walk_centimetres {
-            out.push(format!("Distance walked: {}", distance(walked)));
-        }
-        if let Some(mined) = stats.blocks_mined {
-            out.push(format!("Blocks mined: {}", count(mined)));
-        }
-        if let Some(killed) = stats.mobs_killed {
-            out.push(format!("Mobs killed: {}", count(killed)));
-        }
-        if let Some(jumps) = stats.jumps {
-            out.push(format!("Jumps: {}", count(jumps)));
-        }
-    }
     out
 }
 
-/// Everything below the fact grid: breakdowns, the chunk map, its surface, the
-/// recorded points, the absence lines and finally the warnings.
-fn body(facts: &WorldFacts) -> Vec<String> {
+/// The statistics containers, in the order Settings-shaped groups hold them.
+fn groups(facts: &WorldFacts) -> Vec<String> {
+    let Some(stats) = &facts.stats else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    if let Some(stats) = &facts.stats {
+    let mut activity = Vec::new();
+    if let Some(ticks) = stats.play_ticks {
+        activity.push(format!("Play time: {}", play_time(ticks)));
+    }
+    if let Some(deaths) = stats.deaths {
+        activity.push(format!("Deaths: {}", count(deaths)));
+    }
+    if let Some(jumps) = stats.jumps {
+        activity.push(format!("Jumps: {}", count(jumps)));
+    }
+    if !activity.is_empty() {
+        out.push("Activity".to_string());
+        out.extend(activity);
+    }
+    if let Some(walked) = stats.walk_centimetres {
+        out.push("Travel".to_string());
+        out.push(format!("Distance walked: {}", distance(walked)));
+    }
+    if stats.blocks_mined.is_some() || !stats.mined_top.is_empty() {
+        out.push("Mining".to_string());
+        if let Some(mined) = stats.blocks_mined {
+            out.push(format!("Blocks mined: {}", count(mined)));
+        }
         if !stats.mined_top.is_empty() {
-            out.push("Most mined".to_string());
+            out.push("Most mined blocks".to_string());
             for entry in &stats.mined_top {
                 out.push(format!("{} {}", stat_id(&entry.id), count(entry.count)));
             }
         }
+    }
+    if stats.mobs_killed.is_some() || !stats.killed_top.is_empty() {
+        out.push("Combat".to_string());
+        if let Some(killed) = stats.mobs_killed {
+            out.push(format!("Mobs killed: {}", count(killed)));
+        }
         if !stats.killed_top.is_empty() {
-            out.push("Most killed".to_string());
+            out.push("Most killed mobs".to_string());
             for entry in &stats.killed_top {
                 out.push(format!("{} {}", stat_id(&entry.id), count(entry.count)));
             }
         }
     }
-    match &facts.chunks {
-        Some(map) => {
-            out.push("Chunk map".to_string());
-            match &map.surface {
-                Some(window) => {
-                    out.push("Surface colours".to_string());
-                    let wide = window.max_chunk_x - window.min_chunk_x + 1;
-                    let high = window.max_chunk_z - window.min_chunk_z + 1;
-                    if wide > SURFACE_LIMIT || high > SURFACE_LIMIT {
-                        out.push("Too wide to draw.".to_string());
-                    }
-                    out.push(format!(
-                        "{} of {} coloured.",
-                        count(window.sampled),
-                        plural(window.available, "chunk", "chunks")
-                    ));
-                    let markers: Vec<&SurfaceMarker> =
-                        facts.markers.iter().chain(window.markers.iter()).collect();
-                    if !markers.is_empty() {
-                        out.push(format!("Markers: {}", points(&markers)));
-                    }
-                }
-                None => {
-                    out.push("No surface colours could be read.".to_string());
-                    if !facts.markers.is_empty() {
-                        let listed: Vec<&SurfaceMarker> = facts.markers.iter().collect();
-                        out.push(format!("Recorded points: {}", points(&listed)));
-                    }
-                }
-            }
-            for dimension in map.dimensions.iter().take(MAP_DIMENSIONS) {
-                out.push(dimension_name(&dimension.source));
-            }
-            let mut totals = format!(
-                "{} · {}",
-                plural(map.chunks, "chunk", "chunks"),
-                plural(map.regions, "region", "regions")
-            );
-            if map.dimensions.len() > 1 {
-                totals.push_str(&format!(
-                    " · {}",
-                    plural(map.dimensions.len() as i64, "dimension", "dimensions")
-                ));
-            }
-            out.push(totals);
-        }
-        None => {
-            if !facts.markers.is_empty() {
-                let listed: Vec<&SurfaceMarker> = facts.markers.iter().collect();
-                out.push(format!("Recorded points: {}", points(&listed)));
-            }
-            if facts.warnings.is_empty() {
-                out.push("No chunks recorded.".to_string());
-            }
-        }
-    }
-    out.extend(facts.warnings.iter().cloned());
     out
 }
 
-/// `Spawn 12, -34 · minecraft:village 8, 8`, counting past the marker limit.
-fn points(markers: &[&SurfaceMarker]) -> String {
-    let shown: Vec<String> = markers
+/// The advancement grid: its counts, every tile it draws, then its source file.
+fn advancements(facts: &WorldFacts) -> Vec<String> {
+    let Some(facts) = &facts.advancements else {
+        return Vec::new();
+    };
+    let mut out = vec![
+        "Advancements".to_string(),
+        format!(
+            "{} of {} recorded",
+            count(facts.completed),
+            count(facts.recorded)
+        ),
+    ];
+    if facts.completed_ids.is_empty() {
+        out.push("The file records no completed advancements.".to_string());
+    } else {
+        for id in &facts.completed_ids {
+            out.push(advancement_name(id));
+        }
+    }
+    out.push(facts.read_from.clone());
+    let hidden = facts.completed - facts.completed_ids.len() as i64;
+    if hidden > 0 {
+        out.push(format!(
+            "{} recorded but not drawn.",
+            plural(hidden, "further advancement is", "further advancements are")
+        ));
+    }
+    out
+}
+
+/// Everything below the statistics: the closing lines of the left column, the
+/// warnings, and then the map with its tabs, totals and points.
+fn body(facts: &WorldFacts) -> Vec<String> {
+    let mut out = Vec::new();
+    if facts.chunks.is_none() {
+        if !facts.markers.is_empty() {
+            let listed: Vec<&SurfaceMarker> = facts.markers.iter().collect();
+            out.push(format!("Recorded points: {}", points(&listed)));
+        }
+        if facts.warnings.is_empty() {
+            out.push("No chunks recorded.".to_string());
+        }
+    }
+    out.extend(facts.warnings.iter().cloned());
+    let Some(map) = &facts.chunks else {
+        out.push("No chunk map was recorded for this world.".to_string());
+        return out;
+    };
+    // Every dimension with regions gets a tab; the first one is what is drawn.
+    let layers: Vec<&super::chunks::DimensionMap> = map
+        .dimensions
         .iter()
-        .take(MARKER_LIMIT)
+        .filter(|dimension| !dimension.regions.is_empty())
+        .collect();
+    if layers.is_empty() {
+        out.push("No chunk map was recorded for this world.".to_string());
+        return out;
+    }
+    out.push("World map".to_string());
+    for dimension in &layers {
+        out.push(dimension_name(&dimension.source));
+    }
+    let first = layers[0];
+    // The sampler colours one source; a second tab that is also the overworld
+    // must not claim those colours.
+    let sampled = map.surface_source.as_deref().map_or_else(
+        || dimension_name(&first.source) == "Overworld",
+        |source| source == first.source,
+    );
+    match (sampled, &map.surface) {
+        (true, Some(window)) => out.push(format!(
+            "{} of {} coloured in {}. Colours are Twilight's own palette, read from this world's blocks.",
+            count(window.sampled),
+            plural(window.available, "chunk", "chunks"),
+            plural(window.regions, "region", "regions")
+        )),
+        _ => out.push(format!(
+            "{} in {}. No block colours could be read for this dimension.",
+            plural(first.chunks, "chunk", "chunks"),
+            plural(first.regions.len() as i64, "region", "regions")
+        )),
+    }
+    if dimension_name(&first.source) == "Overworld" && !facts.markers.is_empty() {
+        let listed: Vec<&SurfaceMarker> = facts.markers.iter().collect();
+        out.push(points(&listed));
+    }
+    let placed: Vec<String> = facts
+        .manual_markers
+        .iter()
+        .filter(|marker| marker.dimension == first.source)
         .map(|marker| {
             format!(
                 "{} {}, {}",
@@ -210,14 +232,47 @@ fn points(markers: &[&SurfaceMarker]) -> String {
             )
         })
         .collect();
-    let mut text = shown.join(" · ");
-    if markers.len() > MARKER_LIMIT {
-        text.push_str(&format!(
-            " · and {} more",
-            count((markers.len() - MARKER_LIMIT) as i64)
-        ));
+    if !placed.is_empty() {
+        out.push(format!("Your markers: {}", placed.join(" · ")));
     }
-    text
+    out
+}
+
+/// `minecraft:story/mine_stone` as the tile names it. Mirrors `formatAdvancementName`.
+fn advancement_name(id: &str) -> String {
+    stat_id(id)
+        .split('/')
+        // Every word of the identifier is titled: `mine_stone` is "Mine Stone".
+        .map(|part| {
+            part.split('_')
+                .map(|word| {
+                    let mut letters = word.chars();
+                    match letters.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + letters.as_str(),
+                        None => String::new(),
+                    }
+                })
+                .collect::<Vec<String>>()
+                .join(" ")
+        })
+        .collect::<Vec<String>>()
+        .join(" · ")
+}
+
+/// `Spawn 12, -34 · Player 40, 8`: the points the map draws, named by hover.
+fn points(markers: &[&SurfaceMarker]) -> String {
+    markers
+        .iter()
+        .map(|marker| {
+            format!(
+                "{} {}, {}",
+                marker.name,
+                count(js_round(marker.x) as i64),
+                count(js_round(marker.z) as i64)
+            )
+        })
+        .collect::<Vec<String>>()
+        .join(" · ")
 }
 
 /// The dimension folder as a player knows it. Mirrors `formatDimension`.
@@ -467,29 +522,49 @@ fn a_legacy_world_shows_every_row_it_records() {
             "Level name: Harbour Bay",
             "Game mode: Survival · Hardcore",
             "Spawn point: 12, 70, -34",
-            "Advancements: 2 of 3 recorded",
-            "Play time: 1h",
-            "Deaths: 4",
-            "Distance walked: 15 m",
-            "Blocks mined: 100",
-            "Mobs killed: 7",
-            "Jumps: 42",
         ]
     );
+    // Totals sit in their own groups, each breakdown folded away until asked for.
+    assert_eq!(
+        groups(&facts),
+        vec![
+            "Activity",
+            "Play time: 1h",
+            "Deaths: 4",
+            "Jumps: 42",
+            "Travel",
+            "Distance walked: 15 m",
+            "Mining",
+            "Blocks mined: 100",
+            "Most mined blocks",
+            "stone 64",
+            "dirt 36",
+            "Combat",
+            "Mobs killed: 7",
+            "Most killed mobs",
+            "zombie 7",
+        ]
+    );
+    // The grid draws what was finished, named, and names the file it came from.
+    assert_eq!(
+        advancements(&facts),
+        vec![
+            "Advancements",
+            "2 of 3 recorded",
+            "Story · Mine Stone",
+            "Story · Root",
+            "advancements/069a.json",
+        ]
+    );
+    // The map names its dimensions, says how much of the world it coloured, and
+    // draws only the points the world records: no structure is classified.
     assert_eq!(
         body(&facts),
         vec![
-            "Most mined",
-            "stone 64",
-            "dirt 36",
-            "Most killed",
-            "zombie 7",
-            "Chunk map",
-            "Surface colours",
-            "3 of 3 chunks coloured.",
-            "Markers: Spawn 12, -34 · minecraft:village 8, 8",
+            "World map",
             "Overworld",
-            "3 chunks · 1 region",
+            "3 of 3 chunks coloured in 1 region. Colours are Twilight's own palette, read from this world's blocks.",
+            "Spawn 12, -34",
         ]
     );
     assert!(facts.icon.is_some(), "the icon comes from level.dat");
@@ -548,15 +623,13 @@ fn a_modern_world_names_its_dimensions() {
     assert_eq!(
         body(&facts),
         vec![
-            "Chunk map",
-            "Surface colours",
-            "3 of 3 chunks coloured.",
-            "Markers: minecraft:village 8, 8",
+            "World map",
             "Overworld",
             "Nether",
             "hollow",
-            "5 chunks · 3 regions · 3 dimensions",
-        ]
+            "3 of 3 chunks coloured in 1 region. Colours are Twilight's own palette, read from this world's blocks.",
+        ],
+        "every dimension is a tab, and the overworld tab is the one drawn"
     );
 }
 
@@ -583,12 +656,11 @@ fn a_world_without_an_overworld_says_it_has_no_surface() {
     assert_eq!(
         body(&facts),
         vec![
-            "Chunk map",
-            "No surface colours could be read.",
-            "Recorded points: Spawn 12, -34",
+            "World map",
             "Nether",
-            "1 chunk · 1 region",
-        ]
+            "1 chunk in 1 region. No block colours could be read for this dimension.",
+        ],
+        "the spawn is a fact row, not a point on a dimension it does not belong to"
     );
 }
 
@@ -614,12 +686,13 @@ fn a_recovered_level_names_the_older_copy() {
     // A warning replaces the absence line rather than sitting beside it: the
     // reason there are no chunks is the more useful sentence.
     let lines = body(&facts);
-    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(
         lines[0].starts_with("level.dat could not be read"),
         "{}",
         lines[0]
     );
+    assert_eq!(lines[1], "No chunk map was recorded for this world.");
 }
 
 #[test]
@@ -629,7 +702,10 @@ fn a_world_with_nothing_to_show_says_so_quietly() {
 
     let facts = world_facts(&paths, "p1", "Harbour").unwrap();
     assert_eq!(rows(&facts, "Harbour", None), vec!["Read from: level.dat"]);
-    assert_eq!(body(&facts), vec!["No chunks recorded."]);
+    assert_eq!(
+        body(&facts),
+        vec!["No chunks recorded.", "No chunk map was recorded for this world."]
+    );
     assert!(facts.icon.is_none());
 }
 
@@ -644,7 +720,10 @@ fn hardcore_is_said_even_without_a_game_type() {
         rows(&facts, "Harbour", None),
         vec!["Read from: level.dat", "Hardcore: On"]
     );
-    assert_eq!(body(&facts), vec!["No chunks recorded."]);
+    assert_eq!(
+        body(&facts),
+        vec!["No chunks recorded.", "No chunk map was recorded for this world."]
+    );
 }
 
 #[test]
@@ -666,17 +745,20 @@ fn two_players_are_ambiguous_rather_than_guessed() {
         vec!["Read from: level.dat"],
         "neither player's rows may be shown"
     );
+    assert!(groups(&facts).is_empty(), "no player's totals may be shown");
+    assert!(advancements(&facts).is_empty(), "no player's grid may be shown");
     assert_eq!(
         body(&facts),
         vec![
             "This world records statistics for more than one player, so no single set is shown.",
             "This world records advancements for more than one player, so no set is shown.",
+            "No chunk map was recorded for this world.",
         ]
     );
 }
 
 #[test]
-fn a_window_too_wide_to_draw_is_named() {
+fn a_surface_wider_than_a_screen_is_still_drawn() {
     let (_temp, paths) = world_root();
     write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
     write_region(
@@ -695,17 +777,85 @@ fn a_window_too_wide_to_draw_is_named() {
     );
 
     let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    // The map pans and zooms, so a window wider than the viewport is drawn
+    // rather than refused: no size cap may leave a world unreadable.
     assert_eq!(
         body(&facts),
         vec![
-            "Chunk map",
-            "Surface colours",
-            "Too wide to draw.",
-            "2 of 2 chunks coloured.",
+            "World map",
             "Overworld",
-            "2 chunks · 2 regions",
-        ]
+            "2 of 2 chunks coloured in 2 regions. Colours are Twilight's own palette, read from this world's blocks.",
+        ],
+        "two regions 640 chunks apart are both sampled"
     );
+}
+
+#[test]
+fn a_marker_the_user_placed_is_drawn_on_its_own_dimension() {
+    let (_temp, paths) = world_root();
+    legacy_world(&paths);
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert!(facts.manual_markers.is_empty(), "nothing is invented up front");
+
+    crate::world_museum::markers::add(&paths, &facts.markers_key, "Harbour Gate", "region", 40.0, -8.0)
+        .unwrap();
+    crate::world_museum::markers::add(
+        &paths,
+        &facts.markers_key,
+        "Nether Hub",
+        "DIM-1/region",
+        8.0,
+        8.0,
+    )
+    .unwrap();
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(facts.manual_markers.len(), 2, "both are kept for the entry");
+    let lines = body(&facts);
+    // The overworld tab draws the overworld marker and says whose it is; the
+    // nether marker belongs to a dimension this tab does not show.
+    assert!(
+        lines.contains(&"Your markers: Harbour Gate 40, -8".to_string()),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|line| line.contains("Nether Hub")), "{lines:?}");
+    // The world itself is never written to: only the launcher's cache changed.
+    assert!(facts.markers.iter().all(|marker| marker.kind != "manual"));
+}
+
+#[test]
+fn colours_belong_to_the_folder_that_was_sampled() {
+    let (_temp, paths) = world_root();
+    write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+    // Both overworld layouts, each with its own chunk. The sampler picks one,
+    // and only that tab may draw the colours it read.
+    write_region(&paths, "Harbour", "region", "r.0.0.mca", &region_file(&[0]));
+    write_region(
+        &paths,
+        "Harbour",
+        "dimensions/minecraft/overworld/region",
+        "r.0.0.mca",
+        &region_bytes(&[0], false),
+    );
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    let map = facts.chunks.as_ref().unwrap();
+    let sources: Vec<&str> = map.dimensions.iter().map(|dimension| dimension.source.as_str()).collect();
+    assert!(sources.contains(&"region"), "{sources:?}");
+    assert!(sources.contains(&"dimensions/minecraft/overworld/region"), "{sources:?}");
+    let sampled = map.surface_source.as_deref().expect("one overworld folder was sampled");
+    assert!(sources.contains(&sampled), "{sampled} is a real dimension");
+    // The other overworld tab reports no colours instead of borrowing them.
+    let lines = body(&facts);
+    let first = map.dimensions[0].source.as_str();
+    if first == sampled {
+        assert!(lines.iter().any(|line| line.contains("coloured in")), "{lines:?}");
+    } else {
+        assert!(
+            lines.iter().any(|line| line.contains("No block colours could be read")),
+            "{lines:?}"
+        );
+    }
 }
 
 #[test]
@@ -718,6 +868,8 @@ fn a_backup_shows_the_same_museum_as_the_world_it_came_from() {
     let backup = backup_facts(&paths, save.id).unwrap();
     // A backup stores the same files, so every row and every line must match.
     assert_eq!(rows(&backup, "Harbour", None), rows(&world, "Harbour", None));
+    assert_eq!(groups(&backup), groups(&world));
+    assert_eq!(advancements(&backup), advancements(&world));
     assert_eq!(body(&backup), body(&world));
     assert_eq!(backup.icon, world.icon);
 }

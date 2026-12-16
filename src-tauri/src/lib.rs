@@ -691,6 +691,31 @@ async fn world_museum_backup_cmd(
 }
 
 #[tauri::command]
+fn world_museum_marker_add_cmd(
+    ctx: State<'_, AppContext>,
+    key: String,
+    name: String,
+    dimension: String,
+    x: f64,
+    z: f64,
+) -> Result<Vec<twilight_core::world_museum::markers::ManualMarker>, String> {
+    // A marker is the user's own note about a world. It is stored beside the
+    // launcher's cache, never in the world itself.
+    twilight_core::world_museum::markers::add(&ctx.paths, &key, &name, &dimension, x, z)
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
+fn world_museum_marker_remove_cmd(
+    ctx: State<'_, AppContext>,
+    key: String,
+    id: String,
+) -> Result<Vec<twilight_core::world_museum::markers::ManualMarker>, String> {
+    twilight_core::world_museum::markers::remove(&ctx.paths, &key, &id)
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
 fn list_portable_javas_cmd(ctx: State<'_, AppContext>) -> Vec<JavaRuntimeInfo> {
     twilight_core::java_manager::list_installed_portable_javas(&ctx.paths)
 }
@@ -994,6 +1019,8 @@ pub fn run() {
             config_write_text,
             world_museum_world_cmd,
             world_museum_backup_cmd,
+            world_museum_marker_add_cmd,
+            world_museum_marker_remove_cmd,
             list_profile_worlds_cmd,
             list_profile_screenshots_cmd,
             list_portable_javas_cmd,

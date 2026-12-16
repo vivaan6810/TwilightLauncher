@@ -26,16 +26,14 @@ pub(super) const SECTOR: u64 = 4096;
 pub(super) const HEADER_BYTES: usize = 4096;
 /// How many regions the window covers, nearest to the world's first region.
 pub(super) const WINDOW_REGIONS: usize = 9;
-/// How many chunks are sampled per region.
-const SAMPLE_PER_REGION: usize = 32;
+/// How many chunks are sampled per region, spread over both axes.
+const SAMPLE_PER_REGION: usize = 64;
 /// Largest chunk payload accepted after inflating.
 const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// Sections are 16 blocks tall; more than this is not a world.
 const MAX_SECTIONS: usize = 64;
 /// Palette entries per section.
 const MAX_PALETTE: usize = 4096;
-/// Markers kept for one window; a world with more is not a map any more.
-const MAX_MARKERS: usize = 64;
 
 /// One sampled chunk and the colour of its surface.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -47,12 +45,11 @@ pub struct SurfaceCell {
     pub color: String,
 }
 
-/// One recorded point on the surface window. Never a name Twilight invented:
-/// either the save's own label (`Spawn`, the player) or a structure id the world
-/// recorded itself.
+/// One point `level.dat` records. These are the only points the museum draws on
+/// its own; everything else on a map is a marker the user placed.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct SurfaceMarker {
-    /// `spawn`, `player` or `structure`.
+    /// `spawn` or `player`.
     pub kind: String,
     /// What the world calls it.
     pub name: String,
@@ -76,8 +73,6 @@ pub struct SurfaceWindow {
     pub max_chunk_x: i32,
     pub min_chunk_z: i32,
     pub max_chunk_z: i32,
-    /// Structures the sampled chunks recorded, at most `MAX_MARKERS` of them.
-    pub markers: Vec<SurfaceMarker>,
 }
 
 /// One region whose header was already read by the pass that counted it.
@@ -99,7 +94,6 @@ pub(super) enum Body<'a> {
 /// Colour the surface of the regions the caller captured.
 pub(super) fn sample_regions(regions: &[RegionImage<'_>]) -> (Option<SurfaceWindow>, Vec<String>) {
     let mut cells = Vec::new();
-    let mut markers: Vec<SurfaceMarker> = Vec::new();
     let mut available = 0i64;
     let mut skipped = 0usize;
     for region in regions {
@@ -130,13 +124,6 @@ pub(super) fn sample_regions(regions: &[RegionImage<'_>]) -> (Option<SurfaceWind
                     continue;
                 }
             };
-            // A chunk that records a structure keeps that fact even when its
-            // surface cannot be coloured.
-            for marker in markers_of_chunk(&chunk) {
-                if markers.len() < MAX_MARKERS && !markers.contains(&marker) {
-                    markers.push(marker);
-                }
-            }
             match colour_of_chunk(&chunk) {
                 Ok(color) => cells.push(SurfaceCell { x: chunk_x, z: chunk_z, color }),
                 Err(_) => skipped += 1,
@@ -169,7 +156,6 @@ pub(super) fn sample_regions(regions: &[RegionImage<'_>]) -> (Option<SurfaceWind
             max_chunk_x,
             min_chunk_z,
             max_chunk_z,
-            markers,
         }),
         warnings,
     )
@@ -190,15 +176,34 @@ fn chunk_coordinate(region: i32, local: i64) -> Option<i32> {
     i32::try_from(i64::from(region) * 32 + local).ok()
 }
 
-/// Up to `SAMPLE_PER_REGION` of the recorded chunks, evenly spaced, so a sample
-/// covers the region instead of its first row of chunks.
+/// Up to `SAMPLE_PER_REGION` of the recorded chunks, one near the middle of each
+/// cell of a square grid, so a sample covers the region in both directions.
 fn spread_out(present: &[usize]) -> Vec<usize> {
     if present.len() <= SAMPLE_PER_REGION {
         return present.to_vec();
     }
-    (0..SAMPLE_PER_REGION)
-        .map(|slot| present[slot * present.len() / SAMPLE_PER_REGION])
-        .collect()
+    // A chunk index is `z * 32 + x`, so stepping through the list walks one column:
+    // a full region used to be drawn as a single vertical line. Take one chunk near
+    // the middle of each cell of a square grid instead, so the sample covers the
+    // region in both directions.
+    let side = 8usize;
+    let mut out = Vec::new();
+    for row in 0..side {
+        for column in 0..side {
+            let x = column * 32 / side + 32 / (side * 2);
+            let z = row * 32 / side + 32 / (side * 2);
+            let target = (z * 32 + x) as i64;
+            let nearest = present
+                .iter()
+                .min_by_key(|index| (**index as i64 - target).abs());
+            if let Some(index) = nearest {
+                if !out.contains(index) {
+                    out.push(*index);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn is_recorded(header: &[u8], index: usize) -> bool {
@@ -299,52 +304,6 @@ pub(super) fn markers_from_level(level: &super::nbt::LevelData) -> Vec<SurfaceMa
         });
     }
     out
-}
-
-/// Structures this chunk started, in either layout the game has used.
-fn markers_of_chunk(chunk: &Nbt) -> Vec<SurfaceMarker> {
-    let modern = chunk.get("structures").and_then(|held| held.get("starts"));
-    let legacy = chunk
-        .get("Level")
-        .and_then(|level| level.get("Structures"))
-        .and_then(|held| held.get("Starts"));
-    let mut out = Vec::new();
-    // 1.18+ keys starts by name in a compound at the root; 1.13-1.17 kept a list
-    // of entries carrying their own `id` under Level.Structures.Starts.
-    let starts = match (modern, legacy) {
-        (Some(starts), _) => starts,
-        (None, Some(starts)) => starts,
-        (None, None) => return out,
-    };
-    if let Some(entries) = starts.entries() {
-        for (name, value) in entries {
-            if let Some(marker) = marker_of(name, value) {
-                out.push(marker);
-            }
-        }
-    } else if let Some(items) = starts.as_list() {
-        for value in items {
-            let Some(name) = value.get("id").and_then(Nbt::as_str) else {
-                continue;
-            };
-            if let Some(marker) = marker_of(name, value) {
-                out.push(marker);
-            }
-        }
-    }
-    out
-}
-
-fn marker_of(name: &str, value: &Nbt) -> Option<SurfaceMarker> {
-    let chunk_x = value.get("ChunkX").and_then(Nbt::as_int)?;
-    let chunk_z = value.get("ChunkZ").and_then(Nbt::as_int)?;
-    Some(SurfaceMarker {
-        kind: "structure".to_string(),
-        name: name.to_string(),
-        // The middle of the chunk holds the start of the structure.
-        x: f64::from(chunk_x) * 16.0 + 8.0,
-        z: f64::from(chunk_z) * 16.0 + 8.0,
-    })
 }
 
 fn colour_of_chunk(chunk: &Nbt) -> Result<String> {
@@ -679,78 +638,6 @@ mod tests {
         assert_eq!(colour_of_chunk(&older).unwrap(), "#808083");
     }
 
-    fn starts(value: Nbt) -> Nbt {
-        Nbt::Compound(vec![(
-            "structures".to_string(),
-            Nbt::Compound(vec![("starts".to_string(), value)]),
-        )])
-    }
-
-    #[test]
-    fn reads_a_structure_from_a_modern_chunk() {
-        let mut chunk = chunk(vec![section(0, &["minecraft:stone"])]);
-        let Nbt::Compound(entries) = &mut chunk else { panic!("a compound") };
-        let Nbt::Compound(held) = starts(Nbt::Compound(vec![(
-            "minecraft:village".to_string(),
-            Nbt::Compound(vec![
-                ("ChunkX".to_string(), Nbt::Int(3)),
-                ("ChunkZ".to_string(), Nbt::Int(-2)),
-            ]),
-        )])) else { panic!("a compound") };
-        entries.extend(held);
-
-        let found = markers_of_chunk(&chunk);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].name, "minecraft:village");
-        // Chunk (3, -2) puts its middle at block (56, -24).
-        assert_eq!((found[0].x, found[0].z), (56.0, -24.0));
-    }
-
-    #[test]
-    fn reads_a_structure_from_an_older_chunk() {
-        let mut chunk = chunk(vec![section(0, &["minecraft:stone"])]);
-        let Nbt::Compound(entries) = &mut chunk else { panic!("a compound") };
-        // 1.13-1.17 nests the list under Level.Structures.Starts.
-        let level = Nbt::Compound(vec![(
-            "Structures".to_string(),
-            Nbt::Compound(vec![(
-                "Starts".to_string(),
-                Nbt::List(vec![Nbt::Compound(vec![
-                    ("id".to_string(), Nbt::String("minecraft:fortress".to_string())),
-                    ("ChunkX".to_string(), Nbt::Int(1)),
-                    ("ChunkZ".to_string(), Nbt::Int(2)),
-                ])]),
-            )]),
-        )]);
-        entries.push(("Level".to_string(), level));
-
-        let found = markers_of_chunk(&chunk);
-        assert_eq!(found[0].name, "minecraft:fortress");
-        assert_eq!((found[0].x, found[0].z), (24.0, 40.0));
-    }
-
-    #[test]
-    fn a_structure_survives_a_chunk_that_cannot_be_coloured() {
-        // A chunk whose surface is only air still records where a village began.
-        let mut air = chunk(vec![section(0, &["minecraft:air"])]);
-        let Nbt::Compound(entries) = &mut air else { panic!("a compound") };
-        let Nbt::Compound(held) = starts(Nbt::Compound(vec![(
-            "minecraft:village".to_string(),
-            Nbt::Compound(vec![
-                ("ChunkX".to_string(), Nbt::Int(0)),
-                ("ChunkZ".to_string(), Nbt::Int(0)),
-            ]),
-        )])) else { panic!("a compound") };
-        entries.extend(held);
-        assert!(colour_of_chunk(&air).is_err());
-        assert_eq!(markers_of_chunk(&air).len(), 1);
-    }
-
-    #[test]
-    fn a_chunk_without_structures_has_no_markers() {
-        assert!(markers_of_chunk(&chunk(vec![section(0, &["minecraft:stone"])])).is_empty());
-    }
-
     #[test]
     fn a_chunk_of_air_is_not_coloured() {
         assert!(colour_of_chunk(&chunk(vec![section(0, &["minecraft:air"])])).is_err());
@@ -825,13 +712,35 @@ mod tests {
     }
 
     #[test]
-    fn a_sample_is_spread_over_the_region() {
-        let present: Vec<usize> = (0..256).collect();
+    fn a_sample_reaches_across_the_region_in_both_directions() {
+        let present: Vec<usize> = (0..1024).collect();
         let picked = spread_out(&present);
-        assert_eq!(picked.len(), SAMPLE_PER_REGION);
-        assert!(picked.windows(2).all(|pair| pair[0] < pair[1]));
-        // One row of a region is 32 chunks; a sample must reach past the first.
-        assert!(picked.iter().any(|index| *index >= 32));
+        assert!(picked.len() >= 20, "a full region keeps a grid: {picked:?}");
+        let columns: std::collections::HashSet<usize> = picked.iter().map(|index| index % 32).collect();
+        let rows: std::collections::HashSet<usize> = picked.iter().map(|index| index / 32).collect();
+        // Stepping through the index list would give one column; a map needs both,
+        // and it needs them across the whole extent, not in one corner.
+        assert!(columns.len() >= 4, "columns: {columns:?}");
+        assert!(rows.len() >= 4, "rows: {rows:?}");
+        let left = columns.iter().min().copied().unwrap();
+        let right = columns.iter().max().copied().unwrap();
+        let top = rows.iter().min().copied().unwrap();
+        let bottom = rows.iter().max().copied().unwrap();
+        assert!(left < 8 && right > 23, "columns {left}..{right} do not span the region");
+        assert!(top < 8 && bottom > 23, "rows {top}..{bottom} do not span the region");
+    }
+
+    #[test]
+    fn a_gappy_region_is_still_sampled_across_its_extent() {
+        // Every second chunk: the sample must not collapse onto one column either.
+        let present: Vec<usize> = (0..1024).step_by(2).collect();
+        let picked = spread_out(&present);
+        let columns: std::collections::HashSet<usize> = picked.iter().map(|index| index % 32).collect();
+        assert!(columns.len() >= 4, "columns: {columns:?}");
+        assert!(
+            columns.iter().min().copied().unwrap() < 8 && columns.iter().max().copied().unwrap() > 23,
+            "columns: {columns:?}"
+        );
     }
 
     #[test]

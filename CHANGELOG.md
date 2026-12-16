@@ -2,6 +2,19 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.3
+
+The museum's map is a map now, and the museum stops classifying a world for you.
+
+- **The vertical-line bug.** `spread_out` in `crates/twilight-core/src/world_museum/surface.rs` picked one sample slot per region by stepping through the chunk index list. Since an index is `z * 32 + x`, that walked one column of a region, so a fully populated region was drawn as a single strip — 6 × 223 px in the reproduction. It now takes one chunk near the centre of each cell of an 8 × 8 grid, so a region is sampled in both directions (64 samples per region, up from 32). `CACHE_VERSION` goes 2 → 3, so tiles sampled the old way are ignored rather than served.
+- **No size cap.** The overworld window is drawn whatever its extent; a surface 640 chunks wide used to be refused with "Too wide to draw." and is now drawn at one pixel per chunk, with the map zooming and panning instead of the component giving up.
+- **An interactive map.** One map panel on the right: dimension tabs, wheel zoom about the pointer, drag to pan, arrow keys and `+`/`-`/`0` when focused, zoom and fit buttons, centre-on-spawn and centre-on-player, and the chunk and block coordinates under the cursor.
+- **Manual markers.** New `crates/twilight-core/src/world_museum/markers.rs` keeps points the user places in the launcher's cache folder — one hashed JSON file per entry, written through a temporary file and renamed, capped at 200 markers of 48 characters each. Two commands (`world_museum_marker_add_cmd`, `world_museum_marker_remove_cmd`) and the entry's `markers_key` are the whole surface. Worlds stay read-only.
+- **Structure markers removed.** The recorded-structure reader, `MAX_MARKERS` and the window's `markers` field are gone. The surface window now draws the world's blocks only; the spawn and the last player position come from `level.dat`, and everything else on the map is a marker the user placed.
+- **Advancements as a grid.** `AdvancementFacts` gains `completed_ids` (at most 300), so the museum draws completed advancements as an icon grid with the tab's colour and shape, hover and keyboard-focus tooltips, and the file it read.
+- **Statistics in groups.** Activity, Travel, Mining and Combat containers in Settings' shape, each breakdown folded into a `<details>`; the facts list keeps only what the save records about itself.
+- **Two players are named, never mixed.** When statistics and advancements come from different player files, the museum says which two files those are instead of showing them as one player.
+
 ## 1.6.2
 
 The Linux toggles stop pretending, and a running game can be stopped without leaving the launcher.

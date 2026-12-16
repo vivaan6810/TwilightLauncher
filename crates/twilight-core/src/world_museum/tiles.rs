@@ -18,7 +18,7 @@ use super::surface::SurfaceWindow;
 use crate::paths::LauncherPaths;
 
 /// Bumped whenever sampling changes, so an old cache is ignored, not kept.
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 /// One folder per source under this one.
 const CACHE_FOLDER: &str = "world-museum";
 
@@ -129,7 +129,6 @@ mod tests {
             max_chunk_x: 0,
             min_chunk_z: 0,
             max_chunk_z: 0,
-            markers: Vec::new(),
         }
     }
 

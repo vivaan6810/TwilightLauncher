@@ -5,13 +5,10 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 ## Shipped
 
 - **1.5.7 tiles and cache** — one capture for the grid and the window, surface colours from backup ZIPs, and a cache under the launcher's own root.
-- **1.5.8 markers** — spawn, player position and recorded structures on the surface window, named only by the world itself.
+- **1.5.8 markers** — spawn, player position and recorded structures on the surface window, named only by the world itself. The structure points were removed in 1.6.3: the museum classifies nothing.
 - **1.5.9 modern overworld layout** — surface colours for worlds whose overworld lives under `dimensions/minecraft/overworld`, and a quieter museum.
 - **1.6.0 the museum line as one release** — the same content as 1.5.9, renumbered; there is no 1.5.10.
 - **1.6.1 acceptance matrix** — every museum row asserted on ten fixture worlds, and the singular counts it exposed.
-
-## In review
-
 - **1.6.2 Linux toggles and the stop control** — the five toggles under Settings → LINUX now say what they can actually reach, and a running instance can be force-stopped from the launcher with a red circle-and-square control.
 
   What was wrong, and what it does now:
@@ -20,6 +17,17 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
   2. **MangoHud** and **GameMode** were skipped silently when their binary was missing. Settings says whether `mangohud` and `gamemoderun` are on `PATH`, and a launch that cannot apply one says so in the log.
   3. **`MANGOHUD=1` was not a substitute.** It enables the Vulkan implicit layer only, and Minecraft is OpenGL, so the wrapper was already the only route; the roadmap's earlier note saying otherwise was wrong.
   4. **Discrete GPU and NVIDIA Prime Offload** could both be on with no word about which took effect. The loaded NVIDIA driver now decides, and the launcher says which variables it set.
+
+## In review
+
+- **1.6.3 the museum becomes a map** — the sampled window is drawn as an interactive map (dimension tabs, wheel zoom, drag pan, coordinates under the cursor), stats sit in Settings-shaped groups, advancements are an icon grid with hover names, and markers are the user's own. Structure markers are gone: nothing on the map is classified, only the spawn, the last player position and the points the user places.
+
+  What was wrong, and what it does now:
+
+  1. **A full region drew as a line.** The sampler stepped through a region's chunk index list, and an index is `z * 32 + x`, so it walked one column. It now takes a chunk near the centre of each cell of an 8 × 8 grid, in both directions.
+  2. **Wide surfaces were refused.** The 160-chunk cap and its "Too wide to draw." sentence are gone; cells shrink to a pixel and the map zooms and pans instead.
+  3. **The map was a thumbnail under the statistics.** It is now the right half of the museum, and it is the part you can operate.
+  4. **Recorded structures were drawn.** They are not any more, and no rule guesses at a base, a village or a portal.
 
 ## Queued
 

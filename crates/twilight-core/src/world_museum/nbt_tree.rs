@@ -68,15 +68,6 @@ impl Nbt {
         }
     }
 
-    /// The entries of a compound, for structures stored as a compound keyed by
-    /// name rather than as a list.
-    pub(super) fn entries(&self) -> Option<&[(String, Nbt)]> {
-        match self {
-            Nbt::Compound(items) => Some(items),
-            _ => None,
-        }
-    }
-
     pub(super) fn as_longs(&self) -> Option<&[i64]> {
         match self {
             Nbt::LongArray(values) => Some(values),
