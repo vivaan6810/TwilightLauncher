@@ -308,6 +308,38 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn extraction_does_not_write_through_a_link_in_the_destination() {
+        use std::io::Write as _;
+        use std::os::unix::fs::symlink;
+        use zip::write::SimpleFileOptions;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+
+        let archive = root.join("mods/pack.zip");
+        {
+            let file = std::fs::File::create(&archive).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("inner/evil.txt", SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"escaped").unwrap();
+            zip.finish().unwrap();
+        }
+
+        // The archive itself is fine; the destination holds a link that points out.
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(root.join("mods/pack")).unwrap();
+        symlink(&outside, root.join("mods/pack/inner")).unwrap();
+
+        let extracted =
+            files::extract_archive_inside_profile(&paths, "prof-1", "mods/pack.zip", Some("mods/pack"));
+        assert!(extracted.is_err(), "the entry is refused, not written through the link");
+        assert!(!outside.join("evil.txt").exists(), "nothing was written outside the profile");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn deleting_a_link_removes_the_link_and_keeps_its_target() {
         use std::os::unix::fs::symlink;
         let temp = tempfile::tempdir().unwrap();

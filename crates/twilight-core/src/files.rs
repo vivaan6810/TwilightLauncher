@@ -142,7 +142,16 @@ pub fn extract_archive_inside_profile(
         let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
         };
-        let out_path = dest_root.join(enclosed);
+        // Joining the destination is not enough: an entry that runs through a link
+        // already sitting in the destination would be written wherever that link
+        // points. Resolving each entry re-checks containment after the join.
+        let out_path = match paths.resolve_inside_profile_path(profile_id, &Path::new(dest_rel).join(&enclosed)) {
+            Ok(path) => path,
+            Err(error) => anyhow::bail!(
+                "Archive entry {} would leave the profile: {error}",
+                enclosed.display()
+            ),
+        };
         if entry.is_dir() {
             std::fs::create_dir_all(&out_path)?;
         } else {

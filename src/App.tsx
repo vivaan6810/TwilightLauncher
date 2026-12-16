@@ -112,10 +112,13 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-      }
+      if (e.isComposing || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k") return;
+      // A native <dialog> paints in the browser's top layer, above anything a
+      // portal can draw, so a palette opened now is invisible while it still eats
+      // Escape and the arrow keys. A confirmation dialog keeps the shortcut.
+      if (document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      setPaletteOpen((v) => !v);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
@@ -432,6 +435,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Control+K Meta+K"
             className="w-full flex items-center justify-center md:justify-between px-3 py-2 rounded-xl bg-surface hover:bg-elevated text-xs text-muted hover:text-fg"
           >
             <span className="flex items-center gap-2">

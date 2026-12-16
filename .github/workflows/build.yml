@@ -135,6 +135,7 @@ jobs:
             fi
           }
           run_check tests/library_smoke.py
+          run_check tests/palette_smoke.py
           run_check tests/weather_smoke.py
 
       - name: Test Linux updater locking and digest checks

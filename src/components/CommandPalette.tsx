@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -14,6 +14,9 @@ import {
   User,
 } from "lucide-react";
 import { type Account, type MonotoneTheme, type Profile } from "../types/launcher";
+
+const LIST_ID = "command-palette-list";
+const optionId = (index: number) => `command-palette-option-${index}`;
 
 const THEME_ORDER: MonotoneTheme[] = ["dark", "oled", "seasonal"];
 const THEME_NAMES: Record<MonotoneTheme, string> = { dark: "Dark", oled: "OLED", seasonal: "Seasonal" };
@@ -55,12 +58,28 @@ export const CommandPalette: React.FC<Props> = ({
 }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  // Closing a dialog must put the keyboard back where it was. Without this, a
+  // keyboard user who opened the palette from a row lands on <body> and has to tab
+  // from the top of the window to get back.
+  const returnFocusTo = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery("");
-      setSelectedIndex(0);
-    }
+    if (!open) return;
+    returnFocusTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setQuery("");
+    setSelectedIndex(0);
+    // The list scrolls; the page behind it must not.
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // `autoFocus` is not enough once the portal has been opened before: the input is
+    // a new element every time, but focus itself can still be on the trigger.
+    input.current?.focus();
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      returnFocusTo.current?.focus();
+      returnFocusTo.current = null;
+    };
   }, [open]);
 
   const commands = useMemo<CommandItem[]>(() => {
@@ -165,19 +184,31 @@ export const CommandPalette: React.FC<Props> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      // An IME uses arrows and Enter for its own candidate list; stealing them
+      // chooses a command while someone is still typing a word.
+      if (e.isComposing) return;
+      const count = commands.length;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex((i) => Math.min(commands.length - 1, i + 1));
+        setSelectedIndex((i) => (count ? (i + 1) % count : 0));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIndex((i) => Math.max(0, i - 1));
-      } else if (e.key === "Enter" && commands[Math.min(selectedIndex, commands.length - 1)]) {
+        setSelectedIndex((i) => (count ? (i - 1 + count) % count : 0));
+      } else if (e.key === "Enter") {
+        const command = commands[Math.min(Math.max(selectedIndex, 0), count - 1)];
+        if (!command) return;
         e.preventDefault();
-        commands[Math.min(selectedIndex, commands.length - 1)].run();
+        command.run();
         onClose();
+      } else if (e.key === "Tab") {
+        // The overlay covers the window but not its focus order. Without this,
+        // Tab walks out of the palette onto controls hidden behind it, and
+        // Enter there presses a button nobody can see.
+        e.preventDefault();
+        input.current?.focus();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -186,9 +217,9 @@ export const CommandPalette: React.FC<Props> = ({
 
   // Profiles or accounts can disappear while the palette is open, leaving the
   // highlight past the end of the list with nothing marked as selected.
-  const activeIndex = Math.min(selectedIndex, commands.length - 1);
-  const activeButton = React.useRef<HTMLButtonElement>(null);
-  React.useLayoutEffect(() => {
+  const activeIndex = commands.length ? Math.min(selectedIndex, commands.length - 1) : -1;
+  const activeButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
     activeButton.current?.scrollIntoView({ block: "nearest" });
   }, [open, activeIndex, query, commands]);
   if (typeof document === "undefined") return null;
@@ -209,6 +240,7 @@ export const CommandPalette: React.FC<Props> = ({
             <div className="flex items-center gap-3 px-4 py-3 border-b border-border">
               <Search className="w-4 h-4 text-muted shrink-0" />
               <input
+                ref={input}
                 autoFocus
                 value={query}
                 onChange={(e) => {
@@ -216,15 +248,26 @@ export const CommandPalette: React.FC<Props> = ({
                   setSelectedIndex(0);
                 }}
                 placeholder="Search..."
+                role="combobox"
                 aria-label="Search commands"
+                aria-expanded="true"
+                aria-controls={LIST_ID}
+                aria-autocomplete="list"
+                // The highlight is the selection for a screen reader too: without
+                // this the list is announced as a pile of buttons and nothing says
+                // which one Enter would run.
+                aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
                 className="w-full bg-transparent text-xs text-fg placeholder:text-muted focus:outline-none"
               />
+              <span role="status" aria-live="polite" className="sr-only">
+                {commands.length === 1 ? "1 command" : `${commands.length} commands`}
+              </span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-elevated text-muted border border-border">
                 ESC
               </span>
             </div>
 
-            <div className="max-h-72 overflow-y-auto p-2 space-y-1">
+            <div id={LIST_ID} role="listbox" aria-label="Commands" className="max-h-72 overflow-y-auto p-2 space-y-1">
               {commands.length === 0 ? (
                 <div className="py-6 text-center text-xs text-muted">No results</div>
               ) : (
@@ -233,6 +276,12 @@ export const CommandPalette: React.FC<Props> = ({
                   return (
                     <button
                       key={cmd.id}
+                      id={optionId(idx)}
+                      role="option"
+                      aria-selected={active}
+                      // The highlight is the selection; the options are not
+                      // separate stops in the tab order.
+                      tabIndex={-1}
                       ref={active ? activeButton : null}
                       type="button"
                       onMouseMove={() => setSelectedIndex(idx)}

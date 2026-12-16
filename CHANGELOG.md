@@ -2,6 +2,39 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.9
+
+Every bug this scan could find and verify, in one release — including the command palette work that had been planned for 1.7.0.
+
+### The command palette (Ctrl+K)
+
+Seven faults, five of them only visible to someone using the keyboard:
+
+- **The highlight was invisible to a screen reader.** The list was a stack of `<button>`s inside a plain `<div>`: nothing said which command Enter would run, and the arrow keys changed a highlight assistive technology never heard about. The field is a `combobox` with `aria-controls`, `aria-expanded` and `aria-activedescendant`; the list is a `listbox` of `option`s with `aria-selected`; a `role="status"` region announces the result count.
+- **Closing dropped the keyboard at the top of the window.** Opening remembered nothing, so a keyboard user who ran a command from a row had to tab in from the beginning again. The element that had focus is remembered and refocused on close.
+- **The page scrolled behind the overlay.** `body` overflow was never touched. It is locked while open and restored on close.
+- **Arrow keys stopped at the ends.** They wrap now, and the down-arrow no longer walks the highlight off the end when the list is empty.
+- **An input method fought the palette.** With an IME composing, arrows and Enter belong to the candidate list; the palette now leaves them alone (`e.isComposing`).
+- **Tab escaped the overlay.** The overlay covers the window but not its focus order, and every row was its own tab stop: Tab walked out of the palette onto controls hidden behind it, where Enter pressed a button nobody could see. The rows leave the tab order (the highlight is the selection) and Tab keeps focus in the field.
+- **Ctrl+K opened a palette nobody could see.** A native `<dialog>` paints in the browser top layer, above anything a portal can draw, so with a confirmation dialog open the palette was invisible while still consuming Escape and the arrows. The shortcut stands down while `dialog[open]` exists. The sidebar trigger also gains `aria-haspopup` and `aria-keyshortcuts`.
+
+`tests/palette_smoke.py` covers the keyboard path: open from the shortcut, focus in the field, `aria-activedescendant` following the highlight, wrap at both ends, filter resetting the highlight, Enter running a command and closing, focus and page scroll restored, Escape closing without running, and the modal guard.
+
+### Archive extraction wrote through links (found by review on 1.6.8, deferred to here)
+
+`extract_archive_inside_profile` joined each entry onto the resolved destination with `dest_root.join(enclosed)`. `enclosed_name` refuses `..`, but it does not look at what is already on disk: an entry `inner/evil.txt` written into a destination where `inner` is a link to somewhere outside the profile created its file out there.
+
+- Each entry is now resolved again through `resolve_inside_profile_path` — a new `Path`-typed variant, because archive entries are paths and rebuilding a string to re-parse it is where non-UTF-8 names get mangled — so containment is re-checked after the join, and an entry that would leave the profile is refused with the entry's name in the error.
+- Test `extraction_does_not_write_through_a_link_in_the_destination` builds exactly that archive and link, asserts extraction fails, and asserts nothing appeared outside.
+
+### Craft
+
+- The boot screen used `100vh`, which is the taller of the two viewport heights on a phone browser and leaves the page scrolling by a few dozen pixels. It is `100dvh`.
+
+### What the scan checked and found clean
+
+Worth recording, because "fixed everything" is only meaningful next to what was looked at: every `JSON.parse` of stored state (both guarded, and `bridge.ts` drops removed themes), every `localStorage` reader, listener registration against its removal (`main.tsx`'s single global listener is the intended app-lifetime one), `unwrap`/`expect` outside `#[cfg(test)]` in `crates/` and `src-tauri/` (the playtime lock was the last one and went in 1.6.7), the updater's semver and prerelease gate, zip-slip and expansion budgets, the Horizon download digest and URL-prefix checks, and `save_state`'s tempfile-and-fsync path.
+
 ## 1.6.8
 
 `resolve_inside_profile` answered two questions wrongly: whether a path stays inside the profile, and whether a lookup may create things.
