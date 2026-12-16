@@ -13,11 +13,42 @@ const key = "twilight.library.organization.v1";
 const opKey = "twilight.library.organization.ops.v1";
 // Per-field operation versions live beside the shelves, so Undo sees a change
 // made in another window even when that change restored the same value.
+// An unreadable layout is not an empty layout: the next write would put nothing
+// where the user's groups, favourites and hidden instances were. The unreadable
+// text is copied aside before that can happen, and the view that loads shelves is
+// handed the problem once, because a loader that runs during render cannot toast.
+let shelvesFault: string | null = null;
+
+/** The layout problem to report, read once and then forgotten. */
+export function takeShelvesFault(): string | null {
+  const fault = shelvesFault;
+  shelvesFault = null;
+  return fault;
+}
+
+function keepUnreadable(storageKey: string, raw: string): string {
+  const copyKey = storageKey + ".unreadable." + Date.now();
+  try { localStorage.setItem(copyKey, raw); return copyKey; } catch { return ""; }
+}
+
+function reportUnreadable(storageKey: string, raw: string | null, what: string) {
+  const copy = raw ? keepUnreadable(storageKey, raw) : "";
+  const sentence = copy
+    ? `The ${what} could not be read, so nothing is grouped, favourited or hidden, and the unreadable copy is kept as ${copy}.`
+    : `The ${what} could not be read, so nothing is grouped, favourited or hidden.`;
+  shelvesFault = shelvesFault ? shelvesFault + " " + sentence : sentence;
+}
+
 function loadOps(): Record<string, number> {
+  let raw: string | null = null;
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(opKey) ?? "{}");
+    raw = localStorage.getItem(opKey);
+    const stored: unknown = JSON.parse(raw ?? "{}");
     return stored && typeof stored === "object" ? stored as Record<string, number> : {};
-  } catch { return {}; }
+  } catch {
+    reportUnreadable(opKey, raw, "library undo history");
+    return {};
+  }
 }
 function markOps(ids: string[], fields: (keyof Shelf)[], op: number) {
   const ops = loadOps();
@@ -36,15 +67,23 @@ const button = "rounded-lg border border-border bg-surface px-3 py-1.5 text-xs h
 let shelvesCache: { raw: string | null; value: Shelves } | null = null;
 
 export function loadShelves(): Shelves {
+  let raw: string | null = null;
   try {
-    const raw = localStorage.getItem(key);
+    raw = localStorage.getItem(key);
     if (shelvesCache && shelvesCache.raw === raw) return shelvesCache.value;
     const value: unknown = JSON.parse(raw ?? "{}");
     const shelves: Shelves = value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).filter(([, v]) => v && typeof v === "object")) : {};
     shelvesCache = { raw, value: shelves };
     return shelves;
-  } catch { return {}; }
+  } catch {
+    // Cache the empty result against this raw text: the shelf is read during
+    // render, so reporting the same corruption on every render would stack
+    // messages instead of informing anyone once.
+    if (!shelvesCache || shelvesCache.raw !== raw) reportUnreadable(key, raw, "library layout");
+    shelvesCache = { raw, value: {} };
+    return {};
+  }
 }
 
 export function InstanceLibrary({ profiles, refresh, children }: {
@@ -60,6 +99,13 @@ export function InstanceLibrary({ profiles, refresh, children }: {
   const [included, setIncluded] = useState(folders.filter(f => f !== "saves"));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // The loader above runs before this component can say anything about it.
+  useEffect(() => {
+    const fault = takeShelvesFault();
+    if (!fault) return;
+    setMessage(fault);
+    notify(fault, undefined, { persistent: true });
+  }, []);
   const picker = useRef<HTMLInputElement>(null);
   const desktop = isTauriDesktop();
   const groups = [...new Set(profiles.map(p => shelves[p.id]?.group).filter((s): s is string => !!s))].sort();

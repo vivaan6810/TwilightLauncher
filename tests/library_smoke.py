@@ -219,6 +219,17 @@ with sync_playwright() as p:
     page.reload()
     page.get_by_role('button', name='Wardrobe', exact=True).click()
     expect(page.get_by_role('button', name='Rename Race Red', exact=True)).to_be_visible()
+    # An unreadable library layout is quarantined and reported, not silently
+    # replaced by an empty one the next time a shelf is written.
+    page.evaluate("localStorage.setItem('twilight.library.organization.v1', \"{oops\")")
+    page.reload()
+    page.get_by_role('button', name='Profiles', exact=True).click()
+    expect(page.get_by_text('library layout could not be read', exact=False).first).to_be_visible()
+    kept = page.evaluate(
+        "Object.keys(localStorage).filter(k => k.startsWith('twilight.library.organization.v1.unreadable.'))")
+    assert kept, "the unreadable layout is kept beside the key"
+    assert page.evaluate("(k) => localStorage.getItem(k)", kept[0]) == "{oops"
+    print('PASS unreadable library layout is kept and reported')
     print('PASS account switching, status text, favorites, groups, hiding and persistence')
     b.close()
 server.shutdown()

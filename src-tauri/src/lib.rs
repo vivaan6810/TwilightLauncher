@@ -97,6 +97,9 @@ pub struct AppContext {
     pub keychain_lock: tokio::sync::Mutex<()>,
     /// Messages for the user raised outside a command, collected by `take_launcher_notices`.
     pub notices: Mutex<Vec<String>>,
+    /// The state file could not be read at startup and defaults replaced it. Taken
+    /// by `take_state_recovery`, so the window can say so once, in full.
+    state_recovery: Mutex<Option<String>>,
     pub app: std::sync::OnceLock<AppHandle>,
 }
 
@@ -127,6 +130,13 @@ pub(crate) fn notify_on_error(ctx: &AppContext, result: Result<(), secrets::Unsa
 #[tauri::command]
 fn take_launcher_notices(ctx: State<'_, AppContext>) -> Vec<String> {
     ctx.notices.lock().map(|mut notices| std::mem::take(&mut *notices)).unwrap_or_default()
+}
+
+/// The one-shot notice that this launch replaced an unreadable state file with
+/// defaults, naming the copy that was kept. Taken once, so a reload does not repeat it.
+#[tauri::command]
+fn take_state_recovery(ctx: State<'_, AppContext>) -> Option<String> {
+    ctx.state_recovery.lock().ok().and_then(|mut notice| notice.take())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -845,7 +855,17 @@ async fn launch_profile_cmd(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
-    let initial_state = twilight_core::load_or_init_state(&paths).expect("Failed loading TwilightLauncher state");
+    let (initial_state, recovered_state) = twilight_core::load_or_init_state_reporting(&paths)
+        .expect("Failed loading TwilightLauncher state");
+    // A state file that cannot be read is replaced with defaults, which looks exactly
+    // like every profile and account disappearing. Whoever sees it has to be told.
+    let state_recovery = recovered_state.map(|backup| {
+        format!(
+            "TwilightLauncher could not read its saved state, so it started with defaults: no profiles, \
+             no accounts and default settings. The file it could not read was kept at {}.",
+            backup.display()
+        )
+    });
     let http = reqwest::Client::builder()
         .user_agent(concat!("TwilightLauncher/", env!("CARGO_PKG_VERSION"), " (github.com/vivaan6810/TwilightLauncher)"))
         .build()
@@ -870,6 +890,7 @@ pub fn run() {
             secrets: secrets::system(),
             keychain_lock: tokio::sync::Mutex::new(()),
             notices: Mutex::new(Vec::new()),
+            state_recovery: Mutex::new(state_recovery),
             app: std::sync::OnceLock::new(),
             skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
@@ -904,6 +925,7 @@ pub fn run() {
             library::export_pack,
             get_launcher_state,
             take_launcher_notices,
+            take_state_recovery,
             play_history,
             updates::check_update,
             updates::install_update,

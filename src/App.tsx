@@ -159,6 +159,16 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     return () => { void stop.then(unlisten => unlisten()); };
   }, []);
 
+  // A state file that could not be read is replaced with defaults, which is
+  // indistinguishable from "all my profiles are gone". This notice is the only
+  // thing that says so, and it is kept in the notification history.
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    LauncherBridge.stateRecoveryNotice()
+      .then(notice => { if (notice) notify(notice, undefined, { persistent: true }); })
+      .catch(() => {});
+  }, []);
+
   const handleSaveSettings = async (nextSettings: LauncherSettings, reportInSettings = false) => {
     try {
       if (!state) return;

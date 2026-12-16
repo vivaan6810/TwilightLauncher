@@ -23,11 +23,26 @@ use models::{LauncherSettings, LauncherStateSnapshot};
 use paths::LauncherPaths;
 
 pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot> {
+    Ok(load_or_init_state_reporting(paths)?.0)
+}
+
+/// Loads the state, and names the file it had to replace when the saved one could
+/// not be read.
+///
+/// The replacement is not a repair: an unreadable state file means every profile,
+/// account and setting is about to look gone, and the caller is the only thing
+/// that can say so. The unreadable file is copied to `launcher-state-<uuid>.json`
+/// beside it before the defaults are written, so nothing the user had is lost
+/// even when the launch continues on defaults.
+pub fn load_or_init_state_reporting(
+    paths: &LauncherPaths,
+) -> Result<(LauncherStateSnapshot, Option<std::path::PathBuf>)> {
     let state_path = paths.state_file();
+    let mut recovered_from = None;
     if state_path.exists() {
         let raw = std::fs::read_to_string(&state_path)?;
         match serde_json::from_str::<LauncherStateSnapshot>(&raw) {
-            Ok(parsed) => return Ok(parsed),
+            Ok(parsed) => return Ok((parsed, None)),
             Err(_) => {
                 let backup = paths
                     .root_path()
@@ -35,6 +50,7 @@ pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot
                 std::fs::copy(&state_path, &backup).with_context(|| {
                     format!("Backing up unreadable launcher state to {}", backup.display())
                 })?;
+                recovered_from = Some(backup);
             }
         }
     }
@@ -46,7 +62,7 @@ pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot
         wardrobe: Vec::new(),
     };
     save_state(paths, &initial)?;
-    Ok(initial)
+    Ok((initial, recovered_from))
 }
 
 pub fn save_state(paths: &LauncherPaths, snapshot: &LauncherStateSnapshot) -> Result<()> {
@@ -109,6 +125,24 @@ mod tests {
         fresh.settings.default_memory_mb = 8192;
         save_state(&paths, &fresh).unwrap();
         assert_eq!(load_or_init_state(&paths).unwrap().settings.default_memory_mb, 8192);
+    }
+
+    #[test]
+    fn a_recovered_state_names_the_file_it_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(root.path().to_path_buf()).unwrap();
+        std::fs::write(paths.state_file(), b"{truncated").unwrap();
+
+        let (fresh, recovered) = load_or_init_state_reporting(&paths).unwrap();
+        assert!(fresh.profiles.is_empty() && fresh.accounts.is_empty());
+        let backup = recovered.expect("the backup file is named");
+        assert!(backup.exists(), "the unreadable file is kept");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"{truncated");
+
+        // An unreadable state is reported once: the file it wrote is readable now.
+        let (again, recovered_again) = load_or_init_state_reporting(&paths).unwrap();
+        assert!(again.profiles.is_empty());
+        assert!(recovered_again.is_none());
     }
 
     #[test]
