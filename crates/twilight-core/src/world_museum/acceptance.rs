@@ -205,8 +205,8 @@ fn points(markers: &[&SurfaceMarker]) -> String {
             format!(
                 "{} {}, {}",
                 marker.name,
-                count(marker.x.round() as i64),
-                count(marker.z.round() as i64)
+                count(js_round(marker.x) as i64),
+                count(js_round(marker.z) as i64)
             )
         })
         .collect();
@@ -257,6 +257,12 @@ fn plural(value: i64, one: &str, many: &str) -> String {
     format!("{} {}", count(value), if value == 1 { one } else { many })
 }
 
+/// `Math.round`: the nearest whole number, with a half rounded upward. Rust's
+/// `round` rounds a half away from zero, which differs for negative halves.
+fn js_round(value: f64) -> f64 {
+    (value + 0.5).floor()
+}
+
 /// Ticks at 20 to the second. Mirrors `formatPlayTime`.
 fn play_time(ticks: i64) -> String {
     let minutes = ticks / 1200;
@@ -294,10 +300,12 @@ fn distance(centimetres: i64) -> String {
         return format!("{} m", count(metres));
     }
     let tenths = metres / 100;
+    // `(tenths / 10).toFixed(1)` in the component: a plain number, no separators,
+    // and a trailing `.0` trimmed away.
     if tenths % 10 == 0 {
-        format!("{} km", count(tenths / 10))
+        format!("{} km", tenths / 10)
     } else {
-        format!("{}.{} km", count(tenths / 10), tenths % 10)
+        format!("{}.{} km", tenths / 10, tenths % 10)
     }
 }
 

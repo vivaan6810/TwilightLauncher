@@ -165,7 +165,7 @@ function SurfaceWindowView(
           <div className="relative inline-block">
             <div
               role="img"
-              aria-label={`Surface map of ${formatCount(window.sampled)} chunks`}
+              aria-label={`Surface map of ${counted(window.sampled, "chunk", "chunks")}`}
               className="grid gap-px"
               style={{ gridTemplateColumns: `repeat(${wide}, ${cell}px)` }}>
               {Array.from({ length: wide * high }, (_, index) => {

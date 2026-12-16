@@ -21,20 +21,20 @@ only rows the browser preview can produce without an NBT reader.
 | F5 | recovered | `level.dat` is not gzip; `level.dat_old` is the readable copy |
 | F6 | bare | `level.dat` with no fields inside, and nothing beside it |
 | F7 | two players | Two `stats/<player>.json` and two `advancements/<player>.json` |
-| F8 | wide window | Regions `r.0.0` and `r.20.20`, so the window spans 672 chunks |
+| F8 | wide window | Regions `r.0.0` and `r.20.20`, so the sampled window spans 641 chunks (chunk 0 to chunk 640) |
 | F9 | backup | A ZIP snapshot of F1, opened as a backup |
 | F10 | hardcore only | `hardcore: 1` and no game type at all |
 
 ## The matrix
 
-`—` means the row is not drawn at all. Values are what the row says after the
-label.
+`—` means the row is not drawn at all. `world` and `backup` mark the entry rows
+the list the museum was opened from supplies. Everything else is what the row says
+after the label.
 
 | Row | F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `Edition` (entry) | — | — | — | — | — | — | — | — | — | — |
-| `Last modified` (entry) | — | — | — | — | — | — | — | — | — | — |
-| `Kind` / `Backed up` (entry) | — | — | — | — | — | — | — | — | only | — |
+| `Edition` + `Last modified` (entry) | world | world | world | world | world | world | world | world | — | world |
+| `Kind` + `Backed up` (entry) | — | — | — | — | — | — | — | — | backup | — |
 | `Minecraft version` | 1.21.4 | — | — | — | — | — | — | — | 1.21.4 | — |
 | `Read from` | `level.dat, stats/069a.json, advancements/069a.json` | same | `level.dat` | `level.dat` | `level.dat_old (older copy)` | `level.dat` | `level.dat` | `level.dat` | same as F1 | `level.dat` |
 | `Level name` | Harbour Bay | Harbour Bay | — | — | Older Harbour | — | — | — | Harbour Bay | — |
@@ -77,6 +77,9 @@ label.
 - **The edition is said once.** F2 has no `Minecraft version` row, because the
   entry already says `Minecraft Java 1.21.4`. A backup has no edition of its own,
   so there the row is the only place it appears.
+- **The window is sized by its cells, not its regions.** F8's two regions reach
+  chunk 671, but only chunk 0 and chunk 640 were coloured, so the window the
+  component draws spans 641 chunks and the totals still say `2 chunks · 2 regions`.
 - **Counts are singular when they are one.** `1 chunk · 1 region`, not `1 chunks ·
   1 regions`, in the totals and in the surface caption.
 
