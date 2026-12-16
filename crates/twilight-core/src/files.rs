@@ -21,7 +21,13 @@ pub fn list_profile_directory(
     profile_id: &str,
     relative_dir: &str,
 ) -> Result<Vec<FileNode>> {
-    let profile_root = paths.ensure_profile_layout(profile_id)?.canonicalize()?;
+    // A listing does not create the layout it is listing: a profile that has never
+    // been used has nothing to show, and eight new directories are not an answer.
+    let profile_dir = paths.profile_dir(profile_id)?;
+    if !profile_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let profile_root = profile_dir.canonicalize()?;
     let target_dir = paths.resolve_inside_profile(profile_id, relative_dir)?;
     if !target_dir.exists() {
         return Ok(Vec::new());
@@ -175,8 +181,11 @@ pub fn delete_profile_entry(
     relative_path: &str,
 ) -> Result<()> {
     let target = paths.resolve_inside_profile(profile_id, relative_path)?;
-    let profile_root = paths.ensure_profile_layout(profile_id)?.canonicalize()?;
-    anyhow::ensure!(target != profile_root, "Cannot delete profile root via file explorer");
+    // The resolver already returns real paths, so the root it must not equal is the
+    // real one — and asking for it creates nothing when the profile is already gone.
+    if let Ok(profile_root) = paths.real_profile_dir(profile_id) {
+        anyhow::ensure!(target != profile_root, "Cannot delete profile root via file explorer");
+    }
 
     if target.is_dir() {
         std::fs::remove_dir_all(target)?;
@@ -193,7 +202,7 @@ pub fn read_profile_text_file(
     relative_path: &str,
 ) -> Result<String> {
     let target = paths.resolve_inside_profile(profile_id, relative_path)?;
-    let root = paths.instances_dir().canonicalize()?.join(profile_id);
+    let root = paths.real_profile_dir(profile_id)?;
     anyhow::ensure!(target.canonicalize()? == target && target.starts_with(root), "Linked file unavailable");
     let meta = std::fs::metadata(&target)?;
     anyhow::ensure!(

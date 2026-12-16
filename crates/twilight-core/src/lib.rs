@@ -286,6 +286,50 @@ mod tests {
     }
 
     #[test]
+    fn resolving_a_path_inside_a_profile_creates_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.profile_dir("prof-1").unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+
+        // Every lookup used to call ensure_profile_layout first: eight mkdir calls
+        // to answer a read-only question.
+        let target = paths.resolve_inside_profile("prof-1", "mods/new/mod.jar").unwrap();
+        assert_eq!(target, root.canonicalize().unwrap().join("mods/new/mod.jar"));
+        for never_created in ["mods", "config", "saves", "logs"] {
+            assert!(!root.join(never_created).exists(), "{never_created} was created by a lookup");
+        }
+
+        // A profile that does not exist yet is where a writer is about to work.
+        let fresh = paths.resolve_inside_profile("prof-2", "mods/mod.jar").unwrap();
+        assert!(fresh.ends_with("prof-2/mods/mod.jar"));
+        assert!(!paths.profile_dir("prof-2").unwrap().exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_a_profile_cannot_lead_out_of_it() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), b"secret").unwrap();
+        symlink(&outside, root.join("mods").join("escape")).unwrap();
+
+        // Lexical containment said yes to both of these, and the caller then acted
+        // on a file outside the profile.
+        assert!(paths.resolve_inside_profile("prof-1", "mods/escape/secret.txt").is_err());
+        assert!(paths.resolve_inside_profile("prof-1", "mods/escape").is_err());
+
+        // A link that stays inside the profile is still usable.
+        symlink(root.join("mods"), root.join("config").join("inside")).unwrap();
+        let inside = paths.resolve_inside_profile("prof-1", "config/inside/mod.jar").unwrap();
+        assert_eq!(inside, root.canonicalize().unwrap().join("mods/mod.jar"));
+    }
+
+    #[test]
     fn wardrobe_deduplicates_skins_by_sha256() {
         let temp = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
