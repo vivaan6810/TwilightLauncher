@@ -640,14 +640,16 @@ fn dimension_folders(dir: &Path) -> Vec<(String, PathBuf)> {
                     return folders;
                 }
                 let source = format!(
-                    "dimensions/{}/{}",
+                    "dimensions/{}/{}/region",
                     namespace.file_name().to_string_lossy(),
                     dimension.file_name().to_string_lossy()
                 );
+                // The canonical folders are already listed, so a namespace scan
+                // must not add the same folder a second time.
                 if folders.iter().any(|(known, _)| *known == source) {
                     continue;
                 }
-                folders.push((format!("{source}/region"), dimension.path().join("region")));
+                folders.push((source, dimension.path().join("region")));
             }
         }
     }
@@ -864,7 +866,7 @@ mod tests {
         ] {
             assert!(is_region_source(source), "{source}");
         }
-        for source in ["data/region", "region/region", "dimensions//region", "dimensions/x/region/region"] {
+        for source in ["data/region", "regionx/region", "dimensions/region", "dimensions//region"] {
             assert!(!is_region_source(source), "{source}");
         }
     }
