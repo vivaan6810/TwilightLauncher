@@ -435,6 +435,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
+            data-palette-trigger
             aria-haspopup="dialog"
             aria-keyshortcuts="Control+K Meta+K"
             className="w-full flex items-center justify-center md:justify-between px-3 py-2 rounded-xl bg-surface hover:bg-elevated text-xs text-muted hover:text-fg"

@@ -77,8 +77,19 @@ export const CommandPalette: React.FC<Props> = ({
     input.current?.focus();
     return () => {
       document.body.style.overflow = previousOverflow;
-      returnFocusTo.current?.focus();
+      const opener = returnFocusTo.current;
       returnFocusTo.current = null;
+      if (!opener || opener === document.body) return;
+      // The hand-back happens on the next frame: a command changes the view, so
+      // the opener can be replaced or a newly mounted control can autofocus, and
+      // both land after this cleanup. Focusing now loses the race.
+      requestAnimationFrame(() => {
+        if (opener.isConnected) {
+          opener.focus();
+        } else {
+          document.querySelector<HTMLElement>("[data-palette-trigger]")?.focus();
+        }
+      });
     };
   }, [open]);
 

@@ -11,7 +11,7 @@ Every bug this scan could find and verify, in one release — including the comm
 Seven faults, five of them only visible to someone using the keyboard:
 
 - **The highlight was invisible to a screen reader.** The list was a stack of `<button>`s inside a plain `<div>`: nothing said which command Enter would run, and the arrow keys changed a highlight assistive technology never heard about. The field is a `combobox` with `aria-controls`, `aria-expanded` and `aria-activedescendant`; the list is a `listbox` of `option`s with `aria-selected`; a `role="status"` region announces the result count.
-- **Closing dropped the keyboard at the top of the window.** Opening remembered nothing, so a keyboard user who ran a command from a row had to tab in from the beginning again. The element that had focus is remembered and refocused on close.
+- **Closing dropped the keyboard at the top of the window.** Opening remembered nothing, so a keyboard user who ran a command from a row had to tab in from the beginning again. The element that had focus is remembered and refocused once the closing frame has settled — a command changes the view, so the opener can be replaced or a newly mounted control can autofocus, and focusing during the cleanup loses that race to either.
 - **The page scrolled behind the overlay.** `body` overflow was never touched. It is locked while open and restored on close.
 - **Arrow keys stopped at the ends.** They wrap now, and the down-arrow no longer walks the highlight off the end when the list is empty.
 - **An input method fought the palette.** With an IME composing, arrows and Enter belong to the candidate list; the palette now leaves them alone (`e.isComposing`).
