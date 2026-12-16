@@ -798,6 +798,7 @@ esac
             java_sessions: Mutex::new(HashMap::new()), skin_sync_seq: Mutex::new(HashMap::new()),
             secrets: Box::new(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
             keychain_lock: tokio::sync::Mutex::new(()), notices: Mutex::new(Vec::new()), app: std::sync::OnceLock::new(),
+            state_recovery: Mutex::new(None),
         };
         (root, ctx)
     }
