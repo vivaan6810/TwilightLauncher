@@ -248,7 +248,10 @@ impl LauncherPaths {
             real_existing.starts_with(&real_root),
             "Access outside profile directory is forbidden"
         );
-        Ok(real_existing.join(tail))
+        // `join("")` appends a separator instead of changing nothing, and a path
+        // ending in one is not the file it names: every stat on `<file>/` answers
+        // ENOTDIR, which turned reading any existing config file into an error.
+        Ok(if tail.as_os_str().is_empty() { real_existing } else { real_existing.join(tail) })
     }
 
     // --- 4. Wardrobe & Auxiliary Tools (authlib-injector) ---

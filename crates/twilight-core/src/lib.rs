@@ -323,6 +323,13 @@ mod tests {
         assert!(paths.resolve_inside_profile("prof-1", "mods/escape/secret.txt").is_err());
         assert!(paths.resolve_inside_profile("prof-1", "mods/escape").is_err());
 
+        // An existing file resolves to itself, with no trailing separator: joining an
+        // empty tail used to produce `<file>/`, and every stat on that answers ENOTDIR.
+        std::fs::write(root.join("options.txt"), b"fov:0.0\n").unwrap();
+        let file = paths.resolve_inside_profile("prof-1", "options.txt").unwrap();
+        assert_eq!(file, root.canonicalize().unwrap().join("options.txt"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fov:0.0\n");
+
         // A link that stays inside the profile is still usable.
         symlink(root.join("mods"), root.join("config").join("inside")).unwrap();
         let inside = paths.resolve_inside_profile("prof-1", "config/inside/mod.jar").unwrap();
