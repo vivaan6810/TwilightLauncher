@@ -27,6 +27,7 @@ import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { HomeScreen } from "./components/HomeScreen";
 import { StartScreen } from "./components/StartScreen";
+import { StopButton } from "./components/StopButton";
 const ProfileWorkspace = React.lazy(() => import("./components/ProfileWorkspace").then(m => ({default:m.ProfileWorkspace})));
 const ModrinthBrowser = React.lazy(() => import("./components/ModrinthBrowser").then(m => ({default:m.ModrinthBrowser})));
 const SettingsView = React.lazy(() => import("./components/SettingsView").then(m => ({default:m.SettingsView})));
@@ -294,6 +295,21 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     );
   }
 
+  // One stop path for every surface that shows a running instance. The phase
+  // goes back to `running` only if the stop did not reach the process.
+  const stopProfile = async (profile: Profile) => {
+    const session = launchingProfiles.current.get(profile.id);
+    setPhases(previous => ({ ...previous, [profile.id]: "stopping" }));
+    try {
+      await invoke("stop_profile", { profileId: profile.id });
+    } catch (err) {
+      if (session && launchingProfiles.current.get(profile.id) === session) {
+        setPhases(previous => ({ ...previous, [profile.id]: "running" }));
+      }
+      showToast(String(err));
+    }
+  };
+
   if (!state.accounts.length && !skippedAccounts) {
     return <AccountWelcome settings={state.settings} onAccount={setState} onSkip={() => setSkippedAccounts(true)} />;
   }
@@ -306,9 +322,13 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
           <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted">Launcher idle</p>
           <h1 className="launcher-heading text-2xl">Minecraft is running</h1>
-          {running.length > 0 && (
-            <p className="font-mono text-xs text-fg">{running.map(profile => profile.name).join(" · ")}</p>
-          )}
+          {running.map(profile => (
+            <div key={profile.id} className="flex items-center gap-2">
+              <p className="font-mono text-xs text-fg">{profile.name}</p>
+              <StopButton name={profile.name} stopping={phases[profile.id] === "stopping"}
+                size={30} onClick={() => void stopProfile(profile)} />
+            </div>
+          ))}
           <p className="max-w-sm text-xs leading-relaxed text-muted">
             Weather, animations and background refreshes are paused so the game keeps the machine to
             itself. Everything comes back when the game exits.
@@ -454,6 +474,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                   loadingVersions={loadingVersions}
                   onRetryVersions={() => void loadMcVersions()}
                   onLibraryChange={async () => { const latest = await LauncherBridge.getState(); setState(prev => prev && {...prev, profiles: latest.profiles}); }}
+                  phases={phases}
+                  onStopProfile={(p) => void stopProfile(p)}
                   onLaunchProfile={(p, world) => void handleLaunch(p, world)}
                   onSelectProfile={(p, initialTab = "overview") => {
                     setSelectedProfileId(p.id);
@@ -478,16 +500,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                   key={selectedProfile.id + ":" + launchSequence}
                   running={!!phases[selectedProfile.id]}
                   phase={phases[selectedProfile.id]}
-                  onStop={async () => {
-                    const id = selectedProfile.id;
-                    const session = launchingProfiles.current.get(id);
-                    setPhases(previous => ({ ...previous, [id]: "stopping" }));
-                    try { await invoke("stop_profile", { profileId: id }); }
-                    catch (err) {
-                      if (session && launchingProfiles.current.get(id) === session) setPhases(previous => ({ ...previous, [id]: "running" }));
-                      showToast(String(err));
-                    }
-                  }}
+                  onStop={() => void stopProfile(selectedProfile)}
                   profile={selectedProfile}
                   allProfiles={state.profiles}
                   accountSignal={state.accounts.map(account => `${account.id}:${account.active}`).join("|")}

@@ -8,21 +8,22 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 - **1.5.8 markers** — spawn, player position and recorded structures on the surface window, named only by the world itself.
 - **1.5.9 modern overworld layout** — surface colours for worlds whose overworld lives under `dimensions/minecraft/overworld`, and a quieter museum.
 - **1.6.0 the museum line as one release** — the same content as 1.5.9, renumbered; there is no 1.5.10.
+- **1.6.1 acceptance matrix** — every museum row asserted on ten fixture worlds, and the singular counts it exposed.
 
 ## In review
 
-- **1.6.1 acceptance matrix** — every museum row, on ten fixture worlds, asserted end to end. The matrix is `docs/museum-acceptance.md`; the assertions are `crates/twilight-core/src/world_museum/acceptance.rs`. It also fixed the singular counts the matrix exposed (`1 chunk · 1 region`).
+- **1.6.2 Linux toggles and the stop control** — the five toggles under Settings → LINUX now say what they can actually reach, and a running instance can be force-stopped from the launcher with a red circle-and-square control.
+
+  What was wrong, and what it does now:
+
+  1. **Native Wayland GLFW** was one JVM argument naming a bare `libglfw.so`, which resolves to the X11 build LWJGL ships. It now requires a Wayland session, LWJGL 3 (1.13+) and a Wayland-capable `libglfw` found on disk; each missing condition is named.
+  2. **MangoHud** and **GameMode** were skipped silently when their binary was missing. Settings says whether `mangohud` and `gamemoderun` are on `PATH`, and a launch that cannot apply one says so in the log.
+  3. **`MANGOHUD=1` was not a substitute.** It enables the Vulkan implicit layer only, and Minecraft is OpenGL, so the wrapper was already the only route; the roadmap's earlier note saying otherwise was wrong.
+  4. **Discrete GPU and NVIDIA Prime Offload** could both be on with no word about which took effect. The loaded NVIDIA driver now decides, and the launcher says which variables it set.
 
 ## Queued
 
-- **1.6.2 Linux launch toggles audit** — the five toggles under Settings → LINUX are stored and partly applied, but none of them can currently be trusted:
-
-  1. **Native Wayland GLFW** is applied as one JVM argument, `-Dorg.lwjgl.glfw.libname=libglfw.so`. Stock LWJGL 3.3.x still opens GLFW on XWayland, so flipping the toggle has no visible effect on most setups. It needs a version-aware recipe per Minecraft version, and a plain statement for versions that cannot do it at all.
-  2. **MangoHud** and **GameMode** are applied by prefixing `mangohud` / `gamemoderun` from `PATH`. When either binary is missing the launch silently proceeds and only a log line mentions it; the toggle still looks on. The UI should say whether the tool is present before the game is started.
-  3. **MangoHud** can also be enabled with `MANGOHUD=1` without the wrapper, which is the more reliable of the two routes and is not used today.
-  4. **Discrete GPU (DRI_PRIME=1)** and **NVIDIA Prime Offload** set environment variables correctly, but nothing tells the user which one actually took effect, and enabling both at once is not explained anywhere.
-
-- **1.6.3 stop a running instance from the launcher** — an instance that is running gets a **red force-stop control**: a circular SVG with a filled square in the middle, on the row that is currently only a launcher state. Pressing it closes the game from Twilight instead of making the user hunt for the window, so the process the launcher started is the one it ends: no killing a reused PID, no writing to the world, and the button must say what it is about to do before it does it.
+- **1.7.0 CurseForge as a second content source** — search and install CurseForge Minecraft content next to Modrinth, once the API key is granted. Constraints that come with the key: it is never committed and never shipped in the repository, no API response is cached to disk, no proxy or relay, and every download uses the `downloadUrl` the file record returns — a file that is not open to third-party clients is refused rather than found somewhere else.
 
 ## Not scheduled
 

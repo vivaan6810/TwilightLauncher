@@ -13,7 +13,6 @@ import {
   Folder,
   FolderPlus,
   Play,
-  Square,
   Save,
   Settings,
   Trash2,
@@ -23,6 +22,7 @@ import { HorizonPanel } from "./HorizonPanel";
 import { ProfileContent } from "./ProfileContent";
 import { InstanceTools } from "./InstanceTools";
 import { SquishSwitch } from "./SquishSwitch";
+import { StopButton } from "./StopButton";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { shrinkImageDataUrl } from "../lib/profileImage";
 import {
@@ -343,17 +343,23 @@ export const ProfileWorkspace: React.FC<Props> = ({
             >
               <Settings aria-hidden="true" className="h-4 w-4 motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:rotate-[360deg]" />
             </button>
-            <motion.button
-              type="button"
-              whileTap={PRESS_TAP}
-              transition={PRESS_TRANSITION}
-              disabled={phase === "preparing" || phase === "stopping"}
-              onClick={() => phase === "running" ? onStop() : onLaunch(profile)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-accent-fg text-xs font-semibold"
-            >
-              {phase === "running" || phase === "stopping" ? <Square size={14} fill="currentColor"/> : <Play size={14} fill="currentColor"/>}
-              {phase === "preparing" ? "Preparing…" : phase === "stopping" ? "Stopping…" : phase === "running" ? "Stop" : "Play"}
-            </motion.button>
+            {phase === "running" || phase === "stopping"
+              ? <div className="flex items-center gap-2 rounded-xl border border-red-500/40 px-3 py-1.5">
+                <StopButton name={profile.name} stopping={phase === "stopping"} onClick={onStop} />
+                <span className="text-xs font-semibold text-red-500">
+                  {phase === "stopping" ? "Stopping…" : "Stop"}
+                </span>
+              </div>
+              : <motion.button
+                type="button"
+                whileTap={PRESS_TAP}
+                transition={PRESS_TRANSITION}
+                disabled={phase === "preparing"}
+                onClick={() => onLaunch(profile)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-accent-fg text-xs font-semibold disabled:opacity-60"
+              >
+                {phase === "preparing" ? "Preparing…" : <><Play size={14} fill="currentColor"/> Play</>}
+              </motion.button>}
           </div>
         </div>
 
