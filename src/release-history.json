@@ -1,4 +1,13 @@
 {
+  "1.6.1": {
+    "added": [
+      "The World Museum's rows are asserted end to end on ten fixture worlds, from a rich legacy save to a backup of itself."
+    ],
+    "changed": [
+      "Counts read as English: `1 chunk · 1 region`, not `1 chunks · 1 regions`."
+    ],
+    "removed": []
+  },
   "1.6.0": {
     "added": [
       "The World Museum line lands as one minor release: surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, with the markers, tiles and cache that came before them."

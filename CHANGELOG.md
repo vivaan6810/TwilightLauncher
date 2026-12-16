@@ -2,6 +2,15 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.1
+
+The museum's rows are a tested contract now, not copy that happens to render.
+
+- **Acceptance matrix.** `crates/twilight-core/src/world_museum/acceptance.rs` builds ten fixture worlds — a rich legacy save, the modern dimension layout, a nether-only world, a recovered `level.dat_old`, a bare world, two players, a window too wide to draw, a hardcore world with no game type, and a backup of the rich one — and asserts every fact row and every line below the grid, in the order the component draws them. `docs/museum-acceptance.md` is the same matrix as a table, with the rule for changing a row.
+- **A backup draws the same museum as the world it came from.** The fixture asserts rows, text and icon are equal, so the ZIP path cannot drift away from the folder path.
+- **Singular counts.** `1 chunk · 1 region` instead of `1 chunks · 1 regions`, and `1 of 1 chunk coloured.` The matrix would otherwise have frozen the bad English as expected output.
+- **The entry rows stay in the browser test.** `Edition`/`Last modified` and `Kind`/`Backed up` belong to the list the museum was opened from, so `tests/museum_smoke.py` asserts them, that neither entry shows the other's rows, and that the retired narration does not come back.
+
 ## 1.6.0
 
 The 1.5 museum line lands as one release. The surface window now works on worlds that moved their overworld, and the museum stops narrating itself.

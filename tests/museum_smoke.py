@@ -44,6 +44,10 @@ with sync_playwright() as p:
     expect(museum).to_contain_text("Backed up")
     expect(museum).to_contain_text(page.evaluate("new Date('2026-01-03T04:05:06Z').toLocaleString()"))
     expect(museum).to_contain_text("Read-only")
+    # A backup says what it is: it has no edition of its own, and its own dates.
+    expect(museum).to_contain_text("Kind")
+    expect(museum).not_to_contain_text("Edition")
+    expect(museum).not_to_contain_text("Last modified")
     # Nothing in the museum may write to the world it shows: Back is the only control.
     expect(museum.get_by_role("button")).to_have_count(1)
     # The browser preview has no NBT reader, so the record facts must stay absent
@@ -60,6 +64,14 @@ with sync_playwright() as p:
     expect(museum).not_to_contain_text("Most killed")
     expect(museum).not_to_contain_text("Advancements")
     expect(museum).not_to_contain_text("Chunk map")
+    expect(museum).not_to_contain_text("Deaths")
+    expect(museum).not_to_contain_text("Distance walked")
+    expect(museum).not_to_contain_text("Jumps")
+    expect(museum).not_to_contain_text("Mobs killed")
+    # The copy the museum used to narrate itself with never comes back.
+    expect(museum).not_to_contain_text("Twilight reads this world without changing it")
+    expect(museum).not_to_contain_text("Each square is a region")
+    expect(museum).not_to_contain_text("The palette is Twilight's")
     # Surface colours need readable chunk blocks, which a backup in the preview
     # cannot offer, so the museum must not claim any.
     expect(museum).not_to_contain_text("Surface colours")
@@ -87,6 +99,9 @@ with sync_playwright() as p:
     expect(museum).not_to_contain_text("Surface colours")
     expect(museum).not_to_contain_text("The palette is Twilight's")
     expect(museum).to_contain_text("Last modified")
+    # An instance world is not a backup, so it carries no backup rows.
+    expect(museum).not_to_contain_text("Kind")
+    expect(museum).not_to_contain_text("Backed up")
     expect(museum).to_contain_text(page.evaluate("new Date('2026-01-02T03:04:05Z').toLocaleString()"))
     expect(museum.get_by_role("button")).to_have_count(1)
     museum.get_by_role("button", name="Back").click()
