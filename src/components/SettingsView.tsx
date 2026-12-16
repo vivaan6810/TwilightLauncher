@@ -10,7 +10,7 @@ import { RubberSegment } from "./RubberSegment";
 import { SquishSwitch } from "./SquishSwitch";
 import { ArrowLeft, Check, ChevronRight, Download, Palette, Plus, Trash2 } from "lucide-react";
 import { UninstallDialog } from "./UninstallDialog";
-import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
+import { isTauriDesktop, LauncherBridge, type LinuxGamingStatus } from "../lib/bridge";
 import {
   type Account,
   type JavaRuntimeInfo,
@@ -27,6 +27,26 @@ interface Props {
   onSaveBackground: (image: string | null, blur: number) => Promise<void>;
   onStateChange: (next: LauncherStateSnapshot) => void;
   onToast: (msg: string) => void;
+}
+
+/** What this machine offers one Linux toggle, or nothing when it was not read. */
+function linuxHint(status: LinuxGamingStatus | null, key: string): string {
+  if (!status) return "";
+  switch (key) {
+    case "mangohud":
+      return status.mangohud ? "mangohud found" : "mangohud is not installed, so this does nothing";
+    case "feral_gamemode":
+      return status.gamemoderun ? "gamemoderun found" : "gamemoderun is not installed, so this does nothing";
+    case "wayland_native_glfw":
+      if (!status.wayland_session) return "This session is not Wayland";
+      return status.wayland_glfw ? "Wayland GLFW found" : "No Wayland-capable GLFW found";
+    case "discrete_gpu_dri_prime":
+      return status.nvidia_driver ? "NVIDIA driver loaded: with both GPU switches on, NVIDIA wins" : "No NVIDIA driver loaded";
+    case "nvidia_prime_offload":
+      return status.nvidia_driver ? "NVIDIA driver loaded" : "No NVIDIA driver loaded, so this does nothing";
+    default:
+      return "";
+  }
 }
 
 const LAUNCH_ACTIONS: { id: WindowLaunchAction; label: string }[] = [
@@ -46,7 +66,19 @@ export const SettingsView: React.FC<Props> = ({
   onToast,
 }) => {
   const [appearance, setAppearance] = useState(false);
+  // What the Linux toggles can reach here. Read once, because the answer only
+  // changes when the user installs something.
+  const [linux, setLinux] = useState<LinuxGamingStatus | null>(null);
+  const [linuxUnread, setLinuxUnread] = useState(false);
   const appearanceLink = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let active = true;
+    LauncherBridge.linuxGamingStatus()
+      .then(status => { if (active) setLinux(status); })
+      .catch(() => { if (active) setLinuxUnread(true); });
+    return () => { active = false; };
+  }, []);
   const backLink = useRef<HTMLButtonElement>(null);
   const navigating = useRef(false);
   React.useLayoutEffect(() => {
@@ -456,6 +488,9 @@ export const SettingsView: React.FC<Props> = ({
         <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
           Linux
         </h3>
+        {linuxUnread && (
+          <p className="px-1 text-[11px] text-muted">Could not read this machine's tools.</p>
+        )}
         <div className="rounded-2xl bg-surface divide-y divide-border/40">
           {(
             [
@@ -470,7 +505,12 @@ export const SettingsView: React.FC<Props> = ({
               key={item.key}
               className="px-5 py-3.5 flex items-center justify-between gap-3"
             >
-              <span className="text-xs font-medium">{item.label}</span>
+              <div className="min-w-0">
+                <span className="text-xs font-medium">{item.label}</span>
+                {linuxHint(linux, item.key) && (
+                  <p className="text-[11px] text-muted">{linuxHint(linux, item.key)}</p>
+                )}
+              </div>
               <SquishSwitch label={item.label}
                 checked={settings.linux_gaming[item.key]}
                 onChange={(checked) =>

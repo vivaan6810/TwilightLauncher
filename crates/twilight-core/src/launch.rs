@@ -12,30 +12,6 @@ use crate::paths::LauncherPaths;
 use crate::session_broker::spawn_token_vault_broker;
 use crate::yggdrasil_local::{ensure_authlib_injector_jar, spawn_local_yggdrasil_skin_server};
 
-#[cfg(target_os = "linux")]
-fn find_wrapper(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(path)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|file| file.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
-}
-
-#[cfg(all(test, target_os = "linux"))]
-#[test]
-fn ignores_missing_and_non_executable_wrappers() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let command = dir.path().join("gamemoderun");
-    let path = dir.path().as_os_str();
-    assert!(find_wrapper("gamemoderun", path).is_none());
-    std::fs::write(&command, b"#!/bin/sh").unwrap();
-    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(find_wrapper("gamemoderun", path).is_none());
-    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(find_wrapper("gamemoderun", path), Some(command));
-}
-
 /// Prepares and spawns Minecraft with:
 /// - Auto-updated Mod Loader (if `profile.auto_update_loader` is enabled)
 /// - Automatic Portable Java Runtime (`shared/java/temurin-*`)
@@ -224,9 +200,19 @@ where
         session_broker = Some(vaulted);
     }
 
-    if cfg!(target_os = "linux") && settings.linux_gaming.wayland_native_glfw {
-        jvm_args.push("-Dorg.lwjgl.glfw.libname=libglfw.so".to_string());
-    }
+    // The Linux toggles are resolved once. What this machine offers decides what is
+    // applied, and every toggle that cannot work says so in the log instead of
+    // looking switched on.
+    let gaming = if cfg!(target_os = "linux") {
+        crate::linux_gaming::plan(
+            &settings.linux_gaming,
+            &crate::linux_gaming::Toolchain::detect(),
+            &profile.mc_version,
+        )
+    } else {
+        crate::linux_gaming::Plan::default()
+    };
+    jvm_args.extend(gaming.jvm_args.iter().cloned());
 
     jvm_args.push("-cp".to_string());
     jvm_args.push(classpath_str);
@@ -274,19 +260,10 @@ where
     let mut program = java_rt.executable_path.clone();
     let mut final_args = combined_args;
 
-    #[cfg(target_os = "linux")]
-    for (enabled, wrapper) in [
-        (settings.linux_gaming.mangohud, "mangohud"),
-        (settings.linux_gaming.feral_gamemode, "gamemoderun"),
-    ] {
-        if enabled {
-            if let Some(path) = std::env::var_os("PATH").and_then(|path| find_wrapper(wrapper, &path)) {
-                final_args.insert(0, program);
-                program = path.to_string_lossy().into_owned();
-            } else {
-                on_log_line(format!("Skipping optional {wrapper}: executable unavailable on PATH."));
-            }
-        }
+    // Outermost first: `gamemoderun mangohud java …`.
+    for wrapper in gaming.wrappers.iter().rev() {
+        final_args.insert(0, program);
+        program = wrapper.to_string_lossy().into_owned();
     }
 
     let mut cmd = Command::new(&program);
@@ -297,14 +274,14 @@ where
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    if cfg!(target_os = "linux") {
-        if settings.linux_gaming.discrete_gpu_dri_prime {
-            cmd.env("DRI_PRIME", "1");
-        }
-        if settings.linux_gaming.nvidia_prime_offload {
-            cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1");
-            cmd.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
-        }
+    for (key, value) in &gaming.env {
+        cmd.env(key, value);
+    }
+    for key in &gaming.unset {
+        cmd.env_remove(key);
+    }
+    for note in &gaming.notes {
+        on_log_line(note.clone());
     }
 
     let mut child = cmd

@@ -25,6 +25,12 @@ use twilight_core::paths::LauncherPaths;
 #[tauri::command]
 fn launcher_platform() -> &'static str { std::env::consts::OS }
 
+/// What the Linux gaming toggles can actually reach on this machine.
+#[tauri::command]
+fn linux_gaming_status() -> twilight_core::linux_gaming::Toolchain {
+    twilight_core::linux_gaming::Toolchain::detect()
+}
+
 #[tauri::command]
 fn can_uninstall_launcher() -> bool { updates::can_uninstall_launcher() }
 
@@ -951,6 +957,7 @@ pub fn run() {
             uninstall_launcher,
             system_memory_mb,
             launcher_platform,
+            linux_gaming_status,
             profile_worlds,
             delete_world,
             save_world,

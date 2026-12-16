@@ -1,6 +1,7 @@
 import { InstanceLibrary } from "./InstanceLibrary";
 import { ProfileIcon } from "./ProfileIcon";
 import { ProfileIconPicker } from "./ProfileIconPicker";
+import { StopButton } from "./StopButton";
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -32,6 +33,9 @@ interface Props {
   onRetryVersions?: () => void;
   onLibraryChange: () => Promise<void>;
   onLaunchProfile: (profile: Profile, world?: string) => void;
+  /** The launch phase of each profile, so a running instance shows its stop control. */
+  phases: Record<string, "preparing" | "running" | "stopping">;
+  onStopProfile: (profile: Profile) => void;
   onSelectProfile: (profile: Profile, initialTab?: string) => void;
   onOpenUniversalModrinth: () => void;
   onCreateProfile: (p: Profile) => Promise<void>;
@@ -54,6 +58,8 @@ export const StartScreen: React.FC<Props> = ({
   onRetryVersions,
   onLaunchProfile,
   onLibraryChange,
+  phases,
+  onStopProfile,
   onSelectProfile,
   onOpenUniversalModrinth,
   onCreateProfile,
@@ -204,18 +210,28 @@ export const StartScreen: React.FC<Props> = ({
                   </button>
                 </div>
 
-                <motion.button
-                  type="button"
-                  whileTap={PRESS_TAP}
-                  transition={PRESS_TRANSITION}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onLaunchProfile(prof);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-accent-fg text-xs font-semibold"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" /> Play
-                </motion.button>
+                {phases[prof.id] === "running" || phases[prof.id] === "stopping"
+                  ? <StopButton
+                    name={prof.name}
+                    stopping={phases[prof.id] === "stopping"}
+                    size={36}
+                    onClick={() => onStopProfile(prof)}
+                  />
+                  : <motion.button
+                    type="button"
+                    whileTap={PRESS_TAP}
+                    transition={PRESS_TRANSITION}
+                    disabled={phases[prof.id] === "preparing"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onLaunchProfile(prof);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-accent-fg text-xs font-semibold disabled:opacity-60"
+                  >
+                    {phases[prof.id] === "preparing"
+                      ? "Preparing…"
+                      : <><Play className="w-3.5 h-3.5 fill-current" /> Play</>}
+                  </motion.button>}
               </div>
             </motion.div>
           )}

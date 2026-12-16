@@ -22,6 +22,15 @@ import type {
 
 export const MODRINTH_PAGE_SIZE = 20;
 
+/** What this machine offers the Linux gaming toggles. */
+export interface LinuxGamingStatus {
+  mangohud: string | null;
+  gamemoderun: string | null;
+  wayland_glfw: string | null;
+  nvidia_driver: boolean;
+  wayland_session: boolean;
+}
+
 /** A command failure with a stable code the UI can act on; it prints as its message. */
 export class LauncherError extends Error {
   constructor(readonly code: string, message: string) {
@@ -296,6 +305,12 @@ function decodeBytes(value: string): Uint8Array {
 let accountSwitchQueue = Promise.resolve();
 
 export const LauncherBridge = {
+  /** What the Linux gaming toggles can reach here, or null outside the desktop app. */
+  async linuxGamingStatus(): Promise<LinuxGamingStatus | null> {
+    if (!isTauriDesktop()) return null;
+    return await invoke<LinuxGamingStatus>("linux_gaming_status");
+  },
+
   async getState(): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invoke("get_launcher_state");
     return withStorageLock(STORAGE_KEY, () => getInitialWebState(true));

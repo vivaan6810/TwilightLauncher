@@ -2,6 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.2
+
+The Linux toggles stop pretending, and a running game can be stopped without leaving the launcher.
+
+- **Force stop.** A running instance shows a red control — a circle with a filled square in the middle, a shape used nowhere else — in the instance list, the profile header and the idle "Minecraft is running" screen. It sends the same stop the profile header always could, sets the phase to `stopping`, and returns to `running` only if the stop did not reach the process, so a second press cannot address a process that is already going away.
+- **What the toggles can reach.** New `crates/twilight-core/src/linux_gaming.rs` reads the machine once (PATH for `mangohud`/`gamemoderun`, the libraries distributions install GLFW into, `/sys/module/nvidia`, `WAYLAND_DISPLAY`) and resolves one `Plan` per launch: wrapper order, environment, JVM arguments, and one line per toggle that was applied, could not be, or was overridden. Settings → LINUX shows the same facts before a launch.
+- **MangoHud.** The `MANGOHUD=1` route the roadmap wanted is a Vulkan-layer switch, and Minecraft is an OpenGL program, so it cannot draw the overlay: the wrapper stays the only route, and a missing `mangohud` is named instead of silently skipped.
+- **Native Wayland GLFW.** Was one JVM argument that pointed at a bare name, which resolves to the X11 build LWJGL already ships. It now needs a Wayland session, LWJGL 3 (1.13+, snapshots included) and a real Wayland-capable `libglfw` on the machine; each missing condition gets its own sentence.
+- **GPU switches.** With both on, the loaded driver decides: the NVIDIA variables when `/sys/module/nvidia` exists, `DRI_PRIME=1` otherwise. Either way the log says which one was applied, and an NVIDIA switch with no NVIDIA driver is named.
+
 ## 1.6.1
 
 The museum's rows are a tested contract now, not copy that happens to render.

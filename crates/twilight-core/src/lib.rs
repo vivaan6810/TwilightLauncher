@@ -5,6 +5,7 @@ pub mod crash_doctor;
 pub mod files;
 pub mod java_manager;
 pub mod launch;
+pub mod linux_gaming;
 pub mod loaders;
 pub mod models;
 pub mod modrinth;

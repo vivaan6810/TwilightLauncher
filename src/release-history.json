@@ -1,4 +1,15 @@
 {
+  "1.6.2": {
+    "added": [
+      "A red stop control on every running instance — a circle with a square in the middle — in the instance list, the profile header and the launcher's idle screen.",
+      "Settings → LINUX now says what each toggle can actually reach on this machine."
+    ],
+    "changed": [
+      "A toggle that cannot work says so instead of looking switched on: MangoHud needs the mangohud wrapper, Native Wayland GLFW needs a Wayland session, 1.13 or newer and a Wayland build of GLFW, and GameMode needs GameMode installed.",
+      "With both GPU switches on, Twilight applies the one your loaded driver supports and says which it used."
+    ],
+    "removed": []
+  },
   "1.6.1": {
     "added": [
       "The World Museum's rows are asserted end to end on ten fixture worlds, from a rich legacy save to a backup of itself."
