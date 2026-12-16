@@ -63,7 +63,7 @@ with sync_playwright() as p:
     expect(museum).not_to_contain_text("Most mined")
     expect(museum).not_to_contain_text("Most killed")
     expect(museum).not_to_contain_text("Advancements")
-    expect(museum).not_to_contain_text("Chunk map")
+    expect(museum).not_to_contain_text("World map")
     expect(museum).not_to_contain_text("Deaths")
     expect(museum).not_to_contain_text("Distance walked")
     expect(museum).not_to_contain_text("Jumps")
@@ -76,7 +76,7 @@ with sync_playwright() as p:
     # cannot offer, so the museum must not claim any.
     expect(museum).not_to_contain_text("Surface colours")
     expect(museum).not_to_contain_text("chunks coloured")
-    expect(museum).not_to_contain_text("Markers:")
+    expect(museum).not_to_contain_text("Your markers")
     expect(museum).not_to_contain_text("Recorded points")
     page.keyboard.press("Escape")
     expect(museum).to_have_count(0)

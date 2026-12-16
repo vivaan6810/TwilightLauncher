@@ -1,4 +1,22 @@
 {
+  "1.6.3": {
+    "added": [
+      "The museum's map is a real map: wheel to zoom, drag to pan, arrow keys when it is focused, and one tab per dimension.",
+      "Markers you place yourself — click the map, give the point a name, and it stays with that world.",
+      "Advancements are drawn as an icon grid; hover or focus a tile to read its name.",
+      "Statistics are grouped the way Settings groups its rows, with mining and combat breakdowns folded out on demand."
+    ],
+    "changed": [
+      "The map now samples chunk data across both axes of a region, so a full region no longer collapses to a single vertical line.",
+      "Surfaces larger than the old size cap are drawn, not refused.",
+      "Structure markers are gone: the museum draws the world's spawn, the last player position and your own markers, and classifies nothing.",
+      "A world whose statistics and advancements come from different players says so and names both files, instead of implying one player."
+    ],
+    "removed": [
+      "Structure markers recorded in chunk data.",
+      "The width limit that refused wide surfaces."
+    ]
+  },
   "1.6.2": {
     "added": [
       "A red stop control on every running instance — a circle with a square in the middle — in the instance list, the profile header and the launcher's idle screen.",

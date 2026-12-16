@@ -17,7 +17,19 @@ export interface MuseumAdvancements {
   completed: number;
   /** Every advancement the file has progress for, done or not. */
   recorded: number;
+  /** The completed advancement ids, in the order the file lists them. */
+  completed_ids: string[];
   read_from: string;
+}
+
+/** A point the user placed on a map. Stored by Twilight, not in the world. */
+export interface MuseumManualMarker {
+  id: string;
+  name: string;
+  /** The dimension source the point belongs to: `region`, `DIM-1`, `DIM1`, … */
+  dimension: string;
+  x: number;
+  z: number;
 }
 
 /** One drawn square of the chunk map: a region and its written chunks. */
@@ -69,8 +81,6 @@ export interface MuseumSurfaceWindow {
   max_chunk_x: number;
   min_chunk_z: number;
   max_chunk_z: number;
-  /** Structures the sampled chunks recorded. */
-  markers: MuseumSurfaceMarker[];
 }
 
 /** Every dimension a world has generated chunks in. */
@@ -118,4 +128,8 @@ export interface MuseumWorldFacts {
   recovered: boolean;
   warnings: string[];  /** Points the world records: spawn and player, even without a chunk map. */
   markers: MuseumSurfaceMarker[];
+  /** Markers the user placed, from Twilight's own app-data. */
+  manual_markers: MuseumManualMarker[];
+  /** The key `manual_markers` are stored under, for adding and removing them. */
+  markers_key: string;
 }

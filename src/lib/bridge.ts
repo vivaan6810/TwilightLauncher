@@ -278,7 +278,21 @@ export interface WorldSave {
   created_at: string;
 }
 
-import type { MuseumWorldFacts } from "../types/worldMuseum";
+import type { MuseumManualMarker, MuseumWorldFacts } from "../types/worldMuseum";
+
+/** Markers kept in the browser preview, where there is no app-data folder. */
+function markerKey(key: string): string {
+  return `twilight.preview.markers.${key}`;
+}
+
+function previewMarkers(key: string): MuseumManualMarker[] {
+  try {
+    const kept = JSON.parse(localStorage.getItem(markerKey(key)) ?? "[]");
+    return Array.isArray(kept) ? kept : [];
+  } catch {
+    return [];
+  }
+}
 
 const editableExtensions = new Set(["toml", "json", "json5", "properties", "txt", "cfg", "conf", "yml", "yaml", "ini", "mcmeta"]);
 const previewSaveKey = "twilight_world_saves_v1";
@@ -1097,6 +1111,38 @@ export const LauncherBridge = {
   async worldMuseumBackup(id: string): Promise<MuseumWorldFacts | null> {
     if (isTauriDesktop()) return invoke("world_museum_backup_cmd", { id });
     return null;
+  },
+
+  /** Place a marker on a museum map. Returns every marker the entry now has. */
+  async worldMuseumMarkerAdd(
+    key: string,
+    name: string,
+    dimension: string,
+    x: number,
+    z: number,
+  ): Promise<MuseumManualMarker[]> {
+    if (isTauriDesktop()) {
+      return invoke("world_museum_marker_add_cmd", { key, name, dimension, x, z });
+    }
+    // The preview has no world data, but a marker still belongs to its entry.
+    const kept = previewMarkers(key);
+    const next = [...kept, {
+      id: `preview-${Date.now()}-${kept.length}`,
+      name: name.trim(),
+      dimension,
+      x,
+      z,
+    }];
+    localStorage.setItem(markerKey(key), JSON.stringify(next));
+    return next;
+  },
+
+  /** Remove one marker by its identifier. Returns the markers that remain. */
+  async worldMuseumMarkerRemove(key: string, id: string): Promise<MuseumManualMarker[]> {
+    if (isTauriDesktop()) return invoke("world_museum_marker_remove_cmd", { key, id });
+    const next = previewMarkers(key).filter(marker => marker.id !== id);
+    localStorage.setItem(markerKey(key), JSON.stringify(next));
+    return next;
   },
 
   async listWorldSaves(): Promise<WorldSave[]> {

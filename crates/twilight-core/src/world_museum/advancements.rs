@@ -20,6 +20,9 @@ use super::single_file::{self, Picked};
 const MAX_ADVANCEMENTS_BYTES: usize = 4 * 1024 * 1024;
 /// One entry per advancement; a file with more than this is not believable.
 const MAX_ADVANCEMENTS: usize = 20_000;
+/// Completed advancements named in the museum's grid. A vanilla file comes
+/// nowhere near this; the cap only bounds what one response can carry.
+const MAX_LISTED: usize = 300;
 
 /// Progress recorded in one `advancements/<player>.json`.
 #[derive(Debug, PartialEq, Serialize)]
@@ -28,6 +31,9 @@ pub struct AdvancementFacts {
     pub completed: i64,
     /// Every advancement the file has progress for, done or not.
     pub recorded: i64,
+    /// Identifiers of the completed advancements, in file order, at most
+    /// `MAX_LISTED` of them. The museum draws these as its icon grid.
+    pub completed_ids: Vec<String>,
     /// `advancements/<player>.json`.
     pub read_from: String,
 }
@@ -148,6 +154,7 @@ pub(super) fn parse_document(bytes: &[u8], read_from: &str) -> Result<Advancemen
     );
     let mut completed = 0i64;
     let mut recorded = 0i64;
+    let mut completed_ids = Vec::new();
     for (key, value) in entries {
         // The file also carries a top-level `DataVersion`; that is not progress.
         if key == "DataVersion" {
@@ -162,11 +169,15 @@ pub(super) fn parse_document(bytes: &[u8], read_from: &str) -> Result<Advancemen
         recorded += 1;
         if progress.get("done") == Some(&Value::Bool(true)) {
             completed += 1;
+            if completed_ids.len() < MAX_LISTED {
+                completed_ids.push(key.clone());
+            }
         }
     }
     Ok(AdvancementFacts {
         completed,
         recorded,
+        completed_ids,
         read_from: read_from.to_string(),
     })
 }
@@ -192,6 +203,11 @@ mod tests {
         let facts = parse_document(document, "advancements/a.json").unwrap();
         assert_eq!(facts.completed, 2);
         assert_eq!(facts.recorded, 3);
+        // The grid draws what was finished, in the order the file lists it.
+        assert_eq!(
+            facts.completed_ids,
+            vec!["minecraft:story/root", "minecraft:story/mine_stone"]
+        );
         assert_eq!(facts.read_from, "advancements/a.json");
     }
 
@@ -201,6 +217,18 @@ mod tests {
         let facts = parse_document(document, "advancements/b.json").unwrap();
         assert_eq!(facts.completed, 1);
         assert_eq!(facts.recorded, 1);
+    }
+
+    #[test]
+    fn a_large_file_lists_a_bounded_number_of_icons() {
+        let mut entries = String::from("{");
+        for index in 0..(MAX_LISTED + 40) {
+            entries.push_str(&format!("\"minecraft:story/{index}\":{{\"done\":true}},"));
+        }
+        entries.push_str("\"x\":\"y\"}");
+        let facts = parse_document(entries.as_bytes(), "advancements/big.json").unwrap();
+        assert_eq!(facts.completed, (MAX_LISTED + 40) as i64);
+        assert_eq!(facts.completed_ids.len(), MAX_LISTED);
     }
 
     #[test]
