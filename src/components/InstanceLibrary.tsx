@@ -26,16 +26,34 @@ export function takeShelvesFault(): string | null {
   return fault;
 }
 
+// Two quarantines can land in the same millisecond across windows, so the copy key
+// carries a serial as well as the time: a copy that overwrites an earlier copy of a
+// different value is not a copy.
+let unreadableSerial = 0;
+// Set when the unreadable text could not be set aside. Writing the empty result over
+// it would finish the job the corruption started, so writes stop until it can.
+let shelvesWriteBlocked = false;
+
 function keepUnreadable(storageKey: string, raw: string): string {
-  const copyKey = storageKey + ".unreadable." + Date.now();
+  const copyKey = `${storageKey}.unreadable.${Date.now()}-${++unreadableSerial}`;
   try { localStorage.setItem(copyKey, raw); return copyKey; } catch { return ""; }
 }
 
-function reportUnreadable(storageKey: string, raw: string | null, what: string) {
+/** Writes the shelves, unless the unreadable layout is still sitting in the way. */
+function writeShelves(next: Shelves) {
+  if (shelvesWriteBlocked) {
+    throw new Error("The library layout could not be read or set aside, so it has been left untouched.");
+  }
+  localStorage.setItem(key, JSON.stringify(next));
+}
+
+function reportUnreadable(storageKey: string, raw: string | null, what: string, detail = "") {
   const copy = raw ? keepUnreadable(storageKey, raw) : "";
-  const sentence = copy
-    ? `The ${what} could not be read, so nothing is grouped, favourited or hidden, and the unreadable copy is kept as ${copy}.`
-    : `The ${what} could not be read, so nothing is grouped, favourited or hidden.`;
+  if (!copy) shelvesWriteBlocked = true;
+  const kept = copy
+    ? `the unreadable copy is kept as ${copy}`
+    : "the unreadable copy could not be kept, so nothing will be saved over it";
+  const sentence = `The ${what} could not be read${detail}, so nothing is grouped, favourited or hidden, and ${kept}.`;
   shelvesFault = shelvesFault ? shelvesFault + " " + sentence : sentence;
 }
 
@@ -44,13 +62,18 @@ function loadOps(): Record<string, number> {
   try {
     raw = localStorage.getItem(opKey);
     const stored: unknown = JSON.parse(raw ?? "{}");
-    return stored && typeof stored === "object" ? stored as Record<string, number> : {};
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) {
+      reportUnreadable(opKey, raw, "library undo history");
+      return {};
+    }
+    return stored as Record<string, number>;
   } catch {
     reportUnreadable(opKey, raw, "library undo history");
     return {};
   }
 }
 function markOps(ids: string[], fields: (keyof Shelf)[], op: number) {
+  if (shelvesWriteBlocked) return;
   const ops = loadOps();
   for (const id of ids) for (const field of fields) ops[id + ":" + field] = op;
   localStorage.setItem(opKey, JSON.stringify(ops));
@@ -72,8 +95,19 @@ export function loadShelves(): Shelves {
     raw = localStorage.getItem(key);
     if (shelvesCache && shelvesCache.raw === raw) return shelvesCache.value;
     const value: unknown = JSON.parse(raw ?? "{}");
-    const shelves: Shelves = value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).filter(([, v]) => v && typeof v === "object")) : {};
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      // Parseable but not a layout: still not something to write over.
+      if (!shelvesCache || shelvesCache.raw !== raw) reportUnreadable(key, raw, "library layout");
+      shelvesCache = { raw, value: {} };
+      return {};
+    }
+    const entries = Object.entries(value);
+    const usable = entries.filter(([, v]) => v && typeof v === "object");
+    if (usable.length !== entries.length) {
+      reportUnreadable(key, raw, "library layout",
+        ` in ${entries.length - usable.length} of ${entries.length} entries`);
+    }
+    const shelves: Shelves = Object.fromEntries(usable);
     shelvesCache = { raw, value: shelves };
     return shelves;
   } catch {
@@ -130,7 +164,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         const fields = Object.keys(change) as (keyof Shelf)[];
         const before = selected.map(({ id }) => ({ id, shelf: next[id] ?? {} }));
         for (const p of selected) next[p.id] = { ...next[p.id], ...change };
-        localStorage.setItem(key, JSON.stringify(next));
+        writeShelves(next);
         const op = Date.now();
         markOps(selected.map(p => p.id), fields, op);
         setShelves(next);
@@ -151,7 +185,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
               const original = Object.fromEntries(fields.map(field => [field, p.shelf[field]]));
               current[p.id] = { ...current[p.id], ...original };
             }
-            localStorage.setItem(key, JSON.stringify(current));
+            writeShelves(current);
             // Only claim the undo once the restored shelves are saved, so a
             // failed write can be retried.
             markOps(before.map(p => p.id), fields, Date.now());
@@ -165,7 +199,10 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         setExporting(false);
       });
     }
-    catch { setMessage("Could not save library organization."); }
+    catch (error) {
+      setMessage(error instanceof Error && /left untouched/.test(error.message)
+        ? error.message : "Could not save library organization.");
+    }
   }
   async function run(action: () => Promise<string>) {
     setBusy(true); setMessage("");

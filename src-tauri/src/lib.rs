@@ -859,7 +859,10 @@ pub fn run() {
         .expect("Failed loading TwilightLauncher state");
     // A state file that cannot be read is replaced with defaults, which looks exactly
     // like every profile and account disappearing. Whoever sees it has to be told.
-    let state_recovery = recovered_state.map(|backup| {
+    // The note is read and cleared on every start, so a recovery whose process died
+    // before the window asked still gets said once, and a note is never said twice.
+    let pending_note = twilight_core::take_state_recovery_note(&paths);
+    let state_recovery = recovered_state.or(pending_note).map(|backup| {
         format!(
             "TwilightLauncher could not read its saved state, so it started with defaults: no profiles, \
              no accounts and default settings. The file it could not read was kept at {}.",

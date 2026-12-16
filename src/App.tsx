@@ -22,6 +22,7 @@ import {
   type Profile,
 } from "./types/launcher";
 import { SavesView } from "./components/WorldSaves";
+import { takeShelvesFault } from "./components/InstanceLibrary";
 import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
@@ -167,6 +168,14 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     LauncherBridge.stateRecoveryNotice()
       .then(notice => { if (notice) notify(notice, undefined, { persistent: true }); })
       .catch(() => {});
+  }, []);
+
+  // A layout that could not be read is found by whichever screen reads it first,
+  // which may be Home rather than the library. Take it here as well: the library
+  // page is not always opened, and the message must not wait for it.
+  useEffect(() => {
+    const fault = takeShelvesFault();
+    if (fault) notify(fault, undefined, { persistent: true });
   }, []);
 
   const handleSaveSettings = async (nextSettings: LauncherSettings, reportInSettings = false) => {

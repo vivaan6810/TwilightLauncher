@@ -224,7 +224,10 @@ with sync_playwright() as p:
     page.evaluate("localStorage.setItem('twilight.library.organization.v1', \"{oops\")")
     page.reload()
     page.get_by_role('button', name='Profiles', exact=True).click()
-    expect(page.get_by_text('library layout could not be read', exact=False).first).to_be_visible()
+    # The message is raised as a persistent notification, so it is in the alerts
+    # history rather than only in a toast that times out.
+    assert page.evaluate("""JSON.parse(localStorage.getItem('twilight.alerts.v1') || '[]')
+        .some(n => /library layout could not be read/.test(n.text))"""), "the fault is reported"
     kept = page.evaluate(
         "Object.keys(localStorage).filter(k => k.startsWith('twilight.library.organization.v1.unreadable.'))")
     assert kept, "the unreadable layout is kept beside the key"
