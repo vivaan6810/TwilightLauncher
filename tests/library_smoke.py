@@ -188,7 +188,7 @@ with sync_playwright() as p:
     click("Profiles")
     click("Fresh")
     click("Worlds")
-    expect(page.get_by_role("button", name="Island (restored)", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Island (restored)", exact=True)).to_be_visible()
     click("Delete Island 2")
     page.get_by_label("Save a backup first").uncheck()
     click("Delete permanently")
