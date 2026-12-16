@@ -603,13 +603,14 @@ fn a_recovered_level_names_the_older_copy() {
             "Level name: Older Harbour",
         ]
     );
+    // A warning replaces the absence line rather than sitting beside it: the
+    // reason there are no chunks is the more useful sentence.
     let lines = body(&facts);
-    assert_eq!(lines[0], "No chunks recorded.");
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[1].starts_with("level.dat could not be read"),
+        lines[0].starts_with("level.dat could not be read"),
         "{}",
-        lines[1]
+        lines[0]
     );
 }
 
@@ -660,7 +661,6 @@ fn two_players_are_ambiguous_rather_than_guessed() {
     assert_eq!(
         body(&facts),
         vec![
-            "No chunks recorded.",
             "This world records statistics for more than one player, so no single set is shown.",
             "This world records advancements for more than one player, so no set is shown.",
         ]
