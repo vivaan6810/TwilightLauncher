@@ -2,6 +2,21 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.5
+
+Six pieces of code that nothing called, and a smoke test that could not see the museum come back.
+
+- **`launch.rs`: `prepare_and_spawn_minecraft`.** An unused wrapper that forwarded to `launch_destination`, carrying a nine-line doc comment promising loader auto-update, portable Java, isolated loader JARs and an offline skin server — all of which `launch_destination` still does. The doc comment advertised a function nobody called, which is worse than no function: it described the launch path in a place the launch path does not live.
+- **`files.rs`: `import_external_file_into_profile`.** Copied an arbitrary external path into a profile. Every caller uploads bytes instead (`write_uploaded_bytes_into_profile`), which is the only shape the webview can hand over; a path-based import cannot be reached from the frontend at all.
+- **`files.rs`: `copy_profile_entry`.** Recursive copy of a directory, superseded by `rename_or_move_profile_entry` and used by nothing. It was also the last `walkdir` user in this file, but `walkdir` still has three other callers in the crate.
+- **`auth.rs`: `import_png_path_to_wardrobe`.** Read a PNG from a filesystem path to add it to the wardrobe; callers pass bytes, so the path variant could never run. Its `use std::path::Path;` import went with it.
+- **`horizon.rs`: `java_access_token`.** A `#[deprecated]` wrapper returning only the access token and discarding `reuse_until`, which is the entire point of `java_session`. Deprecated with no callers is just dead weight.
+- **`types/launcher.ts`: `IslandActivity` and `ISLAND_SPRING`.** An interface for the old Dynamic Island activity shape, and a spring token next to `INDICATOR_SPRING` that no component used.
+
+Net −150 lines, no behaviour change: nothing here is reachable from the frontend or from another Rust module.
+
+**Test.** `library_smoke.py` asserted a world name was a heading, which stays true even if a button wraps the heading — so a museum-style entry point could return and the test would still pass. Both world-name assertions now also assert zero buttons with that name.
+
 ## 1.6.4
 
 The World Museum is deleted, not repaired. 1.6.3 shipped a real map and it still read as flat coloured chunks next to a statistics page nobody opened twice, so the whole feature goes rather than getting a fourth release of polish.

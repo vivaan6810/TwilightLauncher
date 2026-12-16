@@ -1,4 +1,15 @@
 {
+  "1.6.5": {
+    "added": [],
+    "changed": [
+      "The Worlds and Saves smoke tests now fail if a world name becomes a button again, instead of passing on the heading that would remain.",
+      "Five Rust functions with no callers are gone, and the token-only Horizon helper that carried a deprecation notice is gone with them."
+    ],
+    "removed": [
+      "An unused launch wrapper, an unused file-import helper, an unused recursive copy helper and an unused PNG-path wardrobe import.",
+      "The IslandActivity type and the ISLAND_SPRING motion token: nothing read either of them."
+    ]
+  },
   "1.6.4": {
     "added": [],
     "changed": [
