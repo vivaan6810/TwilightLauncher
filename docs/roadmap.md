@@ -40,7 +40,7 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
   3. **No cache to write.** The marker files and sampled tiles under the launcher's app-data are no longer produced; what an older install left behind is inert.
   4. **One less promise.** The Windows and Linux builds no longer run a museum smoke test, and `docs/museum-acceptance.md` is gone with the ten fixture worlds it described.
 
-## In review
+## Shipped
 
 - **1.6.5 dead code** — six things nothing called, deleted, and one smoke test taught to notice a button it was blind to.
 
@@ -52,6 +52,16 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
   4. **`java_access_token`** (`horizon.rs`) was deprecated, returned only the token and threw away `reuse_until`, and nothing called it.
   5. **`IslandActivity`** and **`ISLAND_SPRING`** (`types/launcher.ts`) described a shape and a motion that no component reads.
   6. **`library_smoke.py`** asserted a heading, which survives a button wrapped inside it; both world-name assertions now also require zero buttons of that name.
+
+## In review
+
+- **1.6.6 silent failures** — two reads that failed and were answered with "empty" as if nothing had ever been there.
+
+  What was wrong, and what it does now:
+
+  1. **`state.json`.** An unreadable file was backed up, replaced with defaults, and never mentioned: no profiles, no accounts, default settings, no explanation. The backup's name now reaches the window as a persistent notification with its full path, taken once per launch through `take_state_recovery`.
+  2. **`InstanceLibrary`.** `catch { return {}; }` on the layout and the undo history meant the next write stored emptiness over the user's data. The unreadable text is copied to `<key>.unreadable.<timestamp>` first, and the view says what happened.
+  3. **Cover.** A Rust test names the backup and proves the second load is quiet; the library smoke test corrupts the layout, reloads, and asserts both the message and the kept copy.
 
 ## Queued
 

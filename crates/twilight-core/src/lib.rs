@@ -22,19 +22,76 @@ use std::io::Write;
 use models::{LauncherSettings, LauncherStateSnapshot};
 use paths::LauncherPaths;
 
+/// A state file that could not be read, written down so a notice about it survives
+/// the process that found it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StateRecoveryNote {
+    backup: String,
+    at: String,
+}
+
+fn state_recovery_note_path(paths: &LauncherPaths) -> std::path::PathBuf {
+    paths.root_path().join("state-recovery.json")
+}
+
+/// Takes the note left by an earlier recovery, if there is one, and removes it.
+///
+/// Called on every start, so an install that recovered and then closed before the
+/// window could ask still says what happened, once.
+pub fn take_state_recovery_note(paths: &LauncherPaths) -> Option<std::path::PathBuf> {
+    let path = state_recovery_note_path(paths);
+    let raw = std::fs::read(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let note: StateRecoveryNote = serde_json::from_slice(&raw).ok()?;
+    let backup = std::path::PathBuf::from(&note.backup);
+    (!backup.as_os_str().is_empty()).then_some(backup)
+}
+
 pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot> {
+    Ok(load_or_init_state_reporting(paths)?.0)
+}
+
+/// Loads the state, and names the file it had to replace when the saved one could
+/// not be read.
+///
+/// The replacement is not a repair: an unreadable state file means every profile,
+/// account and setting is about to look gone, and the caller is the only thing
+/// that can say so. The unreadable file is copied to `launcher-state-<uuid>.json`
+/// beside it before the defaults are written, so nothing the user had is lost
+/// even when the launch continues on defaults.
+pub fn load_or_init_state_reporting(
+    paths: &LauncherPaths,
+) -> Result<(LauncherStateSnapshot, Option<std::path::PathBuf>)> {
     let state_path = paths.state_file();
+    let mut recovered_from = None;
     if state_path.exists() {
-        let raw = std::fs::read_to_string(&state_path)?;
-        match serde_json::from_str::<LauncherStateSnapshot>(&raw) {
-            Ok(parsed) => return Ok(parsed),
-            Err(_) => {
+        // A file that is not readable text is as unusable as one that is not JSON,
+        // and it used to be fatal: `read_to_string` failed, `run` panicked on the
+        // `expect`, and the launcher did not start at all. Both failures recover.
+        let readable = std::fs::read(&state_path)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|raw| serde_json::from_str::<LauncherStateSnapshot>(&raw).ok());
+        match readable {
+            Some(parsed) => return Ok((parsed, None)),
+            None => {
                 let backup = paths
                     .root_path()
                     .join(format!("launcher-state-{}.json", uuid::Uuid::new_v4()));
                 std::fs::copy(&state_path, &backup).with_context(|| {
                     format!("Backing up unreadable launcher state to {}", backup.display())
                 })?;
+                // The note outlives this launch: the window may never get to ask,
+                // and a notice that dies with the process is not a notice.
+                let note = StateRecoveryNote {
+                    backup: backup.display().to_string(),
+                    at: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = std::fs::write(
+                    state_recovery_note_path(paths),
+                    serde_json::to_vec_pretty(&note)?,
+                );
+                recovered_from = Some(backup);
             }
         }
     }
@@ -46,7 +103,7 @@ pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot
         wardrobe: Vec::new(),
     };
     save_state(paths, &initial)?;
-    Ok(initial)
+    Ok((initial, recovered_from))
 }
 
 pub fn save_state(paths: &LauncherPaths, snapshot: &LauncherStateSnapshot) -> Result<()> {
@@ -109,6 +166,52 @@ mod tests {
         fresh.settings.default_memory_mb = 8192;
         save_state(&paths, &fresh).unwrap();
         assert_eq!(load_or_init_state(&paths).unwrap().settings.default_memory_mb, 8192);
+    }
+
+    #[test]
+    fn a_recovered_state_names_the_file_it_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(root.path().to_path_buf()).unwrap();
+        std::fs::write(paths.state_file(), b"{truncated").unwrap();
+
+        let (fresh, recovered) = load_or_init_state_reporting(&paths).unwrap();
+        assert!(fresh.profiles.is_empty() && fresh.accounts.is_empty());
+        let backup = recovered.expect("the backup file is named");
+        assert!(backup.exists(), "the unreadable file is kept");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"{truncated");
+
+        // An unreadable state is reported once: the file it wrote is readable now.
+        let (again, recovered_again) = load_or_init_state_reporting(&paths).unwrap();
+        assert!(again.profiles.is_empty());
+        assert!(recovered_again.is_none());
+    }
+
+    #[test]
+    fn a_recovery_note_outlives_the_process_that_wrote_it() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(root.path().to_path_buf()).unwrap();
+        std::fs::write(paths.state_file(), b"{truncated").unwrap();
+
+        let (_, recovered) = load_or_init_state_reporting(&paths).unwrap();
+        let backup = recovered.expect("the recovery is reported");
+
+        // A fresh process reads the state that was written and finds the note.
+        let (_, second) = load_or_init_state_reporting(&paths).unwrap();
+        assert!(second.is_none(), "the file it wrote is readable");
+        assert_eq!(take_state_recovery_note(&paths).as_deref(), Some(backup.as_path()));
+        assert!(take_state_recovery_note(&paths).is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_state_file_that_is_not_text_still_recovers() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(root.path().to_path_buf()).unwrap();
+        std::fs::write(paths.state_file(), [0xff, 0xfe, 0xfd]).unwrap();
+
+        let (state, recovered) = load_or_init_state_reporting(&paths).unwrap();
+        assert!(state.profiles.is_empty());
+        let backup = recovered.expect("a file that is not text is a file that could not be read");
+        assert_eq!(std::fs::read(&backup).unwrap(), vec![0xff, 0xfe, 0xfd]);
     }
 
     #[test]

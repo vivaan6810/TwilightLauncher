@@ -2,6 +2,27 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.6
+
+Two places where a read failed and the launcher carried on as if the data had never existed.
+
+- **An unreadable `state.json` was a silent wipe.** `load_or_init_state` (`crates/twilight-core/src/lib.rs`) copied the unreadable file to `launcher-state-<uuid>.json`, wrote defaults, and returned them with no word to anyone: the user opened the launcher to no profiles, no accounts and default settings, and nothing said why. The copy was technically there, but nothing named it and nothing told them it existed.
+  - New `load_or_init_state_reporting` returns `(snapshot, Option<PathBuf>)`, naming the file it replaced; `load_or_init_state` keeps its signature by discarding the second value, so the three callers in `microsoft.rs` and the tests are untouched.
+  - The launcher binary stores that notice in `AppContext::state_recovery` and exposes `take_state_recovery`, which returns it once. `App.tsx` raises it as a persistent notification, so it lands in the notification history with the backup file's full path rather than timing out after a few seconds.
+  - Test `a_recovered_state_names_the_file_it_replaced`: the backup exists, its contents are the unreadable text, and the second load of the file it wrote reports nothing.
+- **An unreadable library layout was a silent reset.** `loadShelves` and `loadOps` (`src/components/InstanceLibrary.tsx`) answered `catch { return {}; }`. The next shelf write then persisted that empty object over the unreadable one, so a corrupt or hand-edited layout became "all groups, favourites and hidden instances gone", permanently.
+  - The unreadable text is now copied to `<key>.unreadable.<timestamp>` before anything writes, and the empty result is cached against that raw text so a render loop reports once, not per keystroke.
+  - `takeShelvesFault()` hands the message to `InstanceLibrary`, which shows it in place and as a persistent notification.
+  - `tests/library_smoke.py` seeds `{oops`, reloads, and asserts both the message and the quarantined key with the original text.
+  - `tests/library_smoke.py` seeds `{oops`, reloads, and asserts the fault is reported and the quarantined key holds the original text.
+- **Answered in review, before merge.**
+  - A state file that exists but is not readable text (not UTF-8, or unreadable) used to be fatal — `read_to_string` failed, `run` panicked on its `expect`, and the launcher did not start. It now recovers the same way an unparsable file does: keep a copy, start on defaults, say so. `a_state_file_that_is_not_text_still_recovers` covers it.
+  - The recovery notice lived only in memory, so a process that exited before the window asked lost it. It is now written to `state-recovery.json` beside the state, taken and deleted on every start, so it survives the crash that caused it and is still said exactly once. `a_recovery_note_outlives_the_process_that_wrote_it` covers it.
+  - If the unreadable layout could not be set aside (storage full), `reportUnreadable` now blocks the shelf and undo writes instead of letting them store the empty result over the original. `organize` reports the real reason instead of one generic sentence.
+  - JSON that parses but is not a layout, and entries inside it that are not objects, are reported rather than silently dropped, and the raw text is kept.
+  - The quarantine key carries a serial as well as a timestamp, so two corruptions in one millisecond cannot overwrite each other's evidence.
+  - `App.tsx` takes a pending layout fault at startup too: the library page is not always opened, and the message should not wait for it.
+
 ## 1.6.5
 
 Six pieces of code that nothing called, and a smoke test that could not see the museum come back.

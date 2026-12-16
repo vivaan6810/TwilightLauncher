@@ -1,4 +1,15 @@
 {
+  "1.6.6": {
+    "added": [],
+    "changed": [
+      "A launcher state file that cannot be read now says so, names the copy it kept and stays in the notification history instead of looking like all your profiles are gone.",
+      "A library layout that cannot be read keeps the unreadable text aside and tells you, instead of quietly starting empty.",
+      "The AppImage, .deb and .rpm builds exercise both of those paths.",
+      "A state file that exists but cannot be read as text no longer stops the launcher from starting: it recovers like any other unreadable state.",
+      "The recovery notice is written down beside the state file, so closing the launcher straight after a recovery no longer loses the only explanation of what happened."
+    ],
+    "removed": []
+  },
   "1.6.5": {
     "added": [],
     "changed": [

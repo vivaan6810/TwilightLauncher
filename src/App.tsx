@@ -22,6 +22,7 @@ import {
   type Profile,
 } from "./types/launcher";
 import { SavesView } from "./components/WorldSaves";
+import { takeShelvesFault } from "./components/InstanceLibrary";
 import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
@@ -157,6 +158,24 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     void collect();
     const stop = listen("twilight://notices", () => void collect());
     return () => { void stop.then(unlisten => unlisten()); };
+  }, []);
+
+  // A state file that could not be read is replaced with defaults, which is
+  // indistinguishable from "all my profiles are gone". This notice is the only
+  // thing that says so, and it is kept in the notification history.
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    LauncherBridge.stateRecoveryNotice()
+      .then(notice => { if (notice) notify(notice, undefined, { persistent: true }); })
+      .catch(() => {});
+  }, []);
+
+  // A layout that could not be read is found by whichever screen reads it first,
+  // which may be Home rather than the library. Take it here as well: the library
+  // page is not always opened, and the message must not wait for it.
+  useEffect(() => {
+    const fault = takeShelvesFault();
+    if (fault) notify(fault, undefined, { persistent: true });
   }, []);
 
   const handleSaveSettings = async (nextSettings: LauncherSettings, reportInSettings = false) => {

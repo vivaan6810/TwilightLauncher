@@ -1085,6 +1085,15 @@ export const LauncherBridge = {
     return info;
   },
 
+  /**
+   * The one-shot warning that this launch replaced an unreadable state file with
+   * defaults, or null when the saved state loaded. Taken once per launch.
+   */
+  async stateRecoveryNotice(): Promise<string | null> {
+    if (isTauriDesktop()) return invoke("take_state_recovery");
+    return null;
+  },
+
   async listWorldSaves(): Promise<WorldSave[]> {
     if (isTauriDesktop()) return invoke("list_world_saves");
     return previewSaves().map(({ id, world, profile, created_at }) => ({ id, world, profile, created_at }));
