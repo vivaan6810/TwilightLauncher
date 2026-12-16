@@ -2,6 +2,19 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.6
+
+Two places where a read failed and the launcher carried on as if the data had never existed.
+
+- **An unreadable `state.json` was a silent wipe.** `load_or_init_state` (`crates/twilight-core/src/lib.rs`) copied the unreadable file to `launcher-state-<uuid>.json`, wrote defaults, and returned them with no word to anyone: the user opened the launcher to no profiles, no accounts and default settings, and nothing said why. The copy was technically there, but nothing named it and nothing told them it existed.
+  - New `load_or_init_state_reporting` returns `(snapshot, Option<PathBuf>)`, naming the file it replaced; `load_or_init_state` keeps its signature by discarding the second value, so the three callers in `microsoft.rs` and the tests are untouched.
+  - The launcher binary stores that notice in `AppContext::state_recovery` and exposes `take_state_recovery`, which returns it once. `App.tsx` raises it as a persistent notification, so it lands in the notification history with the backup file's full path rather than timing out after a few seconds.
+  - Test `a_recovered_state_names_the_file_it_replaced`: the backup exists, its contents are the unreadable text, and the second load of the file it wrote reports nothing.
+- **An unreadable library layout was a silent reset.** `loadShelves` and `loadOps` (`src/components/InstanceLibrary.tsx`) answered `catch { return {}; }`. The next shelf write then persisted that empty object over the unreadable one, so a corrupt or hand-edited layout became "all groups, favourites and hidden instances gone", permanently.
+  - The unreadable text is now copied to `<key>.unreadable.<timestamp>` before anything writes, and the empty result is cached against that raw text so a render loop reports once, not per keystroke.
+  - `takeShelvesFault()` hands the message to `InstanceLibrary`, which shows it in place and as a persistent notification.
+  - `tests/library_smoke.py` seeds `{oops`, reloads, and asserts both the message and the quarantined key with the original text.
+
 ## 1.6.5
 
 Six pieces of code that nothing called, and a smoke test that could not see the museum come back.
