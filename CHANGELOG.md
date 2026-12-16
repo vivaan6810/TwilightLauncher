@@ -2,6 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.6.7
+
+A latent failure in the playtime session: one panic in the wrong place and the session was gone.
+
+- **What was wrong.** `crates/twilight-core/src/launch.rs` kept the session in a `std::sync::Mutex` and reached it with `lock().unwrap()` in three places, plus `let Ok(mut session) = activity.lock() else { … }` in `attribute_played_world`. A mutex is poisoned by any panic that happens while the lock is held, and every later `unwrap` on it panics too. In this function the consequences are: the 30-second checkpoint loop dies, the final checkpoint never runs (the session's minutes are never written), `attribute_played_world` silently returns `None` (a world played inside the game's own menus is never named), and `launch_destination` panics before returning the exit status, so the launcher never learns the game stopped.
+- **What it does now.** `lock_activity` recovers the guard from a poisoned mutex (`Err(poisoned) => poisoned.into_inner()`) and continues with the session. The session is a plain value — a list of visits and a file path — so it is still readable and still worth saving. The first recovery prints one line saying that log lines which panicked may be missing from the session; it does not print per call.
+- **A panic inside the session no longer ends the launch either.** `guarded` wraps every session step — the live log line, the replayed log line, the 30-second checkpoint and the final one — in `catch_unwind`, so a parser panic is reported once and the step is skipped instead of unwinding through `launch_destination` and taking the exit status with it. `writeln!(stderr)` replaces `eprintln!` in the recovery path, because `eprintln!` panics when stderr cannot be written and the guard is still inside the `PoisonError` at that point.
+- **Why recover rather than abort.** The panic that poisoned the lock has already happened and has already been reported wherever it happened. Refusing to write the playtime afterwards adds a second, unrelated loss on top of it.
+- **Tests.** `a_poisoned_playtime_lock_still_saves_the_session` poisons the mutex with a real panic inside `catch_unwind`, asserts `is_poisoned()`, then checkpoints through `lock_activity` and asserts the record holds the full 600 seconds. `a_panicking_session_step_does_not_leave_the_launch` proves `guarded` returns `None` for a panicking step and the value for a working one.
+
 ## 1.6.6
 
 Two places where a read failed and the launcher carried on as if the data had never existed.

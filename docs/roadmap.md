@@ -4,6 +4,26 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## Shipped
 
+- **1.6.5 dead code** — six things nothing called, deleted, and one smoke test taught to notice a button it was blind to.
+
+  What went, and why it was nobody's:
+
+  1. **`prepare_and_spawn_minecraft`** (`launch.rs`) forwarded to `launch_destination` and had no callers, while its doc comment described the launch path people actually read.
+  2. **`import_external_file_into_profile`** and **`copy_profile_entry`** (`files.rs`) were unreachable: the frontend uploads bytes, and moving an entry is `rename_or_move_profile_entry`.
+  3. **`import_png_path_to_wardrobe`** (`auth.rs`) took a filesystem path the webview cannot supply, so every caller used the byte form.
+  4. **`java_access_token`** (`horizon.rs`) was deprecated, returned only the token and threw away `reuse_until`, and nothing called it.
+  5. **`IslandActivity`** and **`ISLAND_SPRING`** (`types/launcher.ts`) described a shape and a motion that no component reads.
+  6. **`library_smoke.py`** asserted a heading, which survives a button wrapped inside it; both world-name assertions now also require zero buttons of that name.
+
+- **1.6.4 the museum is gone** — the feature is deleted rather than repaired, and with it the four Tauri commands, the five bridge methods, the 5,700-line `world_museum` module, the 811-line view, 140 lines of types, the smoke test, the acceptance matrix and the two hints that told the user to open a world "to see it in the World Museum".
+
+  What that leaves behind:
+
+  1. **World rows are rows.** The name is a heading again, not a button that swaps the whole Worlds tab for a museum, and the row no longer advertises a target it does not have.
+  2. **Backup rows are rows.** Saves lists what it can restore and what it can delete; nothing in the list opens a screen.
+  3. **No cache to write.** The marker files and sampled tiles under the launcher's app-data are no longer produced; what an older install left behind is inert.
+  4. **One less promise.** The Windows and Linux builds no longer run a museum smoke test, and `docs/museum-acceptance.md` is gone with the ten fixture worlds it described.
+
 - **1.5.7 tiles and cache** — one capture for the grid and the window, surface colours from backup ZIPs, and a cache under the launcher's own root.
 - **1.5.8 markers** — spawn, player position and recorded structures on the surface window, named only by the world itself. The structure points were removed in 1.6.3: the museum classifies nothing.
 - **1.5.9 modern overworld layout** — surface colours for worlds whose overworld lives under `dimensions/minecraft/overworld`, and a quieter museum.
@@ -18,9 +38,7 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
   3. **`MANGOHUD=1` was not a substitute.** It enables the Vulkan implicit layer only, and Minecraft is OpenGL, so the wrapper was already the only route; the roadmap's earlier note saying otherwise was wrong.
   4. **Discrete GPU and NVIDIA Prime Offload** could both be on with no word about which took effect. The loaded NVIDIA driver now decides, and the launcher says which variables it set.
 
-## Removed
-
-- **1.6.3 the museum becomes a map** — the sampled window is drawn as an interactive map (dimension tabs, wheel zoom, drag pan, coordinates under the cursor), stats sit in Settings-shaped groups, advancements are an icon grid with hover names, and markers are the user's own. Structure markers are gone: nothing on the map is classified, only the spawn, the last player position and the points the user places.
+- **1.6.3 the museum becomes a map** (shipped, then removed in 1.6.4) — the sampled window is drawn as an interactive map (dimension tabs, wheel zoom, drag pan, coordinates under the cursor), stats sit in Settings-shaped groups, advancements are an icon grid with hover names, and markers are the user's own. Structure markers are gone: nothing on the map is classified, only the spawn, the last player position and the points the user places.
 
   What was wrong, and what it does now:
 
@@ -29,31 +47,14 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
   3. **The map was a thumbnail under the statistics.** It is now the right half of the museum, and it is the part you can operate.
   4. **Recorded structures were drawn.** They are not any more, and no rule guesses at a base, a village or a portal.
 
-## Shipped
-
-- **1.6.4 the museum is gone** — the feature is deleted rather than repaired, and with it the four Tauri commands, the five bridge methods, the 5,700-line `world_museum` module, the 811-line view, 140 lines of types, the smoke test, the acceptance matrix and the two hints that told the user to open a world "to see it in the World Museum".
-
-  What that leaves behind:
-
-  1. **World rows are rows.** The name is a heading again, not a button that swaps the whole Worlds tab for a museum, and the row no longer advertises a target it does not have.
-  2. **Backup rows are rows.** Saves lists what it can restore and what it can delete; nothing in the list opens a screen.
-  3. **No cache to write.** The marker files and sampled tiles under the launcher's app-data are no longer produced; what an older install left behind is inert.
-  4. **One less promise.** The Windows and Linux builds no longer run a museum smoke test, and `docs/museum-acceptance.md` is gone with the ten fixture worlds it described.
-
-## Shipped
-
-- **1.6.5 dead code** — six things nothing called, deleted, and one smoke test taught to notice a button it was blind to.
-
-  What went, and why it was nobody's:
-
-  1. **`prepare_and_spawn_minecraft`** (`launch.rs`) forwarded to `launch_destination` and had no callers, while its doc comment described the launch path people actually read.
-  2. **`import_external_file_into_profile`** and **`copy_profile_entry`** (`files.rs`) were unreachable: the frontend uploads bytes, and moving an entry is `rename_or_move_profile_entry`.
-  3. **`import_png_path_to_wardrobe`** (`auth.rs`) took a filesystem path the webview cannot supply, so every caller used the byte form.
-  4. **`java_access_token`** (`horizon.rs`) was deprecated, returned only the token and threw away `reuse_until`, and nothing called it.
-  5. **`IslandActivity`** and **`ISLAND_SPRING`** (`types/launcher.ts`) described a shape and a motion that no component reads.
-  6. **`library_smoke.py`** asserted a heading, which survives a button wrapped inside it; both world-name assertions now also require zero buttons of that name.
-
 ## In review
+
+- **1.6.7 launch lock hygiene** — the playtime session stops dying with the panic that poisoned it.
+
+  What was wrong, and what it does now:
+
+  1. **Three `lock().unwrap()` calls and one silent `let Ok(..) else`** in `launch.rs` meant a poisoned mutex took the session with it: no checkpoints, no final write, no named world, and no exit status returning to the launcher.
+  2. **`lock_activity` recovers the guard** and carries on, saying once that a session lost the log lines that panicked. Recovering loses nothing that the panic did not already take.
 
 - **1.6.6 silent failures** — two reads that failed and were answered with "empty" as if nothing had ever been there.
 
@@ -65,8 +66,12 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## Queued
 
-- **1.7.0 CurseForge as a second content source** — search and install CurseForge Minecraft content next to Modrinth, once the API key is granted. Constraints that come with the key: it is never committed and never shipped in the repository, no API response is cached to disk, no proxy or relay, and every download uses the `downloadUrl` the file record returns — a file that is not open to third-party clients is refused rather than found somewhere else.
+- **1.6.8 the path resolver** — `resolve_inside_profile` checks containment lexically and calls `ensure_profile_layout(..).canonicalize()` on every resolution, which creates eight directories to answer a read-only question and lets a symlink inside a profile point outside it. Canonicalise once, compare real paths, and stop creating directories to look something up.
+- **1.6.9 a whole-codebase scan and quiet anims** — every file read again for bugs rather than the ones this ladder already named, plus the small motion work that makes the launcher feel quicker without moving anything that carries information.
+- **1.7.0 the command palette, audited** — `Ctrl + K` gets the same treatment the Worlds tab got: keyboard traps, focus return, stale results, and the states it never drew.
+- **the world map, on `conic-worldmap`** (ships between 1.7.0 and 1.8.0) — right-clicking a world row in Worlds opens that world in a map: wheel zoom, drag pan, and the block coordinates under the cursor, as the museum's map did. No new folders and no placeholder screens. The renderer is settled: [`conic-apps/conic-worldmap`](https://github.com/conic-apps/conic-worldmap), pure Rust and MIT, one block per pixel with biome tints, water blending and slope/altitude shading, reading a save read-only. The work the launcher owes is a bounded render around the spawn, a resumable background job with progress and cancel because a first render of a large world takes minutes (0.5–1.5 ms per chunk: 100–300 regions is 1–5 minutes), and a canvas that pans and zooms without rendering again.
+- **CurseForge as a second content source** — search and install CurseForge Minecraft content next to Modrinth, once the API key is granted. Constraints that come with the key: it is never committed and never shipped in the repository, no API response is cached to disk, no proxy or relay, and every download uses the `downloadUrl` the file record returns — a file that is not open to third-party clients is refused rather than found somewhere else.
 
 ## Not scheduled
 
-- **A world map, on `conic-worldmap`** — the renderer is settled: [`conic-apps/conic-worldmap`](https://github.com/conic-apps/conic-worldmap), a pure-Rust MIT library (3,300 lines, depends on serde, serde_json, flate2 and lz4_flex only) that reads a save read-only and returns one block per pixel with biome tints, water blending and slope/altitude shading. It is not on the ladder because a launcher map needs three things the museum never had: a bounded render around the spawn instead of a sampled grid, a resumable background job with progress and cancel because the first render of a large world takes minutes (a per-chunk NBT parse runs 0.5–1.5 ms, so 100–300 regions is 1–5 minutes and 1,000 regions is 8–25), and a canvas that pans and zooms without re-rendering. The museum is gone as of 1.6.4; this is what replaces it, and it starts from the crate rather than from the deleted module.
+- **Viewport and hover polish** — `viewport-fit=cover` for notched displays, and hover variants gated behind `@media (hover: hover)` so a tap does not leave a row stuck in its hover state. Both were measured during the 1.6 audit and deliberately left out of it: neither is a bug, and both touch many files.
