@@ -12,30 +12,6 @@ use crate::paths::LauncherPaths;
 use crate::session_broker::spawn_token_vault_broker;
 use crate::yggdrasil_local::{ensure_authlib_injector_jar, spawn_local_yggdrasil_skin_server};
 
-/// Prepares and spawns Minecraft with:
-/// - Auto-updated Mod Loader (if `profile.auto_update_loader` is enabled)
-/// - Automatic Portable Java Runtime (`shared/java/temurin-*`)
-/// - Strictly separated `[Isolated Loader JARs] + [Shared Pure Vanilla JARs]`
-/// - Offline custom skin & cape rendering via `authlib-injector` + localhost Yggdrasil server
-/// - `--fullscreen` flag controlled by `profile.fullscreen_override` or `settings.auto_fullscreen` (default OFF)
-pub async fn prepare_and_spawn_minecraft<F, L>(
-    client: &reqwest::Client,
-    paths: &LauncherPaths,
-    settings: &LauncherSettings,
-    profile: &mut Profile,
-    account: Option<&Account>,
-    world: Option<&str>,
-    stop: tokio::sync::oneshot::Receiver<()>,
-    on_progress: F,
-    on_log_line: L,
-) -> Result<Option<i32>>
-where
-    F: FnMut(String, f32) + Send,
-    L: Fn(String) + Send + Sync + 'static,
-{
-    launch_destination(client, paths, settings, profile, account, world, None, stop, on_progress, on_log_line).await
-}
-
 pub async fn launch_destination<F, L>(
     client: &reqwest::Client,
     paths: &LauncherPaths,

@@ -29,7 +29,7 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
   3. **The map was a thumbnail under the statistics.** It is now the right half of the museum, and it is the part you can operate.
   4. **Recorded structures were drawn.** They are not any more, and no rule guesses at a base, a village or a portal.
 
-## In review
+## Shipped
 
 - **1.6.4 the museum is gone** — the feature is deleted rather than repaired, and with it the four Tauri commands, the five bridge methods, the 5,700-line `world_museum` module, the 811-line view, 140 lines of types, the smoke test, the acceptance matrix and the two hints that told the user to open a world "to see it in the World Museum".
 
@@ -39,6 +39,19 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
   2. **Backup rows are rows.** Saves lists what it can restore and what it can delete; nothing in the list opens a screen.
   3. **No cache to write.** The marker files and sampled tiles under the launcher's app-data are no longer produced; what an older install left behind is inert.
   4. **One less promise.** The Windows and Linux builds no longer run a museum smoke test, and `docs/museum-acceptance.md` is gone with the ten fixture worlds it described.
+
+## In review
+
+- **1.6.5 dead code** — six things nothing called, deleted, and one smoke test taught to notice a button it was blind to.
+
+  What went, and why it was nobody's:
+
+  1. **`prepare_and_spawn_minecraft`** (`launch.rs`) forwarded to `launch_destination` and had no callers, while its doc comment described the launch path people actually read.
+  2. **`import_external_file_into_profile`** and **`copy_profile_entry`** (`files.rs`) were unreachable: the frontend uploads bytes, and moving an entry is `rename_or_move_profile_entry`.
+  3. **`import_png_path_to_wardrobe`** (`auth.rs`) took a filesystem path the webview cannot supply, so every caller used the byte form.
+  4. **`java_access_token`** (`horizon.rs`) was deprecated, returned only the token and threw away `reuse_until`, and nothing called it.
+  5. **`IslandActivity`** and **`ISLAND_SPRING`** (`types/launcher.ts`) described a shape and a motion that no component reads.
+  6. **`library_smoke.py`** asserted a heading, which survives a button wrapped inside it; both world-name assertions now also require zero buttons of that name.
 
 ## Queued
 

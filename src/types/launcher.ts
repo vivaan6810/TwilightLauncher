@@ -187,14 +187,6 @@ export interface CrashDiagnosis {
   suggested_fix: string;
 }
 
-export interface IslandActivity {
-  status: string;
-  progress: number;
-  active: boolean;
-  runningProfileName?: string | null;
-  startedAtMs?: number | null;
-}
-
 /** Shared motion tokens (review-animations standards). */
 /** Strong ease-out for UI that enters or responds (Emil Kowalski's --ease-out). */
 export const EASE_OUT = [0.23, 1, 0.32, 1] as const;
@@ -214,10 +206,3 @@ export const PANEL_TRANSITION = { duration: 0.25, ease: EASE_OUT };
 
 /** Sliding active indicators keep a little spring without visible wobble. */
 export const INDICATOR_SPRING = { type: "spring" as const, duration: 0.3, bounce: 0.15 };
-
-export const ISLAND_SPRING = {
-  type: "spring" as const,
-  stiffness: 380,
-  damping: 25,
-  mass: 0.8,
-};
