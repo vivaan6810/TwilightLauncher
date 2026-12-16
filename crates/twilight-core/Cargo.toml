@@ -6,6 +6,10 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 description = "UI-independent Rust engine for TwilightLauncher"
+# This crate exists to serve the launcher binary; it is not a library anyone
+# depends on, so its public surface can change with the app and never reaches
+# crates.io by accident.
+publish = false
 
 [dependencies]
 serde.workspace = true

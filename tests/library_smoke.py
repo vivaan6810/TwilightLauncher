@@ -146,6 +146,9 @@ with sync_playwright() as p:
     # A world row is a plain row: the name is a heading, and only real saves (with
     # level.dat, not a directory named level.dat) are listed at all.
     expect(page.get_by_role("heading", name="Island", exact=True)).to_be_visible()
+    # A heading keeps its name when a button wraps it, so assert the button is gone
+    # too: the heading alone would not notice a museum-style entry point returning.
+    expect(page.get_by_role("button", name="Island", exact=True)).to_have_count(0)
     expect(page.get_by_role("heading", name="Notes", exact=True)).to_have_count(0)
     expect(page.get_by_text("Coming soon", exact=True)).to_have_count(0)
     expect(page.get_by_role("button", name="Save Island", exact=True)).to_be_visible()
@@ -163,6 +166,7 @@ with sync_playwright() as p:
     expect(page.get_by_text("Island 2 is in Saves.")).to_be_visible()
     click("Open Saves")
     expect(page.get_by_role("heading", name="Island", exact=True).first).to_be_visible()
+    expect(page.get_by_role("button", name="Island", exact=True)).to_have_count(0)
     expect(page.get_by_text("Coming soon", exact=True)).to_have_count(0)
     expect(page.get_by_role("heading", name="Island", exact=True)).to_have_count(2)
     page.get_by_label("Restore into").select_option("Fresh")
