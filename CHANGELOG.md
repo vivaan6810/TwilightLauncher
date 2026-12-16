@@ -2,9 +2,9 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.5.9
+## 1.6.0
 
-The surface window now works on worlds that moved their overworld, and the museum stops narrating itself.
+The 1.5 museum line lands as one release. The surface window now works on worlds that moved their overworld, and the museum stops narrating itself.
 
 - **Modern overworld layout.** Newer worlds keep the overworld at `dimensions/minecraft/overworld/region` instead of a top-level `region` folder. Surface sampling only ever captured a folder literally called `region`, so those worlds reported that no chunk could be coloured. The capture now keeps the nearest regions of every dimension and selects the overworld explicitly (`region` first, then the modern path), and backup scanning accepts the deeper path instead of ignoring it.
 - **Less text.** Provenance moved out of paragraphs and into the fact grid as a `Read from` row; the chunk map is a totals line (`2,196 chunks · 6 regions`); the surface is `N of M chunks coloured`; a missing map or missing colours is one short sentence; and the closing "Twilight reads this world without changing it" is gone, because the header already says Read-only.
