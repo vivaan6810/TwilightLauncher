@@ -1,25 +1,12 @@
 import { activity, notify } from "../lib/notifications";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../types/launcher";
 import { isTauriDesktop, LauncherBridge, type WorldSave, type ProfileWorld } from "../lib/bridge";
+import { formatRecordedDate } from "../lib/format";
 
 import { RepoIcon } from "./RepoIcon";
-import { WorldMuseum, formatRecordedDate } from "./world-museum/WorldMuseum";
 
 const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
-// The row's own name opens the museum. It stays inside the row heading, so the
-// name is still navigable as a heading and is not hidden behind a label.
-const museumTarget = "block max-w-full break-all rounded text-left hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
-
-// The list is unmounted while the museum is open, so the row that opened it is a
-// new element afterwards: look it up again instead of focusing a detached node.
-function focusMuseumRow(key: string) {
-  requestAnimationFrame(() => {
-    const row = Array.from(document.querySelectorAll<HTMLElement>("[data-museum-row]"))
-      .find(node => node.dataset.museumRow === key);
-    row?.focus();
-  });
-}
 
 export function ProfileWorlds({ profile, running, openSaves }: { profile: Profile; running: boolean; openSaves: () => void }) {
   const [worlds, setWorlds] = useState<ProfileWorld[]>([]);
@@ -29,31 +16,10 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
   const [error, setError] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [backup, setBackup] = useState(true);
-  const [museum, setMuseum] = useState<ProfileWorld | null>(null);
-  const museumKey = useRef("");
   const locked = busy || running || !ready;
-  // Rust Edition worlds are not Minecraft Java saves, so the museum stays closed for them.
-  const museumAvailable = !profile.horizon;
-  function openMuseum(world: ProfileWorld) {
-    museumKey.current = world.name;
-    setMuseum(world);
-  }
-  function closeMuseum() {
-    setMuseum(null);
-    focusMuseumRow(museumKey.current);
-  }
-  // The name is the control; the rest of the row is the same target for a
-  // mouse. Reading is allowed while the game runs, so opening the museum is not
-  // gated on the lock that guards writes.
-  function openFromRow(event: ReactMouseEvent<HTMLElement>, world: ProfileWorld) {
-    if (pending) return;
-    if ((event.target as HTMLElement | null)?.closest("button, a, input, label, select")) return;
-    openMuseum(world);
-  }
   useEffect(() => {
     let active = true;
     setPending(null);
-    setMuseum(null);
     setReady(false);
     setError("");
     LauncherBridge.profileWorlds(profile.id).then(items => {
@@ -96,7 +62,6 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     try {
       await LauncherBridge.deleteWorld(profile, name, backup);
       setWorlds(current => current.filter(item => item.name !== name));
-      setMuseum(current => (current?.name === name ? null : current));
       setMessage(`Deleted ${name}.${backup ? " A copy is in Saves." : ""}`);
     } catch (cause) {
       setMessage("");
@@ -104,14 +69,12 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     } finally { setPending(null); setBusy(false); }
   }
 
-  if (museum) return <WorldMuseum entry={{ kind: "world", profile, world: museum }} onBack={closeMuseum} />;
   return <section className="space-y-4 rounded-2xl border border-border bg-surface p-4">
     <header className="flex flex-wrap items-center gap-2">
       <div className="mr-auto">
         <h2 className="font-semibold">Worlds{ready && <span className="ml-2 text-sm text-muted">{worlds.length}</span>}</h2>
         <p className="mt-1 text-xs text-muted">
           Save a ZIP backup to restore later in any profile.
-          {museumAvailable && worlds.length ? " Open a world to see it in the World Museum." : ""}
         </p>
       </div>
       <button className={button} disabled={busy} onClick={openSaves}>Open Saves</button>
@@ -125,24 +88,14 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     {!ready && !error && <p className="text-sm text-muted">Loading worlds…</p>}
     {ready && !worlds.length && <p className="py-6 text-center text-sm text-muted">No worlds yet. Create one in Minecraft or restore a copy from Saves.</p>}
     <div className="divide-y divide-border">
-      {worlds.map((world, index) => {
-        const metaId = "world-meta-" + index;
+      {worlds.map(world => {
         return <article key={world.name} className="py-3">
-        <div
-          className={museumAvailable ? "flex cursor-pointer flex-wrap items-center gap-3" : "flex flex-wrap items-center gap-3"}
-          data-museum-row-target={museumAvailable ? world.name : undefined}
-          onClick={museumAvailable ? event => openFromRow(event, world) : undefined}>
+        <div className="flex flex-wrap items-center gap-3">
           {world.icon ? <img className="size-12 shrink-0 rounded-lg object-cover" src={world.icon} alt="" />
             : <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
           <div className="min-w-0 flex-1 basis-32">
-            <h3 className="break-all text-sm font-medium">
-              {museumAvailable
-                ? <button type="button" className={museumTarget} data-museum-row={world.name}
-                    aria-describedby={metaId} disabled={!!pending}
-                    onClick={() => openMuseum(world)}>{world.name}</button>
-                : world.name}
-            </h3>
-            <p id={metaId} className="mt-1 text-xs text-muted">Modified {formatRecordedDate(world.modified_at)}</p>
+            <h3 className="break-all text-sm font-medium">{world.name}</h3>
+            <p className="mt-1 text-xs text-muted">Modified {formatRecordedDate(world.modified_at)}</p>
           </div>
           <div className="flex items-center gap-2">
             <button className={button + " inline-flex items-center gap-2 hover:text-accent"} aria-label={"Save " + world.name}
@@ -180,13 +133,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState<WorldSave | null>(null);
-  const [museum, setMuseum] = useState<WorldSave | null>(null);
-  const museumKey = useRef("");
   const dialog = useRef<HTMLDialogElement>(null);
-  // A backup records the profile name it came from, not the edition. When that
-  // profile is a Rust Edition profile, the Java-only museum stays closed for it.
-  const rustProfiles = new Set(profiles.filter(p => p.horizon).map(p => p.name.toLowerCase()));
-  const museumAvailable = (save: WorldSave) => !rustProfiles.has(save.profile.toLowerCase());
   useEffect(() => {
     let active = true;
     LauncherBridge.listWorldSaves().then(items => {
@@ -218,22 +165,12 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   useEffect(() => {
     if (!profiles.some(p => p.id === target)) setTarget(profiles[0]?.id ?? "");
   }, [profiles, target]);
-  function openBackupFromRow(event: ReactMouseEvent<HTMLElement>, save: WorldSave) {
-    if (busy || pending) return;
-    if ((event.target as HTMLElement | null)?.closest("button, a, input, label, select, dialog")) return;
-    museumKey.current = save.id;
-    setMuseum(save);
-  }
   async function restore(id: string) {
     setBusy(true);
     try { setMessage("Restored as " + await LauncherBridge.restoreWorldSave(target, id)); }
     catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
   }
-  if (museum) return <WorldMuseum entry={{ kind: "backup", save: museum }} onBack={() => {
-    setMuseum(null);
-    focusMuseumRow(museumKey.current);
-  }} />;
   return <section className="max-w-3xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="launcher-heading text-3xl">Saves</h1>
       {isTauriDesktop() && <button className={button} onClick={() => void LauncherBridge.openWorldSavesFolder().catch(e => setMessage(String(e)))}>Open ZIP folder</button>}
@@ -244,22 +181,12 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
         {!profiles.length && <option value="">Create a profile first</option>}
         {profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>}
-    {saves.some(museumAvailable) && <p className="text-xs text-muted">Open a backup to see it in the World Museum.</p>}
-    {saves.map((save, index) => {
-      const metaId = "backup-meta-" + index;
+    {saves.map(save => {
       return <article key={save.id}
-        className={"flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4" + (museumAvailable(save) ? " cursor-pointer" : "")}
-        data-museum-row-target={museumAvailable(save) ? save.id : undefined}
-        onClick={museumAvailable(save) ? event => openBackupFromRow(event, save) : undefined}>
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
       <div className="min-w-0 max-w-full flex-1 space-y-1 break-words">
-        <h2 className="font-medium">
-          {museumAvailable(save)
-            ? <button type="button" className={museumTarget} data-museum-row={save.id}
-                aria-describedby={metaId}
-                onClick={() => { museumKey.current = save.id; setMuseum(save); }}>{save.world}</button>
-            : save.world}
-        </h2>
-        <p id={metaId} className="text-xs text-muted">{save.profile} · {formatRecordedDate(save.created_at)}</p>
+        <h2 className="font-medium">{save.world}</h2>
+        <p className="text-xs text-muted">{save.profile} · {formatRecordedDate(save.created_at)}</p>
         {isTauriDesktop() && <p className="break-all text-xs text-muted">{save.id}.zip</p>}
       </div>
       <div className="flex flex-wrap gap-2">

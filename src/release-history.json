@@ -1,4 +1,15 @@
 {
+  "1.6.4": {
+    "added": [],
+    "changed": [
+      "World and backup rows open nothing: the name is a heading again, the row is a row, and the launcher has one less screen to load.",
+      "Saves lists what it can restore and what it can delete, and nothing else."
+    ],
+    "removed": [
+      "The World Museum: its map, dimension tabs, statistics groups, advancement grid, markers and the two 'Open a world to see it in the World Museum' hints.",
+      "The four commands behind it, the five bridge methods, the world_museum module and the cache folders it wrote under the launcher's app-data."
+    ]
+  },
   "1.6.3": {
     "added": [
       "The museum's map is a real map: wheel to zoom, drag to pan, arrow keys when it is focused, and one tab per dimension.",
