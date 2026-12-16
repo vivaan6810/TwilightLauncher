@@ -59,7 +59,7 @@ label.
 | `Too wide to draw.` | — | — | — | — | — | — | — | yes | — | — |
 | dimension grids | Overworld | Overworld | Overworld, Nether, hollow | Nether | — | — | — | Overworld | Overworld | — |
 | totals | 3 chunks · 1 region | same | 5 chunks · 3 regions · 3 dimensions | 1 chunk · 1 region | — | — | — | 2 chunks · 2 regions | same as F1 | — |
-| `No chunks recorded.` | — | — | — | — | yes | yes | yes | — | — | yes |
+| `No chunks recorded.` | — | — | — | — | — | yes | — | — | — | yes |
 | warnings | — | — | — | — | one, `level.dat could not be read …` | — | one per ambiguous file | — | — | — |
 
 ## Rules the matrix holds
@@ -71,6 +71,9 @@ label.
   be a choice the save did not make; the two warnings are the whole answer.
 - **Absence is one short line.** No chunks, no surface, and a window too wide to
   draw each have a single sentence, and none of them is an error.
+- **A warning replaces `No chunks recorded.`** It never sits beside it: when a
+  world has no chunks *because* something could not be read, the reason is the
+  more useful sentence (F5, F7).
 - **The edition is said once.** F2 has no `Minecraft version` row, because the
   entry already says `Minecraft Java 1.21.4`. A backup has no edition of its own,
   so there the row is the only place it appears.
