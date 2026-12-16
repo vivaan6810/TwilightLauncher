@@ -236,13 +236,18 @@ fn body(facts: &WorldFacts) -> Vec<String> {
 fn advancement_name(id: &str) -> String {
     stat_id(id)
         .split('/')
+        // Every word of the identifier is titled: `mine_stone` is "Mine Stone".
         .map(|part| {
-            let spaced = part.replace('_', " ");
-            let mut letters = spaced.chars();
-            match letters.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + letters.as_str(),
-                None => String::new(),
-            }
+            part.split('_')
+                .map(|word| {
+                    let mut letters = word.chars();
+                    match letters.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + letters.as_str(),
+                        None => String::new(),
+                    }
+                })
+                .collect::<Vec<String>>()
+                .join(" ")
         })
         .collect::<Vec<String>>()
         .join(" · ")
