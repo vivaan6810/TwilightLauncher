@@ -17,3 +17,6 @@ Thumbs.db
 # Runtime / Local test data
 .twilight-dev/
 *.log
+
+# Reference checkouts: read locally, never committed
+external/
