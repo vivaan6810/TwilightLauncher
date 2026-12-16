@@ -211,12 +211,6 @@ pub async fn java_session(paths: &LauncherPaths, uuid: &str) -> Result<JavaSessi
     Ok(JavaSession { access_token, reuse_until })
 }
 
-/// The Java access token alone, without reuse information.
-#[deprecated(note = "use java_session, which also reports how long the token may be reused")]
-pub async fn java_access_token(paths: &LauncherPaths, uuid: &str) -> Result<String> {
-    Ok(java_session(paths, uuid).await?.access_token)
-}
-
 fn session_expiry(accounts: &serde_json::Value, uuid: uuid::Uuid) -> Option<i64> {
     let row = accounts["accounts"].as_array()?.iter().find(|row| {
         row["uuid"].as_str().and_then(|value| uuid::Uuid::parse_str(value).ok()) == Some(uuid)

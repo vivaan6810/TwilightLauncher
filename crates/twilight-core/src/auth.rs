@@ -1,4 +1,3 @@
-use std::path::Path;
 use anyhow::{Context, Result};
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -149,21 +148,6 @@ pub fn import_png_to_wardrobe(
         added_at: chrono::Utc::now().to_rfc3339(),
         preview_data_url: format!("data:image/png;base64,{b64}"),
     })
-}
-
-pub fn import_png_path_to_wardrobe(
-    paths: &LauncherPaths,
-    source_path: &Path,
-    kind: WardrobeAssetKind,
-    variant: SkinVariant,
-) -> Result<WardrobeItem> {
-    let bytes = std::fs::read(source_path)
-        .with_context(|| format!("Could not read PNG file {}", source_path.display()))?;
-    let stem = source_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Custom Asset".to_string());
-    import_png_to_wardrobe(paths, &bytes, &stem, kind, variant)
 }
 
 /// Uploads a user-provided `.png` skin to an authenticated Java Premium (Microsoft) account

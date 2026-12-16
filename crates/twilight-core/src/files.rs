@@ -77,26 +77,6 @@ pub fn create_profile_subfolder(
     Ok(())
 }
 
-/// Copies an external file (such as a `.jar` mod, `.zip` resourcepack, or any file)
-/// into the chosen directory inside the profile.
-pub fn import_external_file_into_profile(
-    paths: &LauncherPaths,
-    profile_id: &str,
-    source_file: &Path,
-    target_relative_dir: &str,
-) -> Result<String> {
-    let file_name = source_file
-        .file_name()
-        .context("Source path has no file name")?
-        .to_string_lossy()
-        .to_string();
-    let dest_dir = paths.resolve_inside_profile(profile_id, target_relative_dir)?;
-    std::fs::create_dir_all(&dest_dir)?;
-    let dest = dest_dir.join(&file_name);
-    std::fs::copy(source_file, &dest)?;
-    Ok(file_name)
-}
-
 pub fn write_uploaded_bytes_into_profile(
     paths: &LauncherPaths,
     profile_id: &str,
@@ -186,36 +166,6 @@ pub fn rename_or_move_profile_entry(
         std::fs::create_dir_all(p)?;
     }
     std::fs::rename(src, dst)?;
-    Ok(())
-}
-
-pub fn copy_profile_entry(
-    paths: &LauncherPaths,
-    profile_id: &str,
-    from_rel: &str,
-    to_rel: &str,
-) -> Result<()> {
-    let src = paths.resolve_inside_profile(profile_id, from_rel)?;
-    let dst = paths.resolve_inside_profile(profile_id, to_rel)?;
-    if src.is_dir() {
-        for entry in walkdir::WalkDir::new(&src).into_iter().flatten() {
-            let rel = entry.path().strip_prefix(&src)?;
-            let out = dst.join(rel);
-            if entry.file_type().is_dir() {
-                std::fs::create_dir_all(&out)?;
-            } else {
-                if let Some(p) = out.parent() {
-                    std::fs::create_dir_all(p)?;
-                }
-                std::fs::copy(entry.path(), &out)?;
-            }
-        }
-    } else {
-        if let Some(p) = dst.parent() {
-            std::fs::create_dir_all(p)?;
-        }
-        std::fs::copy(src, dst)?;
-    }
     Ok(())
 }
 
