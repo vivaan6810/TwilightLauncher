@@ -31,7 +31,7 @@ pub struct AdvancementFacts {
     pub completed: i64,
     /// Every advancement the file has progress for, done or not.
     pub recorded: i64,
-    /// Identifiers of the completed advancements, in file order, at most
+    /// Identifiers of the completed advancements, in identifier order, at most
     /// `MAX_LISTED` of them. The museum draws these as its icon grid.
     pub completed_ids: Vec<String>,
     /// `advancements/<player>.json`.
@@ -174,6 +174,9 @@ pub(super) fn parse_document(bytes: &[u8], read_from: &str) -> Result<Advancemen
             }
         }
     }
+    // Sorted, so the grid does not depend on the order a JSON parser happens to
+    // walk the object in.
+    completed_ids.sort();
     Ok(AdvancementFacts {
         completed,
         recorded,
@@ -203,10 +206,10 @@ mod tests {
         let facts = parse_document(document, "advancements/a.json").unwrap();
         assert_eq!(facts.completed, 2);
         assert_eq!(facts.recorded, 3);
-        // The grid draws what was finished, in the order the file lists it.
+        // The grid draws what was finished, in a stable order.
         assert_eq!(
             facts.completed_ids,
-            vec!["minecraft:story/root", "minecraft:story/mine_stone"]
+            vec!["minecraft:story/mine_stone", "minecraft:story/root"]
         );
         assert_eq!(facts.read_from, "advancements/a.json");
     }

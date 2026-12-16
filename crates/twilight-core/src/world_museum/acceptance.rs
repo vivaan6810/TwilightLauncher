@@ -540,8 +540,8 @@ fn a_legacy_world_shows_every_row_it_records() {
         vec![
             "Advancements",
             "2 of 3 recorded",
-            "Story · Root",
             "Story · Mine Stone",
+            "Story · Root",
             "advancements/069a.json",
         ]
     );

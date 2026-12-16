@@ -70,7 +70,7 @@ export function formatAdvancementName(id: string): string {
   const path = formatStatId(id);
   return path
     .split("/")
-    .map(part => part.replace(/_/g, " ").replace(/^\w/, letter => letter.toUpperCase()))
+    .map(part => part.split("_").map(word => word.replace(/^\w/, letter => letter.toUpperCase())).join(" "))
     .join(" · ");
 }
 
