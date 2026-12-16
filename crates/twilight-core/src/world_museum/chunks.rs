@@ -268,11 +268,17 @@ pub(super) fn backup_chunks(
 /// A region header kept from the counting pass, so the surface window is sampled
 /// from the same snapshot of the world the counts describe.
 struct Captured {
+    source: String,
     x: i32,
     z: i32,
     at: Where,
     header: Vec<u8>,
 }
+
+/// Where the overworld's regions live, newest layout first. Modern worlds moved
+/// the overworld under `dimensions/minecraft/overworld`, where the old `region`
+/// folder used to be enough.
+const OVERWORLD_SOURCES: [&str; 2] = ["region", "dimensions/minecraft/overworld/region"];
 
 /// Where a captured region's bytes still live.
 enum Where {
@@ -371,23 +377,25 @@ impl MapBuilder {
         }
     }
 
-    /// Keep a region header for surface sampling, capped at the window size.
+    /// Keep a region header for surface sampling. Every dimension is kept, capped
+    /// per dimension, and the overworld is chosen once the scan is complete.
     fn keep(&mut self, source: &str, x: i32, z: i32, at: Where, header: &[u8]) {
-        // Only the overworld has a surface the museum draws today.
-        if source != "region" {
-            return;
-        }
         self.capture.push(Captured {
+            source: source.to_string(),
             x,
             z,
             at,
             header: header.to_vec(),
         });
-        if self.capture.len() > WINDOW_REGIONS {
-            self.capture.sort_by_key(|item| {
+        let mut same: Vec<usize> = (0..self.capture.len())
+            .filter(|index| self.capture[*index].source == source)
+            .collect();
+        if same.len() > WINDOW_REGIONS {
+            same.sort_by_key(|index| {
+                let item = &self.capture[*index];
                 (i64::from(item.x).abs() + i64::from(item.z).abs(), item.x, item.z)
             });
-            self.capture.truncate(WINDOW_REGIONS);
+            self.capture.remove(same[WINDOW_REGIONS]);
         }
     }
 
@@ -472,7 +480,7 @@ impl MapBuilder {
                 continue;
             };
             let source = source.to_string();
-            if !source.ends_with("region") || source.matches('/').count() > 2 {
+            if !is_region_source(&source) {
                 continue;
             }
             let Some((region_x, region_z)) = region_coordinates(file) else {
@@ -531,7 +539,34 @@ impl MapBuilder {
             .iter()
             .map(|dimension| dimension.regions.len() as i64)
             .sum();
-        let mut capture = self.capture;
+        // A folder that records no chunk is no reason to ignore one that does, so
+        // the overworld is the present source with the most usable chunks; ties go
+        // to the older layout, which is listed first.
+        let mut overworld: Option<&str> = None;
+        let mut best = 0usize;
+        for name in OVERWORLD_SOURCES {
+            if !self.capture.iter().any(|item| item.source == name) {
+                continue;
+            }
+            let usable: usize = self
+                .capture
+                .iter()
+                .filter(|item| item.source == name)
+                .map(|item| usable_chunks(&item.header).count())
+                .sum();
+            if overworld.is_none() || usable > best {
+                overworld = Some(name);
+                best = usable;
+            }
+        }
+        let mut capture: Vec<Captured> = match overworld {
+            Some(source) => self
+                .capture
+                .into_iter()
+                .filter(|item| item.source == source)
+                .collect(),
+            None => Vec::new(),
+        };
         // Nearest to the origin first, so a budget spent over a backup colours
         // the middle of the world before its outskirts.
         capture.sort_by_key(|item| {
@@ -564,9 +599,34 @@ pub(super) fn region_coordinates(name: &str) -> Option<(i32, i32)> {
 }
 
 /// `region`, `DIM-1/region`, `DIM1/region`, and `dimensions/<namespace>/<path>/region`.
+/// A region folder a world actually uses: the three vanilla folders, or a
+/// namespaced dimension under `dimensions/`. Anything else that happens to end
+/// in `region` is not one.
+fn is_region_source(source: &str) -> bool {
+    if matches!(source, "region" | "DIM-1/region" | "DIM1/region") {
+        return true;
+    }
+    let Some(rest) = source.strip_prefix("dimensions/") else {
+        return false;
+    };
+    let Some(path) = rest.strip_suffix("/region") else {
+        return false;
+    };
+    !path.is_empty() && path.split('/').all(|part| !part.is_empty())
+}
+
 fn dimension_folders(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut folders = Vec::new();
-    for source in ["region", "DIM-1/region", "DIM1/region"] {
+    // The canonical folders come first, so a world with many custom dimensions
+    // cannot push its overworld past the cap before it is even looked at.
+    for source in [
+        "region",
+        "DIM-1/region",
+        "DIM1/region",
+        "dimensions/minecraft/overworld/region",
+        "dimensions/minecraft/the_nether/region",
+        "dimensions/minecraft/the_end/region",
+    ] {
         folders.push((source.to_string(), dir.join(source)));
     }
     let root = dir.join("dimensions");
@@ -580,11 +640,16 @@ fn dimension_folders(dir: &Path) -> Vec<(String, PathBuf)> {
                     return folders;
                 }
                 let source = format!(
-                    "dimensions/{}/{}",
+                    "dimensions/{}/{}/region",
                     namespace.file_name().to_string_lossy(),
                     dimension.file_name().to_string_lossy()
                 );
-                folders.push((format!("{source}/region"), dimension.path().join("region")));
+                // The canonical folders are already listed, so a namespace scan
+                // must not add the same folder a second time.
+                if folders.iter().any(|(known, _)| *known == source) {
+                    continue;
+                }
+                folders.push((source, dimension.path().join("region")));
             }
         }
     }
@@ -788,6 +853,72 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(surface.sampled, 1);
         assert_eq!(surface.cells[0].color, "#747478");
+    }
+
+    #[test]
+    fn only_real_region_folders_count() {
+        for source in [
+            "region",
+            "DIM-1/region",
+            "DIM1/region",
+            "dimensions/minecraft/overworld/region",
+            "dimensions/mypack/village/surface/region",
+        ] {
+            assert!(is_region_source(source), "{source}");
+        }
+        for source in ["data/region", "regionx/region", "dimensions/region", "dimensions//region"] {
+            assert!(!is_region_source(source), "{source}");
+        }
+    }
+
+    #[test]
+    fn an_empty_legacy_overworld_does_not_hide_the_modern_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, world) = world_with(&temp);
+        // A legacy region folder with nothing recorded in it …
+        write_region(&paths, "Harbour", "region", "r.0.0.mca", &vec![0u8; 4096]);
+        // … must not stand in for the modern overworld that does have chunks.
+        write_region(
+            &paths,
+            "Harbour",
+            "dimensions/minecraft/overworld/region",
+            "r.0.0.mca",
+            &surface::test_region_file(),
+        );
+
+        let (map, _) = world_chunks(&paths, &world);
+        assert_eq!(map.unwrap().surface.expect("coloured").sampled, 1);
+    }
+
+    #[test]
+    fn colours_the_modern_overworld_layout() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, world) = world_with(&temp);
+        // Newer worlds keep the overworld under dimensions/minecraft/overworld.
+        write_region(
+            &paths,
+            "Harbour",
+            "dimensions/minecraft/overworld/region",
+            "r.0.0.mca",
+            &surface::test_region_file(),
+        );
+
+        let (map, warnings) = world_chunks(&paths, &world);
+        let map = map.unwrap();
+        assert_eq!(map.dimensions[0].source, "dimensions/minecraft/overworld/region");
+        let surface = map.surface.expect("the modern overworld is coloured");
+        assert_eq!(surface.sampled, 1);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_nether_only_world_is_not_coloured_as_a_surface() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, world) = world_with(&temp);
+        write_region(&paths, "Harbour", "DIM-1/region", "r.0.0.mca", &surface::test_region_file());
+
+        let (map, _) = world_chunks(&paths, &world);
+        assert!(map.unwrap().surface.is_none());
     }
 
     #[test]
