@@ -51,9 +51,13 @@ with sync_playwright() as p:
     page.keyboard.press("ArrowDown")
     assert items.nth(1).get_attribute("aria-selected") == "true"
     assert items.first.get_attribute("aria-selected") == "false"
+    assert search.get_attribute("aria-activedescendant") == items.nth(1).get_attribute("id"), \
+        "the field follows the highlight down"
     page.keyboard.press("ArrowUp")
     page.keyboard.press("ArrowUp")
     assert items.last.get_attribute("aria-selected") == "true", "arrow up wraps to the end"
+    assert search.get_attribute("aria-activedescendant") == items.last.get_attribute("id"), \
+        "the field follows the highlight round the end"
 
     # Tab stays in the palette: the overlay covers the window but not its focus
     # order, so walking out of it would land on controls hidden behind it.
@@ -77,6 +81,8 @@ with sync_playwright() as p:
     expect(dialog).to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
+    # Escape closes; it does not run whatever was highlighted.
+    expect(page.get_by_role("heading", name="Saves", exact=True).first).to_be_visible()
 
     # A palette opened over a native modal dialog would sit under the top layer and
     # eat the keys invisibly, so the shortcut stands down while one is open.

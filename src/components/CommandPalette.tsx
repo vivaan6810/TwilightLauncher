@@ -198,18 +198,25 @@ export const CommandPalette: React.FC<Props> = ({
       // An IME uses arrows and Enter for its own candidate list; stealing them
       // chooses a command while someone is still typing a word.
       if (e.isComposing) return;
+      // A native dialog paints in the browser top layer, above this overlay: while
+      // one is open the palette is not the thing being used, so the keys belong to
+      // the dialog even though the palette is still on screen underneath.
+      if (document.querySelector("dialog[open]")) return;
       const count = commands.length;
+      // Arrows step from the highlight that is drawn, not from an index a shorter
+      // list may have left behind.
+      const current = count ? Math.min(Math.max(selectedIndex, 0), count - 1) : -1;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex((i) => (count ? (i + 1) % count : 0));
+        setSelectedIndex(count ? (current + 1) % count : 0);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIndex((i) => (count ? (i - 1 + count) % count : 0));
+        setSelectedIndex(count ? (current - 1 + count) % count : 0);
       } else if (e.key === "Enter") {
-        const command = commands[Math.min(Math.max(selectedIndex, 0), count - 1)];
+        const command = commands[current];
         if (!command) return;
         e.preventDefault();
         command.run();
