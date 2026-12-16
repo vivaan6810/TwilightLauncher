@@ -1,0 +1,715 @@
+//! The World Museum acceptance matrix: every row the museum draws, on every
+//! fixture layout, read through the same entry points the app calls.
+//!
+//! A fixture is a world on disk or a backup ZIP of one. [`rows`] mirrors the fact
+//! grid and [`body`] mirrors the text below it, in the order
+//! `src/components/world-museum/WorldMuseum.tsx` draws them, so each test asserts
+//! the whole museum as a list of lines instead of one field at a time. A row that
+//! gains a value, loses one, or gains a wrong one changes exactly one expectation.
+//!
+//! The two facts that come from the entry rather than the world — `Edition` and
+//! `Last modified` for a world, `Kind` and `Backed up` for a backup — are asserted
+//! in `tests/museum_smoke.py`, because they belong to the list the museum was
+//! opened from. `docs/museum-acceptance.md` is the same matrix as a table, and it
+//! is what to update when a row changes.
+
+use super::surface::SurfaceMarker;
+use super::tests::{
+    icon_field, int_field, level_dat, named, string_field, world_root, write_stats, write_world,
+};
+use super::{backup_facts, world_facts, WorldFacts};
+use crate::paths::LauncherPaths;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Chunks per edge beyond which the component does not draw the surface window.
+/// Mirrors `SURFACE_LIMIT`.
+const SURFACE_LIMIT: i32 = 160;
+/// Markers listed before the component counts the rest. Mirrors `MARKER_LIMIT`.
+const MARKER_LIMIT: usize = 8;
+/// Dimension grids drawn before only their totals are listed. Mirrors
+/// `MAP_DIMENSIONS`.
+const MAP_DIMENSIONS: usize = 4;
+
+// ---------------------------------------------------------------------------
+// The component, as text
+// ---------------------------------------------------------------------------
+
+/// The fact grid, in the order the museum pushes rows: `Label: value`.
+///
+/// `title` is the name the museum was opened under and `edition` is the profile's
+/// Minecraft version, because the component hides a version row that would only
+/// repeat the edition it already shows.
+fn rows(facts: &WorldFacts, title: &str, edition: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(version) = &facts.version_name {
+        if Some(version.as_str()) != edition {
+            out.push(format!("Minecraft version: {version}"));
+        }
+    }
+    // `Read from` names every file behind the rows, in the order they were read.
+    let mut sources: Vec<&str> = vec![facts.read_from.as_str()];
+    if let Some(stats) = &facts.stats {
+        sources.push(&stats.read_from);
+    }
+    if let Some(advancements) = &facts.advancements {
+        sources.push(&advancements.read_from);
+    }
+    let mut unique: Vec<&str> = Vec::new();
+    for source in sources {
+        if !unique.contains(&source) {
+            unique.push(source);
+        }
+    }
+    let mut listed: Vec<String> = unique.iter().map(|source| source.to_string()).collect();
+    if facts.recovered {
+        if let Some(first) = listed.first_mut() {
+            *first = format!("{first} (older copy)");
+        }
+    }
+    out.push(format!("Read from: {}", listed.join(", ")));
+    if let Some(name) = &facts.level_name {
+        if name != title {
+            out.push(format!("Level name: {name}"));
+        }
+    }
+    match &facts.game_mode {
+        Some(mode) if facts.hardcore == Some(true) => {
+            out.push(format!("Game mode: {mode} · Hardcore"));
+        }
+        Some(mode) => out.push(format!("Game mode: {mode}")),
+        // The game type can be missing or unknown; the recorded flag cannot.
+        None if facts.hardcore == Some(true) => out.push("Hardcore: On".to_string()),
+        None => {}
+    }
+    if let Some(spawn) = &facts.spawn {
+        out.push(format!("Spawn point: {}, {}, {}", spawn.x, spawn.y, spawn.z));
+    }
+    if let Some(advancements) = &facts.advancements {
+        out.push(format!(
+            "Advancements: {} of {} recorded",
+            count(advancements.completed),
+            count(advancements.recorded)
+        ));
+    }
+    if let Some(stats) = &facts.stats {
+        // Only what the file records: a missing total is left out, not shown as 0.
+        if let Some(ticks) = stats.play_ticks {
+            out.push(format!("Play time: {}", play_time(ticks)));
+        }
+        if let Some(deaths) = stats.deaths {
+            out.push(format!("Deaths: {}", count(deaths)));
+        }
+        if let Some(walked) = stats.walk_centimetres {
+            out.push(format!("Distance walked: {}", distance(walked)));
+        }
+        if let Some(mined) = stats.blocks_mined {
+            out.push(format!("Blocks mined: {}", count(mined)));
+        }
+        if let Some(killed) = stats.mobs_killed {
+            out.push(format!("Mobs killed: {}", count(killed)));
+        }
+        if let Some(jumps) = stats.jumps {
+            out.push(format!("Jumps: {}", count(jumps)));
+        }
+    }
+    out
+}
+
+/// Everything below the fact grid: breakdowns, the chunk map, its surface, the
+/// recorded points, the absence lines and finally the warnings.
+fn body(facts: &WorldFacts) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(stats) = &facts.stats {
+        if !stats.mined_top.is_empty() {
+            out.push("Most mined".to_string());
+            for entry in &stats.mined_top {
+                out.push(format!("{} {}", stat_id(&entry.id), count(entry.count)));
+            }
+        }
+        if !stats.killed_top.is_empty() {
+            out.push("Most killed".to_string());
+            for entry in &stats.killed_top {
+                out.push(format!("{} {}", stat_id(&entry.id), count(entry.count)));
+            }
+        }
+    }
+    match &facts.chunks {
+        Some(map) => {
+            out.push("Chunk map".to_string());
+            match &map.surface {
+                Some(window) => {
+                    out.push("Surface colours".to_string());
+                    let wide = window.max_chunk_x - window.min_chunk_x + 1;
+                    let high = window.max_chunk_z - window.min_chunk_z + 1;
+                    if wide > SURFACE_LIMIT || high > SURFACE_LIMIT {
+                        out.push("Too wide to draw.".to_string());
+                    }
+                    out.push(format!(
+                        "{} of {} coloured.",
+                        count(window.sampled),
+                        plural(window.available, "chunk", "chunks")
+                    ));
+                    let markers: Vec<&SurfaceMarker> =
+                        facts.markers.iter().chain(window.markers.iter()).collect();
+                    if !markers.is_empty() {
+                        out.push(format!("Markers: {}", points(&markers)));
+                    }
+                }
+                None => {
+                    out.push("No surface colours could be read.".to_string());
+                    if !facts.markers.is_empty() {
+                        let listed: Vec<&SurfaceMarker> = facts.markers.iter().collect();
+                        out.push(format!("Recorded points: {}", points(&listed)));
+                    }
+                }
+            }
+            for dimension in map.dimensions.iter().take(MAP_DIMENSIONS) {
+                out.push(dimension_name(&dimension.source));
+            }
+            let mut totals = format!(
+                "{} · {}",
+                plural(map.chunks, "chunk", "chunks"),
+                plural(map.regions, "region", "regions")
+            );
+            if map.dimensions.len() > 1 {
+                totals.push_str(&format!(
+                    " · {}",
+                    plural(map.dimensions.len() as i64, "dimension", "dimensions")
+                ));
+            }
+            out.push(totals);
+        }
+        None => {
+            if !facts.markers.is_empty() {
+                let listed: Vec<&SurfaceMarker> = facts.markers.iter().collect();
+                out.push(format!("Recorded points: {}", points(&listed)));
+            }
+            if facts.warnings.is_empty() {
+                out.push("No chunks recorded.".to_string());
+            }
+        }
+    }
+    out.extend(facts.warnings.iter().cloned());
+    out
+}
+
+/// `Spawn 12, -34 · minecraft:village 8, 8`, counting past the marker limit.
+fn points(markers: &[&SurfaceMarker]) -> String {
+    let shown: Vec<String> = markers
+        .iter()
+        .take(MARKER_LIMIT)
+        .map(|marker| {
+            format!(
+                "{} {}, {}",
+                marker.name,
+                count(marker.x.round() as i64),
+                count(marker.z.round() as i64)
+            )
+        })
+        .collect();
+    let mut text = shown.join(" · ");
+    if markers.len() > MARKER_LIMIT {
+        text.push_str(&format!(
+            " · and {} more",
+            count((markers.len() - MARKER_LIMIT) as i64)
+        ));
+    }
+    text
+}
+
+/// The dimension folder as a player knows it. Mirrors `formatDimension`.
+fn dimension_name(source: &str) -> String {
+    match source {
+        "region" | "dimensions/minecraft/overworld/region" => "Overworld".to_string(),
+        "DIM-1/region" | "dimensions/minecraft/the_nether/region" => "Nether".to_string(),
+        "DIM1/region" | "dimensions/minecraft/the_end/region" => "The End".to_string(),
+        _ => match source
+            .strip_prefix("dimensions/")
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(_, rest)| rest)
+            .and_then(|rest| rest.strip_suffix("/region"))
+        {
+            Some(rest) => rest.replace('_', " "),
+            None => source.to_string(),
+        },
+    }
+}
+
+/// A whole number with thousands separators. Mirrors `formatCount`.
+fn count(value: i64) -> String {
+    let sign = if value < 0 { "-" } else { "" };
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    format!("{sign}{out}")
+}
+
+/// A count with its noun. Mirrors `counted`.
+fn plural(value: i64, one: &str, many: &str) -> String {
+    format!("{} {}", count(value), if value == 1 { one } else { many })
+}
+
+/// Ticks at 20 to the second. Mirrors `formatPlayTime`.
+fn play_time(ticks: i64) -> String {
+    let minutes = ticks / 1200;
+    if minutes < 1 {
+        return "Less than a minute".to_string();
+    }
+    let days = minutes / 1440;
+    let hours = (minutes % 1440) / 60;
+    let rest = minutes % 60;
+    if days > 0 {
+        return if hours > 0 {
+            format!("{days}d {hours}h")
+        } else {
+            format!("{days}d")
+        };
+    }
+    if hours > 0 {
+        return if rest > 0 {
+            format!("{hours}h {rest}m")
+        } else {
+            format!("{hours}h")
+        };
+    }
+    format!("{rest}m")
+}
+
+/// Centimetres as metres, or kilometres past a kilometre. Mirrors
+/// `formatDistance`.
+fn distance(centimetres: i64) -> String {
+    if centimetres < 100 {
+        return format!("{} cm", count(centimetres));
+    }
+    let metres = centimetres / 100;
+    if metres < 1000 {
+        return format!("{} m", count(metres));
+    }
+    let tenths = metres / 100;
+    if tenths % 10 == 0 {
+        format!("{} km", count(tenths / 10))
+    } else {
+        format!("{}.{} km", count(tenths / 10), tenths % 10)
+    }
+}
+
+/// The identifier without its namespace. Mirrors `formatStatId`.
+fn stat_id(id: &str) -> String {
+    id.strip_prefix("minecraft:")
+        .or_else(|| id.strip_prefix("minecraft."))
+        .unwrap_or(id)
+        .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+/// An NBT string: `u16` length, then the bytes.
+fn string(out: &mut Vec<u8>, value: &str) {
+    out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+    out.extend_from_slice(value.as_bytes());
+}
+
+/// A named tag header, appended: tag byte, `u16` name length, name.
+fn push_named(out: &mut Vec<u8>, tag: u8, name: &str) {
+    out.push(tag);
+    string(out, name);
+}
+
+/// A region file with the given chunk indices pointing at one stone chunk, so a
+/// window can hold more than one coloured square.
+///
+/// `village` adds the structure start 1.18+ records at the root of the chunk.
+fn region_bytes(occupied: &[usize], village: bool) -> Vec<u8> {
+    let mut payload = vec![10u8];
+    string(&mut payload, "");
+    push_named(&mut payload, 9, "sections");
+    payload.push(10);
+    payload.extend_from_slice(&1i32.to_be_bytes());
+    push_named(&mut payload, 1, "Y");
+    payload.push(0);
+    push_named(&mut payload, 10, "block_states");
+    push_named(&mut payload, 9, "palette");
+    payload.push(10);
+    payload.extend_from_slice(&1i32.to_be_bytes());
+    push_named(&mut payload, 8, "Name");
+    string(&mut payload, "minecraft:stone");
+    // End the palette entry, the block states and the section.
+    payload.extend_from_slice(&[0, 0, 0]);
+    if village {
+        push_named(&mut payload, 10, "structures");
+        push_named(&mut payload, 10, "starts");
+        push_named(&mut payload, 10, "minecraft:village");
+        push_named(&mut payload, 3, "ChunkX");
+        payload.extend_from_slice(&0i32.to_be_bytes());
+        push_named(&mut payload, 3, "ChunkZ");
+        payload.extend_from_slice(&0i32.to_be_bytes());
+        // End the village, the starts, and the structures.
+        payload.extend_from_slice(&[0, 0, 0]);
+    }
+    // End the root compound.
+    payload.push(0);
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&payload).unwrap();
+    let compressed = encoder.finish().unwrap();
+
+    // Two header sectors, then the chunk at sector 2, one sector long.
+    let mut file = vec![0u8; 8192];
+    for index in occupied {
+        let at = index * 4;
+        file[at] = 0;
+        file[at + 1] = 0;
+        file[at + 2] = 2;
+        file[at + 3] = 1;
+    }
+    let mut record = Vec::new();
+    record.extend_from_slice(&((compressed.len() + 1) as u32).to_be_bytes());
+    record.push(2);
+    record.extend_from_slice(&compressed);
+    assert!(record.len() <= 4096, "the chunk must fit in one sector");
+    file.extend_from_slice(&record);
+    file
+}
+
+/// A region file with a stone chunk and the village it recorded.
+fn region_file(occupied: &[usize]) -> Vec<u8> {
+    region_bytes(occupied, true)
+}
+
+fn write_region(paths: &LauncherPaths, world: &str, folder: &str, name: &str, bytes: &[u8]) {
+    let dir = paths.saves_dir("p1").unwrap().join(world).join(folder);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(name), bytes).unwrap();
+}
+
+fn write_advancements(directory: &Path, name: &str, document: &str) {
+    let folder = directory.join("advancements");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(name), document).unwrap();
+}
+
+/// `Data.Version.Name`, the edition that last saved the world.
+fn version_field(name: &str) -> Vec<u8> {
+    let mut inner = string_field("Name", name);
+    inner.push(0);
+    named(10, "Version", &inner)
+}
+
+fn hardcore_field(on: bool) -> Vec<u8> {
+    named(1, "hardcore", &[u8::from(on)])
+}
+
+/// The rich fixture: every fact a world can record, a coloured window with a
+/// marker, statistics with both breakdowns, and advancements.
+fn legacy_world(paths: &LauncherPaths) -> PathBuf {
+    let dir = write_world(
+        paths,
+        "Harbour",
+        "level.dat",
+        &level_dat(&[
+            string_field("LevelName", "Harbour Bay"),
+            version_field("1.21.4"),
+            int_field("GameType", 0),
+            hardcore_field(true),
+            int_field("SpawnX", 12),
+            int_field("SpawnY", 70),
+            int_field("SpawnZ", -34),
+            icon_field(),
+        ]),
+    );
+    write_region(paths, "Harbour", "region", "r.0.0.mca", &region_file(&[0, 1, 32]));
+    write_stats(
+        &dir,
+        "069a.json",
+        r#"{"stats":{"minecraft:custom":{"minecraft:play_time":72000,"minecraft:deaths":4,"minecraft:walk_one_cm":1500,"minecraft:jump":42,"minecraft:mob_kills":7},"minecraft:mined":{"minecraft:stone":64,"minecraft:dirt":36},"minecraft:killed":{"minecraft:zombie":7}}}"#,
+    );
+    write_advancements(
+        &dir,
+        "069a.json",
+        r#"{"minecraft:story/root":{"done":true},"minecraft:story/mine_stone":{"done":true},"minecraft:story/smelt_iron":{"done":false}}"#,
+    );
+    dir
+}
+
+// ---------------------------------------------------------------------------
+// The matrix: one test per fixture
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_legacy_world_shows_every_row_it_records() {
+    let (_temp, paths) = world_root();
+    legacy_world(&paths);
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(
+        rows(&facts, "Harbour", Some("1.20.1")),
+        vec![
+            "Minecraft version: 1.21.4",
+            "Read from: level.dat, stats/069a.json, advancements/069a.json",
+            "Level name: Harbour Bay",
+            "Game mode: Survival · Hardcore",
+            "Spawn point: 12, 70, -34",
+            "Advancements: 2 of 3 recorded",
+            "Play time: 1h",
+            "Deaths: 4",
+            "Distance walked: 15 m",
+            "Blocks mined: 100",
+            "Mobs killed: 7",
+            "Jumps: 42",
+        ]
+    );
+    assert_eq!(
+        body(&facts),
+        vec![
+            "Most mined",
+            "stone 64",
+            "dirt 36",
+            "Most killed",
+            "zombie 7",
+            "Chunk map",
+            "Surface colours",
+            "3 of 3 chunks coloured.",
+            "Markers: Spawn 12, -34 · minecraft:village 8, 8",
+            "Overworld",
+            "3 chunks · 1 region",
+        ]
+    );
+    assert!(facts.icon.is_some(), "the icon comes from level.dat");
+}
+
+#[test]
+fn the_edition_is_not_repeated_when_it_already_matches() {
+    let (_temp, paths) = world_root();
+    legacy_world(&paths);
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    // The museum already says Minecraft Java 1.21.4 for the instance, so the
+    // level data must not add a second row.
+    let without = rows(&facts, "Harbour", Some("1.21.4"));
+    assert!(!without.iter().any(|row| row.starts_with("Minecraft version")), "{without:?}");
+    // A backup has no edition of its own, so there the row is the only one.
+    assert!(rows(&facts, "Harbour", None).iter().any(|row| row == "Minecraft version: 1.21.4"));
+}
+
+#[test]
+fn a_modern_world_names_its_dimensions() {
+    let (_temp, paths) = world_root();
+    write_world(
+        &paths,
+        "Harbour",
+        "level.dat",
+        &level_dat(&[string_field("LevelName", "Harbour"), int_field("GameType", 3)]),
+    );
+    write_region(
+        &paths,
+        "Harbour",
+        "dimensions/minecraft/overworld/region",
+        "r.0.0.mca",
+        &region_file(&[0, 1, 32]),
+    );
+    write_region(
+        &paths,
+        "Harbour",
+        "dimensions/minecraft/the_nether/region",
+        "r.0.0.mca",
+        &region_file(&[0]),
+    );
+    write_region(
+        &paths,
+        "Harbour",
+        "dimensions/twilight/hollow/region",
+        "r.0.0.mca",
+        &region_bytes(&[0], false),
+    );
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(
+        rows(&facts, "Harbour", Some("1.21.4")),
+        vec!["Read from: level.dat", "Game mode: Spectator"]
+    );
+    assert_eq!(
+        body(&facts),
+        vec![
+            "Chunk map",
+            "Surface colours",
+            "3 of 3 chunks coloured.",
+            "Markers: minecraft:village 8, 8",
+            "Overworld",
+            "Nether",
+            "hollow",
+            "5 chunks · 3 regions · 3 dimensions",
+        ]
+    );
+}
+
+#[test]
+fn a_world_without_an_overworld_says_it_has_no_surface() {
+    let (_temp, paths) = world_root();
+    write_world(
+        &paths,
+        "Harbour",
+        "level.dat",
+        &level_dat(&[
+            int_field("SpawnX", 12),
+            int_field("SpawnY", 70),
+            int_field("SpawnZ", -34),
+        ]),
+    );
+    write_region(&paths, "Harbour", "DIM-1/region", "r.0.0.mca", &region_file(&[0]));
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(
+        rows(&facts, "Harbour", Some("1.21.4")),
+        vec!["Read from: level.dat", "Spawn point: 12, 70, -34"]
+    );
+    assert_eq!(
+        body(&facts),
+        vec![
+            "Chunk map",
+            "No surface colours could be read.",
+            "Recorded points: Spawn 12, -34",
+            "Nether",
+            "1 chunk · 1 region",
+        ]
+    );
+}
+
+#[test]
+fn a_recovered_level_names_the_older_copy() {
+    let (_temp, paths) = world_root();
+    write_world(&paths, "Harbour", "level.dat", b"not gzip");
+    write_world(
+        &paths,
+        "Harbour",
+        "level.dat_old",
+        &level_dat(&[string_field("LevelName", "Older Harbour")]),
+    );
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(
+        rows(&facts, "Harbour", None),
+        vec![
+            "Read from: level.dat_old (older copy)",
+            "Level name: Older Harbour",
+        ]
+    );
+    let lines = body(&facts);
+    assert_eq!(lines[0], "No chunks recorded.");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[1].starts_with("level.dat could not be read"),
+        "{}",
+        lines[1]
+    );
+}
+
+#[test]
+fn a_world_with_nothing_to_show_says_so_quietly() {
+    let (_temp, paths) = world_root();
+    write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(rows(&facts, "Harbour", None), vec!["Read from: level.dat"]);
+    assert_eq!(body(&facts), vec!["No chunks recorded."]);
+    assert!(facts.icon.is_none());
+}
+
+#[test]
+fn hardcore_is_said_even_without_a_game_type() {
+    let (_temp, paths) = world_root();
+    write_world(&paths, "Harbour", "level.dat", &level_dat(&[hardcore_field(true)]));
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    // The game type can be missing; the recorded Hardcore flag still is not.
+    assert_eq!(
+        rows(&facts, "Harbour", None),
+        vec!["Read from: level.dat", "Hardcore: On"]
+    );
+    assert_eq!(body(&facts), vec!["No chunks recorded."]);
+}
+
+#[test]
+fn two_players_are_ambiguous_rather_than_guessed() {
+    let (_temp, paths) = world_root();
+    let dir = write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+    for name in ["069a.json", "8c1b.json"] {
+        write_stats(
+            &dir,
+            name,
+            r#"{"stats":{"minecraft:custom":{"minecraft:deaths":1}}}"#,
+        );
+        write_advancements(&dir, name, r#"{"minecraft:story/root":{"done":true}}"#);
+    }
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(
+        rows(&facts, "Harbour", None),
+        vec!["Read from: level.dat"],
+        "neither player's rows may be shown"
+    );
+    assert_eq!(
+        body(&facts),
+        vec![
+            "No chunks recorded.",
+            "This world records statistics for more than one player, so no single set is shown.",
+            "This world records advancements for more than one player, so no set is shown.",
+        ]
+    );
+}
+
+#[test]
+fn a_window_too_wide_to_draw_is_named() {
+    let (_temp, paths) = world_root();
+    write_world(&paths, "Harbour", "level.dat", &level_dat(&[]));
+    write_region(
+        &paths,
+        "Harbour",
+        "region",
+        "r.0.0.mca",
+        &region_bytes(&[0], false),
+    );
+    write_region(
+        &paths,
+        "Harbour",
+        "region",
+        "r.20.20.mca",
+        &region_bytes(&[0], false),
+    );
+
+    let facts = world_facts(&paths, "p1", "Harbour").unwrap();
+    assert_eq!(
+        body(&facts),
+        vec![
+            "Chunk map",
+            "Surface colours",
+            "Too wide to draw.",
+            "2 of 2 chunks coloured.",
+            "Overworld",
+            "2 chunks · 2 regions",
+        ]
+    );
+}
+
+#[test]
+fn a_backup_shows_the_same_museum_as_the_world_it_came_from() {
+    let (_temp, paths) = world_root();
+    legacy_world(&paths);
+    let world = world_facts(&paths, "p1", "Harbour").unwrap();
+    let save = crate::snapshots::save(&paths, "p1", "Played", "Harbour").unwrap();
+
+    let backup = backup_facts(&paths, save.id).unwrap();
+    // A backup stores the same files, so every row and every line must match.
+    assert_eq!(rows(&backup, "Harbour", None), rows(&world, "Harbour", None));
+    assert_eq!(body(&backup), body(&world));
+    assert_eq!(backup.icon, world.icon);
+}

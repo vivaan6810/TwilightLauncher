@@ -13,6 +13,10 @@ pub mod stats;
 pub mod surface;
 mod tiles;
 
+/// The acceptance matrix: every museum row, on every fixture. Test builds only.
+#[cfg(test)]
+mod acceptance;
+
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -370,7 +374,7 @@ mod tests {
         png(16, 16)
     }
 
-    fn named(tag: u8, name: &str, payload: &[u8]) -> Vec<u8> {
+    pub(super) fn named(tag: u8, name: &str, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![tag];
         out.extend((name.len() as u16).to_be_bytes());
         out.extend(name.as_bytes());
@@ -378,7 +382,7 @@ mod tests {
         out
     }
 
-    fn level_dat(fields: &[Vec<u8>]) -> Vec<u8> {
+    pub(super) fn level_dat(fields: &[Vec<u8>]) -> Vec<u8> {
         let mut inner = Vec::new();
         for field in fields {
             inner.extend(field.clone());
@@ -395,36 +399,36 @@ mod tests {
         encoder.finish().unwrap()
     }
 
-    fn string_field(name: &str, value: &str) -> Vec<u8> {
+    pub(super) fn string_field(name: &str, value: &str) -> Vec<u8> {
         let mut payload = (value.len() as u16).to_be_bytes().to_vec();
         payload.extend(value.as_bytes());
         named(8, name, &payload)
     }
 
-    fn int_field(name: &str, value: i32) -> Vec<u8> {
+    pub(super) fn int_field(name: &str, value: i32) -> Vec<u8> {
         named(3, name, &value.to_be_bytes())
     }
 
-    fn world_root() -> (tempfile::TempDir, LauncherPaths) {
+    pub(super) fn world_root() -> (tempfile::TempDir, LauncherPaths) {
         let temp = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::from_root(temp.path().to_owned()).unwrap();
         (temp, paths)
     }
 
-    fn write_world(paths: &LauncherPaths, world: &str, file: &str, bytes: &[u8]) -> PathBuf {
+    pub(super) fn write_world(paths: &LauncherPaths, world: &str, file: &str, bytes: &[u8]) -> PathBuf {
         let dir = paths.saves_dir("p1").unwrap().join(world);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(file), bytes).unwrap();
         dir
     }
 
-    fn write_stats(directory: &Path, name: &str, document: &str) {
+    pub(super) fn write_stats(directory: &Path, name: &str, document: &str) {
         let folder = directory.join("stats");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join(name), document).unwrap();
     }
 
-    fn icon_field() -> Vec<u8> {
+    pub(super) fn icon_field() -> Vec<u8> {
         use base64::Engine;
         string_field(
             "Icon",

@@ -29,6 +29,11 @@ export function formatCount(value: number): string {
   return String(Math.trunc(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/** A count with the noun it counts, singular when the count is one. */
+export function counted(value: number, one: string, many: string): string {
+  return `${formatCount(value)} ${value === 1 ? one : many}`;
+}
+
 /** Ticks at 20 to the second, as a compact duration. */
 export function formatPlayTime(ticks: number): string {
   const minutes = Math.floor(ticks / 1200);
@@ -108,7 +113,7 @@ function DimensionGrid({ dimension }: { dimension: MuseumDimensionMap }) {
         ? <div className="overflow-x-auto">
           <div
             role="img"
-            aria-label={`${formatDimension(dimension.source)} chunk map: ${formatCount(dimension.regions.length)} regions, ${formatCount(dimension.chunks)} generated chunks`}
+            aria-label={`${formatDimension(dimension.source)} chunk map: ${counted(dimension.regions.length, "region", "regions")}, ${counted(dimension.chunks, "chunk", "chunks")} generated`}
             className="grid gap-px"
             style={{ gridTemplateColumns: `repeat(${wide}, ${MAP_CELL}px)` }}>
             {Array.from({ length: wide * high }, (_, index) => {
@@ -186,7 +191,7 @@ function SurfaceWindowView(
         </div>
         : <p className="text-xs text-muted">Too wide to draw.</p>}
       <p className="text-xs text-muted">
-        {formatCount(window.sampled)} of {formatCount(window.available)} chunks coloured.
+        {formatCount(window.sampled)} of {counted(window.available, "chunk", "chunks")} coloured.
       </p>
       {markers.length > 0 && <p className="text-xs text-muted">
         Markers: {markers.slice(0, MARKER_LIMIT).map(marker =>
@@ -219,9 +224,9 @@ function ChunkMapView({ map, markers }: { map: MuseumChunkMap; markers: MuseumSu
       {map.dimensions.slice(0, MAP_DIMENSIONS).map(dimension =>
         <DimensionGrid key={dimension.source} dimension={dimension} />)}
       <p className="text-xs text-muted">
-        {formatCount(map.chunks)} chunks · {formatCount(map.regions)} regions
+        {counted(map.chunks, "chunk", "chunks")} · {counted(map.regions, "region", "regions")}
         {map.dimensions.length > 1
-          ? ` · ${formatCount(map.dimensions.length)} dimensions`
+          ? ` · ${counted(map.dimensions.length, "dimension", "dimensions")}`
           : ""}
       </p>
     </section>
