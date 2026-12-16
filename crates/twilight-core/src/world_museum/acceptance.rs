@@ -839,12 +839,12 @@ fn colours_belong_to_the_folder_that_was_sampled() {
     );
 
     let facts = world_facts(&paths, "p1", "Harbour").unwrap();
-    let map = facts.chunks.unwrap();
+    let map = facts.chunks.as_ref().unwrap();
     let sources: Vec<&str> = map.dimensions.iter().map(|dimension| dimension.source.as_str()).collect();
     assert!(sources.contains(&"region"), "{sources:?}");
     assert!(sources.contains(&"dimensions/minecraft/overworld/region"), "{sources:?}");
-    let sampled = map.surface_source.expect("one overworld folder was sampled");
-    assert!(sources.contains(&sampled.as_str()), "{sampled} is a real dimension");
+    let sampled = map.surface_source.as_deref().expect("one overworld folder was sampled");
+    assert!(sources.contains(&sampled), "{sampled} is a real dimension");
     // The other overworld tab reports no colours instead of borrowing them.
     let lines = body(&facts);
     let first = map.dimensions[0].source.as_str();
