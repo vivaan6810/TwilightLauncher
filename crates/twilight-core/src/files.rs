@@ -23,9 +23,12 @@ pub fn list_profile_directory(
 ) -> Result<Vec<FileNode>> {
     // A listing does not create the layout it is listing: a profile that has never
     // been used has nothing to show, and eight new directories are not an answer.
+    // Only a missing folder is an empty listing; anything else is a real error.
     let profile_dir = paths.profile_dir(profile_id)?;
-    if !profile_dir.exists() {
-        return Ok(Vec::new());
+    match std::fs::symlink_metadata(&profile_dir) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
     }
     let profile_root = profile_dir.canonicalize()?;
     let target_dir = paths.resolve_inside_profile(profile_id, relative_dir)?;
@@ -166,8 +169,9 @@ pub fn rename_or_move_profile_entry(
     from_rel: &str,
     to_rel: &str,
 ) -> Result<()> {
-    let src = paths.resolve_inside_profile(profile_id, from_rel)?;
-    let dst = paths.resolve_inside_profile(profile_id, to_rel)?;
+    // Renaming moves the entry, not whatever a link inside the profile points at.
+    let src = paths.resolve_entry_inside_profile(profile_id, from_rel)?;
+    let dst = paths.resolve_entry_inside_profile(profile_id, to_rel)?;
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p)?;
     }
@@ -180,17 +184,23 @@ pub fn delete_profile_entry(
     profile_id: &str,
     relative_path: &str,
 ) -> Result<()> {
-    let target = paths.resolve_inside_profile(profile_id, relative_path)?;
-    // The resolver already returns real paths, so the root it must not equal is the
-    // real one — and asking for it creates nothing when the profile is already gone.
-    if let Ok(profile_root) = paths.real_profile_dir(profile_id) {
-        anyhow::ensure!(target != profile_root, "Cannot delete profile root via file explorer");
-    }
+    // Deleting removes the entry, not the target of a link inside the profile.
+    let target = paths.resolve_entry_inside_profile(profile_id, relative_path)?;
+    // Both paths are lexical here, so this comparison needs no filesystem and cannot
+    // be skipped when the profile has not been created yet.
+    anyhow::ensure!(
+        target != paths.profile_dir(profile_id)?,
+        "Cannot delete profile root via file explorer"
+    );
 
-    if target.is_dir() {
-        std::fs::remove_dir_all(target)?;
-    } else if target.exists() {
-        std::fs::remove_file(target)?;
+    // `remove_dir_all` on a link to a directory fails, and `is_dir` follows the link,
+    // so ask the entry what it is before choosing how to remove it.
+    match target.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => std::fs::remove_file(target)?,
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(target)?,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     Ok(())
 }

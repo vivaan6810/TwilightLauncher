@@ -296,7 +296,7 @@ mod tests {
         // to answer a read-only question.
         let target = paths.resolve_inside_profile("prof-1", "mods/new/mod.jar").unwrap();
         assert_eq!(target, root.canonicalize().unwrap().join("mods/new/mod.jar"));
-        for never_created in ["mods", "config", "saves", "logs"] {
+        for never_created in ["mods", "config", "resourcepacks", "shaderpacks", "saves", "screenshots", "datapacks_global", "logs"] {
             assert!(!root.join(never_created).exists(), "{never_created} was created by a lookup");
         }
 
@@ -304,6 +304,45 @@ mod tests {
         let fresh = paths.resolve_inside_profile("prof-2", "mods/mod.jar").unwrap();
         assert!(fresh.ends_with("prof-2/mods/mod.jar"));
         assert!(!paths.profile_dir("prof-2").unwrap().exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleting_a_link_removes_the_link_and_keeps_its_target() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+        std::fs::write(root.join("datapacks_global/keep.txt"), b"keep").unwrap();
+        symlink(root.join("datapacks_global/keep.txt"), root.join("config/link.txt")).unwrap();
+        symlink(root.join("datapacks_global"), root.join("config/dirlink")).unwrap();
+
+        // A file link: the link goes, the file it names stays.
+        files::delete_profile_entry(&paths, "prof-1", "config/link.txt").unwrap();
+        assert!(root.join("config/link.txt").symlink_metadata().is_err(), "the link is gone");
+        assert!(root.join("datapacks_global/keep.txt").exists(), "the target stays");
+
+        // A folder link: `is_dir` follows the link, so the old code asked to remove a
+        // directory and got an error; the entry itself is what has to go.
+        files::delete_profile_entry(&paths, "prof-1", "config/dirlink").unwrap();
+        assert!(root.join("config/dirlink").symlink_metadata().is_err(), "the link is gone");
+        assert!(root.join("datapacks_global").is_dir(), "the target folder stays");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn renaming_a_link_moves_the_link_and_keeps_its_target() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+        std::fs::write(root.join("datapacks_global/keep.txt"), b"keep").unwrap();
+        symlink(root.join("datapacks_global/keep.txt"), root.join("config/link.txt")).unwrap();
+
+        files::rename_or_move_profile_entry(&paths, "prof-1", "config/link.txt", "config/moved.txt").unwrap();
+        assert!(root.join("config/link.txt").symlink_metadata().is_err());
+        assert!(root.join("config/moved.txt").symlink_metadata().is_ok(), "the link moved");
+        assert!(root.join("datapacks_global/keep.txt").exists(), "the target stays where it was");
     }
 
     #[cfg(unix)]

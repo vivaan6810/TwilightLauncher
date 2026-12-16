@@ -217,22 +217,7 @@ impl LauncherPaths {
     /// is refused rather than guessed at.
     pub fn resolve_inside_profile(&self, profile_id: &str, rel: &str) -> Result<PathBuf> {
         let root = self.profile_dir(profile_id)?;
-        let mut joined = root.clone();
-        for comp in Path::new(rel.trim_start_matches(['/', '\\'])).components() {
-            match comp {
-                std::path::Component::Normal(name) => joined.push(name),
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    anyhow::ensure!(
-                        joined.pop() && joined.starts_with(&root),
-                        "Access outside profile directory is forbidden"
-                    );
-                }
-                std::path::Component::RootDir | std::path::Component::Prefix(_) => {
-                    anyhow::bail!("Access outside profile directory is forbidden")
-                }
-            }
-        }
+        let joined = join_without_climbing(&root, rel)?;
 
         // A profile that does not exist holds no links, and the caller is about to
         // create it; a profile that does exist must keep the path inside it.
@@ -252,6 +237,17 @@ impl LauncherPaths {
         // ending in one is not the file it names: every stat on `<file>/` answers
         // ENOTDIR, which turned reading any existing config file into an error.
         Ok(if tail.as_os_str().is_empty() { real_existing } else { real_existing.join(tail) })
+    }
+
+    /// The entry itself, with any link left in place.
+    ///
+    /// `resolve_inside_profile` follows links, which is what a reader or a writer of
+    /// file *contents* needs. Deleting and renaming act on the entry: a link inside
+    /// the profile is a thing the user can remove, and following it would delete or
+    /// move whatever it points at instead. Climbing with `..` is refused here too, so
+    /// an entry path cannot name anything outside the profile.
+    pub fn resolve_entry_inside_profile(&self, profile_id: &str, rel: &str) -> Result<PathBuf> {
+        join_without_climbing(&self.profile_dir(profile_id)?, rel)
     }
 
     // --- 4. Wardrobe & Auxiliary Tools (authlib-injector) ---
@@ -274,6 +270,31 @@ impl LauncherPaths {
     pub fn root_path(&self) -> &Path {
         &self.root
     }
+}
+
+/// Joins a user-supplied relative path under `root`, refusing to climb out of it.
+///
+/// This is the lexical half of both resolvers: `..` may not go above `root`,
+/// whatever the filesystem would do with it, and an absolute path is not a relative
+/// path. Nothing here touches the filesystem.
+fn join_without_climbing(root: &Path, rel: &str) -> Result<PathBuf> {
+    let mut joined = root.to_path_buf();
+    for comp in Path::new(rel.trim_start_matches(['/', '\\'])).components() {
+        match comp {
+            std::path::Component::Normal(name) => joined.push(name),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                anyhow::ensure!(
+                    joined.pop() && joined.starts_with(root),
+                    "Access outside profile directory is forbidden"
+                );
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                anyhow::bail!("Access outside profile directory is forbidden")
+            }
+        }
+    }
+    Ok(joined)
 }
 
 /// The deepest ancestor of `path` that exists, and the part that does not exist yet.
