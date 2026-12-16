@@ -1,5 +1,5 @@
 {
-  "1.5.9": {
+  "1.6.0": {
     "added": [
       "Surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, which newer worlds do."
     ],
