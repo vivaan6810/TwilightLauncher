@@ -277,6 +277,9 @@ where
     for (key, value) in &gaming.env {
         cmd.env(key, value);
     }
+    for key in &gaming.unset {
+        cmd.env_remove(key);
+    }
     for note in &gaming.notes {
         on_log_line(note.clone());
     }

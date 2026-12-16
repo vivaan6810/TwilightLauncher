@@ -69,13 +69,14 @@ export const SettingsView: React.FC<Props> = ({
   // What the Linux toggles can reach here. Read once, because the answer only
   // changes when the user installs something.
   const [linux, setLinux] = useState<LinuxGamingStatus | null>(null);
+  const [linuxUnread, setLinuxUnread] = useState(false);
   const appearanceLink = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!isTauriDesktop()) return;
     let active = true;
     LauncherBridge.linuxGamingStatus()
       .then(status => { if (active) setLinux(status); })
-      .catch(() => { /* The status explains the toggles; it is not required to show them. */ });
+      .catch(() => { if (active) setLinuxUnread(true); });
     return () => { active = false; };
   }, []);
   const backLink = useRef<HTMLButtonElement>(null);
@@ -487,6 +488,9 @@ export const SettingsView: React.FC<Props> = ({
         <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
           Linux
         </h3>
+        {linuxUnread && (
+          <p className="px-1 text-[11px] text-muted">Could not read this machine's tools.</p>
+        )}
         <div className="rounded-2xl bg-surface divide-y divide-border/40">
           {(
             [

@@ -59,7 +59,9 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const [browsingWhilePlaying, setBrowsingWhilePlaying] = useState(false);
   // "preparing" is the asset/log phase and "stopping" is a shutdown: both need a
   // live UI. Only a running game process justifies going idle.
-  const gameRunning = Object.values(phases).some(phase => phase === "running");
+  // A game that is still stopping is still running: the idle screen must not
+  // disappear while the process it describes is alive.
+  const gameRunning = Object.values(phases).some(phase => phase === "running" || phase === "stopping");
   const idleWhilePlaying = gameRunning && !browsingWhilePlaying;
   const launchingProfiles = useRef(new Map<string, symbol>());
   const profileSaveQueue = useRef(Promise.resolve());
@@ -301,6 +303,10 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     const session = launchingProfiles.current.get(profile.id);
     setPhases(previous => ({ ...previous, [profile.id]: "stopping" }));
     try {
+      // The id alone is not enough: if the game already exited and the profile was
+      // relaunched, this stop would land on the new process instead of the one the
+      // player was looking at.
+      if (session && launchingProfiles.current.get(profile.id) !== session) return;
       await invoke("stop_profile", { profileId: profile.id });
     } catch (err) {
       if (session && launchingProfiles.current.get(profile.id) === session) {
@@ -315,7 +321,10 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   }
 
   if (idleWhilePlaying) {
-    const running = state.profiles.filter(profile => phases[profile.id] === "running");
+    // Stopping profiles keep their control: it is disabled, and removing it would
+    // make the game look gone before it is.
+    const running = state.profiles.filter(profile =>
+      phases[profile.id] === "running" || phases[profile.id] === "stopping");
     return (
       <div className="launcher-shell relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
         <TitleBar />
