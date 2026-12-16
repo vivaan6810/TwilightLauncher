@@ -1,4 +1,12 @@
 {
+  "1.6.8": {
+    "added": [],
+    "changed": [
+      "A link inside an instance folder can no longer point the file explorer outside it: the launcher now decides containment on the real path, not on the text of the path.",
+      "Looking something up in an instance folder no longer creates eight folders on the way; only the code that writes creates what it writes into."
+    ],
+    "removed": []
+  },
   "1.6.7": {
     "added": [],
     "changed": [
