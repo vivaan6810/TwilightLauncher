@@ -27,6 +27,9 @@ with sync_playwright() as p:
     # The sidebar control is the mouse route; Ctrl+K is the keyboard one.
     trigger = page.get_by_role("button", name="Search", exact=False).first
     expect(trigger).to_be_visible()
+    # A keyboard user opens the palette from wherever they already were, so the
+    # trigger has to be what gets the keyboard back.
+    trigger.focus()
     assert trigger.get_attribute("aria-keyshortcuts") == "Control+K Meta+K"
 
     # Opening lands in the search field, and the field owns the highlight.
@@ -66,7 +69,7 @@ with sync_playwright() as p:
     page.keyboard.press("Enter")
     expect(dialog).to_be_hidden()
     expect(page.get_by_role("heading", name="Saves", exact=True).first).to_be_visible()
-    assert page.evaluate("document.activeElement !== document.body"), "focus returned to the launcher"
+    expect(trigger).to_be_focused()
     assert page.evaluate("document.body.style.overflow === ''"), "page scrolling is restored"
 
     # Escape closes without running anything.
