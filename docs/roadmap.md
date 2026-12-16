@@ -6,7 +6,11 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 - **1.5.7 tiles and cache** — one capture for the grid and the window, surface colours from backup ZIPs, and a cache under the launcher's own root.
 - **1.5.8 markers** — spawn, player position and recorded structures on the surface window, named only by the world itself.
-- **1.6.0 modern overworld layout** — surface colours for worlds whose overworld lives under `dimensions/minecraft/overworld`, and a quieter museum. Carries the whole museum line from 1.5.6 onwards; there is no 1.5.10.
+- **1.5.9 modern overworld layout** — surface colours for worlds whose overworld lives under `dimensions/minecraft/overworld`, and a quieter museum.
+
+## In review
+
+- **1.6.0 the museum line as one release** — same content as 1.5.9, renumbered. There is no 1.5.10: the browser stretch of the ladder is cancelled, so the museum series closes as 1.6.0 instead of continuing through a 1.5.10.
 
 ## Queued
 
@@ -20,4 +24,4 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## Not scheduled
 
-- **Full coloured world map** — every region rendered in the background to cached tiles, drawn on a canvas with pan and zoom. The cost is the reason it is not on the ladder: a per-chunk NBT parse runs 0.5–1.5 ms, so 100–300 regions take 1–5 minutes and 1,000 regions take 8–25 minutes, which means it can only ever be an incremental, resumable job. Until then the sampled window stays as the instant preview, and the grid already covers the whole world from region headers.
+- **Full coloured world map** — every region rendered in the background to cached tiles, drawn on a canvas with pan and zoom. The cost is why it is not on the ladder: a per-chunk NBT parse runs 0.5–1.5 ms, so 100–300 regions take 1–5 minutes and 1,000 regions take 8–25 minutes, which means it can only ever be an incremental, resumable job. Until then the sampled window stays as the instant preview, and the grid already covers the whole world from region headers.

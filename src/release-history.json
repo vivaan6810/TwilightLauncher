@@ -1,6 +1,16 @@
 {
   "1.6.0": {
     "added": [
+      "The World Museum line lands as one minor release: surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, with the markers, tiles and cache that came before them."
+    ],
+    "changed": [
+      "The museum says less: provenance is a fact row, the chunk map is a totals line, and absence is one short sentence instead of a paragraph.",
+      "Dimension grids are labelled Overworld, Nether or The End for the modern folder layout too."
+    ],
+    "removed": []
+  },
+  "1.5.9": {
+    "added": [
       "Surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, which newer worlds do."
     ],
     "changed": [
