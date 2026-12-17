@@ -1,4 +1,13 @@
 {
+  "1.7.1": {
+    "added": [
+      "Right-click a Java world in Profiles → Worlds and choose Open map. You can also focus the world and press Shift+F10.",
+      "Pan, zoom from 25% to 800%, jump to coordinates and inspect the terrain under the pointer. Twilight remembers your view for each world and dimension.",
+      "Adjust water blending and terrain shading, or export the visible map as a PNG to Pictures."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.7.0": {
     "added": [],
     "changed": [

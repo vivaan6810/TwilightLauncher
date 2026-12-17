@@ -84,7 +84,7 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## Queued
 
-- **the world map, on `conic-worldmap`** (ships between 1.7.0 and 1.8.0) — right-clicking a world row in Worlds opens that world in a map: wheel zoom, drag pan, and the block coordinates under the cursor, as the museum's map did. No new folders and no placeholder screens. The renderer is settled: [`conic-apps/conic-worldmap`](https://github.com/conic-apps/conic-worldmap), pure Rust and MIT, one block per pixel with biome tints, water blending and slope/altitude shading, reading a save read-only. The work the launcher owes is a bounded render around the spawn, a resumable background job with progress and cancel because a first render of a large world takes minutes (0.5–1.5 ms per chunk: 100–300 regions is 1–5 minutes), and a canvas that pans and zooms without rendering again.
+- **1.7.1 — Java world maps** — Open a read-only Conic map from the Worlds tab, inspect terrain, jump to coordinates and export the current view.
 - **CurseForge as a second content source** — search and install CurseForge Minecraft content next to Modrinth, once the API key is granted. Constraints that come with the key: it is never committed and never shipped in the repository, no API response is cached to disk, no proxy or relay, and every download uses the `downloadUrl` the file record returns — a file that is not open to third-party clients is refused rather than found somewhere else.
 
 ## Not scheduled

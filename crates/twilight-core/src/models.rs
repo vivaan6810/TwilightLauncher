@@ -55,6 +55,7 @@ pub struct LauncherSettings {
     /// Palette used by the launcher.
     pub theme: MonotoneTheme,
     pub weather_particles: bool,
+    pub map_options: crate::worldmap::Options,
     pub weather_ground: bool,
     pub weather_robot: bool,
     pub weather_interactions: bool,
@@ -83,6 +84,7 @@ impl Default for LauncherSettings {
             restore_on_game_close: true,
             theme: MonotoneTheme::Dark,
             weather_particles: true,
+            map_options: Default::default(),
             weather_ground: true,
             weather_robot: true,
             weather_interactions: true,

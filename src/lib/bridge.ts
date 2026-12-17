@@ -302,7 +302,25 @@ function decodeBytes(value: string): Uint8Array {
 // The picker, settings and accounts page all change the same native selection.
 let accountSwitchQueue = Promise.resolve();
 
+export interface MapInfo {
+  name: string; version: string | null; data_version: number; supported: boolean; color_version: string;
+  spawn: [number, number]; dimensions: string[]; dimension: string;
+}
+export type MapOptions = NonNullable<LauncherSettings["map_options"]>;
+export interface MapColumn { y: number | null; biome: string | null; block: string | null; water_depth: number }
+
 export const LauncherBridge = {
+  revealWorld: (profileId: string, world: string) => invoke<void>("open_world_saves_folder", {profileId, world}),
+  mapOpen: (profileId: string, world: string, dimension: string, requestId: string) =>
+    invoke<MapInfo>("world_map_open", {profileId, world, dimension, requestId}),
+  mapColumn: (requestId: string, x: number, z: number) => invoke<MapColumn | null>("world_map_column", {requestId, x, z}),
+  mapTile(requestId: string, run: number, tileX: number, tileZ: number, options: MapOptions, report: (names: string[]) => void) {
+    const unknown = new Channel<string[]>();
+    unknown.onmessage = report;
+    return invoke<ArrayBuffer>("world_map_tile", {requestId, run, tileX, tileZ, size: 512, options, unknown});
+  },
+  mapCancel: (requestId: string, through?: number) => invoke<void>("world_map_cancel", {requestId, through}),
+  mapExport: (png: Uint8Array) => invoke<string>("world_map_export", png),
   /** What the Linux gaming toggles can reach here, or null outside the desktop app. */
   async linuxGamingStatus(): Promise<LinuxGamingStatus | null> {
     if (!isTauriDesktop()) return null;

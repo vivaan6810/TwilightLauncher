@@ -3,6 +3,7 @@ mod failure_logs;
 mod library;
 mod content;
 mod updates;
+mod worldmap;
 mod microsoft;
 mod errors;
 mod secrets;
@@ -224,8 +225,15 @@ async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: 
 }
 
 #[tauri::command]
-fn open_world_saves_folder(ctx: State<'_, AppContext>) -> Result<(), String> {
-    let dir = twilight_core::snapshots::directory(&ctx.paths).map_err(|e| e.to_string())?;
+fn open_world_saves_folder(ctx: State<'_, AppContext>, profile_id: Option<String>, world: Option<String>) -> Result<(), String> {
+    let dir = match (profile_id, world) {
+        (Some(id), Some(name)) => {
+            let profile = snapshot_profile(&ctx, &id)?;
+            twilight_core::worldmap::folder(&ctx.paths, &profile.id, &name)?
+        }
+        (None, None) => twilight_core::snapshots::directory(&ctx.paths).map_err(|e| e.to_string())?,
+        _ => return Err("Choose a world.".into()),
+    };
     let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
@@ -875,6 +883,7 @@ pub fn run() {
         .expect("Failed building HTTP client");
 
     tauri::Builder::default()
+        .manage(worldmap::Maps::default())
         .manage(updates::DownloadControl::default())
         .manage(AppContext {
             paths,
@@ -941,6 +950,11 @@ pub fn run() {
             launcher_platform,
             linux_gaming_status,
             profile_worlds,
+            worldmap::world_map_open,
+            worldmap::world_map_tile,
+            worldmap::world_map_column,
+            worldmap::world_map_cancel,
+            worldmap::world_map_export,
             delete_world,
             save_world,
             list_world_saves,

@@ -29,6 +29,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { HomeScreen } from "./components/HomeScreen";
 import { StartScreen } from "./components/StartScreen";
 import { StopButton } from "./components/StopButton";
+const WorldMapView = React.lazy(() => import("./views/WorldMapView"));
 const ProfileWorkspace = React.lazy(() => import("./components/ProfileWorkspace").then(m => ({default:m.ProfileWorkspace})));
 const ModrinthBrowser = React.lazy(() => import("./components/ModrinthBrowser").then(m => ({default:m.ModrinthBrowser})));
 const SettingsView = React.lazy(() => import("./components/SettingsView").then(m => ({default:m.SettingsView})));
@@ -45,9 +46,11 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [screen, setScreen] = useState<
-    "home" | "profiles" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
+    "home" | "profiles" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics" | "map"
   >("home");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [mapTarget, setMapTarget] = useState<{ profileId: string; world: string } | null>(null);
+  const returnWorld = useRef<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const toastStack = useRef<ToastStack>(null);
@@ -453,12 +456,23 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         <main
           key={screen}
           className={
-            isWardrobeScreen
+            isWardrobeScreen || screen === "map"
               ? "launcher-view flex-1 min-w-0 h-full overflow-hidden"
               : "launcher-view flex-1 min-w-0 h-full overflow-y-auto px-5 md:px-7 py-6"
           }
         >
-          {isWardrobeScreen ? (
+          {screen === "map" && mapTarget ? (
+            <Suspense fallback={<p role="status">Loading map…</p>}>
+              <WorldMapView {...mapTarget} running={!!phases[mapTarget.profileId]}
+                settings={state.settings} saveOptions={map_options => handleSaveSettings({ ...state.settings, map_options }, true)}
+                back={() => {
+                  setSelectedProfileId(mapTarget.profileId);
+                  returnWorld.current = mapTarget.world;
+                  setProfileInitialTab("worlds");
+                  setScreen("profile");
+                }} />
+            </Suspense>
+          ) : isWardrobeScreen ? (
             <Suspense
               fallback={
                 <div className="w-full h-full flex items-center justify-center font-mono text-xs text-muted">
@@ -540,6 +554,11 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                   accountSignal={state.accounts.map(account => `${account.id}:${account.active}`).join("|")}
                   logLines={profileLogs[selectedProfile.id] ?? []}
                   onOpenSaves={() => setScreen("saves")}
+                  openMap={world => {
+                    setMapTarget({profileId: selectedProfile.id, world});
+                    setScreen("map");
+                  }}
+                  returnWorld={returnWorld}
                   initialTab={profileInitialTab}
                   mcVersions={mcVersions}
                   onBack={() => setScreen("profiles")}

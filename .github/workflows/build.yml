@@ -135,6 +135,8 @@ jobs:
             fi
           }
           run_check tests/library_smoke.py
+          run_check tests/map_smoke.py
+          node tests/map_tiles.mjs
           run_check tests/palette_smoke.py
           run_check tests/weather_smoke.py
 

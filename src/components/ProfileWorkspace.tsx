@@ -51,6 +51,8 @@ interface Props {
   initialTab?: string;
   mcVersions: MinecraftVersionEntry[];
   onOpenSaves: () => void;
+  openMap: (world: string) => void;
+  returnWorld: React.MutableRefObject<string | null>;
   onBack: () => void;
   onLaunch: (profile: Profile) => void;
   running: boolean;
@@ -87,7 +89,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   onDeleteProfile,
   onProfilesChanged,
   accountSignal,
-  onOpenSaves,
+  onOpenSaves, openMap, returnWorld,
   onToast,
 }) => {
   const [tab, setTab] = useState(initialTab);
@@ -769,7 +771,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
       )}
 
       {/* SCREENSHOTS (Full Original Color + Portaled Fullscreen Blur Lightbox) */}
-      {tab === "worlds" && <ProfileWorlds key={profile.id} profile={profile} running={running} openSaves={onOpenSaves} />}
+      {tab === "worlds" && <ProfileWorlds openMap={openMap} returnWorld={returnWorld} key={profile.id} profile={profile} running={running} openSaves={onOpenSaves} />}
 
       {tab === "screenshots" && (
         <div className="space-y-4">
