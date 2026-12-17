@@ -28,7 +28,7 @@ struct Asset {
     size: u64,
 }
 
-#[derive(PartialEq, Copy, Clone)]
+#[derive(Debug, PartialEq, Copy, Clone)]
 enum Package {
     Image,
     Deb,
