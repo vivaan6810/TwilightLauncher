@@ -4,6 +4,14 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## Shipped
 
+- **1.6.8 the path resolver** — containment decided on real paths, and lookups that stop creating the thing they look at.
+
+  What was wrong, and what it does now:
+
+  1. **A symlink beat the check.** `mods/link -> /etc` made `mods/link/passwd` pass a string comparison, so a caller read, wrote or deleted outside the profile. The deepest existing part of the path is now canonicalized and must sit inside the canonical profile, and `..` is still refused lexically first.
+  2. **A broken link is refused, not skipped.** `symlink_metadata` decides what exists, because a write through a broken link creates its target wherever the link points.
+  3. **A lookup created eight folders.** `ensure_profile_layout` ran on every resolution, so listing a directory built the tree being listed. Resolution creates nothing now, and `real_profile_dir` is the read-only counterpart.
+
 - **1.6.7 launch lock hygiene** — the playtime session stops dying with the panic that poisoned it.
 
   What was wrong, and what it does now:
@@ -64,18 +72,17 @@ Version ladder, newest first. Each version ships as one PR, merged and released 
 
 ## In review
 
-- **1.6.8 the path resolver** — containment decided on real paths, and lookups that stop creating the thing they look at.
+- **1.6.9 every bug the scan could find** — the whole codebase read again rather than the files this ladder already named, and the command palette fixed here instead of in a 1.7.0 of its own.
 
-  What was wrong, and what it does now:
+  1. **The palette** lost focus on close, scrolled the page behind it, let Tab escape onto controls hidden behind the overlay, stopped at the ends of its list, let an IME fire commands, announced nothing to a screen reader, and opened invisibly over a native dialog.
+  2. **Archive extraction** wrote through a link that already existed inside the destination — the item review found on 1.6.8 and this release owed.
+  3. **The boot screen** was `100vh`, the taller of the two viewport heights, so it scrolled by a few dozen pixels on a phone browser.
 
-  1. **A symlink beat the check.** `mods/link -> /etc` made `mods/link/passwd` pass a string comparison, so a caller read, wrote or deleted outside the profile. The deepest existing part of the path is now canonicalized and must sit inside the canonical profile, and `..` is still refused lexically first.
-  2. **A broken link is refused, not skipped.** `symlink_metadata` decides what exists, because a write through a broken link creates its target wherever the link points.
-  3. **A lookup created eight folders.** `ensure_profile_layout` ran on every resolution, so listing a directory built the tree being listed. Resolution creates nothing now, and `real_profile_dir` is the read-only counterpart.
+  Still open, and honestly not closable by a string check: `resolve_inside_profile` decides containment and *then* the caller acts, so a link swapped in between the two is a check-then-use race. Closing it needs `openat`-style plumbing (per-component handles, `O_NOFOLLOW`) rather than more path maths.
 
 ## Queued
 
-- **1.6.9 a whole-codebase scan and quiet anims** — every file read again for bugs rather than the ones this ladder already named, plus the small motion work that makes the launcher feel quicker without moving anything that carries information. Known first item: `extract_archive_inside_profile` writes through a link that already exists inside the destination (found by review on 1.6.8), and `resolve_inside_profile` cannot close the check-then-use gap on its own — that needs per-component checks like `config_write_text` already does.
-- **1.7.0 the command palette, audited** — `Ctrl + K` gets the same treatment the Worlds tab got: keyboard traps, focus return, stale results, and the states it never drew.
+- **1.7.0 new work** — a normal release again, not a repair one: whatever the launcher is owed next gets built here, and the bugs that turn up along the way go in it as they are found.
 - **the world map, on `conic-worldmap`** (ships between 1.7.0 and 1.8.0) — right-clicking a world row in Worlds opens that world in a map: wheel zoom, drag pan, and the block coordinates under the cursor, as the museum's map did. No new folders and no placeholder screens. The renderer is settled: [`conic-apps/conic-worldmap`](https://github.com/conic-apps/conic-worldmap), pure Rust and MIT, one block per pixel with biome tints, water blending and slope/altitude shading, reading a save read-only. The work the launcher owes is a bounded render around the spawn, a resumable background job with progress and cancel because a first render of a large world takes minutes (0.5–1.5 ms per chunk: 100–300 regions is 1–5 minutes), and a canvas that pans and zooms without rendering again.
 - **CurseForge as a second content source** — search and install CurseForge Minecraft content next to Modrinth, once the API key is granted. Constraints that come with the key: it is never committed and never shipped in the repository, no API response is cached to disk, no proxy or relay, and every download uses the `downloadUrl` the file record returns — a file that is not open to third-party clients is refused rather than found somewhere else.
 

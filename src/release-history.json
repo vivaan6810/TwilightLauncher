@@ -1,4 +1,19 @@
 {
+  "1.6.9": {
+    "added": [
+      "The command palette announces what is highlighted: a screen reader follows the arrow keys instead of reading a pile of buttons."
+    ],
+    "changed": [
+      "Closing the command palette puts the keyboard back where it was, instead of dropping focus at the top of the window.",
+      "The palette locks the page behind it and wraps around at the end of the list; typing with an input method no longer fires commands.",
+      "Ctrl+K stands down while a confirmation dialog is open, where a palette would have been invisible but still eaten Escape and the arrow keys.",
+      "Extracting an archive refuses an entry that would run through a link inside the destination, instead of writing to wherever the link points.",
+      "The boot screen fills the viewport on a phone browser rather than the taller of the two viewport heights.",
+      "Extraction no longer truncates a hard link from inside the profile, and a refused archive takes back the entries it had already written.",
+      "A confirmation dialog opening on top of an open command palette keeps the Escape key, the arrows and Tab."
+    ],
+    "removed": []
+  },
   "1.6.8": {
     "added": [],
     "changed": [

@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use base64::Engine;
 
@@ -126,41 +126,100 @@ pub fn extract_archive_inside_profile(
         })
         .unwrap_or_else(|| "extracted".to_string());
 
-    let dest_rel = destination_relative_dir.unwrap_or(&default_dest);
+    // `resolve_inside_profile` accepts a destination that starts with a separator
+    // and strips it; the per-entry join below has to strip the same one, or the
+    // destination resolves and every entry under it is refused.
+    let dest_rel = destination_relative_dir
+        .unwrap_or(&default_dest)
+        .trim_start_matches(['/', '\\']);
     let dest_root = paths.resolve_inside_profile(profile_id, dest_rel)?;
     std::fs::create_dir_all(&dest_root)?;
 
     let file = std::fs::File::open(&archive_path)?;
     let mut zip = zip::ZipArchive::new(file)?;
     anyhow::ensure!(zip.len() <= crate::library::MAX_PACK_ENTRIES, "Too many archive entries");
-    let mut extracted_count = 0usize;
-    // Without a budget a zip bomb extracts until the disk fills up.
-    let mut expanded: u64 = 0;
+    // Files and folders this extraction created, so a refusal halfway through can
+    // put the destination back the way it found it instead of leaving a partial
+    // install that the next attempt trips over.
+    let mut written: Vec<PathBuf> = Vec::new();
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
 
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
-        let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            continue;
-        };
-        let out_path = dest_root.join(enclosed);
-        if entry.is_dir() {
-            std::fs::create_dir_all(&out_path)?;
-        } else {
-            if let Some(p) = out_path.parent() {
-                std::fs::create_dir_all(p)?;
+    let outcome = (|| -> Result<usize> {
+        let mut extracted_count = 0usize;
+        // Without a budget a zip bomb extracts until the disk fills up.
+        let mut expanded: u64 = 0;
+
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i)?;
+            let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            // Joining the destination is not enough: an entry that runs through a link
+            // already sitting in the destination would be written wherever that link
+            // points. Resolving each entry re-checks containment after the join.
+            let out_path = match paths.resolve_inside_profile_path(profile_id, &Path::new(dest_rel).join(&enclosed)) {
+                Ok(path) => path,
+                Err(error) => anyhow::bail!(
+                    "Archive entry {} would leave the profile: {error}",
+                    enclosed.display()
+                ),
+            };
+            if entry.is_dir() {
+                if !out_path.exists() {
+                    created_dirs.push(out_path.clone());
+                }
+                std::fs::create_dir_all(&out_path)?;
+            } else {
+                if let Some(p) = out_path.parent() {
+                    if !p.exists() {
+                        created_dirs.push(p.to_path_buf());
+                    }
+                    std::fs::create_dir_all(p)?;
+                }
+                let size = entry.size();
+                expanded = expanded.saturating_add(size);
+                anyhow::ensure!(expanded <= crate::library::MAX_EXPANDED_BYTES, "Archive expands beyond 8 GiB");
+                // `File::create` truncates whatever is already there, and what is
+                // there can be a link: a symlink writes to its target, and a hard
+                // link truncates a file whose other name is outside the profile.
+                // Dropping the entry first and then refusing to reuse an existing
+                // path keeps both from being written through.
+                match std::fs::symlink_metadata(&out_path) {
+                    Ok(metadata) if metadata.is_dir() => anyhow::bail!(
+                        "Archive entry {} would replace a folder",
+                        enclosed.display()
+                    ),
+                    Ok(_) => std::fs::remove_file(&out_path)?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&out_path)?;
+                written.push(out_path.clone());
+                anyhow::ensure!(
+                    std::io::copy(&mut entry.take(size + 1), &mut out)? == size,
+                    "Invalid archive entry size"
+                );
+                extracted_count += 1;
             }
-            let size = entry.size();
-            expanded = expanded.saturating_add(size);
-            anyhow::ensure!(expanded <= crate::library::MAX_EXPANDED_BYTES, "Archive expands beyond 8 GiB");
-            let mut out = std::fs::File::create(&out_path)?;
-            anyhow::ensure!(
-                std::io::copy(&mut entry.take(size + 1), &mut out)? == size,
-                "Invalid archive entry size"
-            );
-            extracted_count += 1;
+        }
+        Ok(extracted_count)
+    })();
+
+    match outcome {
+        Ok(count) => Ok(count),
+        Err(error) => {
+            for file in written.iter().rev() {
+                let _ = std::fs::remove_file(file);
+            }
+            for dir in created_dirs.iter().rev() {
+                let _ = std::fs::remove_dir(dir);
+            }
+            Err(error)
         }
     }
-    Ok(extracted_count)
 }
 
 pub fn rename_or_move_profile_entry(

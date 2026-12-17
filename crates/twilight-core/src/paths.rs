@@ -216,6 +216,15 @@ impl LauncherPaths {
     /// writers already create what they need — and a link that cannot be resolved
     /// is refused rather than guessed at.
     pub fn resolve_inside_profile(&self, profile_id: &str, rel: &str) -> Result<PathBuf> {
+        self.resolve_inside_profile_path(profile_id, Path::new(rel.trim_start_matches(['/', '\\'])))
+    }
+
+    /// The same containment, for a relative path that is already a `Path`.
+    ///
+    /// Archive entries arrive as paths, not as strings, and rebuilding a string to
+    /// re-parse it is where non-UTF-8 names get mangled. Callers that have a `Path`
+    /// pass it here and get the identical checks.
+    pub fn resolve_inside_profile_path(&self, profile_id: &str, rel: &Path) -> Result<PathBuf> {
         let root = self.profile_dir(profile_id)?;
         let joined = join_without_climbing(&root, rel)?;
 
@@ -247,7 +256,10 @@ impl LauncherPaths {
     /// move whatever it points at instead. Climbing with `..` is refused here too, so
     /// an entry path cannot name anything outside the profile.
     pub fn resolve_entry_inside_profile(&self, profile_id: &str, rel: &str) -> Result<PathBuf> {
-        join_without_climbing(&self.profile_dir(profile_id)?, rel)
+        join_without_climbing(
+            &self.profile_dir(profile_id)?,
+            Path::new(rel.trim_start_matches(['/', '\\'])),
+        )
     }
 
     // --- 4. Wardrobe & Auxiliary Tools (authlib-injector) ---
@@ -277,9 +289,9 @@ impl LauncherPaths {
 /// This is the lexical half of both resolvers: `..` may not go above `root`,
 /// whatever the filesystem would do with it, and an absolute path is not a relative
 /// path. Nothing here touches the filesystem.
-fn join_without_climbing(root: &Path, rel: &str) -> Result<PathBuf> {
+fn join_without_climbing(root: &Path, rel: &Path) -> Result<PathBuf> {
     let mut joined = root.to_path_buf();
-    for comp in Path::new(rel.trim_start_matches(['/', '\\'])).components() {
+    for comp in rel.components() {
         match comp {
             std::path::Component::Normal(name) => joined.push(name),
             std::path::Component::CurDir => {}

@@ -308,6 +308,128 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn extraction_does_not_write_through_a_link_in_the_destination() {
+        use std::io::Write as _;
+        use std::os::unix::fs::symlink;
+        use zip::write::SimpleFileOptions;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+
+        let archive = root.join("mods/pack.zip");
+        {
+            let file = std::fs::File::create(&archive).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("inner/evil.txt", SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"escaped").unwrap();
+            zip.finish().unwrap();
+        }
+
+        // The same archive into a clean destination is a normal extraction, and a
+        // destination written with a leading separator means the same folder.
+        let count = files::extract_archive_inside_profile(
+            &paths,
+            "prof-1",
+            "mods/pack.zip",
+            Some("/mods/ok"),
+        )
+        .expect("a destination the resolver accepts extracts");
+        assert_eq!(count, 1);
+        assert_eq!(std::fs::read(root.join("mods/ok/inner/evil.txt")).unwrap(), b"escaped");
+
+        // The archive itself is fine; the destination holds a link that points out.
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(root.join("mods/pack")).unwrap();
+        symlink(&outside, root.join("mods/pack/inner")).unwrap();
+
+        let extracted =
+            files::extract_archive_inside_profile(&paths, "prof-1", "mods/pack.zip", Some("mods/pack"));
+        let error = format!("{}", extracted.expect_err("the entry is refused, not written through the link"));
+        assert!(
+            error.contains("would leave the profile"),
+            "the refusal names containment rather than failing for another reason: {error}"
+        );
+        assert!(!outside.join("evil.txt").exists(), "nothing was written outside the profile");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_entry_takes_back_the_entries_extracted_before_it() {
+        use std::io::Write as _;
+        use std::os::unix::fs::symlink;
+        use zip::write::SimpleFileOptions;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+
+        let archive = root.join("mods/pack.zip");
+        {
+            let file = std::fs::File::create(&archive).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            // Written before the entry that is refused, so it is on disk when the
+            // refusal happens.
+            zip.start_file("good/first.txt", SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"first").unwrap();
+            zip.start_file("inner/evil.txt", SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"escaped").unwrap();
+            zip.finish().unwrap();
+        }
+
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(root.join("mods/pack")).unwrap();
+        symlink(&outside, root.join("mods/pack/inner")).unwrap();
+
+        assert!(files::extract_archive_inside_profile(&paths, "prof-1", "mods/pack.zip", Some("mods/pack"))
+            .is_err());
+        assert!(
+            !root.join("mods/pack/good/first.txt").exists(),
+            "a failed extraction leaves nothing behind to trip over on the retry"
+        );
+        assert!(!root.join("mods/pack/good").exists(), "nor the folder it made");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extraction_does_not_truncate_a_hard_link_out_of_the_profile() {
+        use std::io::Write as _;
+        use zip::write::SimpleFileOptions;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+
+        let archive = root.join("mods/pack.zip");
+        {
+            let file = std::fs::File::create(&archive).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("notes.txt", SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"from the archive").unwrap();
+            zip.finish().unwrap();
+        }
+
+        // A hard link has no target to canonicalize away: the same file is simply
+        // reachable under a second name. Truncating it through the inside name
+        // would rewrite the file outside.
+        let outside = temp.path().join("outside.txt");
+        std::fs::write(&outside, b"outside").unwrap();
+        std::fs::create_dir_all(root.join("mods/pack")).unwrap();
+        std::fs::hard_link(&outside, root.join("mods/pack/notes.txt")).unwrap();
+
+        files::extract_archive_inside_profile(&paths, "prof-1", "mods/pack.zip", Some("mods/pack"))
+            .unwrap();
+        assert_eq!(std::fs::read(&outside).unwrap(), b"outside", "the outside file is untouched");
+        assert_eq!(
+            std::fs::read(root.join("mods/pack/notes.txt")).unwrap(),
+            b"from the archive"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn deleting_a_link_removes_the_link_and_keeps_its_target() {
         use std::os::unix::fs::symlink;
         let temp = tempfile::tempdir().unwrap();
