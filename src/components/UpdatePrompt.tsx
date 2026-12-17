@@ -13,6 +13,9 @@ const stages = {
 };
 type Progress = { stage: keyof typeof stages; downloaded: number; total: number; speed: number };
 const results = {
+  // A Windows install no longer runs its setup, which removed the launcher and
+  // put it back. The downloaded file replaces the executable after it exits.
+  swap: "Update ready. Close Twilight and open it again to run the new version — you can keep working until then.",
   portable: "Update ready. Close all Twilight windows and wait for the replacement to finish before reopening.",
   appimage: "AppImage updated. Close and reopen Twilight to use the new version.",
   installed: "Update installed. Reopen Twilight to use the new version.",
@@ -100,7 +103,7 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
       const result = await invoke<Update | null>("check_update");
       if (id !== revision.current) return;
       if (result?.pending) {
-        setMessage("A portable update is pending. Close other Twilight windows to let it finish.");
+        setMessage("An update is ready and finishes once Twilight closes. Close any other Twilight window to let it finish.");
         if (!foreground) timer.current = window.setTimeout(() => void check(false, false), 3000);
         return;
       }

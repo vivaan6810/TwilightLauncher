@@ -1,4 +1,12 @@
 {
+  "1.7.0": {
+    "added": [],
+    "changed": [
+      "Updating an installed Windows build replaces the launcher in place when it closes, instead of running a setup that removes the old installation first. You can keep working until you close it.",
+      "An update that cannot be staged now says so before downloading anything, and an MSI keeps its own installer because Windows Installer would repair a swapped file back to the old version."
+    ],
+    "removed": []
+  },
   "1.6.9": {
     "added": [
       "The command palette announces what is highlighted: a screen reader follows the arrow keys instead of reading a pile of buttons."

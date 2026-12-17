@@ -2,6 +2,20 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.0
+
+### A Windows update no longer reinstalls the launcher
+
+Updating an installed Windows build ran the `.exe` setup the release ships. That setup removes the old installation and puts a new one in its place: for as long as it runs there is no launcher, no shortcut and no uninstall entry, and it takes over the window you were using. The launcher is one executable, so it does not need any of that.
+
+- **The update now replaces the executable after it exits**, exactly as the AppImage has always done: the download is verified, staged beside the executable, and a helper waits for the process to end, re-checks the SHA-256 of the staged file, and swaps it in. Nothing runs while you work. The dialog says so instead of closing the launcher: *"Update ready. Close Twilight and open it again to run the new version — you can keep working until then."*
+- **It picks the portable executable from the release** for that swap — the same binary the installed build already contains — and only falls back to the setup when a release predates that asset.
+- **If the folder cannot be written to, it says so** and does not half-install anything. Before downloading, the folder is probed; a copy installed somewhere an ordinary account cannot write keeps using the setup it has always used.
+- **An MSI keeps its installer**, deliberately. Windows Installer tracks the files it installed and repairs a modified one back to the old version, which would turn a swap into an update loop.
+- A failed replacement is remembered, as before: the next launch says the previous update failed rather than pretending nothing happened. The pending marker and lock are now named for what they are — `replacement.lock`, `replacement-failed` — because they are no longer only about portable copies.
+
+Tests cover the asset preference (`a_windows_install_prefers_replacing_its_own_executable`), the fallback to a setup-only release, and that nothing usable published is "no update" rather than an error.
+
 ## 1.6.9
 
 Every bug this scan could find and verify, in one release — including the command palette work that had been planned for 1.7.0.
