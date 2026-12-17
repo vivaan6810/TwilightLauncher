@@ -66,3 +66,23 @@ export function bitmapSide(visible: number) {
   while (side > 1 && visible * side ** 2 > 64 * TILE ** 2) side /= 2;
   return side;
 }
+
+// Keep one lookup in flight and replace pending work as the pointer moves.
+export function latestOnly() {
+  let busy = false;
+  let pending: (() => Promise<void>) | undefined;
+  return async (job: () => Promise<void>) => {
+    pending = job;
+    if (busy) return;
+    busy = true;
+    try {
+      while (pending) {
+        const run = pending;
+        pending = undefined;
+        await run();
+      }
+    } finally {
+      busy = false;
+    }
+  };
+}

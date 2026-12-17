@@ -5,7 +5,7 @@ import ts from "typescript";
 // Use the same TypeScript dependency as the app, including on Node 20 in CI.
 const source = readFileSync(new URL("../src/lib/mapTiles.ts", import.meta.url), "utf8");
 const js = ts.transpile(source, { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.ESNext });
-const { tileKeyAt, plan, worldFromScreen, screenFromWorld, zoomAt, scales, bitmapSide } = await import(
+const { latestOnly, tileKeyAt, plan, worldFromScreen, screenFromWorld, zoomAt, scales, bitmapSide } = await import(
   "data:text/javascript;base64," + Buffer.from(js).toString("base64")
 );
 
@@ -27,3 +27,17 @@ for (const scale of scales) {
   assert.equal(new Set(tiles.map((t) => t.key)).size, tiles.length);
   assert.ok(count * bitmapSide(count) ** 2 * 4 <= 64 * 1024 ** 2);
 }
+
+const lookup = latestOnly();
+const issued = [];
+let release;
+const first = lookup(async () => {
+  issued.push(1);
+  await new Promise(resolve => { release = resolve; });
+});
+await lookup(async () => { issued.push(2); });
+await lookup(async () => { issued.push(3); });
+assert.deepEqual(issued, [1]);
+release();
+await first;
+assert.deepEqual(issued, [1, 3]);

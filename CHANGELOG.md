@@ -7,9 +7,9 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 ### Explore Java worlds in the desktop launcher
 
 - Right-click a world in a profile’s Worlds tab or press Shift+F10 to open a map. The menu also offers Reveal folder, Back up to Saves and Delete. Deletion still requires confirmation.
-- Conic renders saved terrain at block resolution in 512 × 512 tiles. The map prioritizes the visible area, supports cancellation and retry, and leaves save files untouched. While Minecraft runs, the map shows saved data.
+- Conic renders saved terrain at block resolution in 512 × 512 tiles. The map prioritizes the visible area, supports cancellation and retry, and leaves save files untouched. Close Minecraft before opening the map so the launcher can read the world safely.
 - Drag to pan, zoom at the pointer, jump to X/Z coordinates or press Home to return to spawn. Hover for surface height, biome, block and water depth where recorded. Twilight remembers the camera per world and dimension.
-- Change water and shading settings or save a PNG of the visible area. Legacy layouts expose only the Overworld. ZIP backups and Rust Edition worlds are outside this release.
+- Change water and shading settings or save a PNG of the visible area. Generated Nether, End and named dimensions are available alongside the Overworld. ZIP backups and Rust Edition worlds are outside this release.
 
 ## 1.7.0
 

@@ -464,7 +464,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           {screen === "map" && mapTarget ? (
             <Suspense fallback={<p role="status">Loading map…</p>}>
               <WorldMapView {...mapTarget} running={!!phases[mapTarget.profileId]}
-                settings={state.settings} saveOptions={map_options => handleSaveSettings({ ...state.settings, map_options })}
+                settings={state.settings} saveOptions={map_options => handleSaveSettings({ ...state.settings, map_options }, true)}
                 back={() => {
                   setSelectedProfileId(mapTarget.profileId);
                   returnWorld.current = mapTarget.world;

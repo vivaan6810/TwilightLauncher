@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { LauncherBridge as api, type MapColumn, type MapOptions } from "../lib/bridge";
 import {
+  latestOnly,
   plan,
   bitmapSide,
   restore,
@@ -32,6 +33,7 @@ const pane = "rounded-xl bg-[#17191b]/95 text-xs text-white shadow-lg";
 const clamp = (n: number) => Math.max(-30e6, Math.min(30e6, n));
 const label = (s?: string | null) => s?.replace(/^minecraft:/, "").replaceAll("_", " ");
 export function MapCanvas({ requestId, name, storageKey, spawn, options, controls, unknown }: Props) {
+  const generation = useRef(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const actions = useRef<{ zoom: (step: number) => void; cancel: () => void; retry: () => void } | null>(null);
   const [scale, setScale] = useState(1);
@@ -56,7 +58,7 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
     let stopped = false,
       cancelled = false,
       first = true,
-      epoch = 0,
+      epoch = ++generation.current,
       frame = 0,
       hoverTimer = 0,
       speakTimer = 0,
@@ -75,6 +77,13 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
     const paint = () => {
       if (!frame && !stopped) frame = requestAnimationFrame(draw);
     };
+    function invalidate() {
+      const through = epoch;
+      epoch = ++generation.current;
+      active.clear();
+      void api.mapCancel(requestId, through).catch(() => {});
+    }
+    const scheduleColumn = latestOnly();
     function hover() {
       const p = pointer && worldFromScreen(camera, pointer);
       const x = Math.floor(p?.x ?? 0),
@@ -96,7 +105,8 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
       let text = base;
       speakTimer = window.setTimeout(() => setAnnouncement(text), 400);
       if (!ready) return;
-      hoverTimer = window.setTimeout(async () => {
+      hoverTimer = window.setTimeout(() => void scheduleColumn(async () => {
+        if (stopped || hoverKey !== key) return;
         try {
           const info = columns.has(key) ? columns.get(key) : await api.mapColumn(requestId, x, z);
           if (stopped || hoverKey !== key) return;
@@ -115,7 +125,7 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
         } catch {
           /* Coordinates still work for unreadable chunks. */
         }
-      }, 80);
+      }), 80);
     }
     function draw() {
       frame = 0;
@@ -163,7 +173,7 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
       active.add(t.key);
       const stale = () => stopped || run !== epoch || !wanted.has(t.key);
       try {
-        const bytes = await api.mapTile(requestId, t.x, t.z, options, (names) => {
+        const bytes = await api.mapTile(requestId, run, t.x, t.z, options, (names) => {
           if (!stale()) unknown(names);
         });
         if (stale()) return;
@@ -191,7 +201,7 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
           paint();
         }
       } finally {
-        active.delete(t.key);
+        if (run === epoch) active.delete(t.key);
         if (!stopped) pump();
       }
     }
@@ -228,7 +238,7 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
       const visible = all.filter((t) => t.visible).length;
       const nextSize = bitmapSide(visible);
       if (nextSize < bitmapSize || (nextSize > bitmapSize && camera.scale * TILE > bitmapSize)) {
-        epoch++;
+        invalidate();
         bitmapSize = nextSize;
         for (const img of images.values()) img.close();
         images.clear();
@@ -368,7 +378,7 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
       zoom,
       cancel() {
         cancelled = true;
-        epoch++;
+        invalidate();
         setPaused(true);
         pump();
       },
@@ -401,13 +411,14 @@ export function MapCanvas({ requestId, name, storageKey, spawn, options, control
         const blob = await new Promise<Blob>((resolve, reject) =>
           temp.toBlob((b) => (b ? resolve(b) : reject(Error("PNG export failed."))), "image/png"),
         );
-        return api.mapExport(await blob.arrayBuffer());
+        return api.mapExport(new Uint8Array(await blob.arrayBuffer()));
       },
     };
     if (!el.closest("section")?.contains(document.activeElement)) el.focus();
     return () => {
       remember();
       stopped = true;
+      invalidate();
       observer.disconnect();
       cancelAnimationFrame(frame);
       clearTimeout(progressTimer);

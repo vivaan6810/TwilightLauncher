@@ -65,11 +65,12 @@ export default function WorldMapView({ profileId, world, running, settings, save
     function cancel() {
       void api.mapCancel(id).catch(() => {});
     }
-    setError("");
+    setError(running ? "Close Minecraft to open the map." : "");
     setSession(undefined);
     setUnknown([]);
     setPanel(null);
     setNotice("");
+    if (running) return;
     api
       .mapOpen(profileId, world, dimension, id)
       .then((value) => {
@@ -91,7 +92,7 @@ export default function WorldMapView({ profileId, world, running, settings, save
       alive = false;
       cancel();
     };
-  }, [profileId, world, dimension, key, desktop]);
+  }, [profileId, world, dimension, key, desktop, running]);
   useEffect(() => {
     function escape(e: KeyboardEvent) {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="dialog"],dialog[open]'))
@@ -219,9 +220,11 @@ export default function WorldMapView({ profileId, world, running, settings, save
                         checked={options[k]}
                         onChange={() => {
                           const next = { ...options, [k]: !options[k] };
-                          setOptions(next);
                           setSaving(true);
-                          void saveOptions(next).finally(() => setSaving(false));
+                          void saveOptions(next)
+                            .then(() => setOptions(next))
+                            .catch(() => setNotice("Could not save map settings. Your previous settings are still active."))
+                            .finally(() => setSaving(false));
                         }}
                       />
                     </label>
@@ -274,11 +277,6 @@ export default function WorldMapView({ profileId, world, running, settings, save
       {info && !info.supported && (
         <p className="bg-surface px-4 pb-2 text-xs text-amber-300">
           This data version is unverified. New blocks may appear white.
-        </p>
-      )}
-      {running && (
-        <p className="bg-surface px-4 pb-2 text-xs text-muted">
-          Open in Minecraft — the map shows the last saved state.
         </p>
       )}
       {notice && (
