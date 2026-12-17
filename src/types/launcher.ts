@@ -35,6 +35,7 @@ export interface LauncherSettings {
   auto_fullscreen: boolean;
   restore_on_game_close: boolean;
   theme: MonotoneTheme;
+  map_options?: { water: boolean; shading: boolean; altitude_shading: boolean };
   weather_particles?: boolean;
   weather_ground?: boolean;
   weather_robot?: boolean;

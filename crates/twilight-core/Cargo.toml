@@ -31,3 +31,5 @@ futures-util.workspace = true
 walkdir.workspace = true
 tempfile = "3.12"
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+# Pin the upstream per-column and dimension APIs absent in registry 0.2.1.
+conic-worldmap = { git = "https://github.com/conic-apps/conic-worldmap", rev = "c17b04fc265314236cbec25269c6a30c67c6cec5" }

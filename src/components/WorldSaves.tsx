@@ -1,3 +1,4 @@
+import { MapContextMenu } from "./MapContextMenu";
 import { activity, notify } from "../lib/notifications";
 import { useEffect, useRef, useState } from "react";
 import type { Profile } from "../types/launcher";
@@ -8,7 +9,11 @@ import { RepoIcon } from "./RepoIcon";
 
 const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
 
-export function ProfileWorlds({ profile, running, openSaves }: { profile: Profile; running: boolean; openSaves: () => void }) {
+export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorld }: { openMap: (world: string) => void; returnWorld: React.MutableRefObject<string | null>; profile: Profile; running: boolean; openSaves: () => void }) {
+  const [menu, setMenu] = useState<{ x: number; y: number; keyboard: boolean; row: HTMLElement; world: ProfileWorld } | null>(null);
+  function confirmDelete(name: string) {
+    setPending(name); setBackup(true); setMessage(""); setError("");
+  }
   const [worlds, setWorlds] = useState<ProfileWorld[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,6 +75,13 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
   }
 
   return <section className="space-y-4 rounded-2xl border border-border bg-surface p-4">
+    {menu && <MapContextMenu {...menu} preview={!isTauriDesktop()} close={() => { setMenu(null); menu.row.focus(); }}
+      items={[
+        { label: "Open map", disabled: !isTauriDesktop(), action: () => openMap(menu.world.name) },
+        { label: "Reveal folder", disabled: !isTauriDesktop(), action: () => void LauncherBridge.revealWorld(profile.id, menu.world.name).catch(e => setError(String(e))) },
+        { label: "Back up to Saves", disabled: locked || !!pending, action: () => void save([menu.world]) },
+        { label: "Delete…", disabled: locked || !!pending, action: () => confirmDelete(menu.world.name) },
+      ]} />}
     <header className="flex flex-wrap items-center gap-2">
       <div className="mr-auto">
         <h2 className="font-semibold">Worlds{ready && <span className="ml-2 text-sm text-muted">{worlds.length}</span>}</h2>
@@ -89,7 +101,21 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
     {ready && !worlds.length && <p className="py-6 text-center text-sm text-muted">No worlds yet. Create one in Minecraft or restore a copy from Saves.</p>}
     <div className="divide-y divide-border">
       {worlds.map(world => {
-        return <article key={world.name} className="py-3">
+        return <article key={world.name} className="py-3 focus-visible:ring-1 focus-visible:ring-accent"
+          tabIndex={profile.horizon ? undefined : 0} aria-haspopup={profile.horizon ? undefined : "menu"}
+          aria-keyshortcuts={profile.horizon ? undefined : "Shift+F10"} aria-expanded={menu?.world.name === world.name}
+          ref={node => { if (node && returnWorld.current === world.name) { node.focus(); returnWorld.current = null; } }}
+          onContextMenu={event => {
+            if (profile.horizon || pending) return;
+            event.preventDefault();
+            setMenu({ world, keyboard: false, row: event.currentTarget, x: event.clientX, y: event.clientY });
+          }}
+          onKeyDown={event => {
+            if (profile.horizon || pending || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
+            event.preventDefault();
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({ world, keyboard: true, row: event.currentTarget, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+          }}>
         <div className="flex flex-wrap items-center gap-3">
           {world.icon ? <img className="size-12 shrink-0 rounded-lg object-cover" src={world.icon} alt="" />
             : <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-elevated text-muted"><RepoIcon name="world" className="size-6" /></span>}
@@ -103,7 +129,7 @@ export function ProfileWorlds({ profile, running, openSaves }: { profile: Profil
               <RepoIcon name="save" className="size-4" />Save
             </button>
             <button className={button + " inline-flex items-center gap-2 text-red-400 hover:bg-red-500/10"} aria-label={"Delete " + world.name}
-              disabled={locked || !!pending} onClick={() => { setPending(world.name); setBackup(true); setMessage(""); setError(""); }}>
+              disabled={locked || !!pending} onClick={() => confirmDelete(world.name)}>
               <RepoIcon name="trash" className="size-4" />Delete
             </button>
           </div>

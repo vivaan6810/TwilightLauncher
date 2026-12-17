@@ -616,3 +616,20 @@
   0%, 81% { clip-path: inset(0 -10vw 0 -10vw); }
   96%, 100% { clip-path: inset(0 -10vw 0 110vw); }
 }
+
+/* Keep pointer feedback local to map controls. Keyboard navigation is immediate. */
+@media (prefers-reduced-motion: no-preference) {
+  .map-popover[data-keyboard="false"] {
+    animation: map-reveal 150ms cubic-bezier(.23, 1, .32, 1);
+  }
+  :is(.map-popover, .world-map) button {
+    transition: transform 120ms cubic-bezier(.23, 1, .32, 1);
+  }
+  :is(.map-popover, .world-map) button:active:not(:focus-visible, :disabled, [aria-disabled="true"]) {
+    transform: scale(.97);
+  }
+}
+@keyframes map-reveal {
+  from { opacity: 0; transform: scale(.96); }
+  to { opacity: 1; transform: scale(1); }
+}
