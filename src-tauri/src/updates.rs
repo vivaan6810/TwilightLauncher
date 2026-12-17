@@ -104,9 +104,22 @@ fn candidates(package: Package, swappable: bool) -> Vec<Package> {
     }
 }
 
+/// The SHA-256 a download is verified against, when the release provides one.
+fn digest(asset: &Asset) -> Option<&str> {
+    asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn pick(assets: &[Asset], kinds: &[Package], arch: &str) -> Result<Option<(Package, Asset)>, String> {
     for kind in kinds {
-        let mut matching = assets.iter().filter(|a| matches_asset(&a.name, *kind, arch));
+        // An asset without a digest cannot be installed, so it must not win the
+        // choice: it would hide the fallback that could have finished the update.
+        let mut matching = assets
+            .iter()
+            .filter(|a| matches_asset(&a.name, *kind, arch) && digest(*a).is_some());
         match (matching.next(), matching.next()) {
             (Some(asset), None) => return Ok(Some((*kind, asset.clone()))),
             (Some(_), Some(_)) => return Err("Ambiguous update package.".into()),
@@ -305,7 +318,9 @@ struct Found {
     changelog: String,
 }
 
-async fn latest(http: &Client) -> Result<Option<Found>, String> {
+/// The data root is needed because a failed replacement is remembered per version,
+/// and a retry must not choose the same path again.
+async fn latest(http: &Client, root: &Path) -> Result<Option<Found>, String> {
     let Some(package) = installed() else {
         return Ok(None);
     };
@@ -325,7 +340,14 @@ async fn latest(http: &Client) -> Result<Option<Found>, String> {
     {
         return Ok(None);
     }
-    let kinds = candidates(package, replaceable_exe().is_some());
+    // A replacement that already failed for this version falls back to the setup,
+    // rather than failing the same way a second time.
+    let failed_before = root
+        .join("updates")
+        .join(version.to_string())
+        .join("replacement-failed")
+        .is_file();
+    let kinds = candidates(package, replaceable_exe().is_some() && !failed_before);
     let Some((kind, asset)) = pick(&release.assets, &kinds, std::env::consts::ARCH)? else {
         return Ok(None);
     };
@@ -356,7 +378,7 @@ pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<Available
     if installed().is_some_and(replaces_itself) && replacement_pending(&replacement_lock(&ctx.paths.root)) {
         return Ok(Some(AvailableUpdate { package: String::new(), version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
     }
-    Ok(latest(&ctx.http).await?.map(|found| {
+    Ok(latest(&ctx.http, &ctx.paths.root).await?.map(|found| {
         let version = found.version.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
         let previous_failure = found.swap && dir.join("replacement-failed").is_file();
@@ -448,18 +470,14 @@ pub async fn install_update(
         .try_lock()
         .map_err(|_| "An update is already running.")?;
     let _lifecycle = ctx.activity_guard()?;
-    let found = latest(&ctx.http).await?.ok_or("Update unavailable.")?;
+    let found = latest(&ctx.http, &ctx.paths.root).await?.ok_or("Update unavailable.")?;
     if found.version.to_string() != version {
         return Err("The release changed. Check for updates again.".into());
     }
     let kind = found.package;
     let swap = found.swap;
     let asset = &found.asset;
-    let expected = asset
-        .digest
-        .as_deref()
-        .and_then(|s| s.strip_prefix("sha256:"))
-        .ok_or("GitHub did not provide a SHA-256 digest.")?;
+    let expected = digest(asset).ok_or("GitHub did not provide a SHA-256 digest.")?;
     if !asset
         .name
         .bytes()
@@ -687,12 +705,13 @@ mod tests {
 
     #[test]
     fn a_release_without_a_portable_build_still_updates_through_its_setup() {
+        let digest = format!("sha256:{}", "a".repeat(64));
         let asset = |name: &str| Asset {
             name: name.to_string(),
             browser_download_url: format!(
                 "https://github.com/vivaan6810/TwilightLauncher/releases/download/v9.0.0/{name}"
             ),
-            digest: None,
+            digest: Some(digest.clone()),
             size: 1,
         };
         let both = [
@@ -715,6 +734,37 @@ mod tests {
 
         // Nothing usable published is not an error, it is no update.
         assert!(pick(&setup_only, &candidates(Package::Image, true), "x86_64")
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn an_asset_without_a_digest_cannot_hide_the_usable_one() {
+        let exe = |name: &str, digest: Option<&str>| Asset {
+            name: name.to_string(),
+            browser_download_url: format!(
+                "https://github.com/vivaan6810/TwilightLauncher/releases/download/v9.0.0/{name}"
+            ),
+            digest: digest.map(str::to_string),
+            size: 1,
+        };
+        // GitHub has been known to omit an asset's digest. Choosing the portable
+        // build anyway would fail after the download, with a setup right beside it
+        // that could have installed the update.
+        let setup_digest = format!("sha256:{}", "b".repeat(64));
+        let assets = [
+            exe("TwilightLauncher-portable-x64.exe", None),
+            exe("TwilightLauncher_9.0.0_x64-setup.exe", Some(setup_digest.as_str())),
+        ];
+        let (kind, picked) = pick(&assets, &candidates(Package::Nsis, true), "x86_64")
+            .unwrap()
+            .expect("the setup is still usable");
+        assert_eq!(kind, Package::Nsis);
+        assert_eq!(picked.name, "TwilightLauncher_9.0.0_x64-setup.exe");
+
+        // A digest that is not a SHA-256 of the right shape is not a digest.
+        let assets = [exe("TwilightLauncher-portable-x64.exe", Some("sha256:abc"))];
+        assert!(pick(&assets, &candidates(Package::Nsis, true), "x86_64")
             .unwrap()
             .is_none());
     }

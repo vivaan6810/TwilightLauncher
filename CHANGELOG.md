@@ -12,9 +12,13 @@ Updating an installed Windows build ran the `.exe` setup the release ships. That
 - **It picks the portable executable from the release** for that swap — the same binary the installed build already contains — and only falls back to the setup when a release predates that asset.
 - **If the folder cannot be written to, it says so** and does not half-install anything. Before downloading, the folder is probed; a copy installed somewhere an ordinary account cannot write keeps using the setup it has always used.
 - **An MSI keeps its installer**, deliberately. Windows Installer tracks the files it installed and repairs a modified one back to the old version, which would turn a swap into an update loop.
-- A failed replacement is remembered, as before: the next launch says the previous update failed rather than pretending nothing happened. The pending marker and lock are now named for what they are — `replacement.lock`, `replacement-failed` — because they are no longer only about portable copies.
+- **A failed replacement is remembered, and the next attempt takes the other road.** The marker is written before the swap and deleted only when it succeeds, so a version that already failed to swap falls back to its setup instead of failing the same way twice — and the next launch says the previous update failed rather than pretending nothing happened. The pending marker and lock are now named for what they are — `replacement.lock`, `replacement-failed` — because they are no longer only about portable copies.
+- **The helper waits for every window, not just the one that started it.** Any Twilight from the same installation holds the executable open, and the old helper watched only the process that spawned it: a second window left open — or the user reopening the launcher as the dialog asked — made the replacement fail after thirty seconds of retries. It now waits for all of them, up to ten minutes, and only then starts retrying the swap. A failed attempt also deletes the binary it staged, so retries no longer pile up full copies under the launcher's data directory.
+- **An asset GitHub forgot to digest cannot win the choice.** Selection now only considers assets that carry a SHA-256, so a digest-less portable build no longer shadows a perfectly installable setup beside it.
 
-Tests cover the asset preference (`a_windows_install_prefers_replacing_its_own_executable`), the fallback to a setup-only release, and that nothing usable published is "no update" rather than an error.
+Tests cover the asset preference (`a_windows_install_prefers_replacing_its_own_executable`), the fallback to a setup-only release, that nothing usable published is "no update" rather than an error, and that an asset without a usable digest cannot hide one that has it (`an_asset_without_a_digest_cannot_hide_the_usable_one`).
+
+Known and accepted: because only the executable is replaced, Apps & Features keeps showing the version the last setup installed. That number is metadata the installer wrote; the launcher itself reports the version it is running.
 
 ## 1.6.9
 
