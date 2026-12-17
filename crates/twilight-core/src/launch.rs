@@ -10,7 +10,6 @@ use crate::models::{Account, AccountType, LauncherSettings, Profile};
 use crate::modrinth::sync_global_datapacks_to_worlds;
 use crate::mojang::prepare_shared_vanilla_engine;
 use crate::paths::LauncherPaths;
-use crate::session_broker::spawn_token_vault_broker;
 use crate::yggdrasil_local::{ensure_authlib_injector_jar, spawn_local_yggdrasil_skin_server};
 
 pub async fn launch_destination<F, L>(
@@ -138,7 +137,7 @@ where
         .collect::<Vec<_>>()
         .join(cp_sep);
 
-    // 7. Build JVM Arguments + Authlib-Injector / Token Vault
+    // 7. Build JVM arguments and offline texture overrides
     let mut jvm_args: Vec<String> = Vec::new();
     jvm_args.push(format!("-Xmx{}M", profile.allocated_ram_mb));
     // A profile below 512 MB (a modpack default, or an edited state file) made
@@ -147,12 +146,6 @@ where
     jvm_args.extend(settings.global_jvm_args.clone());
     jvm_args.extend(profile.custom_jvm_args.clone());
 
-    let mut effective_access_token = account
-        .access_token
-        .clone()
-        .unwrap_or_else(|| "0".to_string());
-
-    let mut session_broker = None;
     if account.account_type == AccountType::Offline {
         if account.skin_sha256.is_some()
             || account.custom_cape_sha256.is_some()
@@ -169,12 +162,6 @@ where
                 ygg_url
             ));
         }
-        effective_access_token = "0".to_string();
-    } else if let Some(real_token) = &account.access_token {
-        let vaulted = spawn_token_vault_broker(client.clone(), real_token.clone()).await?;
-        jvm_args.push(vaulted.jvm_session_host_arg.clone());
-        effective_access_token.clone_from(&vaulted.placeholder_token);
-        session_broker = Some(vaulted);
     }
 
     // The Linux toggles are resolved once. What this machine offers decides what is
@@ -191,8 +178,8 @@ where
     };
     jvm_args.extend(gaming.jvm_args.iter().cloned());
 
-    jvm_args.push("-cp".to_string());
-    jvm_args.push(classpath_str);
+    let session = minecraft_session(&account.account_type, account.access_token.as_deref())?;
+    let _bootstrap = prepare_entry_point(&mut jvm_args, classpath_str, session.is_some())?;
     jvm_args.push(main_class);
 
     // 8. Game Arguments
@@ -209,8 +196,6 @@ where
         vanilla_detail.asset_index.id,
         "--uuid".to_string(),
         account.uuid.clone(),
-        "--accessToken".to_string(),
-        effective_access_token,
         "--userType".to_string(),
         if account.account_type == AccountType::Microsoft {
             "msa".to_string()
@@ -219,6 +204,9 @@ where
         },
     ];
 
+    if session.is_none() {
+        game_args.extend(["--accessToken".into(), "0".into()]);
+    }
     if let Some(world) = world {
         game_args.push(format!("--quickPlaySingleplayer={world}"));
     }
@@ -246,6 +234,9 @@ where
     let mut cmd = Command::new(&program);
     #[cfg(unix)]
     cmd.process_group(0);
+    if session.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
+    }
     cmd.args(&final_args)
         .current_dir(&profile_dir)
         .stdout(std::process::Stdio::piped())
@@ -268,9 +259,68 @@ where
     on_progress("Launching Minecraft...".to_string(), 1.0);
     let destination = world.map(|name| ("world", name))
         .or_else(|| server.map(|address| ("server", address)));
-    let result = track_game(paths, &profile.id, &mut child, stop, destination, false, &on_log_line).await;
-    drop(session_broker);
+    let Some(token) = session else {
+        return track_game(paths, &profile.id, &mut child, stop, destination, false, &on_log_line).await;
+    };
+    // Drain both output pipes while Java starts, even if a wrapper delays reading stdin.
+    let input = child.stdin.take().context("Missing Minecraft session pipe")?;
+    let filtered = |line: String| on_log_line(redact_session(line, token));
+    let (sent, result) = tokio::join!(
+        send_session(input, token),
+        track_game(paths, &profile.id, &mut child, stop, destination, false, &filtered),
+    );
+    sent.context("Could not deliver the Minecraft session")?;
     result
+}
+
+fn minecraft_session<'a>(kind: &AccountType, token: Option<&'a str>) -> Result<Option<&'a str>> {
+    if *kind == AccountType::Offline {
+        return Ok(None);
+    }
+    let token = token.filter(|s| !s.is_empty() && *s != "0" && !s.starts_with("TWILIGHT_VAULTED_")
+        && s.bytes().all(|b| b.is_ascii_graphic()))
+        .context("Missing or invalid Minecraft session. Sign in again.")?;
+    Ok(Some(token))
+}
+
+fn prepare_entry_point(args: &mut Vec<String>, cp: String, online: bool) -> Result<Option<tempfile::TempDir>> {
+    args.push("-cp".into());
+    if !online {
+        args.push(cp);
+        return Ok(None);
+    }
+    // Only public bytecode goes on disk. The loader's main class follows ours.
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("twilight-session-");
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let dir = builder.tempdir()?;
+    std::fs::write(dir.path().join("TwilightSession.class"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/TwilightSession.class")))?;
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    args.push(format!("{}{sep}{cp}", dir.path().display()));
+    args.push("TwilightSession".into());
+    Ok(Some(dir))
+}
+
+async fn send_session(mut input: tokio::process::ChildStdin, token: &str) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    input.write_all(token.as_bytes()).await?;
+    input.write_all(b"\n").await
+}
+
+fn redact_session(line: String, token: &str) -> String {
+    // Long lines arrive in bounded chunks. Suppress fragments at a split token.
+    const EDGE: usize = 16;
+    if line.len() >= EDGE && (line.get(..EDGE).is_some_and(|s| token.contains(s))
+        || line.get(line.len() - EDGE..).is_some_and(|s| token.contains(s))) {
+        return "<REDACTED>".into();
+    }
+    if line.contains(token) {
+        line.replace(token, "<REDACTED>")
+    } else {
+        line
+    }
 }
 
 pub(crate) async fn track_game(
@@ -695,6 +745,59 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn offline_entry_point_does_not_use_a_stored_session() -> Result<()> {
+        assert_eq!(minecraft_session(&AccountType::Offline, Some("ignored"))?, None);
+        let mut args = Vec::new();
+        assert!(prepare_entry_point(&mut args, "vanilla".into(), false)?.is_none());
+        assert_eq!(args, ["-cp", "vanilla"]);
+        Ok(())
+    }
+
+    #[test]
+    fn online_launch_requires_a_session() {
+        for token in [None, Some(""), Some("0"), Some("TWILIGHT_VAULTED_old"), Some("broken\ntoken")] {
+            assert!(minecraft_session(&AccountType::Microsoft, token).is_err());
+        }
+    }
+
+    #[test]
+    fn session_is_hidden_across_output_chunks() {
+        let token = "a.fake.session.token.with.more.than.thirty.two.bytes";
+        assert_eq!(redact_session(format!("prefix {}", &token[..24]), token), "<REDACTED>");
+        assert_eq!(redact_session(format!("{} suffix", &token[24..]), token), "<REDACTED>");
+        assert_eq!(redact_session("normal output".into(), token), "normal output");
+    }
+
+    #[tokio::test]
+    async fn minecraft_receives_the_session_without_exposing_it_in_java_arguments() -> Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let source = fixture.path().join("TestLoader.java");
+        std::fs::write(&source, r#"
+            public class TestLoader {
+                public static void main(String[] args) {
+                    if (!java.util.Arrays.equals(args, new String[]{
+                        "--username", "Test Player", "--accessToken", "fake.game.session"
+                    })) throw new AssertionError("Wrong game arguments");
+                    if (System.getProperty("sun.java.command").contains(args[3]))
+                        throw new AssertionError("Session in process arguments");
+                    System.out.print(args[3]);
+                }
+            }"#)?;
+        assert!(Command::new("java").args(["-m", "jdk.compiler/com.sun.tools.javac.Main", "-proc:none"])
+            .arg(source).status().await?.success());
+        let token = minecraft_session(&AccountType::Microsoft, Some("fake.game.session"))?.unwrap();
+        let mut args = Vec::new();
+        let _dir = prepare_entry_point(&mut args, fixture.path().display().to_string(), true)?;
+        let mut child = Command::new("java").args(args).args(["TestLoader", "--username", "Test Player"])
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn()?;
+        send_session(child.stdin.take().unwrap(), token).await?;
+        let output = child.wait_with_output().await?;
+        assert!(output.status.success());
+        assert_eq!(redact_session(String::from_utf8(output.stdout)?, token), "<REDACTED>");
+        Ok(())
+    }
 
     #[test]
     fn a_save_touched_before_the_session_is_not_attributed() -> Result<()> {

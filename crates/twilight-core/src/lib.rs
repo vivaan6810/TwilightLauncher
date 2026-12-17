@@ -12,7 +12,6 @@ pub mod modrinth;
 pub mod mojang;
 pub mod paths;
 pub mod recent;
-mod session_broker;
 pub mod snapshots;
 pub mod update_download;
 pub mod worldmap;

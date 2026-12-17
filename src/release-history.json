@@ -1,4 +1,11 @@
 {
+  "1.7.2": {
+    "added": [],
+    "changed": [
+      "Fixed a sign-in issue that prevented Minecraft Java Edition from loading Realms and player account settings after Microsoft sign-in."
+    ],
+    "removed": []
+  },
   "1.7.1": {
     "added": [
       "Right-click a Java world in Profiles → Worlds and choose Open map. You can also focus the world and press Shift+F10.",
