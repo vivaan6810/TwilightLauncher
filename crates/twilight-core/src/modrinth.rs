@@ -258,8 +258,7 @@ fn recommends_only_newer_pack_archives_on_the_installed_channel() {
 
 /// Installs a Mod, Resource Pack, Shader Pack, or Data Pack into the target profile.
 /// - Mods recursively resolve `required` Modrinth dependencies into `<profile>/mods/`.
-/// - Data Packs support both `SpecificWorlds` and `AllWorlds` (staging in `datapacks_global/`
-///   even if the profile currently has 0 worlds created!).
+/// - Only AllWorlds packs are staged in datapacks_global for future worlds.
 pub async fn install_content_into_profile(
     client: &reqwest::Client,
     paths: &LauncherPaths,
@@ -380,7 +379,15 @@ pub async fn install_content_into_profile(
                         "Choose at least one world for this data pack"
                     );
                 }
-                let staging_file = profile_dir.join("datapacks_global").join(&safe_filename);
+                // A rejected per-world install must not leave the pack enabled globally.
+                let staging = match &target {
+                    DatapackInstallTarget::SpecificWorlds(_) => Some(tempfile::tempdir_in(&profile_dir)?),
+                    DatapackInstallTarget::AllWorlds => None,
+                };
+                let staging_file = match &staging {
+                    Some(dir) => dir.path().join(&safe_filename),
+                    None => profile_dir.join("datapacks_global").join(&safe_filename),
+                };
                 download_verified_batch(
                     client,
                     vec![DownloadTask {
@@ -396,20 +403,18 @@ pub async fn install_content_into_profile(
 
                 match target {
                     DatapackInstallTarget::AllWorlds => {
-                        sync_global_datapacks_to_worlds(&profile_dir, &paths.saves_dir(&profile.id)?)?;
+                        sync_global_datapacks_to_worlds(&profile_dir, &paths.checked_saves_dir(&profile.id)?)?;
                     }
                     DatapackInstallTarget::SpecificWorlds(worlds) => {
-                        let saves = paths.saves_dir(&profile.id)?;
                         for world in worlds {
-                            let safe_world = std::path::Path::new(&world)
-                                .file_name()
-                                .context("Invalid world folder name")?;
-                            let world_dp = saves.join(safe_world).join("datapacks");
-                            std::fs::create_dir_all(&world_dp)?;
-                            std::fs::copy(&staging_file, world_dp.join(&safe_filename))?;
+                            let dir = crate::snapshots::world_path(paths, &profile.id, &world)?.join("datapacks");
+                            if !crate::paths::plain_directory(&dir)? {
+                                std::fs::create_dir(&dir)?;
+                            }
+                            let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+                            std::io::copy(&mut std::fs::File::open(&staging_file)?, &mut temp)?;
+                            temp.persist(dir.join(&safe_filename))?;
                         }
-                        // Remove from global staging if it was strictly per-world
-                        let _ = std::fs::remove_file(&staging_file);
                     }
                 }
                 installed_files.push(safe_filename);
@@ -447,19 +452,20 @@ pub fn sync_global_datapacks_to_worlds(profile_dir: &Path, saves_dir: &Path) -> 
 
     for world_entry in std::fs::read_dir(&saves_dir)?.flatten() {
         let world_path = world_entry.path();
-        if world_entry.file_type()?.is_dir() {
+        if crate::paths::is_plain_dir(&world_entry.metadata()?) {
             let dp_dir = world_path.join("datapacks");
-            if dp_dir.is_symlink() { continue; }
+            if crate::paths::plain_directory(&dp_dir).is_err() { continue; }
             std::fs::create_dir_all(&dp_dir)?;
-            // Belt and braces: `create_dir_all` and `copy` follow links, so a
-            // world folder could otherwise push the pack outside itself.
+            // Verify the directory is still inside the world after creation.
             let world_real = world_path.canonicalize()?;
             if !dp_dir.canonicalize()?.starts_with(&world_real) { continue; }
             for pack in &staged {
                 if let Some(name) = pack.file_name() {
                     let target = dp_dir.join(name);
                     if !target.try_exists()? && !dp_dir.join(format!("{}.disabled", name.to_string_lossy())).try_exists()? {
-                        std::fs::copy(pack, target)?;
+                        let mut temp = tempfile::NamedTempFile::new_in(&dp_dir)?;
+                        std::io::copy(&mut std::fs::File::open(pack)?, &mut temp)?;
+                        temp.persist_noclobber(target)?;
                     }
                 }
             }

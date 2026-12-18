@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.7
+
+- Resolve Java and Horizon saves against the verified profile directory before comparing paths. Windows extended path prefixes no longer trigger a false linked-folder warning.
+- Use the same path checks for backups, restores, world deletion and profile transfers. Windows CI now covers ordinary saves, nested Horizon worlds and directory junctions.
+
 ## 1.7.6
 
 - Read total physical memory for the profile RAM slider with GlobalMemoryStatusEx on Windows. This removes a PowerShell process each time the profile workspace opens.
