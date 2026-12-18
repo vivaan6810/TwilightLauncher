@@ -83,7 +83,7 @@ pub struct AppContext {
     pub state: Mutex<LauncherStateSnapshot>,
     renewal: tokio::sync::Mutex<()>,
     updating: tokio::sync::Mutex<()>,
-    /// Launches and update operations hold a read guard; uninstall takes exclusive access.
+    /// Uninstall and updates that close Twilight require exclusive access.
     lifecycle: tokio::sync::RwLock<()>,
     uninstalling: AtomicBool,
     microsoft: Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
@@ -110,7 +110,7 @@ impl AppContext {
         if self.uninstalling.load(Ordering::Acquire) {
             return Err("Uninstall is in progress.".into());
         }
-        let guard = self.lifecycle.try_read().map_err(|_| "Uninstall is in progress.")?;
+        let guard = self.lifecycle.try_read().map_err(|_| "A launcher update or uninstall is in progress.")?;
         if self.uninstalling.load(Ordering::Acquire) {
             return Err("Uninstall is in progress.".into());
         }
@@ -940,6 +940,7 @@ pub fn run() {
             take_state_recovery,
             play_history,
             updates::check_update,
+            updates::download_windows_updater,
             updates::install_update,
             updates::cancel_update,
             updates::can_restore_appimage,

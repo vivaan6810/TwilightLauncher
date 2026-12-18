@@ -143,6 +143,7 @@ jobs:
           node tests/map_tiles.mjs
           run_check tests/palette_smoke.py
           run_check tests/weather_smoke.py
+          run_check tests/update_smoke.py
 
       - name: Test Linux updater locking and digest checks
         if: matrix.platform == 'ubuntu-22.04'
@@ -166,11 +167,19 @@ jobs:
           cp target/release/bundle/rpm/*.rpm release-staging/
           ls -lh release-staging/
 
+      - name: Test and build native Windows updater
+        if: matrix.platform == 'windows-latest'
+        run: |
+          cargo test --locked -p twilight-updater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release -p twilight-updater
+
       - name: Stage Windows portable .exe, NSIS & MSI bundles
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-staging | Out-Null
+          Copy-Item "target/release/twilight-updater.exe" "release-staging/TwilightUpdater.exe" -ErrorAction Stop
           Copy-Item "target/release/twilight-launcher.exe" "release-staging/TwilightLauncher-portable-x64.exe" -Force
           Copy-Item "target/release/bundle/nsis/*.exe" "release-staging/" -Force
           Copy-Item "target/release/bundle/msi/*.msi" "release-staging/" -Force

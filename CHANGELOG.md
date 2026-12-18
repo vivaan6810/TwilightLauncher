@@ -2,6 +2,12 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.5
+
+- Windows portable and NSIS installations use a separate native TwilightUpdater.exe. Twilight checks its release digest before launch. The helper verifies the matching portable executable before Twilight exits.
+- The updater backs up the executable, replaces it in place and relaunches Twilight. A launch failure or exit within five seconds triggers rollback. Only the executable is restored.
+- GitHub releases now include the standalone updater. The fallback prompt offers Download Updater, Retry and Later. MSI and Linux keep their package-specific update paths.
+
 ## 1.7.4
 
 ### Profile folders

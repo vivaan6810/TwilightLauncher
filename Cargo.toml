@@ -2,11 +2,12 @@
 resolver = "2"
 members = [
   "crates/twilight-core",
+  "crates/twilight-updater",
   "src-tauri",
 ]
 
 [workspace.package]
-version = "1.7.4"
+version = "1.7.5"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["vivo6810"]

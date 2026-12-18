@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(serde::Serialize, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Progress {
-    pub stage: &'static str,
+    pub stage: String,
     pub downloaded: u64,
     pub total: u64,
     pub speed: f64,
@@ -18,7 +18,7 @@ pub struct Progress {
 impl Progress {
     pub fn stage(stage: &'static str, downloaded: u64, total: u64) -> Self {
         Self {
-            stage,
+            stage: stage.into(),
             downloaded,
             total,
             speed: 0.0,
@@ -84,7 +84,7 @@ pub async fn download(
         if elapsed >= Duration::from_millis(300) || downloaded == total {
             let speed = meter.sample(downloaded, elapsed);
             report(Progress {
-                stage: "downloading",
+                stage: "downloading".into(),
                 downloaded,
                 total,
                 speed,
