@@ -32,7 +32,24 @@ mod tests {
 
     #[test]
     fn reads_physical_memory() {
-        assert!(physical_memory_mb().is_some_and(|mb| mb > 0));
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetPerformanceInfo, PERFORMANCE_INFORMATION,
+        };
+
+        // Check the byte-based RAM probe against Windows' physical page count.
+        let mut info = PERFORMANCE_INFORMATION::default();
+        let size = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+        // SAFETY: info is writable and size matches the supplied structure.
+        let ok = unsafe { GetPerformanceInfo(&mut info, size) };
+        assert_ne!(
+            ok,
+            0,
+            "GetPerformanceInfo failed: {}",
+            std::io::Error::last_os_error()
+        );
+        let expected_mib = (info.PhysicalTotal as u64 * info.PageSize as u64) >> 20;
+        assert!(expected_mib > 0);
+        assert_eq!(physical_memory_mb(), Some(expected_mib));
     }
 
     #[tokio::test]

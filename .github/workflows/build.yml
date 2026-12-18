@@ -89,9 +89,13 @@ jobs:
             patchelf \
             rpm
 
-      - name: Test profile folders, memory detection and console handling on Windows
+      - name: Test profile folders on Windows
         if: matrix.platform == 'windows-latest'
-        run: cargo test --locked -p twilight-core --lib -- folders::tests platform::tests
+        run: cargo test --locked -p twilight-core --lib folders::tests
+
+      - name: Test memory detection and console handling on Windows
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --locked -p twilight-core --lib platform::tests
 
       - name: Run twilight-core unit tests
         if: matrix.platform == 'ubuntu-22.04'
