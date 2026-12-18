@@ -37,6 +37,10 @@ conic-worldmap = { git = "https://github.com/conic-apps/conic-worldmap", rev = "
 [target.'cfg(windows)'.dependencies]
 # Expose a mixed-layout dimension to Conic without copying regions or requiring developer mode.
 junction = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_ProcessStatus"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }

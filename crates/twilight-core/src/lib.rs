@@ -12,6 +12,7 @@ pub mod models;
 pub mod modrinth;
 pub mod mojang;
 pub mod paths;
+pub mod platform;
 pub mod recent;
 pub mod snapshots;
 pub mod update_download;

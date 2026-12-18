@@ -229,7 +229,7 @@ fn schedule_windows_uninstall(package: Package, delete_data: bool, data: &Path) 
         }
         _ => return Err("This Windows installation type is not supported by the uninstaller.".into()),
     }
-    let mut command = Command::new("powershell.exe");
+    let mut command = twilight_core::platform::background_command("powershell.exe");
     command.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"])
         .arg(lines.join("\n"));
     launch_detached(command)

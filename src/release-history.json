@@ -1,4 +1,12 @@
 {
+  "1.7.6": {
+    "added": [],
+    "changed": [
+      "Opening a profile on Windows now reads system memory directly without starting PowerShell.",
+      "Java and Rust Edition helper processes run without extra console windows. Game windows and live logs remain available."
+    ],
+    "removed": []
+  },
   "1.7.5": {
     "added": ["TwilightUpdater.exe is available on GitHub for manual Windows updates."],
     "changed": [
