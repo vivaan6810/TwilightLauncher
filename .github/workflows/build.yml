@@ -97,6 +97,13 @@ jobs:
         if: matrix.platform == 'windows-latest'
         run: cargo test --locked -p twilight-core --lib platform::tests
 
+      - name: Test Windows world backups, junctions and profile transfers
+        if: matrix.platform == 'windows-latest'
+        run: |
+          cargo test --locked -p twilight-core --lib snapshots::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p twilight-core --lib library::instance_tool_tests::switching_
+
       - name: Run twilight-core unit tests
         if: matrix.platform == 'ubuntu-22.04'
         # Rust has no local toolchain on every machine that opens this pull

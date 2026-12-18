@@ -1,4 +1,11 @@
 {
+  "1.7.7": {
+    "added": [],
+    "changed": [
+      "Fixed the Windows Worlds tab incorrectly reporting ordinary saves folders as linked. World listing, backups, restores and profile transfers now recognize Windows paths correctly."
+    ],
+    "removed": []
+  },
   "1.7.6": {
     "added": [],
     "changed": [

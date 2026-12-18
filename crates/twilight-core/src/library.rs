@@ -194,20 +194,14 @@ pub fn sync_options(paths: &LauncherPaths, source: &str, target: &str) -> Result
 }
 
 pub fn transfer_worlds(paths: &LauncherPaths, source: &Profile, target: &Profile) -> Result<()> {
-    // The instance folders must still be real folders inside `instances/`.
-    checked_root(paths, &source.id)?;
-    checked_root(paths, &target.id)?;
-    // Rust Edition keeps its worlds in Horizon's instance folder, so resolve the
-    // saves folders instead of assuming `<profile>/saves`: a version switch used
-    // to copy no worlds at all for a Rust Edition profile.
-    let worlds = paths.saves_dir(&source.id)?;
-    ensure!(worlds.is_dir(), "This profile has no worlds folder to transfer");
-    ensure!(worlds.canonicalize()? == worlds, "Linked saves directory");
-    let destination = paths.saves_dir(&target.id)?;
-    if !destination.exists() {
-        fs::create_dir_all(&destination)?;
+    let worlds = paths.checked_saves_dir(&source.id)?;
+    // A new profile can lack saves. Only create a plain folder under its
+    // verified root, then apply the same checks to both transfer endpoints.
+    let target_root = checked_root(paths, &target.id)?;
+    if !paths.saves_dir(&target.id)?.try_exists()? {
+        fs::create_dir(target_root.join("saves"))?;
     }
-    ensure!(destination.canonicalize()? == destination, "Linked saves directory");
+    let destination = paths.checked_saves_dir(&target.id)?;
     for entry in fs::read_dir(worlds)? {
         let entry = entry?;
         ensure!(!entry.file_type()?.is_symlink(), "Linked world folder");

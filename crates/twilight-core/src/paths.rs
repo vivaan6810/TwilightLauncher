@@ -188,6 +188,26 @@ impl LauncherPaths {
         Ok(plain)
     }
 
+    /// Resolve the selected Java or Horizon saves directory against a verified
+    /// profile. Both sides must use the same Windows verbatim path prefix.
+    pub(crate) fn checked_saves_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        let home = self.profile_dir(profile_id)?;
+        let mut expected = self.checked_profile_dir(profile_id)?;
+        let saves = self.saves_dir(profile_id)?;
+        for component in saves.strip_prefix(&home)?.components() {
+            expected.push(component);
+            anyhow::ensure!(
+                expected.symlink_metadata()?.is_dir(),
+                "Linked saves folders are unsupported"
+            );
+        }
+        anyhow::ensure!(
+            saves.canonicalize()? == expected,
+            "Linked saves folders are unsupported"
+        );
+        Ok(expected)
+    }
+
     pub fn ensure_profile_layout(&self, profile_id: &str) -> Result<PathBuf> {
         let base = self.profile_dir(profile_id)?;
         for sub in [

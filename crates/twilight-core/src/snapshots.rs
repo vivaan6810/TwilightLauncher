@@ -23,25 +23,10 @@ pub fn directory(paths: &LauncherPaths) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn world_dir(paths: &LauncherPaths, profile: &str) -> Result<PathBuf> {
-    ensure!(
-        !profile.is_empty()
-            && profile
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-        "Invalid profile"
-    );
-    let saves = paths.saves_dir(profile)?;
-    ensure!(
-        saves.canonicalize()? == saves,
-        "Linked saves folders are unsupported"
-    );
-    Ok(saves)
-}
-
 fn world_path(paths: &LauncherPaths, profile_id: &str, world: &str) -> Result<PathBuf> {
     ensure!(
         !world.contains(['/', '\\'])
+            && !(cfg!(windows) && world.contains(':'))
             && Path::new(world).components().count() == 1
             && matches!(
                 Path::new(world).components().next(),
@@ -49,9 +34,9 @@ fn world_path(paths: &LauncherPaths, profile_id: &str, world: &str) -> Result<Pa
             ),
         "Invalid world name"
     );
-    let source = world_dir(paths, profile_id)?.join(world);
+    let source = paths.checked_saves_dir(profile_id)?.join(world);
     ensure!(
-        source.is_dir() && source.canonicalize()? == source,
+        source.symlink_metadata()?.is_dir() && source.canonicalize()? == source,
         "World folder unavailable"
     );
     Ok(source)
@@ -98,7 +83,7 @@ pub fn worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<ProfileWorl
         return Ok(vec![]);
     }
     let mut worlds = Vec::new();
-    for entry in fs::read_dir(world_dir(paths, profile_id)?)? {
+    for entry in fs::read_dir(paths.checked_saves_dir(profile_id)?)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
             continue;
@@ -318,7 +303,7 @@ pub fn restore(paths: &LauncherPaths, profile: &str, id: Uuid) -> Result<String>
     let mut zip = ZipArchive::new(File::open(directory(paths)?.join(format!("{id}.zip")))?)?;
     let info: WorldSave = serde_json::from_slice(zip.comment())?;
     ensure!(info.id == id, "Snapshot ID mismatch");
-    let worlds = world_dir(paths, profile)?;
+    let worlds = paths.checked_saves_dir(profile)?;
     // Stage beside the saves folder, never inside it: a half-extracted copy
     // sitting in `saves/` with a `level.dat` would otherwise be listed as a
     // world by anything scanning the folder mid-restore.
@@ -412,6 +397,22 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_world_accepts_a_noncanonical_launcher_root() -> Result<()> {
+        // Exercise the raw vs canonical mismatch on every OS, including Linux.
+        let tmp = tempfile::tempdir_in(".")?;
+        let paths = LauncherPaths::from_root(PathBuf::from(tmp.path().file_name().unwrap()))?;
+        let world = paths.ensure_profile_layout("demo")?.join("saves/Survival 湖");
+        fs::create_dir(&world)?;
+        fs::write(world.join("level.dat"), b"original")?;
+        assert_ne!(world, world.canonicalize()?);
+        assert_eq!(worlds(&paths, "demo")?[0].name, "Survival 湖");
+        let backup = save(&paths, "demo", "Demo", "Survival 湖")?;
+        let restored = restore(&paths, "demo", backup.id)?;
+        assert_eq!(fs::read(paths.saves_dir("demo")?.join(restored).join("level.dat"))?, b"original");
+        Ok(())
+    }
+
+    #[test]
     fn profile_worlds_delete_and_restore_are_isolated() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let paths = LauncherPaths::from_root(tmp.path().to_owned())?;
@@ -493,7 +494,46 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
+    fn link_directory(target: &Path, link: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        junction::create(target, link)
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn linked_saves_and_nested_horizon_parents_are_refused() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().to_owned())?;
+        let external = tempfile::tempdir()?;
+        let world = external.path().join("saves/Outside");
+        fs::create_dir_all(&world)?;
+        fs::write(world.join("level.dat"), b"original")?;
+
+        let java = paths.ensure_profile_layout("java")?;
+        fs::remove_dir(java.join("saves"))?;
+        link_directory(&external.path().join("saves"), &java.join("saves"))?;
+        let rust = paths.ensure_profile_layout("rust")?;
+        fs::create_dir(rust.join("instances"))?;
+        link_directory(external.path(), &rust.join("instances/horizon"))?;
+
+        let local = paths.ensure_profile_layout("local")?.join("saves/Local");
+        fs::create_dir(&local)?;
+        fs::write(local.join("level.dat"), b"local")?;
+        let backup = save(&paths, "local", "Demo", "Local")?;
+        for id in ["java", "rust"] {
+            assert!(restore(&paths, id, backup.id).is_err());
+            assert!(worlds(&paths, id).is_err());
+            assert!(save(&paths, id, "Demo", "Outside").is_err());
+            assert!(delete_world(&paths, id, "Demo", "Outside", false).is_err());
+        }
+        assert_eq!(fs::read(world.join("level.dat"))?, b"original");
+        Ok(())
+    }
+
+    #[cfg(any(unix, windows))]
     #[test]
     fn linked_world_is_never_a_delete_target() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -501,7 +541,7 @@ mod tests {
         let saves = paths.ensure_profile_layout("demo")?.join("saves");
         let external = tempfile::tempdir()?;
         fs::write(external.path().join("level.dat"), b"other")?;
-        std::os::unix::fs::symlink(external.path(), saves.join("linked"))?;
+        link_directory(external.path(), &saves.join("linked"))?;
         assert!(worlds(&paths, "demo")?.is_empty());
         assert!(delete_world(&paths, "demo", "Demo", "linked", false).is_err());
         assert!(external.path().join("level.dat").exists());
