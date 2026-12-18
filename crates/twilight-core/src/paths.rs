@@ -3,6 +3,12 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Default)]
+pub(crate) struct FolderIndex {
+    pub names: std::collections::HashMap<String, String>,
+    pub blocked: std::collections::HashSet<String>,
+}
+
 /// Enforces TwilightLauncher's strict storage isolation architecture:
 ///
 /// 1. `shared/` — ONLY 100% engine-common read-only files identical across ALL mod loaders:
@@ -21,7 +27,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct LauncherPaths {
     pub root: PathBuf,
-    pub(crate) folders: std::sync::Arc<std::sync::RwLock<std::collections::HashMap<String, String>>>,
+    pub(crate) folders: std::sync::Arc<std::sync::RwLock<FolderIndex>>,
 }
 
 impl LauncherPaths {
@@ -31,6 +37,8 @@ impl LauncherPaths {
         Self::from_root(proj.data_dir().to_path_buf())
     }
 
+    /// Replaces the old `LauncherPaths { root }` literal. Load state once before
+    /// resolving profile paths, then clone this handle to share folder mappings.
     pub fn from_root(root: PathBuf) -> Result<Self> {
         let paths = Self { root, folders: Default::default() };
         paths.ensure_base_dirs()?;
@@ -132,11 +140,12 @@ impl LauncherPaths {
             "Invalid profile ID"
         );
         let folders = self.folders.read().map_err(|_| anyhow::anyhow!("Profile folders unavailable"))?;
-        if let Some(folder) = folders.get(profile_id) {
+        anyhow::ensure!(!folders.blocked.contains(&profile_id.to_lowercase()), "Profile folder recovery pending. Restart Twilight to retry.");
+        if let Some(folder) = folders.names.get(profile_id) {
             return Ok(self.instances_dir().join(folder));
         }
         // An ID supplied to a file command must never alias another profile by name.
-        anyhow::ensure!(!folders.values().any(|s| s.eq_ignore_ascii_case(profile_id)), "Invalid profile ID");
+        anyhow::ensure!(!folders.names.values().any(|s| s.eq_ignore_ascii_case(profile_id)), "Invalid profile ID");
         Ok(self.instances_dir().join(profile_id))
     }
 

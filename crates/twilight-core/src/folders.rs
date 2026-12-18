@@ -116,8 +116,25 @@ impl LauncherPaths {
         Ok(expected)
     }
 
-    fn journal(&self) -> PathBuf {
-        self.root.join("pending-profile-move.json")
+    /// Hold this guard from before loading state until the launcher exits.
+    pub fn lock_data_dir(&self) -> Result<Option<fs::File>> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.root.join("launcher.lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(err)) => Err(err.into()),
+        }
+    }
+
+    // Called only after profile_dir validates the ID. Separate journals let
+    // other profiles move while one locked directory waits for a retry.
+    fn journal(&self, id: &str) -> PathBuf {
+        self.root.join(format!("pending-profile-move-{id}.json"))
     }
 
     pub(crate) fn initialize_folders(&self, state: &mut LauncherStateSnapshot) -> Result<()> {
@@ -136,35 +153,65 @@ impl LauncherPaths {
         }
         // A crash between the directory rename and atomic state replacement leaves
         // the old state authoritative. A committed rename needs no rollback.
-        let journal = self.journal();
-        if journal.try_exists()? {
+        let mut blocked = HashSet::new();
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name != "pending-profile-move.json"
+                && !(name.starts_with("pending-profile-move-") && name.ends_with(".json"))
+            {
+                continue;
+            }
+            let journal = entry.path();
             let pending: Move = serde_json::from_slice(&fs::read(&journal)?)?;
             ensure!(
                 valid_folder(&pending.from) && valid_folder(&pending.to),
                 "Invalid pending profile move"
             );
-            let from = self.instances_dir().join(&pending.from);
-            let to = self.instances_dir().join(&pending.to);
-            let entries = fs::read_dir(self.instances_dir())?
-                .map(|entry| Ok(entry?.file_name()))
-                .collect::<std::io::Result<HashSet<_>>>()?;
-            if known.get(&pending.id) == Some(&pending.from)
-                && !entries.contains(std::ffi::OsStr::new(&pending.from))
-                && entries.contains(std::ffi::OsStr::new(&pending.to))
-            {
-                ensure!(
-                    pending.from.to_lowercase() == pending.to.to_lowercase()
-                        || !used.contains(&pending.to.to_lowercase()),
-                    "Profile destination in use"
-                );
-                move_dir(&to, &from)?;
+            // A new import or creation has no committed row yet. Restore its
+            // staging ID so the data remains recoverable after a failed save.
+            let uncommitted = match known.get(&pending.id) {
+                Some(folder) => folder == &pending.from,
+                None => pending.from == pending.id && !used.contains(&pending.from.to_lowercase()),
+            };
+            if uncommitted {
+                let entries = fs::read_dir(self.instances_dir())?
+                    .map(|entry| Ok(entry?.file_name()))
+                    .collect::<std::io::Result<HashSet<_>>>()?;
+                if entries.contains(std::ffi::OsStr::new(&pending.to)) {
+                    let from = self.instances_dir().join(&pending.from);
+                    let to = self.instances_dir().join(&pending.to);
+                    let rollback = if entries.contains(std::ffi::OsStr::new(&pending.from))
+                        || (pending.from.to_lowercase() != pending.to.to_lowercase()
+                            && used.contains(&pending.to.to_lowercase()))
+                    {
+                        Err(anyhow::anyhow!("Profile destination in use"))
+                    } else {
+                        move_dir(&to, &from)
+                    };
+                    if let Err(err) = rollback {
+                        eprintln!("Could not recover profile {}: {err:#}", pending.id);
+                        blocked.extend(
+                            [pending.id, pending.from, pending.to].map(|s| s.to_lowercase()),
+                        );
+                        continue;
+                    }
+                }
             }
-            fs::remove_file(journal)?;
+            if let Err(err) = fs::remove_file(journal) {
+                eprintln!("Could not clear recovery record for {}: {err}", pending.id);
+                blocked.insert(pending.id.to_lowercase());
+            }
         }
         *self
             .folders
             .write()
-            .map_err(|_| anyhow::anyhow!("Profile folders unavailable"))? = known;
+            .map_err(|_| anyhow::anyhow!("Profile folders unavailable"))? =
+            crate::paths::FolderIndex {
+                names: known,
+                blocked,
+            };
         for i in 0..state.profiles.len() {
             if state.profiles[i].folder.is_none() {
                 // A locked legacy folder remains accessible by ID. Retry on next startup.
@@ -214,6 +261,13 @@ impl LauncherPaths {
         } else {
             None
         };
+        // Zero random bytes creates the ID directory itself, before canonicalization.
+        if let Some(dir) = &staging {
+            ensure!(
+                dir.path().file_name() == source.file_name(),
+                "Unexpected staging directory"
+            );
+        }
         self.checked_profile_dir(&id)?;
         if !imported {
             self.ensure_profile_layout(&id)?;
@@ -221,7 +275,16 @@ impl LauncherPaths {
         if unchanged {
             save_state(self, &next)?;
         } else {
-            self.assign_folder(&mut next, i)?;
+            if let Err(err) = self.assign_folder(&mut next, i) {
+                // A failed rollback may mean another entry now occupies the ID.
+                // Never let TempDir delete that entry.
+                if self.profile_dir(&id).is_err() {
+                    if let Some(dir) = staging {
+                        let _ = dir.keep();
+                    }
+                }
+                return Err(err);
+            }
         }
         if let Some(dir) = staging {
             let _ = dir.keep();
@@ -251,17 +314,18 @@ impl LauncherPaths {
                 }
             }
         }
+        let mut folders = self
+            .folders
+            .write()
+            .map_err(|_| anyhow::anyhow!("Profile folders unavailable"))?;
+        taken.extend(folders.blocked.iter().cloned());
         let mut to = base.clone();
         let mut n = 2;
         while taken.contains(&to.to_lowercase()) {
             to = format!("{base} ({n})");
             n += 1;
         }
-        let mut folders = self
-            .folders
-            .write()
-            .map_err(|_| anyhow::anyhow!("Profile folders unavailable"))?;
-        let journal = self.journal();
+        let journal = self.journal(&id);
         let src = self.instances_dir().join(&from);
         let dest = self.instances_dir().join(&to);
         if from != to {
@@ -286,7 +350,9 @@ impl LauncherPaths {
             state.profiles[i].folder = previous;
             if from != to {
                 if let Err(rollback) = move_dir(&dest, &src) {
-                    folders.insert(id, to);
+                    folders
+                        .blocked
+                        .extend([id, from, to].map(|s| s.to_lowercase()));
                     anyhow::bail!("Saving failed ({err}). Could not undo folder move ({rollback}). Restart Twilight.");
                 }
                 let _ = fs::remove_file(journal);
@@ -296,13 +362,13 @@ impl LauncherPaths {
         if from != to {
             let _ = fs::remove_file(journal);
         }
-        folders.insert(id, to);
+        folders.names.insert(id, to);
         Ok(())
     }
 
     pub fn forget_folder(&self, id: &str) {
         if let Ok(mut folders) = self.folders.write() {
-            folders.remove(id);
+            folders.names.remove(id);
         }
     }
 }
@@ -324,6 +390,78 @@ mod tests {
         let paths = LauncherPaths::from_root(root.path().canonicalize()?)?;
         let state = load_or_init_state(&paths)?;
         Ok((root, paths, state))
+    }
+
+    #[test]
+    fn data_lock_excludes_second_launcher_until_exit() -> Result<()> {
+        let (_tmp, paths, _) = fixture()?;
+        let other = LauncherPaths::from_root(paths.root.clone())?;
+        let guard = paths.lock_data_dir()?.unwrap();
+        assert!(other.lock_data_dir()?.is_none());
+        drop(guard);
+        assert!(other.lock_data_dir()?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_profile_creates_only_the_named_layout() -> Result<()> {
+        let (_tmp, paths, mut state) = fixture()?;
+        for (id, name) in [("one", "Survival"), ("two", "two")] {
+            assert!(!paths.instances_dir().join(id).exists());
+            paths.save_profile(&mut state, profile(id, name), false)?;
+            assert!(paths.instances_dir().join(name).join("mods").is_dir());
+            assert_eq!(
+                fs::read_dir(paths.instances_dir())?.count(),
+                state.profiles.len()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn uncommitted_import_restores_staging_data() -> Result<()> {
+        let (_tmp, paths, _) = fixture()?;
+        let dest = paths.instances_dir().join("Pack");
+        fs::create_dir(&dest)?;
+        fs::write(dest.join("keep"), "world")?;
+        let pending = Move {
+            id: "new".into(),
+            from: "new".into(),
+            to: "Pack".into(),
+        };
+        fs::write(paths.journal("new"), serde_json::to_vec(&pending)?)?;
+        assert!(load_or_init_state(&paths)?.profiles.is_empty());
+        assert_eq!(fs::read(paths.instances_dir().join("new/keep"))?, b"world");
+        assert!(!paths.journal("new").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_recovery_is_isolated_and_retried() -> Result<()> {
+        let (_tmp, paths, mut state) = fixture()?;
+        paths.save_profile(&mut state, profile("one", "Original"), false)?;
+        let original = paths.profile_dir("one")?;
+        let dest = paths.instances_dir().join("Moved");
+        fs::write(original.join("keep"), "world")?;
+        fs::rename(&original, &dest)?;
+        let pending = Move {
+            id: "one".into(),
+            from: "Original".into(),
+            to: "Moved".into(),
+        };
+        fs::write(paths.journal("one"), serde_json::to_vec(&pending)?)?;
+        fs::write(&original, "occupied")?;
+        let mut state = load_or_init_state(&paths)?;
+        assert!(paths.journal("one").exists());
+        assert!(paths.ensure_profile_layout("one").is_err());
+        assert_eq!(fs::read(&original)?, b"occupied");
+        paths.save_profile(&mut state, profile("two", "Other"), false)?;
+        fs::remove_file(&original)?;
+        load_or_init_state(&paths)?;
+        assert_eq!(fs::read(paths.profile_dir("one")?.join("keep"))?, b"world");
+        assert!(paths.profile_dir("two")?.join("logs").is_dir());
+        assert!(!paths.journal("one").exists());
+        Ok(())
     }
 
     #[test]
@@ -441,7 +579,7 @@ mod tests {
         assert_eq!(paths.profile_dir("one")?, original);
         assert_eq!(state.profiles[0].name, "Original");
         assert_eq!(fs::read(original.join("keep"))?, b"ok");
-        assert!(!paths.journal().exists());
+        assert!(!paths.journal("one").exists());
         Ok(())
     }
 
@@ -455,7 +593,7 @@ mod tests {
             to: "Changed".into(),
         };
         let journal = serde_json::to_vec(&pending)?;
-        fs::write(paths.journal(), &journal)?;
+        fs::write(paths.journal("one"), &journal)?;
         fs::rename(
             paths.profile_dir("one")?,
             paths.instances_dir().join("Changed"),
@@ -463,10 +601,10 @@ mod tests {
         let mut state = load_or_init_state(&paths)?;
         assert!(paths.profile_dir("one")?.is_dir());
         paths.save_profile(&mut state, profile("one", "Changed"), false)?;
-        fs::write(paths.journal(), &journal)?;
+        fs::write(paths.journal("one"), &journal)?;
         load_or_init_state(&paths)?;
         assert!(paths.instances_dir().join("Changed").is_dir());
-        assert!(!paths.journal().exists());
+        assert!(!paths.journal("one").exists());
         Ok(())
     }
 

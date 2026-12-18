@@ -8,11 +8,14 @@ pub(crate) fn register(ctx: &AppContext, mut profile: Profile) -> Result<Profile
     if profile.settings_source.as_ref().is_some_and(|id| !state.profiles.iter().any(|p| &p.id == id)) {
         profile.settings_source = None;
     }
-    let stage = ctx.paths.profile_dir(&profile.id).map_err(|e| e.to_string())?;
+    let id = profile.id.clone();
     library::validate_settings_source(&profile, &state.profiles)
         .and_then(|_| ctx.paths.save_profile(&mut state, profile, true))
         .map_err(|error| {
-            let _ = std::fs::remove_dir_all(stage);
+            // A blocked rollback no longer owns the old staging path.
+            if let Ok(stage) = ctx.paths.checked_profile_dir(&id) {
+                let _ = std::fs::remove_dir_all(stage);
+            }
             format!("{error:#}")
         })
 }

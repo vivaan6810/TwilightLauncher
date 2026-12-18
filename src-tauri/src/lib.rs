@@ -241,8 +241,11 @@ fn open_world_saves_folder(ctx: State<'_, AppContext>, profile_id: Option<String
 
 #[tauri::command]
 fn open_profile_logs_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
-    let profile = snapshot_profile(&ctx, &profile_id)?;
-    let dir = ctx.paths.profile_dir(&profile.id).map_err(|e| e.to_string())?.join("logs");
+    // Renames and deletion require the same state guard. Keep logs available
+    // while the running game holds the exclusive profile reservation.
+    let state = ctx.state.lock().map_err(|e| e.to_string())?;
+    if !state.profiles.iter().any(|p| p.id == profile_id) { return Err("Profile not found".into()); }
+    let dir = ctx.paths.checked_profile_dir(&profile_id).map_err(|e| e.to_string())?.join("logs");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
@@ -856,6 +859,10 @@ async fn launch_profile_cmd(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
+    let Some(_data_lock) = paths.lock_data_dir().expect("Failed locking TwilightLauncher data") else {
+        eprintln!("TwilightLauncher is already using this data directory.");
+        return;
+    };
     let (initial_state, recovered_state) = twilight_core::load_or_init_state_reporting(&paths)
         .expect("Failed loading TwilightLauncher state");
     // A state file that cannot be read is replaced with defaults, which looks exactly
