@@ -23,7 +23,7 @@ pub fn directory(paths: &LauncherPaths) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn world_path(paths: &LauncherPaths, profile_id: &str, world: &str) -> Result<PathBuf> {
+pub(crate) fn world_path(paths: &LauncherPaths, profile_id: &str, world: &str) -> Result<PathBuf> {
     ensure!(
         !world.contains(['/', '\\'])
             && !(cfg!(windows) && world.contains(':'))
@@ -36,7 +36,7 @@ fn world_path(paths: &LauncherPaths, profile_id: &str, world: &str) -> Result<Pa
     );
     let source = paths.checked_saves_dir(profile_id)?.join(world);
     ensure!(
-        source.symlink_metadata()?.is_dir() && source.canonicalize()? == source,
+        crate::paths::plain_directory(&source)? && crate::paths::same_path(&source.canonicalize()?, &source),
         "World folder unavailable"
     );
     Ok(source)
@@ -79,13 +79,13 @@ fn world_icon(dir: &Path) -> Option<String> {
 }
 
 pub fn worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<ProfileWorld>> {
-    if !paths.saves_dir(profile_id)?.try_exists()? {
+    let Some(saves) = paths.existing_saves_dir(profile_id)? else {
         return Ok(vec![]);
-    }
+    };
     let mut worlds = Vec::new();
-    for entry in fs::read_dir(paths.checked_saves_dir(profile_id)?)? {
+    for entry in fs::read_dir(saves)? {
         let entry = entry?;
-        if !entry.file_type()?.is_dir() {
+        if !crate::paths::is_plain_dir(&entry.metadata()?) {
             continue;
         }
         let Ok(name) = entry.file_name().into_string() else {
@@ -526,10 +526,43 @@ mod tests {
         for id in ["java", "rust"] {
             assert!(restore(&paths, id, backup.id).is_err());
             assert!(worlds(&paths, id).is_err());
+            assert!(crate::files::list_profile_worlds(&paths, id).is_err());
             assert!(save(&paths, id, "Demo", "Outside").is_err());
             assert!(delete_world(&paths, id, "Demo", "Outside", false).is_err());
         }
         assert_eq!(fs::read(world.join("level.dat"))?, b"original");
+        Ok(())
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn missing_saves_are_empty_but_dangling_links_are_rejected() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().into())?;
+        let saves = paths.ensure_profile_layout("demo")?.join("saves");
+        fs::remove_dir(&saves)?;
+        assert!(worlds(&paths, "demo")?.is_empty());
+        assert!(crate::files::list_profile_worlds(&paths, "demo")?.is_empty());
+        let target = tempfile::tempdir()?;
+        link_directory(target.path(), &saves)?;
+        target.close()?;
+        assert!(worlds(&paths, "demo").is_err());
+        assert!(crate::files::list_profile_worlds(&paths, "demo").is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mixed_case_horizon_folders_support_listing_and_backup() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().into())?;
+        let home = paths.ensure_profile_layout("demo")?;
+        let world = home.join("Instances/Horizon/SAVES/Island");
+        fs::create_dir_all(&world)?;
+        fs::write(world.join("level.dat"), b"world")?;
+        assert_eq!(worlds(&paths, "demo")?[0].name, "Island");
+        assert_eq!(crate::files::list_profile_worlds(&paths, "demo")?, ["Island"]);
+        save(&paths, "demo", "Demo", "Island")?;
         Ok(())
     }
 
@@ -543,6 +576,11 @@ mod tests {
         fs::write(external.path().join("level.dat"), b"other")?;
         link_directory(external.path(), &saves.join("linked"))?;
         assert!(worlds(&paths, "demo")?.is_empty());
+        assert!(crate::files::list_profile_worlds(&paths, "demo")?.is_empty());
+        let home = paths.profile_dir("demo")?;
+        fs::write(home.join("datapacks_global/test.zip"), b"pack")?;
+        crate::modrinth::sync_global_datapacks_to_worlds(&home, &saves)?;
+        assert!(!external.path().join("datapacks").exists());
         assert!(delete_world(&paths, "demo", "Demo", "linked", false).is_err());
         assert!(external.path().join("level.dat").exists());
         Ok(())

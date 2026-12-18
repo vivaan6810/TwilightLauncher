@@ -191,21 +191,23 @@ impl LauncherPaths {
     /// Resolve the selected Java or Horizon saves directory against a verified
     /// profile. Both sides must use the same Windows verbatim path prefix.
     pub(crate) fn checked_saves_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        self.existing_saves_dir(profile_id)?.context("Profile has no saves folder")
+    }
+
+    /// Only a missing directory counts as empty. Inspect the entry itself so a
+    /// dangling link cannot be mistaken for a missing directory.
+    pub fn existing_saves_dir(&self, profile_id: &str) -> Result<Option<PathBuf>> {
         let home = self.profile_dir(profile_id)?;
+        if !plain_directory(&home)? { return Ok(None); }
         let mut expected = self.checked_profile_dir(profile_id)?;
         let saves = self.saves_dir(profile_id)?;
         for component in saves.strip_prefix(&home)?.components() {
             expected.push(component);
-            anyhow::ensure!(
-                expected.symlink_metadata()?.is_dir(),
-                "Linked saves folders are unsupported"
-            );
+            if !plain_directory(&expected)? { return Ok(None); }
         }
-        anyhow::ensure!(
-            saves.canonicalize()? == expected,
-            "Linked saves folders are unsupported"
-        );
-        Ok(expected)
+        let resolved = saves.canonicalize()?;
+        anyhow::ensure!(same_path(&resolved, &expected), "Linked saves folders are unsupported");
+        Ok(Some(resolved))
     }
 
     pub fn ensure_profile_layout(&self, profile_id: &str) -> Result<PathBuf> {
@@ -369,11 +371,47 @@ fn deepest_existing(path: &Path) -> Result<(PathBuf, PathBuf)> {
     }
 }
 
+pub(crate) fn is_plain_dir(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return false; }
+    }
+    metadata.is_dir()
+}
+
+pub(crate) fn plain_directory(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(meta) => {
+            anyhow::ensure!(is_plain_dir(&meta), "Linked saves folders are unsupported");
+            Ok(true)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
+pub(crate) fn same_path(actual: &Path, expected: &Path) -> bool {
+    if actual == expected { return true; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+        let a: Vec<_> = actual.as_os_str().encode_wide().collect();
+        let b: Vec<_> = expected.as_os_str().encode_wide().collect();
+        // SAFETY: both buffers live through the call and lengths count UTF-16 units.
+        return unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) } == CSTR_EQUAL;
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Any world folder under `dir`? A world is a folder with a `level.dat`.
 fn has_world(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else { return false };
     entries.flatten().any(|entry| {
-        entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.path().join("level.dat").is_file()
+        entry.metadata().is_ok_and(|meta| is_plain_dir(&meta)) && entry.path().join("level.dat").is_file()
     })
 }
 
@@ -385,8 +423,8 @@ fn find_worlds(dir: &Path, depth: u8) -> Option<PathBuf> {
     }
     let entries = std::fs::read_dir(dir).ok()?;
     for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
-        if !kind.is_dir() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if !is_plain_dir(&meta) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();

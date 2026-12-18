@@ -29,11 +29,11 @@ where
     L: Fn(String) + Send + Sync + 'static,
 {
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
-    let saves = paths.saves_dir(&profile.id)?;
+    let saves = paths.checked_saves_dir(&profile.id);
 
     if let Some(world) = world {
         anyhow::ensure!(
-            crate::library::world_timestamp(&saves, world).is_some(),
+            saves.as_ref().is_ok_and(|dir| crate::library::world_timestamp(dir, world).is_some()),
             "World is no longer available"
         );
     }
@@ -45,7 +45,10 @@ where
     // 2. Sync global "All Worlds" datapacks into any newly created world folders.
     //    Both editions need it: a world created after the pack was staged — even
     //    one opened from Horizon's own menus — must still receive the pack.
-    let _ = sync_global_datapacks_to_worlds(&profile_dir, &saves);
+    // A linked folder should not prevent launching the title screen or a server.
+    if let Ok(saves) = saves {
+        let _ = sync_global_datapacks_to_worlds(&profile_dir, &saves);
+    }
 
     if profile.horizon {
         crate::horizon::ensure_helper(client, paths, &on_log_line).await?;
@@ -457,7 +460,7 @@ pub(crate) async fn track_game(
 /// instance folder, or in the profile's `logs/` when the game home is the profile.
 fn game_log(paths: &LauncherPaths, profile_id: &str, since: i64) -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(saves) = paths.saves_dir(profile_id) {
+    if let Ok(saves) = paths.checked_saves_dir(profile_id) {
         if let Some(game_dir) = saves.parent() {
             candidates.push(game_dir.join("logs").join("latest.log"));
         }
@@ -587,13 +590,13 @@ fn attribute_played_world(
     activity: &std::sync::Mutex<crate::activity::Session>,
     now: i64,
 ) -> anyhow::Result<Option<String>> {
-    let saves = paths.saves_dir(profile_id)?;
+    let saves = paths.checked_saves_dir(profile_id)?;
     let entries = std::fs::read_dir(&saves).with_context(|| {
         format!("Could not read the worlds in {}", saves.display())
     })?;
     let mut newest: Option<(String, i64)> = None;
     for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        if !entry.metadata().is_ok_and(|meta| crate::paths::is_plain_dir(&meta)) {
             continue;
         }
         let Ok(name) = entry.file_name().into_string() else { continue };

@@ -332,13 +332,13 @@ pub fn write_profile_text_file(
 }
 
 pub fn list_profile_worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Vec<String>> {
-    let saves = paths.saves_dir(profile_id)?;
-    if !saves.exists() || saves.is_symlink() {
+    let Some(saves) = paths.existing_saves_dir(profile_id)? else {
         return Ok(Vec::new());
-    }
+    };
     let mut worlds = Vec::new();
     for entry in std::fs::read_dir(saves)?.flatten() {
-        if entry.file_type()?.is_dir() && !entry.path().join("datapacks").is_symlink() {
+        if crate::paths::is_plain_dir(&entry.metadata()?)
+            && crate::paths::plain_directory(&entry.path().join("datapacks")).is_ok() {
             worlds.push(entry.file_name().to_string_lossy().to_string());
         }
     }

@@ -198,7 +198,7 @@ pub fn transfer_worlds(paths: &LauncherPaths, source: &Profile, target: &Profile
     // A new profile can lack saves. Only create a plain folder under its
     // verified root, then apply the same checks to both transfer endpoints.
     let target_root = checked_root(paths, &target.id)?;
-    if !paths.saves_dir(&target.id)?.try_exists()? {
+    if paths.existing_saves_dir(&target.id)?.is_none() {
         fs::create_dir(target_root.join("saves"))?;
     }
     let destination = paths.checked_saves_dir(&target.id)?;
