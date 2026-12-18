@@ -381,7 +381,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
 
   const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "statistics" | "saves"; label: string; icon: RepoIconName }[] = [
     { id: "home", label: "Home", icon: "home" },
-    { id: "profiles", label: "Profiles", icon: "minecraft" },
+    { id: "profiles", label: "Profiles", icon: "box" },
     { id: "modrinth", label: "Modrinth", icon: "compass" },
     { id: "accounts", label: "Wardrobe", icon: "user" },
     { id: "settings", label: "Settings", icon: "settings" },

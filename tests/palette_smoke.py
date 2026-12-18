@@ -42,6 +42,21 @@ with sync_playwright() as p:
 
     items = page.get_by_role("option")
     assert items.count() > 3, "commands are listed"
+    # A visible mask span can still be blank when its SVG fails to load.
+    for menu, role in [(page.locator("nav"), "button"), (dialog, "option")]:
+        profiles = menu.get_by_role(role, name="Profiles")
+        expect(profiles.locator("svg.lucide-box")).to_be_visible()
+        chart = menu.get_by_role(role, name="Statistics").locator('[style*="chart-column-big.svg"]')
+        expect(chart).to_be_visible()
+        assert chart.evaluate("""async icon => {
+            const image = new Image();
+            image.src = "/launcher-icons/chart-column-big.svg";
+            if (getComputedStyle(icon).maskImage !== `url("${image.src}")`) return false;
+            await image.decode();
+            const ctx = document.createElement("canvas").getContext("2d");
+            ctx.drawImage(image, 0, 0, 16, 16);
+            return ctx.getImageData(0, 0, 16, 16).data.some(value => value !== 0);
+        }"""), "Statistics must use a drawable chart mask"
     first = items.first
     assert first.get_attribute("aria-selected") == "true"
     assert search.get_attribute("aria-activedescendant") == first.get_attribute("id"), \
