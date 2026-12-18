@@ -1,3 +1,6 @@
+#[path = "../../crates/twilight-updater/src/nsis.rs"]
+mod nsis;
+
 use crate::AppContext;
 use twilight_core::update_download::{download, Progress};
 use tokio::sync::oneshot;
@@ -53,9 +56,7 @@ fn installed() -> Option<Package> {
     }
     if matches!(bundle_type(), Some(BundleType::Msi)) && cfg!(windows) { return Some(Package::Msi); }
     // The portable payload no longer carries the NSIS bundle marker after a swap.
-    if cfg!(windows) && std::env::current_exe().is_ok_and(|exe|
-        exe.with_file_name("uninstall.exe").is_file() &&
-        exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("twilight-launcher.exe"))) {
+    if cfg!(windows) && std::env::current_exe().is_ok_and(|exe| nsis::installed(&exe)) {
         return Some(Package::Nsis);
     }
     match bundle_type()? {
@@ -204,10 +205,8 @@ fn schedule_windows_uninstall(package: Package, delete_data: bool, data: &Path) 
             append_data_cleanup(&mut lines, delete_data, data);
         }
         Package::Nsis => {
-            let dir = std::env::current_exe().map_err(|error| error.to_string())?.parent()
-                .ok_or("Could not locate the installed launcher directory.")?.to_path_buf();
-            let uninstaller = ["uninstall.exe", "unins000.exe"].iter().map(|name| dir.join(name))
-                .find(|path| path.is_file()).ok_or("Could not locate the NSIS uninstaller.")?;
+            let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+            let uninstaller = nsis::uninstaller(&exe).ok_or("Could not locate the NSIS uninstaller.")?;
             lines.push(format!("while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 500 }}"));
             lines.push(format!("$p=Start-Process -FilePath {} -ArgumentList '/S' -PassThru -Wait", powershell_quote(&uninstaller.to_string_lossy())));
             lines.push("if ($p.ExitCode -eq 0) {".to_string());

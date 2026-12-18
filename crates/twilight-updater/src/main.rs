@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod nsis;
 #[path = "../../twilight-core/src/update_download.rs"]
 mod transfer;
 
@@ -60,9 +61,7 @@ fn supported(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
         return false;
     };
-    name.eq_ignore_ascii_case(PORTABLE)
-        || (name.eq_ignore_ascii_case("twilight-launcher.exe")
-            && path.with_file_name("uninstall.exe").is_file())
+    name.eq_ignore_ascii_case(PORTABLE) || nsis::installed(path)
 }
 
 fn manual_target() -> Result<PathBuf> {
@@ -84,6 +83,30 @@ fn hash(path: &Path) -> Result<String> {
     Ok(hex::encode(hash.finalize()))
 }
 
+fn restore(mut backup: tempfile::TempPath, target: &Path) -> Result<()> {
+    // persist replaces the destination with MoveFileExW on Windows. A process
+    // or virus scanner may briefly keep the failed executable locked.
+    for attempt in 0..=30 {
+        match backup.persist(target) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                backup = err.path;
+                if attempt == 30
+                    || !cfg!(windows)
+                    || !matches!(err.error.raw_os_error(), Some(5 | 32 | 33))
+                {
+                    backup.disable_cleanup(true);
+                    return Err(err.error).with_context(|| {
+                        format!("Restore the previous launcher from {}", backup.display())
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    unreachable!()
+}
+
 // Never remove the original before both the backup and the replacement are complete.
 fn install(
     target: &Path,
@@ -103,10 +126,8 @@ fn install(
     );
     staged.persist(target)?;
     if let Err(err) = start(target) {
-        let path = backup.keep()?;
-        fs::rename(&path, target)
-            .with_context(|| format!("Restore the previous launcher from {}", path.display()))?;
-        let _ = start(target);
+        restore(backup, target)?;
+        start(target).context("Restored the previous executable but could not restart it")?;
         bail!("Twilight could not start. Restored the previous executable. {err}");
     }
     Ok(())
@@ -294,6 +315,42 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn rollback_waits_for_windows_to_release_the_failed_executable() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join(PORTABLE);
+        fs::write(&target, b"failed")?;
+        let mut backup = NamedTempFile::new_in(dir.path())?;
+        backup.write_all(b"original")?;
+        let locked = File::options().read(true).share_mode(1).open(&target)?;
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            drop(locked);
+        });
+        restore(backup.into_temp_path(), &target)?;
+        release.join().unwrap();
+        assert_eq!(fs::read(target)?, b"original");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_restore_keeps_backup_and_reports_its_path() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut backup = NamedTempFile::new_in(dir.path())?;
+        backup.write_all(b"original")?;
+        let path = backup.path().to_owned();
+        let error = restore(
+            backup.into_temp_path(),
+            &dir.path().join("missing/launcher.exe"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(&path.display().to_string()));
+        assert_eq!(fs::read(path)?, b"original");
+        Ok(())
+    }
+
     #[test]
     fn changed_payload_never_runs() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -312,8 +369,14 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let installed = dir.path().join("twilight-launcher.exe");
         assert!(!supported(&installed));
-        fs::write(dir.path().join("uninstall.exe"), [])?;
-        assert!(supported(&installed));
+        for name in ["uninstall.exe", "unins000.exe"] {
+            let marker = dir.path().join(name);
+            fs::write(&marker, [])?;
+            assert!(supported(&installed));
+            assert_eq!(nsis::uninstaller(&installed).as_ref(), Some(&marker));
+            assert!(!supported(&dir.path().join("other.exe")));
+            fs::remove_file(marker)?;
+        }
         assert!(supported(&dir.path().join(PORTABLE)));
         assert!(!supported(&dir.path().join("other.exe")));
         Ok(())
