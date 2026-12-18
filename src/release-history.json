@@ -1,4 +1,11 @@
 {
+  "1.7.3": {
+    "added": [],
+    "changed": [
+      "Profiles now uses the outlined cube and Statistics uses the bar chart in both the sidebar and Ctrl+K search."
+    ],
+    "removed": []
+  },
   "1.7.2": {
     "added": [],
     "changed": [

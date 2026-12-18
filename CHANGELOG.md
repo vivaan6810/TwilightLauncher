@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.3
+
+- The sidebar and command palette now share the outlined Profiles cube and the Statistics chart. Profile artwork stays unchanged.
+
 ## 1.7.2
 
 ### Java Edition authentication

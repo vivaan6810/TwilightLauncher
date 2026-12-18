@@ -42,6 +42,10 @@ with sync_playwright() as p:
 
     items = page.get_by_role("option")
     assert items.count() > 3, "commands are listed"
+    # Check the actual sidebar and command icons, including the SVG mask.
+    for name, selector in [("Profiles", "svg.lucide-box"), ("Statistics", '[style*="chart-column-big.svg"]')]:
+        expect(page.locator(f'nav button[aria-label="{name}"]').locator(selector)).to_be_visible()
+        expect(items.filter(has_text=name).first.locator(selector)).to_be_visible()
     first = items.first
     assert first.get_attribute("aria-selected") == "true"
     assert search.get_attribute("aria-activedescendant") == first.get_attribute("id"), \
