@@ -228,7 +228,7 @@ fn command(paths: &LauncherPaths, profile: &Profile) -> Result<Command> {
 fn helper_command(paths: &LauncherPaths, home: PathBuf) -> Result<Command> {
     let runtime = paths.root.join("horizon-runtime").join("shared");
     std::fs::create_dir_all(&runtime)?;
-    let mut cmd = Command::new(helper(paths)?);
+    let mut cmd = Command::from(crate::platform::background_command(helper(paths)?));
     cmd.env("HORIZON_HOME", home)
         .env("HORIZON_LAUNCHER_HOME", runtime)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);

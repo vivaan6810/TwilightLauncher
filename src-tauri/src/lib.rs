@@ -59,12 +59,7 @@ async fn system_memory_mb() -> Option<u64> {
     }
     #[cfg(windows)]
     {
-        let output = tokio::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command",
-                "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
-            .output().await.ok()?;
-        let bytes: u64 = std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()?;
-        output.status.success().then_some(bytes / 1_048_576)
+        twilight_core::platform::physical_memory_mb()
     }
     #[cfg(target_os = "macos")]
     {

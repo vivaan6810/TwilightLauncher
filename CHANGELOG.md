@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.6
+
+- Read total physical memory for the profile RAM slider with GlobalMemoryStatusEx on Windows. This removes a PowerShell process each time the profile workspace opens.
+- Start Java, Horizon, taskkill and the Windows uninstall helper with CREATE_NO_WINDOW. The uninstall action still uses PowerShell. Live log pipes, game windows and installer prompts are unchanged.
+
 ## 1.7.5
 
 - Windows portable and NSIS installations use a separate native TwilightUpdater.exe. Twilight checks its release digest before launch. The helper verifies the matching portable executable before Twilight exits.

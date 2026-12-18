@@ -231,7 +231,7 @@ where
         program = wrapper.to_string_lossy().into_owned();
     }
 
-    let mut cmd = Command::new(&program);
+    let mut cmd = Command::from(crate::platform::background_command(&program));
     #[cfg(unix)]
     cmd.process_group(0);
     if session.is_some() {
@@ -638,9 +638,8 @@ pub(crate) async fn wait_for_game(
                 };
                 #[cfg(windows)]
                 let mut request = {
-                    let mut cmd = Command::new("taskkill.exe");
+                    let mut cmd = Command::from(crate::platform::background_command("taskkill.exe"));
                     cmd.args(["/T", "/PID", &pid.to_string()]);
-                    cmd.creation_flags(0x08000000);
                     cmd
                 };
                 request.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
