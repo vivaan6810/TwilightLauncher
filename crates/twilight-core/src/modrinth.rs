@@ -584,6 +584,7 @@ pub async fn import_archive(
     std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
     Ok(Profile {
         id: profile_id,
+        folder: None,
         name: custom_profile_name.unwrap_or(index.name),
         icon: "crafting-table".to_string(),
         banner_screenshot: None,

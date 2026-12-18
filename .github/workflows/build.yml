@@ -89,6 +89,10 @@ jobs:
             patchelf \
             rpm
 
+      - name: Test profile folder migration on Windows
+        if: matrix.platform == 'windows-latest'
+        run: cargo test --locked -p twilight-core --lib folders::tests
+
       - name: Run twilight-core unit tests
         if: matrix.platform == 'ubuntu-22.04'
         # Rust has no local toolchain on every machine that opens this pull

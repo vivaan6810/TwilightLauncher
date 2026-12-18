@@ -319,15 +319,7 @@ fn upsert_profile(
     let _activity = reserve_profile(&ctx, &profile.id)?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     twilight_core::library::validate_settings_source(&profile, &guard.profiles).map_err(|e| e.to_string())?;
-    ctx.paths.ensure_profile_layout(&profile.id).map_err(|e| e.to_string())?;
-    let mut next = guard.clone();
-    if let Some(existing) = next.profiles.iter_mut().find(|p| p.id == profile.id) {
-        *existing = profile;
-    } else {
-        next.profiles.push(profile);
-    }
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
-    *guard = next;
+    ctx.paths.save_profile(&mut guard, profile, false).map_err(|e| format!("{e:#}"))?;
     Ok(guard.profiles.clone())
 }
 
@@ -353,6 +345,7 @@ fn delete_profile(
     // an entry whose folder is already gone.
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *guard = next;
+    ctx.paths.forget_folder(&profile_id);
     match std::fs::remove_dir_all(&prof_dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             eprintln!("[profiles] removed from the library, but {} was left behind: {e}", prof_dir.display());

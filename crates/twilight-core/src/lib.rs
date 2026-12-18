@@ -3,6 +3,7 @@ pub mod activity;
 pub mod auth;
 pub mod crash_doctor;
 pub mod files;
+mod folders;
 pub mod java_manager;
 pub mod launch;
 pub mod linux_gaming;
@@ -73,7 +74,10 @@ pub fn load_or_init_state_reporting(
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|raw| serde_json::from_str::<LauncherStateSnapshot>(&raw).ok());
         match readable {
-            Some(parsed) => return Ok((parsed, None)),
+            Some(mut parsed) => {
+                paths.initialize_folders(&mut parsed)?;
+                return Ok((parsed, None));
+            }
             None => {
                 let backup = paths
                     .root_path()

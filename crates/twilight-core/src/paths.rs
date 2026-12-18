@@ -14,13 +14,14 @@ use std::path::{Path, PathBuf};
 ///    - `loaders/<loader>/<mc_version>-<loader_version>/`
 ///    Never touches or overwrites `shared/vanilla/` or other mod loaders.
 ///
-/// 3. `instances/<profile_id>/` — 100% standalone per-profile files (no hardlink sharing):
+/// 3. `instances/<profile name>/` — 100% standalone per-profile files (no hardlink sharing):
 ///    - `mods/`, `config/`, `resourcepacks/`, `shaderpacks/`, `saves/`, `screenshots/`, `datapacks_global/`
 ///
 /// 4. `wardrobe/` — Persistent history of user-provided `.png` skins & capes indexed by SHA-256.
 #[derive(Debug, Clone)]
 pub struct LauncherPaths {
     pub root: PathBuf,
+    pub(crate) folders: std::sync::Arc<std::sync::RwLock<std::collections::HashMap<String, String>>>,
 }
 
 impl LauncherPaths {
@@ -31,7 +32,7 @@ impl LauncherPaths {
     }
 
     pub fn from_root(root: PathBuf) -> Result<Self> {
-        let paths = Self { root };
+        let paths = Self { root, folders: Default::default() };
         paths.ensure_base_dirs()?;
         Ok(paths)
     }
@@ -130,6 +131,12 @@ impl LauncherPaths {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "Invalid profile ID"
         );
+        let folders = self.folders.read().map_err(|_| anyhow::anyhow!("Profile folders unavailable"))?;
+        if let Some(folder) = folders.get(profile_id) {
+            return Ok(self.instances_dir().join(folder));
+        }
+        // An ID supplied to a file command must never alias another profile by name.
+        anyhow::ensure!(!folders.values().any(|s| s.eq_ignore_ascii_case(profile_id)), "Invalid profile ID");
         Ok(self.instances_dir().join(profile_id))
     }
 

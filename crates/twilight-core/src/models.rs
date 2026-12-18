@@ -141,6 +141,8 @@ impl ModLoaderKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    /// Assigned by the launcher. A missing value denotes an old ID-based folder.
+    pub folder: Option<String>,
     pub id: String,
     pub name: String,
     pub icon: String,
@@ -169,6 +171,7 @@ impl Default for Profile {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             name: "New Profile".to_string(),
+            folder: None,
             icon: "cube".to_string(),
             banner_screenshot: None,
             mc_version: "26.3".to_string(),

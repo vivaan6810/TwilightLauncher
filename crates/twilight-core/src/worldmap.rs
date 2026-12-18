@@ -86,11 +86,7 @@ pub fn folder(paths: &LauncherPaths, id: &str, world: &str) -> Result<PathBuf, S
     {
         return Err(GONE.into());
     }
-    let home = paths.real_profile_dir(id).map_err(|_| GONE)?;
-    let root = paths.instances_dir().canonicalize().map_err(io)?;
-    if home != root.join(id) {
-        return Err(ACCESS.into());
-    }
+    let home = paths.checked_profile_dir(id).map_err(|_| ACCESS)?;
     let rel = Path::new("saves").join(world);
     let dir = paths
         .resolve_inside_profile_path(id, &rel)

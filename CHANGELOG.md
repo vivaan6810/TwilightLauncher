@@ -2,6 +2,14 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.4
+
+### Profile folders
+
+- New, imported and duplicated profiles use their display names under `instances/`. Twilight replaces unsupported filename characters and adds numbered suffixes when names collide.
+- Existing Java and Rust Edition folders move in place at startup. Renames keep the profile ID, playtime and settings links. Locked legacy folders keep their original path and retry on the next launch.
+- Twilight records pending moves and rolls back a rename if saving fails. External shortcuts that reference the previous directory need updating.
+
 ## 1.7.3
 
 - The sidebar and command palette now share the outlined Profiles cube and the Statistics chart. Profile artwork stays unchanged.

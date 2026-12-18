@@ -301,10 +301,9 @@ pub fn write_profile_text_file(
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let root = paths.instances_dir().canonicalize()?.join(profile_id);
+    let root = paths.checked_profile_dir(profile_id)?;
     let parent = target.parent().context("Missing parent")?;
     let relative = parent.strip_prefix(&root).context("Linked file unavailable")?;
-    anyhow::ensure!(root.canonicalize()? == root, "Linked profile unavailable");
     anyhow::ensure!(EDITABLE_EXTENSIONS.contains(&ext.as_str()) && !is_report_path(relative), "File is read-only");
     anyhow::ensure!(content.len() <= 4 * 1024 * 1024, "File exceeds the editor size limit");
     let mut dir = root.clone();
