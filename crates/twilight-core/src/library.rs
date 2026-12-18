@@ -27,14 +27,13 @@ impl Seek for ArchiveOutput<'_> {
 }
 pub const PACK_FOLDERS: &[&str] = &["mods", "config", "resourcepacks", "shaderpacks", "datapacks_global", "saves"];
 fn checked_root(paths: &LauncherPaths, id: &str) -> Result<std::path::PathBuf> {
-    let root = paths.instances_dir().canonicalize()?.join(id);
-    ensure!(paths.profile_dir(id)?.canonicalize()? == root, "Linked instance directory");
-    Ok(root)
+    paths.checked_profile_dir(id)
 }
 
 pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
     let root = checked_root(paths, &source.id)?;
     let mut copy = source.clone();
+    copy.folder = None;
     copy.id = uuid::Uuid::new_v4().to_string();
     copy.name = format!("{} (copy)", source.name);
     copy.last_played = None;

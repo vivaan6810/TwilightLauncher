@@ -91,11 +91,13 @@ TwilightLauncherData/
 │   ├── neoforge/        # Isolated NeoForge JARs & installer outputs
 │   └── forge/           # Isolated Forge JARs & installer outputs
 ├── instances/
-│   └── <profile-id>/    # 100% standalone mods/, config/, resourcepacks/, shaderpacks/, saves/, screenshots/
+│   └── <profile-name>/  # 100% standalone mods/, config/, resourcepacks/, shaderpacks/, saves/, screenshots/
 └── wardrobe/
     ├── skins/           # SHA-256 history of user-provided .png skins
     └── capes/           # SHA-256 history of user-provided .png capes
 ```
+
+Twilight names instance folders after their profiles. On first launch after upgrading, it moves existing ID-based folders in place. Duplicate names get suffixes such as `Survival (2)`. Renaming a profile in Twilight moves its folder too. Update any external shortcuts or backup scripts that use the old path. Close Minecraft before upgrading or renaming profiles.
 
 ## Repository Structure
 

@@ -1,4 +1,12 @@
 {
+  "1.7.4": {
+    "added": [],
+    "changed": [
+      "Instance folders now use profile names. Twilight moves existing folders automatically and renames them when you rename a profile.",
+      "Duplicate names get numbered folders. Update external shortcuts or backup scripts that use the previous paths."
+    ],
+    "removed": []
+  },
   "1.7.3": {
     "added": [],
     "changed": [

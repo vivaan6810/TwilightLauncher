@@ -3,23 +3,21 @@ use tauri::{ipc::{InvokeBody, Request}, State};
 use twilight_core::{library, models::Profile, snapshots};
 
 pub(crate) fn register(ctx: &AppContext, mut profile: Profile) -> Result<Profile, String> {
-    let result = (|| {
-        let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
-        if profile.settings_source.as_ref().is_some_and(|id| !state.profiles.iter().any(|p| &p.id == id)) {
-            profile.settings_source = None;
-        }
-        library::validate_settings_source(&profile, &state.profiles).map_err(|e| e.to_string())?;
-        let mut next = state.clone();
-        next.profiles.push(profile.clone());
-        twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
-        *state = next;
-        Ok(())
-    })();
-    if let Err(e) = result {
-        if let Ok(path) = ctx.paths.profile_dir(&profile.id) { let _ = std::fs::remove_dir_all(path); }
-        return Err(e);
+    let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+    if state.profiles.iter().any(|p| p.id == profile.id) { return Err("Duplicate profile ID".into()); }
+    if profile.settings_source.as_ref().is_some_and(|id| !state.profiles.iter().any(|p| &p.id == id)) {
+        profile.settings_source = None;
     }
-    Ok(profile)
+    let id = profile.id.clone();
+    library::validate_settings_source(&profile, &state.profiles)
+        .and_then(|_| ctx.paths.save_profile(&mut state, profile, true))
+        .map_err(|error| {
+            // A blocked rollback no longer owns the old staging path.
+            if let Ok(stage) = ctx.paths.checked_profile_dir(&id) {
+                let _ = std::fs::remove_dir_all(stage);
+            }
+            format!("{error:#}")
+        })
 }
 
 #[tauri::command]

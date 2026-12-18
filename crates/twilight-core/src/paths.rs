@@ -3,6 +3,12 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Default)]
+pub(crate) struct FolderIndex {
+    pub names: std::collections::HashMap<String, String>,
+    pub blocked: std::collections::HashSet<String>,
+}
+
 /// Enforces TwilightLauncher's strict storage isolation architecture:
 ///
 /// 1. `shared/` — ONLY 100% engine-common read-only files identical across ALL mod loaders:
@@ -14,13 +20,14 @@ use std::path::{Path, PathBuf};
 ///    - `loaders/<loader>/<mc_version>-<loader_version>/`
 ///    Never touches or overwrites `shared/vanilla/` or other mod loaders.
 ///
-/// 3. `instances/<profile_id>/` — 100% standalone per-profile files (no hardlink sharing):
+/// 3. `instances/<profile name>/` — 100% standalone per-profile files (no hardlink sharing):
 ///    - `mods/`, `config/`, `resourcepacks/`, `shaderpacks/`, `saves/`, `screenshots/`, `datapacks_global/`
 ///
 /// 4. `wardrobe/` — Persistent history of user-provided `.png` skins & capes indexed by SHA-256.
 #[derive(Debug, Clone)]
 pub struct LauncherPaths {
     pub root: PathBuf,
+    pub(crate) folders: std::sync::Arc<std::sync::RwLock<FolderIndex>>,
 }
 
 impl LauncherPaths {
@@ -30,8 +37,10 @@ impl LauncherPaths {
         Self::from_root(proj.data_dir().to_path_buf())
     }
 
+    /// Replaces the old `LauncherPaths { root }` literal. Load state once before
+    /// resolving profile paths, then clone this handle to share folder mappings.
     pub fn from_root(root: PathBuf) -> Result<Self> {
-        let paths = Self { root };
+        let paths = Self { root, folders: Default::default() };
         paths.ensure_base_dirs()?;
         Ok(paths)
     }
@@ -130,6 +139,13 @@ impl LauncherPaths {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "Invalid profile ID"
         );
+        let folders = self.folders.read().map_err(|_| anyhow::anyhow!("Profile folders unavailable"))?;
+        anyhow::ensure!(!folders.blocked.contains(&profile_id.to_lowercase()), "Profile folder recovery pending. Restart Twilight to retry.");
+        if let Some(folder) = folders.names.get(profile_id) {
+            return Ok(self.instances_dir().join(folder));
+        }
+        // An ID supplied to a file command must never alias another profile by name.
+        anyhow::ensure!(!folders.names.values().any(|s| s.eq_ignore_ascii_case(profile_id)), "Invalid profile ID");
         Ok(self.instances_dir().join(profile_id))
     }
 
