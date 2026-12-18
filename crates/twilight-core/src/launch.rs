@@ -259,18 +259,7 @@ where
     on_progress("Launching Minecraft...".to_string(), 1.0);
     let destination = world.map(|name| ("world", name))
         .or_else(|| server.map(|address| ("server", address)));
-    let Some(token) = session else {
-        return track_game(paths, &profile.id, &mut child, stop, destination, false, &on_log_line).await;
-    };
-    // Drain both output pipes while Java starts, even if a wrapper delays reading stdin.
-    let input = child.stdin.take().context("Missing Minecraft session pipe")?;
-    let filtered = |line: String| on_log_line(redact_session(line, token));
-    let (sent, result) = tokio::join!(
-        send_session(input, token),
-        track_game(paths, &profile.id, &mut child, stop, destination, false, &filtered),
-    );
-    sent.context("Could not deliver the Minecraft session")?;
-    result
+    track_game(paths, &profile.id, &mut child, stop, destination, GameOutput::Java(session), &on_log_line).await
 }
 
 fn minecraft_session<'a>(kind: &AccountType, token: Option<&'a str>) -> Result<Option<&'a str>> {
@@ -309,18 +298,77 @@ async fn send_session(mut input: tokio::process::ChildStdin, token: &str) -> std
     input.write_all(b"\n").await
 }
 
-fn redact_session(line: String, token: &str) -> String {
-    // Long lines arrive in bounded chunks. Suppress fragments at a split token.
-    const EDGE: usize = 16;
-    if line.len() >= EDGE && (line.get(..EDGE).is_some_and(|s| token.contains(s))
-        || line.get(line.len() - EDGE..).is_some_and(|s| token.contains(s))) {
-        return "<REDACTED>".into();
+pub(crate) enum GameOutput<'a> {
+    Java(Option<&'a str>),
+    Horizon,
+}
+
+// Each pipe keeps its own position. A wrapped line may repeat a timestamp or
+// log level before the next token fragment. The session is validated as ASCII.
+struct SessionFilter<'a> {
+    token: &'a str,
+    matched: usize,
+    pending: Option<String>,
+    fragments: std::collections::HashSet<&'a [u8]>,
+}
+
+impl<'a> SessionFilter<'a> {
+    // Also catch interior fragments when other output interrupts a wrapped token.
+    const WINDOW: usize = 8;
+
+    fn new(token: &'a str) -> Self {
+        Self {
+            token,
+            matched: 0,
+            pending: None,
+            fragments: token.as_bytes().windows(Self::WINDOW).collect(),
+        }
     }
-    if line.contains(token) {
-        line.replace(token, "<REDACTED>")
-    } else {
-        line
+
+    fn emit(&mut self, line: String, log: &impl Fn(String)) {
+        let continuation = if self.matched == 0 {
+            0
+        } else {
+            fragment_len(&line, &self.token[self.matched..])
+        };
+        if let Some(previous) = self.pending.take() {
+            log(if continuation > 0 { "<REDACTED>".into() } else { previous });
+        }
+        if continuation > 0 {
+            self.matched += continuation;
+            if self.matched == self.token.len() {
+                self.matched = 0;
+            }
+            log("<REDACTED>".into());
+            return;
+        }
+
+        self.matched = fragment_len(&line, self.token);
+        if self.matched == self.token.len() {
+            self.matched = 0;
+            log("<REDACTED>".into());
+        } else if self.matched >= 4 || line.as_bytes().windows(Self::WINDOW).any(|w| self.fragments.contains(w)) {
+            log("<REDACTED>".into());
+        } else if self.matched > 0 {
+            // Hold at most one ambiguous line, e.g. an ordinary word ending in "e".
+            self.pending = Some(line);
+        } else {
+            log(line);
+        }
     }
+}
+
+fn fragment_len(line: &str, expected: &str) -> usize {
+    let line = line.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ']' | ')'));
+    line.match_indices(&expected[..1]).map(|(pos, _)| {
+        let tail = &line[pos..];
+        let n = tail.bytes().zip(expected.bytes()).take_while(|(a,b)| a == b).count();
+        if n == expected.len() || n == tail.len() || (n >= 4 && !tail.as_bytes()[n].is_ascii_alphanumeric()) {
+            n
+        } else {
+            0
+        }
+    }).max().unwrap_or(0)
 }
 
 pub(crate) async fn track_game(
@@ -329,9 +377,14 @@ pub(crate) async fn track_game(
     child: &mut tokio::process::Child,
     stop: tokio::sync::oneshot::Receiver<()>,
     destination: Option<(&str, &str)>,
-    read_game_log: bool,
+    output: GameOutput<'_>,
     on_log_line: &impl Fn(String),
 ) -> Result<Option<i32>> {
+    let token = match output {
+        GameOutput::Java(token) => token,
+        GameOutput::Horizon => None,
+    };
+    let input = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let started = std::time::Instant::now();
@@ -351,8 +404,14 @@ pub(crate) async fn track_game(
         guarded("a log line", || lock_activity(&activity).observe(&line, now()));
         on_log_line(line);
     };
-    let wait_game = wait_for_game(child, stop);
-    let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
+    let wait_game = async {
+        let Some(token) = token else { return wait_for_game(child, stop).await.map_err(anyhow::Error::from) };
+        let input = input.context("Missing Minecraft session pipe")?;
+        let (sent, result) = tokio::join!(send_session(input, token), wait_for_game(child, stop));
+        sent.context("Could not deliver the Minecraft session")?;
+        result.map_err(anyhow::Error::from)
+    };
+    let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, token, &track_log);
     tokio::pin!(wait);
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -373,7 +432,7 @@ pub(crate) async fn track_game(
     // before the final checkpoint. Then, if the session still has no destination
     // (no log, or a world chosen before the log began), attribute it to the world
     // whose save was actually touched.
-    if read_game_log {
+    if matches!(output, GameOutput::Horizon) {
         if let Some(path) = game_log(paths, profile_id, wall_start) {
             replay_log(&path, wall_start, |line, at| {
                 guarded("a replayed log line", || lock_activity(&activity).observe(line, at));
@@ -622,6 +681,7 @@ pub(crate) async fn drain_pipes_with_exit<Out, Err, WaitFut, T>(
     stderr: Option<Err>,
     wait_fut: WaitFut,
     drain_timeout: std::time::Duration,
+    token: Option<&str>,
     on_log_line: &impl Fn(String),
 ) -> T
 where
@@ -631,8 +691,8 @@ where
 {
     let drain = async {
         tokio::join!(
-            stream_game_output(stdout, on_log_line),
-            stream_game_output(stderr, on_log_line),
+            stream_game_output(stdout, token, on_log_line),
+            stream_game_output(stderr, token, on_log_line),
         );
     };
     tokio::pin!(drain);
@@ -666,8 +726,14 @@ fn trailing_incomplete_utf8_len(buf: &[u8]) -> usize {
 
 async fn stream_game_output(
     stream: Option<impl tokio::io::AsyncRead + Unpin>,
-    on_line: &impl Fn(String),
+    token: Option<&str>,
+    log: &impl Fn(String),
 ) {
+    let mut filter = token.map(SessionFilter::new);
+    let mut on_line = |line: String| match filter.as_mut() {
+        Some(filter) => filter.emit(line, log),
+        None => log(line),
+    };
     let Some(stream) = stream else {
         return;
     };
@@ -738,6 +804,9 @@ async fn stream_game_output(
             reader.consume(consumed);
         }
     }
+    if let Some(line) = filter.and_then(|f| f.pending) {
+        log(line);
+    }
 }
 
 #[cfg(test)]
@@ -762,12 +831,25 @@ mod tests {
         }
     }
 
-    #[test]
-    fn session_is_hidden_across_output_chunks() {
+    #[tokio::test]
+    async fn session_is_hidden_across_output_chunks() {
         let token = "a.fake.session.token.with.more.than.thirty.two.bytes";
-        assert_eq!(redact_session(format!("prefix {}", &token[..24]), token), "<REDACTED>");
-        assert_eq!(redact_session(format!("{} suffix", &token[24..]), token), "<REDACTED>");
-        assert_eq!(redact_session("normal output".into(), token), "normal output");
+        for split in 1..token.len() {
+            let data = format!("{}{} suffix\nnormal output\n", "x".repeat(MAX_LOG_LINE_BYTES - split), token);
+            let lines = Mutex::new(Vec::new());
+            stream_game_output(Some(data.as_bytes()), Some(token), &|s| lines.lock().unwrap().push(s)).await;
+            assert_eq!(lines.into_inner().unwrap(), ["<REDACTED>", "<REDACTED>", "normal output"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_output_hides_session_fragments_and_preserves_normal_lines() {
+        let token = "eyJ1234567890.abcdefghijklm.nopqrstuvwxyz";
+        let data = format!("eyJ1234567890.\nordinary line\n[worker] abcdefghijklm\n{token} {token}\ndone");
+        let lines = Mutex::new(Vec::new());
+        stream_game_output(Some(data.as_bytes()), Some(token), &|s| lines.lock().unwrap().push(s)).await;
+        assert_eq!(lines.into_inner().unwrap(),
+            ["<REDACTED>", "ordinary line", "<REDACTED>", "<REDACTED>", "done"]);
     }
 
     #[tokio::test]
@@ -782,7 +864,11 @@ mod tests {
                     })) throw new AssertionError("Wrong game arguments");
                     if (System.getProperty("sun.java.command").contains(args[3]))
                         throw new AssertionError("Session in process arguments");
-                    System.out.print(args[3]);
+                    System.out.println(args[3]);
+                    System.out.println("normal output");
+                    System.err.println("[worker] " + args[3].substring(0, 2));
+                    System.err.println("[worker] " + args[3].substring(2, 7));
+                    System.err.print("[worker] " + args[3].substring(7));
                 }
             }"#)?;
         assert!(Command::new("java").args(["-m", "jdk.compiler/com.sun.tools.javac.Main", "-proc:none"])
@@ -791,11 +877,18 @@ mod tests {
         let mut args = Vec::new();
         let _dir = prepare_entry_point(&mut args, fixture.path().display().to_string(), true)?;
         let mut child = Command::new("java").args(args).args(["TestLoader", "--username", "Test Player"])
-            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn()?;
-        send_session(child.stdin.take().unwrap(), token).await?;
-        let output = child.wait_with_output().await?;
-        assert!(output.status.success());
-        assert_eq!(redact_session(String::from_utf8(output.stdout)?, token), "<REDACTED>");
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()).spawn()?;
+        let paths = LauncherPaths::from_root(fixture.path().into())?;
+        paths.ensure_profile_layout("demo")?;
+        let (_tx, stop) = tokio::sync::oneshot::channel();
+        let lines = Mutex::new(Vec::new());
+        let status = track_game(&paths, "demo", &mut child, stop, None, GameOutput::Java(Some(token)),
+            &|line| lines.lock().unwrap().push(line)).await?;
+        assert_eq!(status, Some(0));
+        let mut captured = lines.into_inner().unwrap();
+        captured.sort();
+        assert_eq!(captured, ["<REDACTED>", "<REDACTED>", "<REDACTED>", "<REDACTED>", "normal output"]);
         Ok(())
     }
 
@@ -886,8 +979,8 @@ mod tests {
         let lines = Mutex::new(Vec::new());
         let collect = |line| lines.lock().unwrap().push(line);
         let ((), (), written) = tokio::join!(
-            stream_game_output(Some(stdout), &collect),
-            stream_game_output(Some(stderr), &collect),
+            stream_game_output(Some(stdout), None, &collect),
+            stream_game_output(Some(stderr), None, &collect),
             async move {
                 out.write_all(b"stdout line exceeds pipe capacity\r\n").await?;
                 err.write_all(b"stderr line with invalid byte \xff\nlast line").await
@@ -908,7 +1001,7 @@ mod tests {
         let collect = |line| lines.lock().unwrap().push(line);
         let payload = vec![b'x'; MAX_LOG_LINE_BYTES * 2 + 137];
         let ((), written) = tokio::join!(
-            stream_game_output(Some(stdout), &collect),
+            stream_game_output(Some(stdout), None, &collect),
             async move { out.write_all(&payload).await },
         );
         written?;
@@ -928,7 +1021,7 @@ mod tests {
         let mut payload = vec![b'a'; MAX_LOG_LINE_BYTES - 1];
         payload.extend_from_slice("é!\n".as_bytes());
         let ((), written) = tokio::join!(
-            stream_game_output(Some(stdout), &collect),
+            stream_game_output(Some(stdout), None, &collect),
             async move { out.write_all(&payload).await },
         );
         written?;
@@ -959,6 +1052,7 @@ mod tests {
                     0i32
                 },
                 std::time::Duration::from_millis(60),
+                None,
                 &collect,
             ),
         )
