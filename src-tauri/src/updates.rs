@@ -1,3 +1,6 @@
+#[path = "../../crates/twilight-updater/src/nsis.rs"]
+mod nsis;
+
 use crate::AppContext;
 use twilight_core::update_download::{download, Progress};
 use tokio::sync::oneshot;
@@ -51,6 +54,11 @@ fn installed() -> Option<Package> {
     {
         return Some(Package::Portable);
     }
+    if matches!(bundle_type(), Some(BundleType::Msi)) && cfg!(windows) { return Some(Package::Msi); }
+    // The portable payload no longer carries the NSIS bundle marker after a swap.
+    if cfg!(windows) && std::env::current_exe().is_ok_and(|exe| nsis::installed(&exe)) {
+        return Some(Package::Nsis);
+    }
     match bundle_type()? {
         BundleType::AppImage if image_path().is_some() => Some(Package::Image),
         BundleType::Deb => Some(Package::Deb),
@@ -74,34 +82,14 @@ fn replaces_itself(package: Package) -> bool {
     matches!(package, Package::Portable | Package::Nsis)
 }
 
-/// The executable a swap would replace, when its folder allows writing one.
-///
-/// A running executable cannot be opened for writing on Windows, so the folder is
-/// what proves a replacement is possible at all. An MSI in `Program Files` needs
-/// an administrator, and falls back to its installer instead of failing later.
-fn replaceable_exe() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    tempfile::NamedTempFile::new_in(exe.parent()?).ok()?;
-    (exe.is_file() && exe.parent().is_some()).then_some(exe)
-}
+const UPDATER: &str = "TwilightUpdater.exe";
 
-/// Release assets that could finish an update here, most wanted first.
-///
-/// An installed Windows build prefers the portable executable, because the app is
-/// that single file and replacing it *is* the update. Its own setup would remove
-/// the launcher and put it back — the folder, the shortcut and the uninstall
-/// entry gone for as long as the installer runs — so it is only a fallback.
-fn candidates(package: Package, swappable: bool) -> Vec<Package> {
-    let preferred = if swappable && replaces_itself(package) && package != Package::Portable {
-        Package::Portable
-    } else {
-        package
-    };
-    if preferred == package {
-        vec![package]
-    } else {
-        vec![preferred, package]
-    }
+#[tauri::command]
+pub fn download_windows_updater() -> Result<(), String> {
+    if !installed().is_some_and(replaces_itself) { return Err("Unsupported installation.".into()); }
+    Command::new("explorer.exe")
+        .arg("https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe")
+        .spawn().map(|_| ()).map_err(err)
 }
 
 /// The SHA-256 a download is verified against, when the release provides one.
@@ -217,10 +205,8 @@ fn schedule_windows_uninstall(package: Package, delete_data: bool, data: &Path) 
             append_data_cleanup(&mut lines, delete_data, data);
         }
         Package::Nsis => {
-            let dir = std::env::current_exe().map_err(|error| error.to_string())?.parent()
-                .ok_or("Could not locate the installed launcher directory.")?.to_path_buf();
-            let uninstaller = ["uninstall.exe", "unins000.exe"].iter().map(|name| dir.join(name))
-                .find(|path| path.is_file()).ok_or("Could not locate the NSIS uninstaller.")?;
+            let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+            let uninstaller = nsis::uninstaller(&exe).ok_or("Could not locate the NSIS uninstaller.")?;
             lines.push(format!("while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 500 }}"));
             lines.push(format!("$p=Start-Process -FilePath {} -ArgumentList '/S' -PassThru -Wait", powershell_quote(&uninstaller.to_string_lossy())));
             lines.push("if ($p.ExitCode -eq 0) {".to_string());
@@ -303,7 +289,7 @@ fn matches_asset(name: &str, package: Package, arch: &str) -> bool {
             Package::Deb => n.ends_with(".deb"),
             Package::Rpm => n.ends_with(".rpm"),
             Package::Msi => n.ends_with(".msi"),
-            Package::Nsis => n.ends_with("-setup.exe"),
+            Package::Nsis => false, // Setup is only for fresh installations.
             Package::Portable => n.ends_with(".exe") && parts.contains(&"portable"),
         }
 }
@@ -313,14 +299,11 @@ struct Found {
     version: Version,
     package: Package,
     asset: Asset,
-    /// Replace this process's executable once it exits, rather than running a setup.
-    swap: bool,
+    updater: Option<Asset>,
     changelog: String,
 }
 
-/// The data root is needed because a failed replacement is remembered per version,
-/// and a retry must not choose the same path again.
-async fn latest(http: &Client, root: &Path) -> Result<Option<Found>, String> {
+async fn latest(http: &Client) -> Result<Option<Found>, String> {
     let Some(package) = installed() else {
         return Ok(None);
     };
@@ -340,21 +323,16 @@ async fn latest(http: &Client, root: &Path) -> Result<Option<Found>, String> {
     {
         return Ok(None);
     }
-    // A replacement that already failed for this version falls back to the setup,
-    // rather than failing the same way a second time.
-    let failed_before = root
-        .join("updates")
-        .join(version.to_string())
-        .join("replacement-failed")
-        .is_file();
-    let kinds = candidates(package, replaceable_exe().is_some() && !failed_before);
-    let Some((kind, asset)) = pick(&release.assets, &kinds, std::env::consts::ARCH)? else {
+    let kind = if replaces_itself(package) { Package::Portable } else { package };
+    let Some((_, asset)) = pick(&release.assets, &[kind], std::env::consts::ARCH)? else {
+        if replaces_itself(package) { return Err("The release lacks a verified portable launcher.".into()); }
         return Ok(None);
     };
+    let updater = release.assets.into_iter().find(|a| a.name == UPDATER);
     Ok(Some(Found {
         version,
         package,
-        swap: kind == Package::Portable && replaces_itself(package),
+        updater,
         asset,
         changelog: release.body.unwrap_or_default(),
     }))
@@ -367,6 +345,7 @@ fn err(e: impl std::fmt::Display) -> String {
 pub struct AvailableUpdate {
     package: String,
     version: String,
+    native: bool,
     previous_failure: bool,
     pending: bool,
     size: u64,
@@ -376,13 +355,15 @@ pub struct AvailableUpdate {
 #[tauri::command]
 pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
     if installed().is_some_and(replaces_itself) && replacement_pending(&replacement_lock(&ctx.paths.root)) {
-        return Ok(Some(AvailableUpdate { package: String::new(), version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
+        return Ok(Some(AvailableUpdate { native: true, package: String::new(), version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
     }
-    Ok(latest(&ctx.http, &ctx.paths.root).await?.map(|found| {
+    Ok(latest(&ctx.http).await?.map(|found| {
         let version = found.version.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
-        let previous_failure = found.swap && dir.join("replacement-failed").is_file();
+        let native = replaces_itself(found.package);
+        let previous_failure = native && dir.join("replacement-failed").is_file();
         AvailableUpdate {
+            native,
             package: found.asset.name,
             version,
             previous_failure,
@@ -393,13 +374,13 @@ pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<Available
     }))
 }
 
-// Windows denies a second open while the helper holds its exclusive handle.
+// The native updater holds this file lock through restart.
 fn replacement_lock(root: &std::path::Path) -> PathBuf {
     root.join("updates").join("replacement.lock")
 }
 
 fn replacement_pending(lock: &std::path::Path) -> bool {
-    matches!(std::fs::File::open(lock), Err(e) if e.raw_os_error() == Some(32))
+    std::fs::File::open(lock).is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 fn image_sidecar(path: &Path, suffix: &str) -> PathBuf {
@@ -420,7 +401,10 @@ fn lock_image(path: &Path) -> Result<std::fs::File, String> {
 }
 
 fn image_matches(path: &Path, size: u64, expected: &str) -> std::io::Result<bool> {
-    let mut file = std::fs::File::open(path)?;
+    file_matches(std::fs::File::open(path)?, size, expected)
+}
+
+fn file_matches(mut file: std::fs::File, size: u64, expected: &str) -> std::io::Result<bool> {
     if file.metadata()?.len() != size {
         return Ok(false);
     }
@@ -431,7 +415,7 @@ fn image_matches(path: &Path, size: u64, expected: &str) -> std::io::Result<bool
         if read == 0 { break; }
         hash.update(&buffer[..read]);
     }
-    Ok(hex::encode(hash.finalize()) == expected)
+    Ok(hex::encode(hash.finalize()).eq_ignore_ascii_case(expected))
 }
 
 #[tauri::command]
@@ -460,22 +444,81 @@ pub fn cancel_update(control: State<'_, DownloadControl>, request_id: String) ->
     Ok(())
 }
 
+async fn native_update(ctx: &AppContext, found: &Found, progress: &tauri::ipc::Channel<Progress>) -> Result<(), String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let asset = found.updater.as_ref().ok_or("The release is missing TwilightUpdater.exe.")?;
+    let expected = digest(asset).ok_or("Missing updater SHA-256 checksum.")?;
+    let url = format!("{RELEASE_DOWNLOADS}v{}/{UPDATER}", found.version);
+    if asset.browser_download_url != url { return Err("Unexpected updater URL.".into()); }
+    let dir = ctx.paths.root.join("updates");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let helper = dir.join(UPDATER);
+    if !image_matches(&helper, asset.size, expected).unwrap_or(false) {
+        let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(err)?;
+        download(&ctx.http, &url, asset.size, expected, &mut temp, |event| { let _ = progress.send(event); }).await?;
+        temp.as_file().sync_all().map_err(err)?;
+        temp.persist(&helper).map_err(err)?;
+    }
+    let _ = progress.send(Progress::stage("staging", 0, found.asset.size));
+    // Pin the verified file against writes and replacement through CreateProcess.
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ
+    }
+    let pinned = options.open(&helper).map_err(err)?;
+    if !file_matches(pinned.try_clone().map_err(err)?, asset.size, expected).map_err(err)? {
+        return Err("The updater changed before it could start.".into());
+    }
+    let mut child = tokio::process::Command::new(&helper)
+        .arg("--handoff").arg(std::env::current_exe().map_err(err)?)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(err)?;
+    drop(pinned);
+    let mut lines = BufReader::new(child.stdout.take().ok_or("Missing updater output.")?).lines();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(65), lines.next_line()).await
+            .map_err(|_| "Updater timed out.")?.map_err(err)?.ok_or("Updater stopped before it was ready.")?;
+        if line == "ready" { break; }
+        if let Some(message) = line.strip_prefix("error ") { return Err(message.into()); }
+        let _ = progress.send(serde_json::from_str(&line).map_err(err)?);
+    }
+    child.stdin.take().ok_or("Missing updater input.")?.write_all(b"install\n").await.map_err(err)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn install_update(
-    ctx: State<'_, AppContext>, control: State<'_, DownloadControl>, version: String,
+    app: tauri::AppHandle, ctx: State<'_, AppContext>, control: State<'_, DownloadControl>, version: String,
     request_id: String, progress: tauri::ipc::Channel<Progress>,
 ) -> Result<&'static str, String> {
     let _guard = ctx
         .updating
         .try_lock()
         .map_err(|_| "An update is already running.")?;
-    let _lifecycle = ctx.activity_guard()?;
-    let found = latest(&ctx.http, &ctx.paths.root).await?.ok_or("Update unavailable.")?;
+    let found = latest(&ctx.http).await?.ok_or("Update unavailable.")?;
     if found.version.to_string() != version {
         return Err("The release changed. Check for updates again.".into());
     }
     let kind = found.package;
-    let swap = found.swap;
+    if replaces_itself(kind) {
+        let _exclusive = ctx.lifecycle.try_write().map_err(|_| "Close Minecraft and finish other operations before updating.")?;
+        if ctx.uninstalling.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Uninstall is in progress.".into());
+        }
+        let (cancel, cancelled) = oneshot::channel();
+        *control.0.lock().map_err(err)? = Some((request_id, cancel));
+        let result = tokio::select! {
+            biased;
+            _ = cancelled => Ok("cancelled"),
+            result = native_update(&ctx, &found, &progress) => result.map(|_| "restarting"),
+        };
+        control.0.lock().map_err(err)?.take();
+        if matches!(result, Ok("restarting")) { app.exit(0); }
+        return result;
+    }
+    let _lifecycle = ctx.activity_guard()?;
     let asset = &found.asset;
     let expected = digest(asset).ok_or("GitHub did not provide a SHA-256 digest.")?;
     if !asset
@@ -492,17 +535,7 @@ pub async fn install_update(
     let mut download_dir = None;
     let dest = match kind {
         Package::Image => image_path().ok_or("AppImage location unavailable.")?,
-        // A Windows build is one executable, so the update is that file replaced
-        // after this process exits: no setup, no uninstall, no reinstall.
-        Package::Portable | Package::Nsis if swap => {
-            std::fs::create_dir_all(&dir).map_err(err)?;
-            replaceable_exe().ok_or(
-                "Twilight's folder cannot be written to, so the update cannot be staged there.",
-            )?
-        }
-        Package::Portable => {
-            return Err("Twilight's folder cannot be written to, so the update cannot be staged there.".into())
-        }
+        Package::Portable | Package::Nsis => unreachable!(),
         _ => {
             std::fs::create_dir_all(&dir).map_err(err)?;
             let mut builder = tempfile::Builder::new();
@@ -539,29 +572,6 @@ pub async fn install_update(
     control.0.lock().map_err(err)?.take();
     if !result? { return Ok("cancelled"); }
     temp.as_file().sync_all().map_err(err)?;
-    if swap {
-        stage("staging");
-        let staged = temp.into_temp_path();
-        let mut helper = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", include_str!("portable-update.ps1")])
-            .env("TWILIGHT_UPDATE_PID", std::process::id().to_string())
-            .env("TWILIGHT_UPDATE_FROM", &*staged)
-            .env("TWILIGHT_UPDATE_TO", &dest)
-            .env("TWILIGHT_UPDATE_DIGEST", expected)
-            .env("TWILIGHT_UPDATE_FAILURE", dir.join("replacement-failed"))
-            .env("TWILIGHT_UPDATE_LOCK", replacement_lock(&ctx.paths.root))
-            .stdout(std::process::Stdio::piped())
-            .spawn().map_err(err)?;
-        use std::io::BufRead;
-        let output = helper.stdout.take().ok_or("Missing helper output.")?;
-        let mut ready = String::new();
-        std::io::BufReader::new(output).read_line(&mut ready).map_err(err)?;
-        if ready.trim() != "ready" {
-            return Err("Another update is pending, or its helper could not start.".into());
-        }
-        staged.keep().map_err(err)?;
-        return Ok(if kind == Package::Portable { "portable" } else { "swap" });
-    }
     if kind == Package::Image {
         let permissions = std::fs::metadata(&dest).map_err(err)?.permissions();
         temp.as_file().set_permissions(permissions.clone()).map_err(err)?;
@@ -619,16 +629,7 @@ pub async fn install_update(
                 Err(format!("The Windows installer exited with {status}."))
             }
         }
-        Package::Nsis => {
-            let status = tokio::process::Command::new(dest)
-                .status()
-                .await
-                .map_err(err)?;
-            status.success().then_some(()).ok_or_else(|| format!("The NSIS installer exited with {status}."))
-        }
-        // A portable copy swaps in place above, or has already reported that its
-        // folder cannot be written to; there is no installer to run for it.
-        Package::Portable => Err("No installer is published for this build.".into()),
+        Package::Nsis | Package::Portable => unreachable!(),
     };
     if handoff.is_ok() {
         if let Some(private) = download_dir { let _ = private.keep(); }
@@ -684,89 +685,19 @@ mod tests {
     }
 
     #[test]
-    fn a_windows_install_prefers_replacing_its_own_executable() {
-        assert_eq!(candidates(Package::Nsis, true), vec![Package::Portable, Package::Nsis]);
-        // A folder this account cannot write to falls back to the installer.
-        assert_eq!(candidates(Package::Nsis, false), vec![Package::Nsis]);
-        // Windows Installer repairs what it installed, so an MSI never swaps.
-        assert_eq!(candidates(Package::Msi, true), vec![Package::Msi]);
-        // Portable and everything else stay themselves.
-        assert_eq!(candidates(Package::Portable, true), vec![Package::Portable]);
-        assert_eq!(candidates(Package::Image, true), vec![Package::Image]);
-        assert_eq!(candidates(Package::Deb, true), vec![Package::Deb]);
-
-        assert!(replaces_itself(Package::Nsis));
-        assert!(replaces_itself(Package::Portable));
-        assert!(!replaces_itself(Package::Msi));
-        assert!(!replaces_itself(Package::Image));
-        assert!(!replaces_itself(Package::Deb));
-        assert!(!replaces_itself(Package::Rpm));
-    }
-
-    #[test]
-    fn a_release_without_a_portable_build_still_updates_through_its_setup() {
-        let digest = format!("sha256:{}", "a".repeat(64));
+    fn setup_is_never_an_update_payload() {
         let asset = |name: &str| Asset {
-            name: name.to_string(),
-            browser_download_url: format!(
-                "https://github.com/vivaan6810/TwilightLauncher/releases/download/v9.0.0/{name}"
-            ),
-            digest: Some(digest.clone()),
-            size: 1,
+            name: name.into(), browser_download_url: String::new(),
+            digest: Some(format!("sha256:{}", "a".repeat(64))), size: 1,
         };
-        let both = [
-            asset("TwilightLauncher_9.0.0_x64-setup.exe"),
-            asset("TwilightLauncher-portable-x64.exe"),
-        ];
-        let (kind, picked) = pick(&both, &candidates(Package::Nsis, true), "x86_64")
-            .unwrap()
-            .expect("the portable executable is preferred");
-        assert_eq!(kind, Package::Portable);
-        assert_eq!(picked.name, "TwilightLauncher-portable-x64.exe");
-
-        // Older releases predate the portable asset; the setup is the fallback.
-        let setup_only = [asset("TwilightLauncher_9.0.0_x64-setup.exe")];
-        let (kind, picked) = pick(&setup_only, &candidates(Package::Nsis, true), "x86_64")
-            .unwrap()
-            .expect("a setup-only release still updates");
-        assert_eq!(kind, Package::Nsis);
-        assert_eq!(picked.name, "TwilightLauncher_9.0.0_x64-setup.exe");
-
-        // Nothing usable published is not an error, it is no update.
-        assert!(pick(&setup_only, &candidates(Package::Image, true), "x86_64")
-            .unwrap()
-            .is_none());
-    }
-
-    #[test]
-    fn an_asset_without_a_digest_cannot_hide_the_usable_one() {
-        let exe = |name: &str, digest: Option<&str>| Asset {
-            name: name.to_string(),
-            browser_download_url: format!(
-                "https://github.com/vivaan6810/TwilightLauncher/releases/download/v9.0.0/{name}"
-            ),
-            digest: digest.map(str::to_string),
-            size: 1,
-        };
-        // GitHub has been known to omit an asset's digest. Choosing the portable
-        // build anyway would fail after the download, with a setup right beside it
-        // that could have installed the update.
-        let setup_digest = format!("sha256:{}", "b".repeat(64));
-        let assets = [
-            exe("TwilightLauncher-portable-x64.exe", None),
-            exe("TwilightLauncher_9.0.0_x64-setup.exe", Some(setup_digest.as_str())),
-        ];
-        let (kind, picked) = pick(&assets, &candidates(Package::Nsis, true), "x86_64")
-            .unwrap()
-            .expect("the setup is still usable");
-        assert_eq!(kind, Package::Nsis);
-        assert_eq!(picked.name, "TwilightLauncher_9.0.0_x64-setup.exe");
-
-        // A digest that is not a SHA-256 of the right shape is not a digest.
-        let assets = [exe("TwilightLauncher-portable-x64.exe", Some("sha256:abc"))];
-        assert!(pick(&assets, &candidates(Package::Nsis, true), "x86_64")
-            .unwrap()
-            .is_none());
+        let setup = asset("TwilightLauncher_9.0.0_x64-setup.exe");
+        assert!(replaces_itself(Package::Nsis) && replaces_itself(Package::Portable));
+        assert!(!replaces_itself(Package::Msi));
+        assert!(pick(&[setup.clone()], &[Package::Portable], "x86_64").unwrap().is_none());
+        let mut exe = asset("TwilightLauncher-portable-x64.exe");
+        assert!(pick(&[exe.clone()], &[Package::Portable], "x86_64").unwrap().is_some());
+        exe.digest = None;
+        assert!(pick(&[setup, exe], &[Package::Portable], "x86_64").unwrap().is_none());
     }
 
     #[test]
@@ -786,7 +717,7 @@ mod tests {
             Package::Nsis,
             "x86_64"
         ));
-        assert!(matches_asset(
+        assert!(!matches_asset(
             "TwilightLauncher_2.0.0_x64-setup.exe",
             Package::Nsis,
             "x86_64"

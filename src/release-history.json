@@ -1,4 +1,12 @@
 {
+  "1.7.5": {
+    "added": ["TwilightUpdater.exe is available on GitHub for manual Windows updates."],
+    "changed": [
+      "Starting with this version, portable and NSIS copies download the native updater automatically. Twilight restarts after replacement and restores the previous executable if the new launcher fails to start.",
+      "When automatic updating fails, Twilight offers a manual updater download instead of opening Setup. MSI installations still use Windows Installer."
+    ],
+    "removed": ["The PowerShell update script and automatic Windows Setup fallback."]
+  },
   "1.7.4": {
     "added": [],
     "changed": [

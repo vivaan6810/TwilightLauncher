@@ -21,6 +21,7 @@ window.__TAURI_INTERNALS__ = {
       if (window.slow) await new Promise(resolve => window.finishCheck = resolve);
       return structuredClone(window.release);
     }
+    if (cmd === 'download_windows_updater') { window.manual = true; return; }
     if (cmd === 'can_restore_appimage') return false;
     if (cmd === 'install_update') return new Promise((resolve,reject) => {
       const send = (stage, percent=25) => args.progress.onmessage({stage,total,downloaded:percent*total/100,speed:total/20});
@@ -95,6 +96,25 @@ with sync_playwright() as pw:
     click("Close notifications")
     page.evaluate("window.release=null; window.dispatchEvent(new Event('twilight:check-update'))")
     expect(dialog).to_contain_text("No newer compatible release")
+    page.evaluate("""window.release = {native:true,version:'1.7.5',package:'TwilightLauncher-portable-x64.exe',size:1024};
+        window.dispatchEvent(new Event('twilight:check-update'))""")
+    expect(dialog).to_contain_text("restart automatically")
+    click("Download update")
+    page.wait_for_function("attempts.length === 4")
+    page.evaluate("attempts[3].reject('Missing updater SHA-256 checksum.')")
+    expect(dialog).to_contain_text("Updater unavailable")
+    assert not page.evaluate("window.manual")
+    click("Download Updater")
+    assert page.evaluate("window.manual")
+    click("Later")
+    expect(dialog).to_have_count(0)
+    page.evaluate("release.previous_failure=true; window.dispatchEvent(new Event('twilight:check-update'))")
+    expect(dialog).to_contain_text("The last update")
+    click("Retry")
+    page.wait_for_function("attempts.length === 5")
+    expect(dialog.get_by_role("button", name="Download Updater")).to_have_count(0)
+    page.evaluate("attempts[4].resolve('restarting')")
+    expect(dialog).to_contain_text("Restarting Twilight")
     page.reload()
     # Freeze time before React schedules the startup timers. Otherwise real time
     # between assertions also counts toward the 1,200 ms minimum.

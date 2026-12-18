@@ -20,7 +20,7 @@ Download the asset for your system from the [latest release](https://github.com/
 
 | Platform | Files | Notes |
 | --- | --- | --- |
-| Windows | `TwilightLauncher-portable-x64.exe`, `*-setup.exe` (NSIS), `*.msi` | Portable build runs without installing. |
+| Windows | `TwilightLauncher-portable-x64.exe`, `TwilightUpdater.exe`, `*-setup.exe` (NSIS), `*.msi` | Portable build runs without installing. |
 | Linux | `*-Slim.AppImage`, `*.deb`, `*.rpm` | AppImage for distros that ship WebKitGTK 4.1 and GTK 3; DEB/RPM for package managers. |
 
 The Slim AppImage stays under 30 MB by using your system's WebKitGTK 4.1 and GTK 3 libraries, so it needs those installed. It checks them at startup and exits with the install command for your distro if either is missing — Arch and CachyOS want `webkit2gtk-4.1`, Ubuntu wants `libwebkit2gtk-4.1-0`, Fedora wants `webkit2gtk4.1`. The DEB and RPM pull those in through the package manager.
@@ -35,6 +35,12 @@ chmod +x TwilightLauncher_*_amd64-Slim.AppImage
 If you install the DEB or RPM, launch **TwilightLauncher** from your application menu.
 
 TwilightLauncher downloads its own portable Java runtimes, so a separate JDK is not required to play.
+
+### Windows updates
+
+From v1.7.5, portable and NSIS installations download TwilightUpdater.exe automatically when you accept an update. Close Minecraft first. Twilight stays open during the download and restarts once the new file is verified.
+
+For manual updates, including upgrading from an older launcher, download [TwilightUpdater.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe) from the latest GitHub release. Close Twilight, then run the updater. For a portable or custom installation, place it beside the launcher first. Confirm the displayed path. The updater requires write access to that folder and a connection to GitHub. MSI copies use Windows Installer.
 
 ## Features
 
@@ -149,7 +155,7 @@ The CI/CD workflow (`.github/workflows/build.yml`) builds Windows and Linux inst
 
 Published assets per release:
 
-- **Windows (`windows-latest`):** portable `TwilightLauncher-portable-x64.exe`, NSIS `*-setup.exe` and WiX `*.msi`
+- **Windows (`windows-latest`):** portable `TwilightLauncher-portable-x64.exe`, `TwilightUpdater.exe`, NSIS `*-setup.exe` and WiX `*.msi`
 - **Linux (`ubuntu-22.04`):** `*-Slim.AppImage`, `*.deb` and `*.rpm`
 - **Checksums:** `SHA256SUMS.txt` is attached to every release
 
