@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn folder_name(name: &str) -> String {
+pub(crate) fn folder_name(name: &str) -> String {
     let mut clean = String::new();
     for ch in name.trim().chars() {
         let ch = if ch.is_control() || r#"<>:"/\|?*"#.contains(ch) {
@@ -60,7 +60,7 @@ fn valid_folder(name: &str) -> bool {
         && Path::new(name).file_name().is_some_and(|n| n == name)
 }
 
-fn move_dir(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn move_dir(from: &Path, to: &Path) -> Result<()> {
     ensure!(
         fs::symlink_metadata(from)?.is_dir(),
         "Linked instance directory"

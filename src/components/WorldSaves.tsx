@@ -9,12 +9,67 @@ import { RepoIcon } from "./RepoIcon";
 
 const button = "min-h-11 sm:min-h-9 max-w-full shrink-0 rounded-xl bg-elevated px-3 py-2 text-xs disabled:opacity-50";
 
+function ImportWorld({ profile, disabled, setBusy, onImported }: {
+  profile?: Profile;
+  disabled: boolean;
+  setBusy: (value: boolean) => void;
+  onImported: (name: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  if (!isTauriDesktop()) return null;
+
+  async function choose(folder: boolean) {
+    if (disabled || working) return;
+    setWorking(true);
+    setBusy(true);
+    setError("");
+    try {
+      const name = await LauncherBridge.importWorld(profile?.id ?? null, folder);
+      if (name) {
+        dialog.current?.close();
+        onImported(name);
+      }
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setWorking(false);
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <button className={button + " inline-flex items-center gap-2 hover:text-accent"} disabled={disabled}
+      onClick={() => { setError(""); dialog.current?.showModal(); }}>
+      <RepoIcon name="download" className="size-4" />Import world
+    </button>
+    <dialog ref={dialog} aria-label="Import world" onCancel={e => { if (working) e.preventDefault(); }}
+      className="m-auto w-[min(92vw,26rem)] rounded-2xl border border-border bg-surface p-5 text-fg backdrop:bg-black/70">
+      <h2 className="font-semibold">Import world</h2>
+      <p className="my-3 break-words text-sm text-muted">
+        {profile ? <>Add a playable copy to <strong>{profile.name}</strong>. Existing worlds stay intact.</>
+          : "Add a ZIP backup to Saves. You can restore it into any profile."}
+      </p>
+      <p className="mb-4 text-xs text-muted">Choose a folder containing level.dat or a ZIP with one world. Up to 8 GiB unpacked.</p>
+      {error && <p role="alert" className="mb-3 break-words text-sm text-red-400">{error}</p>}
+      {working && <p role="status" className="mb-3 text-sm">Importing world…</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button className={button + " mr-auto"} disabled={working} onClick={() => dialog.current?.close()}>Cancel</button>
+        <button className={button} disabled={disabled} onClick={() => void choose(true)}>Choose folder</button>
+        <button className={button + " bg-accent text-accent-fg"} disabled={disabled} onClick={() => void choose(false)}>Choose ZIP</button>
+      </div>
+    </dialog>
+  </>;
+}
+
 export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorld }: { openMap: (world: string) => void; returnWorld: React.MutableRefObject<string | null>; profile: Profile; running: boolean; openSaves: () => void }) {
   const [menu, setMenu] = useState<{ x: number; y: number; keyboard: boolean; row: HTMLElement; world: ProfileWorld } | null>(null);
   function confirmDelete(name: string) {
     setPending(name); setBackup(true); setMessage(""); setError("");
   }
   const [worlds, setWorlds] = useState<ProfileWorld[]>([]);
+  const [revision, refresh] = useState(0);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -31,7 +86,7 @@ export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorl
       if (active) { setWorlds(items); setReady(true); }
     }).catch(cause => { if (active) setError(String(cause)); });
     return () => { active = false; };
-  }, [profile.id, running]);
+  }, [profile.id, running, revision]);
 
   async function save(items: ProfileWorld[]) {
     if (locked) return;
@@ -89,16 +144,18 @@ export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorl
           Save a ZIP backup to restore later in any profile.
         </p>
       </div>
+      <ImportWorld profile={profile} disabled={locked || !!pending} setBusy={setBusy}
+        onImported={name => { setMessage("Imported " + name + "."); refresh(n => n + 1); }} />
       <button className={button} disabled={busy} onClick={openSaves}>Open Saves</button>
       <button className="inline-flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs font-medium text-accent-fg disabled:opacity-50"
         disabled={locked || !!pending || !worlds.length} onClick={() => void save(worlds)}>
         <RepoIcon name="save" className="size-4" />Save all worlds
       </button>
     </header>
-    {running && <p className="text-xs text-muted">Close the game to save or delete worlds.</p>}
+    {running && <p className="text-xs text-muted">Close the game to import, save or delete worlds.</p>}
     {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}
     {!ready && !error && <p className="text-sm text-muted">Loading worlds…</p>}
-    {ready && !worlds.length && <p className="py-6 text-center text-sm text-muted">No worlds yet. Create one in Minecraft or restore a copy from Saves.</p>}
+    {ready && !worlds.length && <p className="py-6 text-center text-sm text-muted">No worlds yet. Create one in Minecraft, import a world or restore a copy from Saves.</p>}
     <div className="divide-y divide-border">
       {worlds.map(world => {
         return <article key={world.name} className="py-3 focus-visible:ring-1 focus-visible:ring-accent"
@@ -156,6 +213,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   const [saves, setSaves] = useState<WorldSave[]>([]);
   const [target, setTarget] = useState(profiles[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
+  const [revision, refresh] = useState(0);
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState<WorldSave | null>(null);
@@ -166,7 +224,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
       if (active) { setSaves(items); setReady(true); }
     }).catch(e => { if (active) setMessage(String(e)); });
     return () => { active = false; };
-  }, []);
+  }, [revision]);
   useEffect(() => {
     if (pending) dialog.current?.showModal();
   }, [pending]);
@@ -199,7 +257,11 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
   }
   return <section className="max-w-3xl space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="launcher-heading text-3xl">Saves</h1>
-      {isTauriDesktop() && <button className={button} onClick={() => void LauncherBridge.openWorldSavesFolder().catch(e => setMessage(String(e)))}>Open ZIP folder</button>}
+      <div className="flex flex-wrap gap-2">
+        <ImportWorld disabled={busy || !ready || !!pending} setBusy={setBusy}
+          onImported={name => { setMessage(name + " imported into Saves."); refresh(n => n + 1); }} />
+        {isTauriDesktop() && <button className={button} onClick={() => void LauncherBridge.openWorldSavesFolder().catch(e => setMessage(String(e)))}>Open ZIP folder</button>}
+      </div>
     </header>
     {ready && !saves.length && <p className="rounded-2xl bg-surface p-5 text-sm text-muted">Open a profile and choose Worlds to save a backup here.</p>}
     {!!saves.length && <label className="flex flex-wrap items-center gap-3 text-sm">Restore into

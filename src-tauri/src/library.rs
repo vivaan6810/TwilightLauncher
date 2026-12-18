@@ -21,6 +21,34 @@ pub(crate) fn register(ctx: &AppContext, mut profile: Profile) -> Result<Profile
 }
 
 #[tauri::command]
+pub async fn import_world(
+    window: tauri::WebviewWindow,
+    ctx: State<'_, AppContext>,
+    profile_id: Option<String>,
+    folder: bool,
+) -> Result<Option<String>, String> {
+    // Only the native picker can supply a source path.
+    let dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    let selected = if folder {
+        dialog.set_title("Select the world folder containing level.dat").pick_folder().await
+    } else {
+        dialog.set_title("Select a world ZIP").add_filter("World ZIP", &["zip"]).pick_file().await
+    };
+    let Some(selected) = selected else { return Ok(None) };
+    let _lifecycle = ctx.activity_guard()?;
+    let reservation = if let Some(id) = &profile_id {
+        let guard = reserve_profile(&ctx, id)?;
+        snapshot_profile(&ctx, id)?;
+        Some(guard)
+    } else { None };
+    let paths = ctx.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let _reservation = reservation;
+        snapshots::import_world(&paths, profile_id.as_deref(), selected.path())
+    }).await.map_err(|e| e.to_string())?.map(Some).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 pub async fn import_pack(ctx: State<'_, AppContext>, request: Request<'_>) -> Result<Profile, String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("Select a .mrpack archive.".into()) };
     if bytes.len() as u64 > library::MAX_LOCAL_PACK_BYTES { return Err("Archive exceeds the 512 MiB import limit.".into()); }

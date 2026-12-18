@@ -58,6 +58,12 @@ For manual updates, including upgrading from an older launcher, download [Twilig
   - **Crash Doctor** translates JVM stack traces into plain English, shows a suggested fix for the diagnosis it matched, and offers the log for download or its folder so you can share it however you prefer.
   - First-class **Linux gaming toggles:** `DRI_PRIME=1` dGPU, NVIDIA Prime Offload, native Wayland GLFW, Feral `gamemoderun` and `mangohud`.
 
+### Importing worlds
+
+Close the world in Minecraft first. In **Saves**, choose **Import world** to keep a backup even before creating a profile. In **Profiles → Worlds**, the same button adds a playable copy to that profile. Duplicate names get a number such as `Island (2)`.
+
+Choose the folder containing `level.dat` or a ZIP containing one world, up to 8 GiB unpacked and 100,000 entries. Imports leave the original in place and do not convert between game versions.
+
 ## Supported Mod Loaders
 
 TwilightLauncher supports **`None (Vanilla)`** (default), **Fabric**, **Quilt**, **NeoForge** and **Forge**, including newer Minecraft versions as Mojang publishes them. Each profile pins its own loader version (defaults to `Latest`) and can **auto-update the mod loader** on launch.

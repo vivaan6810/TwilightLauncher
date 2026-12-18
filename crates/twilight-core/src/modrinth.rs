@@ -611,7 +611,7 @@ pub async fn import_archive(
     })
 }
 
-fn safe_pack_path(name: &str) -> bool {
+pub(crate) fn safe_pack_path(name: &str) -> bool {
     !name.is_empty() && !name.contains(['\\', ':']) && name.split('/').all(|s| !matches!(s, "" | "." | ".."))
 }
 

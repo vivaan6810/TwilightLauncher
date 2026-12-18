@@ -100,7 +100,7 @@ jobs:
       - name: Test Windows world backups, junctions and profile transfers
         if: matrix.platform == 'windows-latest'
         run: |
-          cargo test --locked -p twilight-core --lib snapshots::tests
+          cargo test --locked -p twilight-core --lib snapshots::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p twilight-core --lib library::instance_tool_tests::switching_
 
@@ -150,6 +150,7 @@ jobs:
             fi
           }
           run_check tests/library_smoke.py
+          run_check tests/world_import_smoke.py
           run_check tests/map_smoke.py
           node tests/map_tiles.mjs
           run_check tests/palette_smoke.py

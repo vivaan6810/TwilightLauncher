@@ -28,6 +28,7 @@ semver = "1"
 sha2.workspace = true
 hex.workspace = true
 tempfile = "3.12"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 uuid.workspace = true
 ring = "0.17"
