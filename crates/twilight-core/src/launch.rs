@@ -10,7 +10,6 @@ use crate::models::{Account, AccountType, LauncherSettings, Profile};
 use crate::modrinth::sync_global_datapacks_to_worlds;
 use crate::mojang::prepare_shared_vanilla_engine;
 use crate::paths::LauncherPaths;
-use crate::session_broker::spawn_token_vault_broker;
 use crate::yggdrasil_local::{ensure_authlib_injector_jar, spawn_local_yggdrasil_skin_server};
 
 pub async fn launch_destination<F, L>(
@@ -138,7 +137,7 @@ where
         .collect::<Vec<_>>()
         .join(cp_sep);
 
-    // 7. Build JVM Arguments + Authlib-Injector / Token Vault
+    // 7. Build JVM arguments and offline texture overrides
     let mut jvm_args: Vec<String> = Vec::new();
     jvm_args.push(format!("-Xmx{}M", profile.allocated_ram_mb));
     // A profile below 512 MB (a modpack default, or an edited state file) made
@@ -147,12 +146,6 @@ where
     jvm_args.extend(settings.global_jvm_args.clone());
     jvm_args.extend(profile.custom_jvm_args.clone());
 
-    let mut effective_access_token = account
-        .access_token
-        .clone()
-        .unwrap_or_else(|| "0".to_string());
-
-    let mut session_broker = None;
     if account.account_type == AccountType::Offline {
         if account.skin_sha256.is_some()
             || account.custom_cape_sha256.is_some()
@@ -169,12 +162,6 @@ where
                 ygg_url
             ));
         }
-        effective_access_token = "0".to_string();
-    } else if let Some(real_token) = &account.access_token {
-        let vaulted = spawn_token_vault_broker(client.clone(), real_token.clone()).await?;
-        jvm_args.push(vaulted.jvm_session_host_arg.clone());
-        effective_access_token.clone_from(&vaulted.placeholder_token);
-        session_broker = Some(vaulted);
     }
 
     // The Linux toggles are resolved once. What this machine offers decides what is
@@ -191,8 +178,8 @@ where
     };
     jvm_args.extend(gaming.jvm_args.iter().cloned());
 
-    jvm_args.push("-cp".to_string());
-    jvm_args.push(classpath_str);
+    let session = minecraft_session(&account.account_type, account.access_token.as_deref())?;
+    let _bootstrap = prepare_entry_point(&mut jvm_args, classpath_str, session.is_some())?;
     jvm_args.push(main_class);
 
     // 8. Game Arguments
@@ -209,8 +196,6 @@ where
         vanilla_detail.asset_index.id,
         "--uuid".to_string(),
         account.uuid.clone(),
-        "--accessToken".to_string(),
-        effective_access_token,
         "--userType".to_string(),
         if account.account_type == AccountType::Microsoft {
             "msa".to_string()
@@ -219,6 +204,9 @@ where
         },
     ];
 
+    if session.is_none() {
+        game_args.extend(["--accessToken".into(), "0".into()]);
+    }
     if let Some(world) = world {
         game_args.push(format!("--quickPlaySingleplayer={world}"));
     }
@@ -246,6 +234,9 @@ where
     let mut cmd = Command::new(&program);
     #[cfg(unix)]
     cmd.process_group(0);
+    if session.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
+    }
     cmd.args(&final_args)
         .current_dir(&profile_dir)
         .stdout(std::process::Stdio::piped())
@@ -268,9 +259,116 @@ where
     on_progress("Launching Minecraft...".to_string(), 1.0);
     let destination = world.map(|name| ("world", name))
         .or_else(|| server.map(|address| ("server", address)));
-    let result = track_game(paths, &profile.id, &mut child, stop, destination, false, &on_log_line).await;
-    drop(session_broker);
-    result
+    track_game(paths, &profile.id, &mut child, stop, destination, GameOutput::Java(session), &on_log_line).await
+}
+
+fn minecraft_session<'a>(kind: &AccountType, token: Option<&'a str>) -> Result<Option<&'a str>> {
+    if *kind == AccountType::Offline {
+        return Ok(None);
+    }
+    let token = token.filter(|s| !s.is_empty() && *s != "0" && !s.starts_with("TWILIGHT_VAULTED_")
+        && s.bytes().all(|b| b.is_ascii_graphic()))
+        .context("Missing or invalid Minecraft session. Sign in again.")?;
+    Ok(Some(token))
+}
+
+fn prepare_entry_point(args: &mut Vec<String>, cp: String, online: bool) -> Result<Option<tempfile::TempDir>> {
+    args.push("-cp".into());
+    if !online {
+        args.push(cp);
+        return Ok(None);
+    }
+    // Only public bytecode goes on disk. The loader's main class follows ours.
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("twilight-session-");
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let dir = builder.tempdir()?;
+    std::fs::write(dir.path().join("TwilightSession.class"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/TwilightSession.class")))?;
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    args.push(format!("{}{sep}{cp}", dir.path().display()));
+    args.push("TwilightSession".into());
+    Ok(Some(dir))
+}
+
+async fn send_session(mut input: tokio::process::ChildStdin, token: &str) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    input.write_all(token.as_bytes()).await?;
+    input.write_all(b"\n").await
+}
+
+pub(crate) enum GameOutput<'a> {
+    Java(Option<&'a str>),
+    Horizon,
+}
+
+// Each pipe keeps its own position. A wrapped line may repeat a timestamp or
+// log level before the next token fragment. The session is validated as ASCII.
+struct SessionFilter<'a> {
+    token: &'a str,
+    matched: usize,
+    pending: Option<String>,
+    fragments: std::collections::HashSet<&'a [u8]>,
+}
+
+impl<'a> SessionFilter<'a> {
+    // Also catch interior fragments when other output interrupts a wrapped token.
+    const WINDOW: usize = 8;
+
+    fn new(token: &'a str) -> Self {
+        Self {
+            token,
+            matched: 0,
+            pending: None,
+            fragments: token.as_bytes().windows(Self::WINDOW).collect(),
+        }
+    }
+
+    fn emit(&mut self, line: String, log: &impl Fn(String)) {
+        let continuation = if self.matched == 0 {
+            0
+        } else {
+            fragment_len(&line, &self.token[self.matched..])
+        };
+        if let Some(previous) = self.pending.take() {
+            log(if continuation > 0 { "<REDACTED>".into() } else { previous });
+        }
+        if continuation > 0 {
+            self.matched += continuation;
+            if self.matched == self.token.len() {
+                self.matched = 0;
+            }
+            log("<REDACTED>".into());
+            return;
+        }
+
+        self.matched = fragment_len(&line, self.token);
+        if self.matched == self.token.len() {
+            self.matched = 0;
+            log("<REDACTED>".into());
+        } else if self.matched >= 4 || line.as_bytes().windows(Self::WINDOW).any(|w| self.fragments.contains(w)) {
+            log("<REDACTED>".into());
+        } else if self.matched > 0 {
+            // Hold at most one ambiguous line, e.g. an ordinary word ending in "e".
+            self.pending = Some(line);
+        } else {
+            log(line);
+        }
+    }
+}
+
+fn fragment_len(line: &str, expected: &str) -> usize {
+    let line = line.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ']' | ')'));
+    line.match_indices(&expected[..1]).map(|(pos, _)| {
+        let tail = &line[pos..];
+        let n = tail.bytes().zip(expected.bytes()).take_while(|(a,b)| a == b).count();
+        if n == expected.len() || n == tail.len() || (n >= 4 && !tail.as_bytes()[n].is_ascii_alphanumeric()) {
+            n
+        } else {
+            0
+        }
+    }).max().unwrap_or(0)
 }
 
 pub(crate) async fn track_game(
@@ -279,9 +377,14 @@ pub(crate) async fn track_game(
     child: &mut tokio::process::Child,
     stop: tokio::sync::oneshot::Receiver<()>,
     destination: Option<(&str, &str)>,
-    read_game_log: bool,
+    output: GameOutput<'_>,
     on_log_line: &impl Fn(String),
 ) -> Result<Option<i32>> {
+    let token = match output {
+        GameOutput::Java(token) => token,
+        GameOutput::Horizon => None,
+    };
+    let input = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let started = std::time::Instant::now();
@@ -301,8 +404,14 @@ pub(crate) async fn track_game(
         guarded("a log line", || lock_activity(&activity).observe(&line, now()));
         on_log_line(line);
     };
-    let wait_game = wait_for_game(child, stop);
-    let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, &track_log);
+    let wait_game = async {
+        let Some(token) = token else { return wait_for_game(child, stop).await.map_err(anyhow::Error::from) };
+        let input = input.context("Missing Minecraft session pipe")?;
+        let (sent, result) = tokio::join!(send_session(input, token), wait_for_game(child, stop));
+        sent.context("Could not deliver the Minecraft session")?;
+        result.map_err(anyhow::Error::from)
+    };
+    let wait = drain_pipes_with_exit(stdout, stderr, wait_game, POST_EXIT_PIPE_DRAIN_TIMEOUT, token, &track_log);
     tokio::pin!(wait);
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(30));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -323,7 +432,7 @@ pub(crate) async fn track_game(
     // before the final checkpoint. Then, if the session still has no destination
     // (no log, or a world chosen before the log began), attribute it to the world
     // whose save was actually touched.
-    if read_game_log {
+    if matches!(output, GameOutput::Horizon) {
         if let Some(path) = game_log(paths, profile_id, wall_start) {
             replay_log(&path, wall_start, |line, at| {
                 guarded("a replayed log line", || lock_activity(&activity).observe(line, at));
@@ -572,6 +681,7 @@ pub(crate) async fn drain_pipes_with_exit<Out, Err, WaitFut, T>(
     stderr: Option<Err>,
     wait_fut: WaitFut,
     drain_timeout: std::time::Duration,
+    token: Option<&str>,
     on_log_line: &impl Fn(String),
 ) -> T
 where
@@ -581,8 +691,8 @@ where
 {
     let drain = async {
         tokio::join!(
-            stream_game_output(stdout, on_log_line),
-            stream_game_output(stderr, on_log_line),
+            stream_game_output(stdout, token, on_log_line),
+            stream_game_output(stderr, token, on_log_line),
         );
     };
     tokio::pin!(drain);
@@ -616,8 +726,14 @@ fn trailing_incomplete_utf8_len(buf: &[u8]) -> usize {
 
 async fn stream_game_output(
     stream: Option<impl tokio::io::AsyncRead + Unpin>,
-    on_line: &impl Fn(String),
+    token: Option<&str>,
+    log: &impl Fn(String),
 ) {
+    let mut filter = token.map(SessionFilter::new);
+    let mut on_line = |line: String| match filter.as_mut() {
+        Some(filter) => filter.emit(line, log),
+        None => log(line),
+    };
     let Some(stream) = stream else {
         return;
     };
@@ -688,6 +804,9 @@ async fn stream_game_output(
             reader.consume(consumed);
         }
     }
+    if let Some(line) = filter.and_then(|f| f.pending) {
+        log(line);
+    }
 }
 
 #[cfg(test)]
@@ -695,6 +814,83 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn offline_entry_point_does_not_use_a_stored_session() -> Result<()> {
+        assert_eq!(minecraft_session(&AccountType::Offline, Some("ignored"))?, None);
+        let mut args = Vec::new();
+        assert!(prepare_entry_point(&mut args, "vanilla".into(), false)?.is_none());
+        assert_eq!(args, ["-cp", "vanilla"]);
+        Ok(())
+    }
+
+    #[test]
+    fn online_launch_requires_a_session() {
+        for token in [None, Some(""), Some("0"), Some("TWILIGHT_VAULTED_old"), Some("broken\ntoken")] {
+            assert!(minecraft_session(&AccountType::Microsoft, token).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn session_is_hidden_across_output_chunks() {
+        let token = "a.fake.session.token.with.more.than.thirty.two.bytes";
+        for split in 1..token.len() {
+            let data = format!("{}{} suffix\nnormal output\n", "x".repeat(MAX_LOG_LINE_BYTES - split), token);
+            let lines = Mutex::new(Vec::new());
+            stream_game_output(Some(data.as_bytes()), Some(token), &|s| lines.lock().unwrap().push(s)).await;
+            assert_eq!(lines.into_inner().unwrap(), ["<REDACTED>", "<REDACTED>", "normal output"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_output_hides_session_fragments_and_preserves_normal_lines() {
+        let token = "eyJ1234567890.abcdefghijklm.nopqrstuvwxyz";
+        let data = format!("eyJ1234567890.\nordinary line\n[worker] abcdefghijklm\n{token} {token}\ndone");
+        let lines = Mutex::new(Vec::new());
+        stream_game_output(Some(data.as_bytes()), Some(token), &|s| lines.lock().unwrap().push(s)).await;
+        assert_eq!(lines.into_inner().unwrap(),
+            ["<REDACTED>", "ordinary line", "<REDACTED>", "<REDACTED>", "done"]);
+    }
+
+    #[tokio::test]
+    async fn minecraft_receives_the_session_without_exposing_it_in_java_arguments() -> Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let source = fixture.path().join("TestLoader.java");
+        std::fs::write(&source, r#"
+            public class TestLoader {
+                public static void main(String[] args) {
+                    if (!java.util.Arrays.equals(args, new String[]{
+                        "--username", "Test Player", "--accessToken", "fake.game.session"
+                    })) throw new AssertionError("Wrong game arguments");
+                    if (System.getProperty("sun.java.command").contains(args[3]))
+                        throw new AssertionError("Session in process arguments");
+                    System.out.println(args[3]);
+                    System.out.println("normal output");
+                    System.err.println("[worker] " + args[3].substring(0, 2));
+                    System.err.println("[worker] " + args[3].substring(2, 7));
+                    System.err.print("[worker] " + args[3].substring(7));
+                }
+            }"#)?;
+        assert!(Command::new("java").args(["-m", "jdk.compiler/com.sun.tools.javac.Main", "-proc:none"])
+            .arg(source).status().await?.success());
+        let token = minecraft_session(&AccountType::Microsoft, Some("fake.game.session"))?.unwrap();
+        let mut args = Vec::new();
+        let _dir = prepare_entry_point(&mut args, fixture.path().display().to_string(), true)?;
+        let mut child = Command::new("java").args(args).args(["TestLoader", "--username", "Test Player"])
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()).spawn()?;
+        let paths = LauncherPaths::from_root(fixture.path().into())?;
+        paths.ensure_profile_layout("demo")?;
+        let (_tx, stop) = tokio::sync::oneshot::channel();
+        let lines = Mutex::new(Vec::new());
+        let status = track_game(&paths, "demo", &mut child, stop, None, GameOutput::Java(Some(token)),
+            &|line| lines.lock().unwrap().push(line)).await?;
+        assert_eq!(status, Some(0));
+        let mut captured = lines.into_inner().unwrap();
+        captured.sort();
+        assert_eq!(captured, ["<REDACTED>", "<REDACTED>", "<REDACTED>", "<REDACTED>", "normal output"]);
+        Ok(())
+    }
 
     #[test]
     fn a_save_touched_before_the_session_is_not_attributed() -> Result<()> {
@@ -783,8 +979,8 @@ mod tests {
         let lines = Mutex::new(Vec::new());
         let collect = |line| lines.lock().unwrap().push(line);
         let ((), (), written) = tokio::join!(
-            stream_game_output(Some(stdout), &collect),
-            stream_game_output(Some(stderr), &collect),
+            stream_game_output(Some(stdout), None, &collect),
+            stream_game_output(Some(stderr), None, &collect),
             async move {
                 out.write_all(b"stdout line exceeds pipe capacity\r\n").await?;
                 err.write_all(b"stderr line with invalid byte \xff\nlast line").await
@@ -805,7 +1001,7 @@ mod tests {
         let collect = |line| lines.lock().unwrap().push(line);
         let payload = vec![b'x'; MAX_LOG_LINE_BYTES * 2 + 137];
         let ((), written) = tokio::join!(
-            stream_game_output(Some(stdout), &collect),
+            stream_game_output(Some(stdout), None, &collect),
             async move { out.write_all(&payload).await },
         );
         written?;
@@ -825,7 +1021,7 @@ mod tests {
         let mut payload = vec![b'a'; MAX_LOG_LINE_BYTES - 1];
         payload.extend_from_slice("é!\n".as_bytes());
         let ((), written) = tokio::join!(
-            stream_game_output(Some(stdout), &collect),
+            stream_game_output(Some(stdout), None, &collect),
             async move { out.write_all(&payload).await },
         );
         written?;
@@ -856,6 +1052,7 @@ mod tests {
                     0i32
                 },
                 std::time::Duration::from_millis(60),
+                None,
                 &collect,
             ),
         )

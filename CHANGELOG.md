@@ -2,6 +2,14 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.2
+
+### Java Edition authentication
+
+- Pass the Minecraft access token to the game through a private input pipe. Realms and player attributes can now use the same session as multiplayer. The previous local broker substituted the token only for server joins.
+- Keep the Microsoft refresh token in the launcher. The Minecraft session is available to code running inside the game, including mods. Only install mods you trust.
+- Building from source now requires JDK 17 or 21. The bundled helper targets Java 8 and later.
+
 ## 1.7.1
 
 ### Explore Java worlds in the desktop launcher

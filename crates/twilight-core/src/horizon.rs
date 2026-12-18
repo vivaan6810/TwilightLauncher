@@ -289,7 +289,7 @@ async fn command_task(mut command: Command, args: &[&str], log: &impl Fn(String)
         timer.abort();
         result
     };
-    let result = launch::drain_pipes_with_exit(stdout, stderr, wait, std::time::Duration::from_secs(2), log)
+    let result = launch::drain_pipes_with_exit(stdout, stderr, wait, std::time::Duration::from_secs(2), None, log)
         .await?.context("Horizon command timed out")?;
     ensure!(result.success(), "Horizon {} exited with {result}. See the preceding output.", args[0]);
     Ok(())
@@ -396,7 +396,7 @@ pub async fn play_destination(paths: &LauncherPaths, profile: &Profile, world: O
     progress("Starting Horizon Rust Edition…".into(), 1.0);
     let destination = world.map(|name| ("world", name))
         .or_else(|| server.map(|address| ("server", address)));
-    launch::track_game(paths, &profile.id, &mut child, stop, destination, true, &log).await
+    launch::track_game(paths, &profile.id, &mut child, stop, destination, launch::GameOutput::Horizon, &log).await
 }
 
 /// Install only the named CLI binary after checking GitHub's release asset digest.

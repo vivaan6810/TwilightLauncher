@@ -112,6 +112,7 @@ TwilightLauncherData/
 ### Prerequisites
 
 - **Rust** (stable via `rustup`)
+- **JDK 17 or 21** with `java` on PATH to compile the Java session helper. Players still use the launcher-managed runtime.
 - **Node.js** 20+ and `npm`
 - **Windows:** the **Microsoft C++ Build Tools** with the "Desktop development with C++" workload, plus the **WebView2** runtime (preinstalled on Windows 10/11; otherwise install the Evergreen runtime). Without the build tools the MSVC target fails to compile on the first `npm run tauri dev`.
 - **Linux system packages** (Ubuntu/Debian):

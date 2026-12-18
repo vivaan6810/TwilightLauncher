@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.7.1"
+version = "1.7.2"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["vivo6810"]
