@@ -58,6 +58,10 @@ For manual updates, including upgrading from an older launcher, download [Twilig
   - **Crash Doctor** translates JVM stack traces into plain English, shows a suggested fix for the diagnosis it matched, and offers the log for download or its folder so you can share it however you prefer.
   - First-class **Linux gaming toggles:** `DRI_PRIME=1` dGPU, NVIDIA Prime Offload, native Wayland GLFW, Feral `gamemoderun` and `mangohud`.
 
+### World maps
+
+In **Profiles → Worlds**, right-click a Java or Horizon Rust Edition world and choose **Open map**. Keyboard users can focus the world and press **Shift+F10**. Close the game first. Maps read generated Anvil terrain locally and support dimension switching, coordinates and PNG export.
+
 ### Importing worlds
 
 Close the world in Minecraft first. In **Saves**, choose **Import world** to keep a backup even before creating a profile. In **Profiles → Worlds**, the same button adds a playable copy to that profile. Duplicate names get a number such as `Island (2)`.

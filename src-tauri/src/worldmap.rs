@@ -60,10 +60,7 @@ pub async fn world_map_open(
     request_id: String,
 ) -> Result<Info, String> {
     uuid::Uuid::parse_str(&request_id).map_err(|_| EXPIRED)?;
-    let profile = snapshot_profile(&ctx, &profile_id)?;
-    if profile.horizon {
-        return Err("Maps require a Java world.".into());
-    }
+    snapshot_profile(&ctx, &profile_id)?;
     let reservation = maps.reserve(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     let handle = tokio::task::spawn_blocking(move || {

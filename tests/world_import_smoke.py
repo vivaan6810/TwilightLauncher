@@ -28,7 +28,7 @@ window.__TAURI_INTERNALS__ = {
 };
 createRoot(document.querySelector('#root')).render(<>
   <section id="saves"><SavesView profiles={[]}/></section>
-  <section id="play"><ProfileWorlds profile={{id:'play', name:'Demo'}} running={false} returnWorld={{current:null}}/></section>
+  <section id="play"><ProfileWorlds profile={{id:'play', name:'Demo', horizon:true}} openMap={name => window.openedMap = name} running={false} returnWorld={{current:null}}/></section>
   <section id="running"><ProfileWorlds profile={{id:'busy', name:'Busy'}} running returnWorld={{current:null}}/></section>
 </>);
 """
@@ -65,4 +65,15 @@ with sync_playwright() as pw:
     dialog.get_by_text("Choose ZIP").click()
     expect(page.locator("#play article")).to_contain_text("Village")
     expect(dialog).to_have_count(0)
+    row = page.locator("#play article")
+    row.click(button="right")
+    action = page.get_by_role("menuitem", name="Open map")
+    expect(action).to_be_enabled()
+    page.keyboard.press("Escape")
+    expect(row).to_be_focused()
+    page.keyboard.press("Shift+F10")
+    expect(action).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("menu")).to_have_count(0)
+    assert page.evaluate("window.openedMap") == "Village"
     browser.close()
