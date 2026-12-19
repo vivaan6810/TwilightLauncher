@@ -1,7 +1,8 @@
-use super::{archive_world, directory, level_file};
+use super::{archive_world, level_file};
 use crate::{
     folders::{folder_name, move_dir},
     library::{MAX_EXPANDED_BYTES, MAX_PACK_ENTRIES},
+    models::Profile,
     modrinth::safe_pack_path,
     paths::{is_plain_dir, plain_directory, LauncherPaths},
 };
@@ -14,26 +15,26 @@ use std::{
 use zip::ZipArchive;
 
 /// None stores a new backup in Saves. A profile receives a separate playable copy.
-pub fn import_world(paths: &LauncherPaths, profile: Option<&str>, source: &Path) -> Result<String> {
+pub fn import_world(
+    paths: &LauncherPaths,
+    profile: Option<&Profile>,
+    source: &Path,
+) -> Result<String> {
     let meta = source.symlink_metadata()?;
     ensure!(
         is_plain_dir(&meta) || meta.is_file(),
         "Choose a world folder or ZIP file"
     );
     let source = source.canonicalize()?;
-    let destination = match profile {
-        Some(id) => match paths.existing_saves_dir(id)? {
-            Some(saves) => saves,
-            None => paths.checked_profile_dir(id)?.join("saves"),
-        },
-        None => directory(paths)?,
+    let home = match profile {
+        Some(profile) => paths.checked_profile_dir(&profile.id)?,
+        None => paths.root.clone(),
     };
-    let parent = destination.parent().context("Missing saves parent")?;
     ensure!(
-        !parent.canonicalize()?.starts_with(&source),
+        !home.canonicalize()?.starts_with(&source),
         "Choose the individual world folder"
     );
-    let temp = tempfile::tempdir_in(parent)?;
+    let temp = tempfile::tempdir_in(&home)?;
     let stage = temp.path().join("world");
     fs::create_dir(&stage)?;
     let name = if meta.is_dir() {
@@ -46,24 +47,51 @@ pub fn import_world(paths: &LauncherPaths, profile: Option<&str>, source: &Path)
     } else {
         extract_zip(&source, &stage)?
     };
-    let level = level_file(&stage).context("No level.dat found in this world")?;
-    ensure!(level.metadata()?.len() > 0, "The world metadata is empty");
+    let level = stage.join("level.dat");
+    if !level.is_file() || level.metadata()?.len() == 0 {
+        let old = stage.join("level.dat_old");
+        ensure!(
+            old.is_file() && old.metadata()?.len() > 0,
+            "Missing or empty world metadata"
+        );
+        // Recover only the staged copy, leaving the player's files untouched.
+        fs::rename(old, level)?;
+    }
     let base = folder_name(&name);
-    if profile.is_none() {
+    let Some(profile) = profile else {
         archive_world(paths, &stage, "Imported", &base)?;
         return Ok(base);
-    }
-    if !plain_directory(&destination)? {
-        fs::create_dir(&destination)?;
+    };
+    // A fresh Horizon profile also has an empty Java saves folder.
+    let mut destination = home;
+    let components: &[&str] = if profile.horizon {
+        &["instances", "horizon", "saves"]
+    } else {
+        &["saves"]
+    };
+    for component in components {
+        destination.push(component);
+        match fs::create_dir(&destination) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                ensure!(plain_directory(&destination)?, "Missing saves directory")
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
     let mut name = base.clone();
     let mut n = 2;
-    while destination.join(&name).symlink_metadata().is_ok() {
-        name = format!("{base} ({n})");
-        n += 1;
+    loop {
+        let target = destination.join(&name);
+        match move_dir(&stage, &target) {
+            Ok(()) => return Ok(name),
+            Err(_) if target.symlink_metadata().is_ok() => {
+                name = format!("{base} ({n})");
+                n += 1;
+            }
+            Err(e) => return Err(e),
+        }
     }
-    move_dir(&stage, &destination.join(&name))?;
-    Ok(name)
 }
 
 fn copy_file(input: impl Read, out: &Path, remaining: &mut u64) -> Result<()> {
@@ -88,10 +116,11 @@ fn copy_folder(source: &Path, stage: &Path) -> Result<()> {
         ensure!(index < MAX_PACK_ENTRIES, "Too many entries in this world");
         let item = item?;
         let rel = item.path().strip_prefix(source)?;
+        let meta = item.path().symlink_metadata()?;
         if rel == Path::new("session.lock") {
+            ensure!(meta.is_file(), "Invalid session.lock entry");
             continue;
         }
-        let meta = item.path().symlink_metadata()?;
         let out = stage.join(rel);
         if is_plain_dir(&meta) {
             fs::create_dir(&out)?;
@@ -172,9 +201,25 @@ fn extract_zip(source: &Path, stage: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snapshots::{list, restore, worlds};
+    use crate::snapshots::{directory, list, restore, worlds};
     use std::io::Write;
     use zip::{write::SimpleFileOptions, ZipWriter};
+
+    fn java() -> Profile {
+        Profile {
+            id: "play".into(),
+            horizon: false,
+            ..Profile::default()
+        }
+    }
+
+    fn horizon() -> Profile {
+        Profile {
+            id: "rust".into(),
+            horizon: true,
+            ..Profile::default()
+        }
+    }
 
     fn archive(path: &Path, files: &[&str]) -> Result<()> {
         let mut zip = ZipWriter::new(File::create(path)?);
@@ -208,15 +253,66 @@ mod tests {
         );
         assert!(!home.join(copy).join("session.lock").exists());
         let zip = directory(&paths)?.join(format!("{}.zip", saves[0].id));
-        assert_eq!(import_world(&paths, Some("play"), &zip)?, "My Island");
+        assert_eq!(import_world(&paths, Some(&java()), &zip)?, "My Island");
         fs::write(source.join("level.dat"), b"another")?;
         assert_eq!(
-            import_world(&paths, Some("play"), &source)?,
+            import_world(&paths, Some(&java()), &source)?,
             "My Island (2)"
         );
         assert_eq!(fs::read(home.join("My Island/level.dat"))?, b"world");
         assert_eq!(fs::read(home.join("My Island (2)/level.dat"))?, b"another");
         assert_eq!(list(&paths)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn recover_empty_metadata_only_in_the_imported_copy() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().join("launcher"))?;
+        let saves = paths.ensure_profile_layout("play")?.join("saves");
+        let source = tmp.path().join("Island");
+        fs::create_dir(&source)?;
+        fs::write(source.join("level.dat"), b"")?;
+        fs::write(source.join("level.dat_old"), b"")?;
+        assert!(import_world(&paths, Some(&java()), &source).is_err());
+        fs::write(source.join("level.dat_old"), b"recover")?;
+        import_world(&paths, Some(&java()), &source)?;
+        assert_eq!(fs::read(saves.join("Island/level.dat"))?, b"recover");
+        assert_eq!(fs::read(source.join("level.dat"))?, b"");
+        assert_eq!(fs::read(source.join("level.dat_old"))?, b"recover");
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_first_horizon_imports_get_distinct_names() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(tmp.path().join("launcher"))?;
+        let home = paths.ensure_profile_layout("rust")?;
+        let input = tmp.path().join("Island.zip");
+        archive(&input, &["level.dat"])?;
+        let start = std::sync::Barrier::new(2);
+        let mut names = std::thread::scope(|scope| -> Result<_> {
+            let run = || {
+                start.wait();
+                import_world(&paths, Some(&horizon()), &input)
+            };
+            let first = scope.spawn(run);
+            let second = run()?;
+            Ok([first.join().unwrap()?, second])
+        })?;
+        names.sort();
+        assert_eq!(names, ["Island", "Island (2)"]);
+        for name in names {
+            assert_eq!(
+                fs::read(
+                    home.join("instances/horizon/saves")
+                        .join(name)
+                        .join("level.dat")
+                )?,
+                b"data"
+            );
+        }
+        assert_eq!(fs::read_dir(home.join("saves"))?.count(), 0);
         Ok(())
     }
 
@@ -240,7 +336,7 @@ mod tests {
                 "notes.txt",
             ],
         )?;
-        assert_eq!(import_world(&paths, Some("rust"), &input)?, "湖");
+        assert_eq!(import_world(&paths, Some(&horizon()), &input)?, "湖");
         assert_eq!(worlds(&paths, "rust")?.len(), 2);
         assert_eq!(fs::read(saves.join("湖/region/a.mca"))?, b"data");
         assert!(!saves.join("湖/session.lock").exists());
@@ -266,13 +362,13 @@ mod tests {
             ["level.dat", "level.dat/child"],
         ] {
             archive(&input, &files)?;
-            assert!(import_world(&paths, Some("play"), &input).is_err());
+            assert!(import_world(&paths, Some(&java()), &input).is_err());
             assert!(import_world(&paths, None, &input).is_err());
         }
         let mut zip = ZipWriter::new(File::create(&input)?);
         zip.add_symlink("level.dat", "outside", SimpleFileOptions::default())?;
         drop(zip.finish()?);
-        assert!(import_world(&paths, Some("play"), &input).is_err());
+        assert!(import_world(&paths, Some(&java()), &input).is_err());
         assert_eq!(fs::read_dir(saves)?.count(), 0);
         assert!(list(&paths)?.is_empty());
         Ok(())
@@ -280,18 +376,29 @@ mod tests {
 
     #[cfg(any(unix, windows))]
     #[test]
-    fn refuses_links_in_source_folders() -> Result<()> {
+    fn refuses_linked_world_entries_and_horizon_parents() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let paths = LauncherPaths::from_root(tmp.path().join("launcher"))?;
-        let source = tmp.path().join("world");
-        fs::create_dir(&source)?;
-        fs::write(source.join("level.dat"), b"data")?;
         let other = tempfile::tempdir()?;
+        for name in ["session.lock", "region"] {
+            let folder = tmp.path().join(name);
+            fs::create_dir(&folder)?;
+            fs::write(folder.join("level.dat"), b"data")?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(other.path(), folder.join(name))?;
+            #[cfg(windows)]
+            junction::create(other.path(), folder.join(name))?;
+            assert!(import_world(&paths, None, &folder).is_err());
+        }
+        let home = paths.ensure_profile_layout("rust")?;
         #[cfg(unix)]
-        std::os::unix::fs::symlink(other.path(), source.join("region"))?;
+        std::os::unix::fs::symlink(other.path(), home.join("instances"))?;
         #[cfg(windows)]
-        junction::create(other.path(), source.join("region"))?;
-        assert!(import_world(&paths, None, &source).is_err());
+        junction::create(other.path(), home.join("instances"))?;
+        let input = tmp.path().join("world.zip");
+        archive(&input, &["level.dat"])?;
+        assert!(import_world(&paths, Some(&horizon()), &input).is_err());
+        assert!(!other.path().join("horizon").exists());
         assert!(list(&paths)?.is_empty());
         Ok(())
     }

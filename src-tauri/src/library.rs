@@ -36,15 +36,14 @@ pub async fn import_world(
     };
     let Some(selected) = selected else { return Ok(None) };
     let _lifecycle = ctx.activity_guard()?;
-    let reservation = if let Some(id) = &profile_id {
+    let (reservation, profile) = if let Some(id) = &profile_id {
         let guard = reserve_profile(&ctx, id)?;
-        snapshot_profile(&ctx, id)?;
-        Some(guard)
-    } else { None };
+        (Some(guard), Some(snapshot_profile(&ctx, id)?))
+    } else { (None, None) };
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _reservation = reservation;
-        snapshots::import_world(&paths, profile_id.as_deref(), selected.path())
+        snapshots::import_world(&paths, profile.as_ref(), selected.path())
     }).await.map_err(|e| e.to_string())?.map(Some).map_err(|e| format!("{e:#}"))
 }
 
