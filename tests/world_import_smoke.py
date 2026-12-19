@@ -10,7 +10,7 @@ import {ProfileWorlds, SavesView} from './src/components/WorldSaves';
 const saves = [], worlds = [];
 window.__TAURI_INTERNALS__ = {
   invoke: async (cmd,args) => {
-    if (cmd === 'profile_worlds') return [...worlds];
+    if (cmd === 'profile_worlds') return args.profileId === 'busy' ? [{name:'Active', modified_at:0}] : [...worlds];
     if (cmd === 'list_world_saves') return [...saves];
     if (cmd !== 'import_world') throw Error(cmd);
     if (window.cancelPicker) return null;
@@ -29,7 +29,7 @@ window.__TAURI_INTERNALS__ = {
 createRoot(document.querySelector('#root')).render(<>
   <section id="saves"><SavesView profiles={[]}/></section>
   <section id="play"><ProfileWorlds profile={{id:'play', name:'Demo', horizon:true}} openMap={name => window.openedMap = name} running={false} returnWorld={{current:null}}/></section>
-  <section id="running"><ProfileWorlds profile={{id:'busy', name:'Busy'}} running returnWorld={{current:null}}/></section>
+  <section id="running"><ProfileWorlds profile={{id:'busy', name:'Busy', horizon:true}} running returnWorld={{current:null}}/></section>
 </>);
 """
 script = subprocess.run(["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--jsx=automatic"],
@@ -51,7 +51,7 @@ with sync_playwright() as pw:
     page.evaluate("window.cancelPicker = true")
     dialog.get_by_text("Choose folder").click()
     expect(dialog).to_be_visible()
-    expect(page.locator("article")).to_have_count(0)
+    expect(page.locator("#saves article")).to_have_count(0)
     page.evaluate("window.cancelPicker = false")
     dialog.get_by_text("Choose folder").click()
     expect(page.locator("#saves article")).to_contain_text("Island")
@@ -65,6 +65,10 @@ with sync_playwright() as pw:
     dialog.get_by_text("Choose ZIP").click()
     expect(page.locator("#play article")).to_contain_text("Village")
     expect(dialog).to_have_count(0)
+    page.locator("#running article").click(button="right")
+    expect(page.get_by_role("menuitem", name="Open map")).to_be_disabled()
+    expect(page.get_by_role("menuitem", name="Reveal folder")).to_be_enabled()
+    page.keyboard.press("Escape")
     row = page.locator("#play article")
     row.click(button="right")
     action = page.get_by_role("menuitem", name="Open map")

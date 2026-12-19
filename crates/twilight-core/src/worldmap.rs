@@ -86,7 +86,7 @@ pub fn folder(paths: &LauncherPaths, id: &str, world: &str) -> Result<PathBuf, S
     {
         return Err(GONE.into());
     }
-    let dir = crate::snapshots::world_path(paths, id, world).map_err(|_| GONE)?;
+    let dir = crate::snapshots::world_path(paths, id, world).map_err(|e| e.to_string())?;
     check(&dir)?;
     Ok(dir)
 }
@@ -359,7 +359,10 @@ mod tests {
         let before = digest(&dir);
         let worlds = crate::snapshots::worlds(&paths, "test").unwrap();
         assert_eq!(worlds.len(), 1);
-        let selected = folder(&paths, "test", "Oak 湖").unwrap();
+        let listed = serde_json::to_value(&worlds[0]).unwrap();
+        let name = listed["name"].as_str().unwrap();
+        assert_eq!(name, "Oak 湖");
+        let selected = folder(&paths, "test", name).unwrap();
         assert_eq!(selected, dir);
         let map = Handle::open(selected.clone(), OVERWORLD).unwrap();
         let (pixels, _) = map.tile(0, 0, 512, Options::default(), || false).unwrap();
@@ -368,6 +371,19 @@ mod tests {
         assert!(nether.column(520, 8).unwrap().is_some());
         assert!(nether.column(8, 8).unwrap().is_none());
         assert_eq!(before, digest(&dir));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn linked_saves_report_the_path_error() {
+        let (_temp, paths, dir) = fixture();
+        let saves = dir.parent().unwrap();
+        let real = saves.with_file_name("real");
+        std::fs::rename(saves, &real).unwrap();
+        std::os::unix::fs::symlink(real, saves).unwrap();
+        assert_eq!(
+            folder(&paths, "test", "Oak 湖").unwrap_err(),
+            "Linked saves folders are unsupported"
+        );
     }
     #[test]
     fn bounds_and_paths() {

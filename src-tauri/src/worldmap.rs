@@ -20,8 +20,47 @@ struct Session {
 }
 type Reservation = tokio::sync::OwnedMutexGuard<()>;
 #[derive(Default)]
+struct Sessions {
+    active: VecDeque<(String, Arc<Session>)>,
+    opening: HashMap<String, u64>,
+    generation: u64,
+}
+
+impl Sessions {
+    fn begin(&mut self, id: &str) -> u64 {
+        self.generation += 1;
+        self.opening.insert(id.to_owned(), self.generation);
+        self.generation
+    }
+
+    fn cancel(&mut self, id: &str, through: Option<u64>) {
+        if through.is_none() {
+            self.opening.remove(id);
+        }
+        if let Some(i) = self.active.iter().position(|(key, _)| key == id) {
+            self.active[i]
+                .1
+                .cancelled
+                .fetch_max(through.unwrap_or(u64::MAX), Ordering::Relaxed);
+            if through.is_none() {
+                self.active.remove(i);
+            }
+        }
+    }
+
+    // Check and publish under the same lock so a late open cannot replace a newer map.
+    fn finish(&mut self, id: &str, generation: u64) -> Result<(), String> {
+        if self.opening.get(id) != Some(&generation) {
+            return Err(EXPIRED.into());
+        }
+        self.opening.remove(id);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 pub struct Maps {
-    sessions: Mutex<VecDeque<(String, Arc<Session>)>>,
+    sessions: Mutex<Sessions>,
     reservations: Mutex<HashMap<String, Weak<Reservation>>>,
 }
 static COLUMNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -44,6 +83,7 @@ impl Maps {
         self.sessions
             .lock()
             .map_err(|_| EXPIRED)?
+            .active
             .iter()
             .find(|(key, _)| key == id)
             .map(|(_, map)| map.clone())
@@ -63,7 +103,12 @@ pub async fn world_map_open(
     snapshot_profile(&ctx, &profile_id)?;
     let reservation = maps.reserve(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
-    let handle = tokio::task::spawn_blocking(move || {
+    let generation = maps
+        .sessions
+        .lock()
+        .map_err(|_| EXPIRED)?
+        .begin(&request_id);
+    let result = tokio::task::spawn_blocking(move || {
         let _guard = reservation;
         let dir = worldmap::folder(&paths, &profile_id, &world)?;
         let map = Handle::open(dir, &dimension)?;
@@ -73,11 +118,13 @@ pub async fn world_map_open(
             cancelled: AtomicU64::new(0),
         }))
     })
-    .await
-    .map_err(|_| "Could not open this world.")??;
+    .await;
+    let mut sessions = maps.sessions.lock().map_err(|_| EXPIRED)?;
+    sessions.finish(&request_id, generation)?;
+    let handle = result.map_err(|_| "Could not open this world.")??;
     let info = handle.map.info.clone();
-    let mut cache = maps.sessions.lock().map_err(|_| EXPIRED)?;
-    cache.retain(|(id, _)| id != &request_id);
+    sessions.cancel(&request_id, None);
+    let cache = &mut sessions.active;
     cache.push_front((request_id, handle));
     if cache.len() > 4 {
         if let Some((_, old)) = cache.pop_back() {
@@ -92,16 +139,10 @@ pub fn world_map_cancel(
     request_id: String,
     through: Option<u64>,
 ) -> Result<(), String> {
-    let mut sessions = maps.sessions.lock().map_err(|_| EXPIRED)?;
-    if let Some(i) = sessions.iter().position(|(id, _)| id == &request_id) {
-        sessions[i]
-            .1
-            .cancelled
-            .fetch_max(through.unwrap_or(u64::MAX), Ordering::Relaxed);
-        if through.is_none() {
-            sessions.remove(i);
-        }
-    }
+    maps.sessions
+        .lock()
+        .map_err(|_| EXPIRED)?
+        .cancel(&request_id, through);
     Ok(())
 }
 #[tauri::command]
@@ -122,6 +163,7 @@ pub async fn world_map_tile(
         return Err(EXPIRED.into());
     }
     let reservation = maps.reserve(&ctx, &map.profile)?;
+    let current = Arc::clone(&map);
     let (rgba, names) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let _guard = reservation;
@@ -131,7 +173,7 @@ pub async fn world_map_tile(
     })
     .await
     .map_err(|_| "Could not draw this part of the map.")??;
-    if run <= maps.get(&request_id)?.cancelled.load(Ordering::Relaxed) {
+    if run <= current.cancelled.load(Ordering::Relaxed) {
         return Err(EXPIRED.into());
     }
     if !names.is_empty() {
@@ -193,4 +235,34 @@ pub async fn world_map_export(
     })
     .await
     .map_err(|_| "Could not export the map.")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_invalidates_pending_opens_but_tile_cancellation_does_not() {
+        let mut sessions = Sessions::default();
+        let a = sessions.begin("a");
+        let b = sessions.begin("b");
+        sessions.cancel("a", None);
+        sessions.cancel("b", Some(1));
+        assert!(sessions.finish("a", a).is_err());
+        sessions.finish("b", b).unwrap();
+    }
+
+    #[test]
+    fn only_latest_open_can_publish() {
+        let mut sessions = Sessions::default();
+        let old = sessions.begin("map");
+        let new = sessions.begin("map");
+        assert!(sessions.finish("map", old).is_err());
+        sessions.finish("map", new).unwrap();
+
+        let old = sessions.begin("map");
+        let new = sessions.begin("map");
+        sessions.finish("map", new).unwrap();
+        assert!(sessions.finish("map", old).is_err());
+    }
 }

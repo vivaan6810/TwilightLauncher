@@ -132,7 +132,7 @@ export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorl
   return <section className="space-y-4 rounded-2xl border border-border bg-surface p-4">
     {menu && <MapContextMenu {...menu} preview={!isTauriDesktop()} close={() => { setMenu(null); menu.row.focus(); }}
       items={[
-        { label: "Open map", disabled: !isTauriDesktop(), action: () => openMap(menu.world.name) },
+        { label: "Open map", disabled: locked || !!pending || !isTauriDesktop(), action: () => openMap(menu.world.name) },
         { label: "Reveal folder", disabled: !isTauriDesktop(), action: () => void LauncherBridge.revealWorld(profile.id, menu.world.name).catch(e => setError(String(e))) },
         { label: "Back up to Saves", disabled: locked || !!pending, action: () => void save([menu.world]) },
         { label: "Delete…", disabled: locked || !!pending, action: () => confirmDelete(menu.world.name) },
