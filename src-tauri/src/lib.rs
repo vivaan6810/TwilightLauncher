@@ -929,6 +929,7 @@ pub fn run() {
             library::switch_version,
             library::duplicate_profile,
             library::import_pack,
+            library::import_world,
             library::export_pack,
             get_launcher_state,
             take_launcher_notices,

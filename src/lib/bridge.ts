@@ -1064,6 +1064,10 @@ export const LauncherBridge = {
     saveWebVfs(vfs);
   },
 
+  async importWorld(profileId: string | null, folder: boolean): Promise<string | null> {
+    return invoke("import_world", { profileId, folder });
+  },
+
   async profileWorlds(profileId: string): Promise<ProfileWorld[]> {
     if (isTauriDesktop()) return invoke("profile_worlds", { profileId });
     const files = loadWebVfs(getInitialWebState().profiles)[profileId] || {};

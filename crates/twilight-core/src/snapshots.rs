@@ -9,6 +9,9 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 use crate::paths::LauncherPaths;
 
+mod import;
+pub use import::import_world;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WorldSave {
     pub id: Uuid,
@@ -20,6 +23,7 @@ pub struct WorldSave {
 pub fn directory(paths: &LauncherPaths) -> Result<PathBuf> {
     let dir = paths.root.join("world-saves");
     fs::create_dir_all(&dir)?;
+    crate::paths::plain_directory(&dir)?;
     Ok(dir)
 }
 
@@ -211,6 +215,10 @@ pub fn save(
     world: &str,
 ) -> Result<WorldSave> {
     let source = world_path(paths, profile_id, world)?;
+    archive_world(paths, &source, profile_name, world)
+}
+
+fn archive_world(paths: &LauncherPaths, source: &Path, profile_name: &str, world: &str) -> Result<WorldSave> {
     let info = WorldSave {
         id: Uuid::new_v4(),
         world: world.into(),
@@ -222,9 +230,9 @@ pub fn save(
     {
         let mut zip = ZipWriter::new(tmp.as_file_mut());
         zip.set_comment(serde_json::to_string(&info)?)?;
-        for item in walkdir::WalkDir::new(&source).min_depth(1) {
+        for item in walkdir::WalkDir::new(source).min_depth(1) {
             let item = item?;
-            let rel = item.path().strip_prefix(&source)?;
+            let rel = item.path().strip_prefix(source)?;
             if rel == Path::new("session.lock") {
                 continue;
             }

@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.8
+
+- Import a world folder or single-world ZIP into Saves as a backup or directly into a profile as a playable copy.
+- Stage imports before publishing them, skip session locks and number duplicate world names. Reject links, unsafe archive paths and imports exceeding 8 GiB or 100,000 entries.
+
 ## 1.7.7
 
 - Resolve Java and Horizon saves against the verified profile directory before comparing paths. Windows extended path prefixes no longer trigger a false linked-folder warning.
