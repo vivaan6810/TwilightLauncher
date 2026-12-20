@@ -259,9 +259,6 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           content: [new Date().toISOString(), profile.name, ...tail, detail].join("\n")
         });
       } catch (err) { failure.logError = "Could not save the local log: " + String(err); }
-      try {
-        failure.diagnosis = await LauncherBridge.diagnoseCrash([...tail, detail].join("\n"));
-      } catch { /* Keep the crash dialog useful when analysis is unavailable. */ }
       setFailures(previous => [...previous, failure]);
     };
     try {

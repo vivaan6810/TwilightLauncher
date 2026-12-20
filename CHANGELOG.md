@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.2
+
+- Remove Crash Doctor, including the automated diagnosis, suggested fixes and analysis command.
+- Keep launch failure details, log downloads and the profile logs shortcut. Saved logs retain username, home path and access-token redaction.
+
 ## 1.8.1
 
 - Remove the hover rotation from the Profile settings icon for Java and Horizon Rust Edition.

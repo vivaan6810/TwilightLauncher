@@ -182,12 +182,6 @@ export interface JavaRuntimeInfo {
   managed_portable: boolean;
 }
 
-export interface CrashDiagnosis {
-  title: string;
-  summary: string;
-  suggested_fix: string;
-}
-
 /** Shared motion tokens (review-animations standards). */
 /** Strong ease-out for UI that enters or responds (Emil Kowalski's --ease-out). */
 export const EASE_OUT = [0.23, 1, 0.32, 1] as const;

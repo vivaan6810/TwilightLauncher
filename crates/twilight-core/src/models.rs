@@ -338,21 +338,6 @@ pub struct JavaRuntimeInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CrashDiagnosis {
-    pub title: String,
-    pub summary: String,
-    pub suggested_fix: String,
-}
-
-/// Optional structured diagnostics kept separate so CrashDiagnosis struct literals remain compatible.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CrashDiagnosisDetails {
-    pub root_cause: String,
-    pub fix_action_code: Option<String>,
-    pub sanitized_log_excerpt: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherStateSnapshot {
     pub settings: LauncherSettings,
     pub profiles: Vec<Profile>,
