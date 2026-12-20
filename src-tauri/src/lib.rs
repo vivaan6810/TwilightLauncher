@@ -235,13 +235,27 @@ fn open_world_saves_folder(ctx: State<'_, AppContext>, profile_id: Option<String
 }
 
 #[tauri::command]
+fn open_profile_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
+    show_profile_directory(&ctx, &profile_id, false)
+}
+
+#[tauri::command]
 fn open_profile_logs_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
-    // Renames and deletion require the same state guard. Keep logs available
-    // while the running game holds the exclusive profile reservation.
+    show_profile_directory(&ctx, &profile_id, true)
+}
+
+fn show_profile_directory(ctx: &AppContext, profile_id: &str, logs: bool) -> Result<(), String> {
+    // Keep renames and deletion out while allowing access during play.
     let state = ctx.state.lock().map_err(|e| e.to_string())?;
     if !state.profiles.iter().any(|p| p.id == profile_id) { return Err("Profile not found".into()); }
-    let dir = ctx.paths.checked_profile_dir(&profile_id).map_err(|e| e.to_string())?.join("logs");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut dir = ctx.paths.checked_profile_dir(profile_id).map_err(|e| e.to_string())?;
+    if logs {
+        dir.push("logs");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    // Explorer expects a normal path when the verbatim prefix can be removed safely.
+    #[cfg(windows)]
+    let dir = dunce::simplified(&dir);
     let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
     Ok(())
@@ -914,6 +928,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             failure_logs::save_failure_log,
             failure_logs::read_failure_log,
+            open_profile_directory,
             open_profile_logs_directory,
             horizon::horizon_action,
             horizon::sign_in_for_twilight,

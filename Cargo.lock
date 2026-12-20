@@ -4651,7 +4651,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "twilight-core"
-version = "1.7.9"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4680,10 +4680,11 @@ dependencies = [
 
 [[package]]
 name = "twilight-launcher"
-version = "1.7.9"
+version = "1.8.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "dunce",
  "hex",
  "keyring",
  "oo7",
@@ -4705,7 +4706,7 @@ dependencies = [
 
 [[package]]
 name = "twilight-updater"
-version = "1.7.9"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "directories",
