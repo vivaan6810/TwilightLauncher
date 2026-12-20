@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.1
+
+- Remove the hover rotation from the Profile settings icon for Java and Horizon Rust Edition.
+
 ## 1.8.0
 
 - Add a folder shortcut beside Profile settings for Java and Horizon Rust Edition. It opens the selected profile’s directory in the desktop file manager.

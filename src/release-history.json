@@ -1,4 +1,11 @@
 {
+  "1.8.1": {
+    "added": [],
+    "changed": [
+      "The Profile settings icon now stays still when you hover over it."
+    ],
+    "removed": []
+  },
   "1.8.0": {
     "added": [
       "Open a profile’s folder directly from the folder icon beside Profile settings."
