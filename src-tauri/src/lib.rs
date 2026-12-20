@@ -220,7 +220,7 @@ async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: 
 }
 
 #[tauri::command]
-fn open_world_saves_folder(ctx: State<'_, AppContext>, profile_id: Option<String>, world: Option<String>) -> Result<(), String> {
+async fn open_world_saves_folder(ctx: State<'_, AppContext>, profile_id: Option<String>, world: Option<String>) -> Result<(), String> {
     let dir = match (profile_id, world) {
         (Some(id), Some(name)) => {
             let profile = snapshot_profile(&ctx, &id)?;
@@ -229,22 +229,20 @@ fn open_world_saves_folder(ctx: State<'_, AppContext>, profile_id: Option<String
         (None, None) => twilight_core::snapshots::directory(&ctx.paths).map_err(|e| e.to_string())?,
         _ => return Err("Choose a world.".into()),
     };
-    let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
-    Ok(())
+    finish_folder_open(start_folder_open(&dir)?).await
 }
 
 #[tauri::command]
-fn open_profile_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
-    show_profile_directory(&ctx, &profile_id, false)
+async fn open_profile_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
+    finish_folder_open(show_profile_directory(&ctx, &profile_id, false)?).await
 }
 
 #[tauri::command]
-fn open_profile_logs_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
-    show_profile_directory(&ctx, &profile_id, true)
+async fn open_profile_logs_directory(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
+    finish_folder_open(show_profile_directory(&ctx, &profile_id, true)?).await
 }
 
-fn show_profile_directory(ctx: &AppContext, profile_id: &str, logs: bool) -> Result<(), String> {
+fn show_profile_directory(ctx: &AppContext, profile_id: &str, logs: bool) -> Result<Option<tokio::process::Child>, String> {
     // Keep renames and deletion out while allowing access during play.
     let state = ctx.state.lock().map_err(|e| e.to_string())?;
     if !state.profiles.iter().any(|p| p.id == profile_id) { return Err("Profile not found".into()); }
@@ -253,12 +251,56 @@ fn show_profile_directory(ctx: &AppContext, profile_id: &str, logs: bool) -> Res
         dir.push("logs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     }
-    // Explorer expects a normal path when the verbatim prefix can be removed safely.
-    #[cfg(windows)]
-    let dir = dunce::simplified(&dir);
-    let opener = if cfg!(target_os = "windows") { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(dir).spawn().map_err(|e| e.to_string())?;
+    start_folder_open(&dir)
+}
+
+#[cfg(not(windows))]
+fn start_folder_open(dir: &std::path::Path) -> Result<Option<tokio::process::Child>, String> {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    tokio::process::Command::new(opener).arg(dir).spawn().map(Some)
+        .map_err(|e| format!("Could not start the file manager: {e}"))
+}
+
+#[cfg(windows)]
+fn start_folder_open(dir: &std::path::Path) -> Result<Option<tokio::process::Child>, String> {
+    use std::{os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    // Explorer may reuse an existing window. Check the shell dispatch directly.
+    let path: Vec<u16> = dunce::simplified(dir).as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: path is NUL-terminated and remains live throughout the call.
+    let result = unsafe {
+        ShellExecuteW(ptr::null_mut(), windows_sys::w!("open"), path.as_ptr(),
+            ptr::null(), ptr::null(), SW_SHOWNORMAL)
+    } as isize;
+    if result <= 32 {
+        return Err(format!("Could not open the folder (Windows shell error {result})."));
+    }
+    Ok(None)
+}
+
+// Wait after releasing the state lock so a slow file manager cannot block the launcher.
+async fn finish_folder_open(child: Option<tokio::process::Child>) -> Result<(), String> {
+    if let Some(mut child) = child {
+        let status = child.wait().await.map_err(|e| format!("Could not wait for the file manager: {e}"))?;
+        if !status.success() {
+            return Err(format!("Could not open the folder ({status})."));
+        }
+    }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn folder_opener_reports_failure_and_reaps_the_child() {
+    for (command, success) in [("true", true), ("false", false)] {
+        let child = tokio::process::Command::new(command).spawn().unwrap();
+        #[cfg(target_os = "linux")]
+        let pid = child.id().unwrap();
+        assert_eq!(finish_folder_open(Some(child)).await.is_ok(), success);
+        #[cfg(target_os = "linux")]
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+    }
 }
 
 fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot {
