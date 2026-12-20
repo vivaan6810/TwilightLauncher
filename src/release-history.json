@@ -1,4 +1,11 @@
 {
+  "1.8.0": {
+    "added": [
+      "Open a profile’s folder directly from the folder icon beside Profile settings."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.7.9": {
     "added": [
       "Open terrain maps for Horizon Rust Edition worlds. In Profiles → Worlds, right-click a world or press Shift+F10 and choose Open map."

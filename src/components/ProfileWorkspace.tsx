@@ -335,6 +335,17 @@ export const ProfileWorkspace: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {isTauriDesktop() && (
+              <button
+                type="button"
+                aria-label="Open profile folder"
+                title="Open profile folder"
+                onClick={() => void invoke("open_profile_directory", { profileId: profile.id }).catch(err => onToast(String(err)))}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-border bg-elevated text-muted hover:text-fg"
+              >
+                <Folder aria-hidden="true" className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               aria-label="Profile settings"

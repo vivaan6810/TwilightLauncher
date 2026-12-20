@@ -150,6 +150,7 @@ jobs:
             fi
           }
           run_check tests/library_smoke.py
+          run_check tests/profile_folder_smoke.py
           run_check tests/world_import_smoke.py
           run_check tests/map_smoke.py
           node tests/map_tiles.mjs
@@ -157,9 +158,9 @@ jobs:
           run_check tests/weather_smoke.py
           run_check tests/update_smoke.py
 
-      - name: Test Linux updater and world map sessions
+      - name: Test Linux updater, world map sessions and folder opener
         if: matrix.platform == 'ubuntu-22.04'
-        run: cargo test --locked -p twilight-launcher -- updates::tests worldmap::tests
+        run: cargo test --locked -p twilight-launcher -- updates::tests worldmap::tests folder_opener_reports_failure
 
       - name: Stage Linux AppImage, DEB & RPM bundles
         if: matrix.platform == 'ubuntu-22.04'

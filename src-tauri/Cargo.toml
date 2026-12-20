@@ -38,4 +38,6 @@ ring = "0.17"
 oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
 
 [target.'cfg(windows)'.dependencies]
+dunce = "1"
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 keyring = { version = "3", features = ["windows-native"] }

@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.0
+
+- Add a folder shortcut beside Profile settings for Java and Horizon Rust Edition. It opens the selected profile’s directory in the desktop file manager.
+
 ## 1.7.9
 
 - Enable the desktop world map and world actions menu for Horizon Rust Edition.
