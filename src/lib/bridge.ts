@@ -3,7 +3,6 @@ import { readProfileImage } from "./profileImage";
 import { withStorageLock } from "./lock";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
-  CrashDiagnosis,
   DatapackInstallTarget,
   FileNode,
   JavaRuntimeInfo,
@@ -1278,30 +1277,6 @@ export const LauncherBridge = {
       version_string: `${majorVersion}.0.5-jre`,
       executable_path: `shared/java/temurin-${majorVersion}/bin/java`,
       managed_portable: true,
-    };
-  },
-
-  async diagnoseCrash(rawLog: string): Promise<CrashDiagnosis> {
-    if (isTauriDesktop()) return invoke("diagnose_crash_cmd", { rawLog });
-    const lower = rawLog.toLowerCase();
-    if (lower.includes("outofmemoryerror") || lower.includes("java heap space")) {
-      return {
-        title: "Out of Allocated RAM",
-        summary: "Minecraft exhausted its JVM heap while loading mods or high-res assets.",
-        suggested_fix: "Increase the profile’s allocated RAM in Profile Settings.",
-      };
-    }
-    if (lower.includes("fabric-api")) {
-      return {
-        title: "Missing Required Dependency: Fabric API",
-        summary: "An installed mod requires Fabric API, which was not found in the mods folder.",
-        suggested_fix: "Install the matching Fabric API build from Modrinth into this profile.",
-      };
-    }
-    return {
-      title: "Unexpected Game Exit",
-      summary: "The game exited, but its output did not identify a specific cause.",
-      suggested_fix: "Check recently added mods or configs and review the downloaded log.",
     };
   },
 

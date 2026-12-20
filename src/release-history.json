@@ -1,4 +1,11 @@
 {
+  "1.8.2": {
+    "added": [],
+    "changed": [],
+    "removed": [
+      "Removed Crash Doctor’s automatic diagnoses and suggested fixes. You can still view the error, download the log or open the profile’s logs folder."
+    ]
+  },
   "1.8.1": {
     "added": [],
     "changed": [

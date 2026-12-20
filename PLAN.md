@@ -37,7 +37,7 @@
 - **Built-in File Explorer:** Add `.jar`s/files, extract `.zip` archives, create folders, rename, delete, and edit config files in the **Monotone Config Editor**.
 - **Screenshots Lightbox:** Gallery from `/screenshots`, zoom Lightbox, 1-click **Copy Image to Clipboard**, **Set as Profile Banner**.
 - **Automatic Portable Java Manager:** Managed Eclipse Temurin OpenJDK 8 / 17 / 21 in `shared/java/`.
-- **Human-Readable Crash Doctor** + privacy-scrubbed `mclo.gs` sharing.
+- **Launch failures:** Show the error and offer a local log download or access to the profile’s logs folder.
 - **Linux Gaming Tools:** `DRI_PRIME=1`, NVIDIA Prime, Native Wayland GLFW, `gamemoderun`, `mangohud`.
 
 ## 8. Strict Storage Isolation (No Hardlink Cache)

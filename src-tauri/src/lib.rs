@@ -17,7 +17,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use twilight_core::models::{
-    CrashDiagnosis, DatapackInstallTarget, FileNode, JavaRuntimeInfo,
+    DatapackInstallTarget, FileNode, JavaRuntimeInfo,
     LauncherSettings, LauncherStateSnapshot, ModLoaderKind, ModrinthContentKind,
     Profile, ScreenshotItem, WindowLaunchAction,
 };
@@ -753,11 +753,6 @@ async fn install_portable_java_cmd(
 }
 
 #[tauri::command]
-fn diagnose_crash_cmd(raw_log: String) -> CrashDiagnosis {
-    twilight_core::crash_doctor::analyze_crash_log(&raw_log)
-}
-
-#[tauri::command]
 fn stop_profile(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), String> {
     if let Some(stop) = ctx.active_games.lock().map_err(|e| e.to_string())?.remove(&profile_id) {
         let _ = stop.send(());
@@ -1047,7 +1042,6 @@ pub fn run() {
             list_portable_javas_cmd,
             list_available_java_majors_cmd,
             install_portable_java_cmd,
-            diagnose_crash_cmd,
             stop_profile,
             launch_profile_cmd,
         ])

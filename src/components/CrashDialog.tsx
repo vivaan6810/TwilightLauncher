@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, FolderOpen, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import type { CrashDiagnosis } from "../types/launcher";
 
 export interface LaunchFailure {
   id: string;
@@ -11,7 +10,6 @@ export interface LaunchFailure {
   detail: string;
   logId?: string;
   logError?: string;
-  diagnosis?: CrashDiagnosis;
 }
 
 export function CrashDialog({ failure, dismiss }: { failure: LaunchFailure; dismiss: () => void }) {
@@ -70,14 +68,6 @@ export function CrashDialog({ failure, dismiss }: { failure: LaunchFailure; dism
         <FolderOpen size={16}/> Open log directory
       </button>
     </div>
-    <section aria-labelledby="possible-causes" className="mt-5 rounded-xl border border-border bg-elevated p-4 text-sm">
-      <h3 id="possible-causes" className="mb-2 font-semibold">Possible causes</h3>
-      {failure.diagnosis ? <div className="space-y-2">
-        <p className="font-medium">{failure.diagnosis.title}</p>
-        <p className="text-muted">{failure.diagnosis.summary}</p>
-        <p><span className="font-medium">Suggested fix:</span> <span className="text-muted">{failure.diagnosis.suggested_fix}</span></p>
-      </div> : <p className="text-muted">The launcher couldn’t identify a likely cause. Download the logs or open the log directory to investigate.</p>}
-    </section>
     {(error || failure.logError) && <p role="alert" className="mt-3 break-words text-xs text-red-300">{error || failure.logError}</p>}
   </dialog>;
 }

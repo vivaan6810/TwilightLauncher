@@ -53,9 +53,9 @@ For manual updates, including upgrading from an older launcher, download [Twilig
   - **Previously used wardrobe:** deduplicates every skin and cape by SHA-256 for one-click re-equipping.
 - **Multi-profile with a live version switcher:** new Minecraft releases and snapshots sync automatically from Mojang's `version_manifest_v2.json`.
 - **Built-in directory explorer, config editor and screenshot lightbox:** add `.jar`s, extract `.zip` archives, create folders, rename, delete and edit `.toml` / `.json` / `.properties` / `.txt` files in the monotone config editor. Each profile gets a screenshot gallery with zoom lightbox, one-click copy to clipboard and set-as-banner.
-- **Portable Java manager, crash doctor and Linux gaming tools:**
+- **Portable Java manager, launch logs and Linux gaming tools:**
   - Auto-downloads isolated portable Eclipse Temurin OpenJDK **8 / 17 / 21 / 25+** runtimes that match Mojang's `javaVersion` metadata per release.
-  - **Crash Doctor** translates JVM stack traces into plain English, shows a suggested fix for the diagnosis it matched, and offers the log for download or its folder so you can share it however you prefer.
+  - If the game crashes or fails to start, the error dialog lets you download the local failure log or open the profile’s logs folder.
   - First-class **Linux gaming toggles:** `DRI_PRIME=1` dGPU, NVIDIA Prime Offload, native Wayland GLFW, Feral `gamemoderun` and `mangohud`.
 
 ### World maps
