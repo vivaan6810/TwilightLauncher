@@ -86,14 +86,7 @@ pub fn folder(paths: &LauncherPaths, id: &str, world: &str) -> Result<PathBuf, S
     {
         return Err(GONE.into());
     }
-    let home = paths.checked_profile_dir(id).map_err(|_| ACCESS)?;
-    let rel = Path::new("saves").join(world);
-    let dir = paths
-        .resolve_inside_profile_path(id, &rel)
-        .map_err(|_| ACCESS)?;
-    if dir != home.join(rel) || !dir.is_dir() {
-        return Err(GONE.into());
-    }
+    let dir = crate::snapshots::world_path(paths, id, world).map_err(|e| e.to_string())?;
     check(&dir)?;
     Ok(dir)
 }
@@ -345,6 +338,52 @@ mod tests {
                 .pixels
         );
         assert_eq!(before, digest(&dir));
+    }
+    #[test]
+    fn horizon_map_reads_the_listed_world_and_nested_dimensions() {
+        let (_temp, paths, original) = fixture();
+        let home = paths.profile_dir("test").unwrap();
+        let saves = home.join("instances/horizon/saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let dir = saves.join("Oak 湖");
+        std::fs::rename(original, &dir).unwrap();
+        let dims = dir.join("dimensions/minecraft");
+        std::fs::create_dir_all(dims.join("overworld")).unwrap();
+        std::fs::rename(dir.join("region"), dims.join("overworld/region")).unwrap();
+        std::fs::create_dir_all(dims.join("the_nether/region")).unwrap();
+        std::fs::copy(
+            dims.join("overworld/region/r.0.0.mca"),
+            dims.join("the_nether/region/r.1.0.mca"),
+        )
+        .unwrap();
+        let before = digest(&dir);
+        let worlds = crate::snapshots::worlds(&paths, "test").unwrap();
+        assert_eq!(worlds.len(), 1);
+        let listed = serde_json::to_value(&worlds[0]).unwrap();
+        let name = listed["name"].as_str().unwrap();
+        assert_eq!(name, "Oak 湖");
+        let selected = folder(&paths, "test", name).unwrap();
+        assert_eq!(selected, dir);
+        let map = Handle::open(selected.clone(), OVERWORLD).unwrap();
+        let (pixels, _) = map.tile(0, 0, 512, Options::default(), || false).unwrap();
+        assert_eq!(pixels[3], 255);
+        let nether = Handle::open(selected, "minecraft:the_nether").unwrap();
+        assert!(nether.column(520, 8).unwrap().is_some());
+        assert!(nether.column(8, 8).unwrap().is_none());
+        assert_eq!(before, digest(&dir));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn linked_saves_report_the_path_error() {
+        let (_temp, paths, dir) = fixture();
+        let saves = dir.parent().unwrap();
+        let real = saves.with_file_name("real");
+        std::fs::rename(saves, &real).unwrap();
+        std::os::unix::fs::symlink(real, saves).unwrap();
+        assert_eq!(
+            folder(&paths, "test", "Oak 湖").unwrap_err(),
+            "Linked saves folders are unsupported"
+        );
     }
     #[test]
     fn bounds_and_paths() {

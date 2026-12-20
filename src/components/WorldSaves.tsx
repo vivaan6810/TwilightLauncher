@@ -132,7 +132,7 @@ export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorl
   return <section className="space-y-4 rounded-2xl border border-border bg-surface p-4">
     {menu && <MapContextMenu {...menu} preview={!isTauriDesktop()} close={() => { setMenu(null); menu.row.focus(); }}
       items={[
-        { label: "Open map", disabled: !isTauriDesktop(), action: () => openMap(menu.world.name) },
+        { label: "Open map", disabled: locked || !!pending || !isTauriDesktop(), action: () => openMap(menu.world.name) },
         { label: "Reveal folder", disabled: !isTauriDesktop(), action: () => void LauncherBridge.revealWorld(profile.id, menu.world.name).catch(e => setError(String(e))) },
         { label: "Back up to Saves", disabled: locked || !!pending, action: () => void save([menu.world]) },
         { label: "Delete…", disabled: locked || !!pending, action: () => confirmDelete(menu.world.name) },
@@ -159,16 +159,16 @@ export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorl
     <div className="divide-y divide-border">
       {worlds.map(world => {
         return <article key={world.name} className="py-3 focus-visible:ring-1 focus-visible:ring-accent"
-          tabIndex={profile.horizon ? undefined : 0} aria-haspopup={profile.horizon ? undefined : "menu"}
-          aria-keyshortcuts={profile.horizon ? undefined : "Shift+F10"} aria-expanded={menu?.world.name === world.name}
+          tabIndex={0} aria-haspopup="menu"
+          aria-keyshortcuts="Shift+F10" aria-expanded={menu?.world.name === world.name}
           ref={node => { if (node && returnWorld.current === world.name) { node.focus(); returnWorld.current = null; } }}
           onContextMenu={event => {
-            if (profile.horizon || pending) return;
+            if (pending) return;
             event.preventDefault();
             setMenu({ world, keyboard: false, row: event.currentTarget, x: event.clientX, y: event.clientY });
           }}
           onKeyDown={event => {
-            if (profile.horizon || pending || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
+            if (pending || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
             event.preventDefault();
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu({ world, keyboard: true, row: event.currentTarget, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });

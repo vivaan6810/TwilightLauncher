@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.7.9
+
+- Enable the desktop world map and world actions menu for Horizon Rust Edition.
+- Resolve maps and Reveal folder through the same checked saves directory as world backups, including nested Horizon instances.
+
 ## 1.7.8
 
 - Import a world folder or single-world ZIP into Saves as a backup or directly into a profile as a playable copy.

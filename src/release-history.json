@@ -1,4 +1,11 @@
 {
+  "1.7.9": {
+    "added": [
+      "Open terrain maps for Horizon Rust Edition worlds. In Profiles → Worlds, right-click a world or press Shift+F10 and choose Open map."
+    ],
+    "changed": [],
+    "removed": []
+  },
   "1.7.8": {
     "added": [
       "Import a world folder or ZIP into Saves for later, or open a profile’s Worlds tab to import a playable copy. Existing worlds keep their names and files."

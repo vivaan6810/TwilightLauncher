@@ -157,9 +157,9 @@ jobs:
           run_check tests/weather_smoke.py
           run_check tests/update_smoke.py
 
-      - name: Test Linux updater locking and digest checks
+      - name: Test Linux updater and world map sessions
         if: matrix.platform == 'ubuntu-22.04'
-        run: cargo test --locked -p twilight-launcher updates::tests
+        run: cargo test --locked -p twilight-launcher -- updates::tests worldmap::tests
 
       - name: Stage Linux AppImage, DEB & RPM bundles
         if: matrix.platform == 'ubuntu-22.04'
