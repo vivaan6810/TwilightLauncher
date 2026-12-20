@@ -352,9 +352,9 @@ export const ProfileWorkspace: React.FC<Props> = ({
               aria-pressed={tab === "settings"}
               title="Profile settings"
               onClick={() => setTab(tab === "settings" ? "overview" : "settings")}
-              className={`group grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-border bg-elevated hover:text-fg ${tab === "settings" ? "text-accent" : "text-muted"}`}
+              className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-border bg-elevated hover:text-fg ${tab === "settings" ? "text-accent" : "text-muted"}`}
             >
-              <Settings aria-hidden="true" className="h-4 w-4 motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:rotate-[360deg]" />
+              <Settings aria-hidden="true" className="h-4 w-4" />
             </button>
             {phase === "running" || phase === "stopping"
               ? <div className="flex items-center gap-2 rounded-xl border border-red-500/40 px-3 py-1.5">
