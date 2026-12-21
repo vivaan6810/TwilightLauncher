@@ -226,6 +226,94 @@ impl LauncherPaths {
         Ok(())
     }
 
+    /// Only unclaimed, real directories with game content may be reconnected.
+    pub fn recoverable_folders(&self, state: &LauncherStateSnapshot) -> Result<Vec<String>> {
+        use crate::paths::{is_plain_dir, same_path};
+        let root = self.instances_dir();
+        ensure!(
+            is_plain_dir(&root.symlink_metadata()?),
+            "Linked instances directory"
+        );
+        let canonical = root.canonicalize()?;
+        let mut taken = self
+            .folders
+            .read()
+            .map_err(|_| anyhow::anyhow!("Profile folders unavailable"))?
+            .blocked
+            .clone();
+        for profile in &state.profiles {
+            taken.insert(profile.id.to_lowercase());
+            if let Some(folder) = &profile.folder {
+                taken.insert(folder.to_lowercase());
+            }
+        }
+        let mut available = Vec::new();
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let path = entry.path();
+            if !valid_folder(&name)
+                || taken.contains(&name.to_lowercase())
+                || !path.symlink_metadata().is_ok_and(|m| is_plain_dir(&m))
+                || !path
+                    .canonicalize()
+                    .is_ok_and(|p| same_path(&p, &canonical.join(&name)))
+            {
+                continue;
+            }
+            if ["saves", "mods", "config", "logs", "instances"]
+                .iter()
+                .any(|sub| {
+                    path.join(sub)
+                        .symlink_metadata()
+                        .is_ok_and(|m| is_plain_dir(&m))
+                })
+            {
+                available.push(name);
+            }
+        }
+        available.sort();
+        Ok(available)
+    }
+
+    /// Recheck the selection under the state lock. Only the index changes.
+    pub fn reconnect_profile(
+        &self,
+        state: &mut LauncherStateSnapshot,
+        mut profile: Profile,
+        folder: String,
+    ) -> Result<()> {
+        ensure!(
+            self.recoverable_folders(state)?.contains(&folder),
+            "Folder unavailable or already in use"
+        );
+        let id = profile.id.clone();
+        ensure!(
+            !state
+                .profiles
+                .iter()
+                .any(|p| p.id.eq_ignore_ascii_case(&id)),
+            "Profile already exists"
+        );
+        ensure!(
+            matches!(self.profile_dir(&id)?.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+            "Profile ID already in use"
+        );
+        profile.folder = Some(folder.clone());
+        let mut folders = self
+            .folders
+            .write()
+            .map_err(|_| anyhow::anyhow!("Profile folders unavailable"))?;
+        let mut next = state.clone();
+        next.profiles.push(profile);
+        save_state(self, &next)?;
+        folders.names.insert(id, folder);
+        *state = next;
+        Ok(())
+    }
+
     /// Called under the state lock and the profile reservation. Never accept a
     /// directory supplied in a frontend profile or copied from another profile.
     pub fn save_profile(
@@ -400,6 +488,66 @@ mod tests {
         assert!(other.lock_data_dir()?.is_none());
         drop(guard);
         assert!(other.lock_data_dir()?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn reconnect_preserves_files_and_skips_registered_profiles() -> Result<()> {
+        let (_root, paths, mut state) = fixture()?;
+        paths.save_profile(&mut state, profile("existing", "Vanilla Latest"), false)?;
+        let folder = paths.instances_dir().join("Minecraft 26.3");
+        fs::create_dir_all(folder.join("saves"))?;
+        fs::write(folder.join("saves/world"), "keep")?;
+        fs::create_dir_all(paths.instances_dir().join("Fabulously Optimized/mods"))?;
+        fs::create_dir(paths.instances_dir().join("unrelated"))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&folder, paths.instances_dir().join("alias"))?;
+        assert_eq!(
+            paths.recoverable_folders(&state)?,
+            ["Fabulously Optimized", "Minecraft 26.3"]
+        );
+        for bad in ["../outside", "alias", "Vanilla Latest", "unrelated"] {
+            assert!(paths
+                .reconnect_profile(&mut state, profile("new", "Game"), bad.into())
+                .is_err());
+        }
+        paths.reconnect_profile(&mut state, profile("new", "Game"), "Minecraft 26.3".into())?;
+        assert_eq!(paths.profile_dir("new")?, folder);
+        assert!(paths
+            .reconnect_profile(
+                &mut state,
+                profile("duplicate", "Game"),
+                "Minecraft 26.3".into()
+            )
+            .is_err());
+        paths.reconnect_profile(
+            &mut state,
+            profile("second", "Modpack"),
+            "Fabulously Optimized".into(),
+        )?;
+        let reopened = LauncherPaths::from_root(paths.root.clone())?;
+        let stored = load_or_init_state(&reopened)?;
+        assert_eq!(stored.profiles.len(), 3);
+        assert!(reopened.recoverable_folders(&stored)?.is_empty());
+        assert_eq!(
+            fs::read(reopened.profile_dir("new")?.join("saves/world"))?,
+            b"keep"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reconnect_failure_keeps_the_folder_available() -> Result<()> {
+        let (_root, paths, mut state) = fixture()?;
+        fs::create_dir_all(paths.instances_dir().join("Old/mods"))?;
+        fs::remove_file(paths.state_file())?;
+        fs::create_dir(paths.state_file())?;
+        assert!(paths
+            .reconnect_profile(&mut state, profile("new", "Game"), "Old".into())
+            .is_err());
+        assert!(state.profiles.is_empty());
+        assert_eq!(paths.recoverable_folders(&state)?, ["Old"]);
+        assert_eq!(paths.profile_dir("new")?, paths.instances_dir().join("new"));
         Ok(())
     }
 

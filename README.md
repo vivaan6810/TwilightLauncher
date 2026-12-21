@@ -115,6 +115,14 @@ TwilightLauncherData/
 
 Twilight names instance folders after their profiles. On first launch after upgrading, it moves existing ID-based folders in place. Duplicate names get suffixes such as `Survival (2)`. Renaming a profile in Twilight moves its folder too. Update any external shortcuts or backup scripts that use the old path. Close Minecraft before upgrading or renaming profiles.
 
+### Recover an unlisted profile
+
+Close older launchers and Minecraft before upgrading. Back up the entire Twilight data folder first. Starting with 1.8.3, Twilight moves a readable `state.json` to `state-v2.json` once. Older builds cannot see this index and still share the game folders. Avoid switching back and forth.
+
+If the original folders still exist, open **Profiles → Unlisted profile folders → Reconnect**. Choose the original game version and loader for each trusted folder. Check loader settings before playing. This creates a new profile entry without moving game files. You may need to sign in again and restore custom settings or modpack links separately.
+
+If Twilight reports an unreadable index, close the launcher and keep a copy of the whole data directory. Restore a known-good index from your private backup before restarting. Index files can contain account credentials. Do not share them.
+
 ## Repository Structure
 
 ```text

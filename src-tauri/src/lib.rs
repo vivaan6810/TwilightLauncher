@@ -93,7 +93,7 @@ pub struct AppContext {
     pub keychain_lock: tokio::sync::Mutex<()>,
     /// Messages for the user raised outside a command, collected by `take_launcher_notices`.
     pub notices: Mutex<Vec<String>>,
-    /// The state file could not be read at startup and defaults replaced it. Taken
+    /// An earlier version replaced the state file with defaults. Taken
     /// by `take_state_recovery`, so the window can say so once, in full.
     state_recovery: Mutex<Option<String>>,
     pub app: std::sync::OnceLock<AppHandle>,
@@ -362,6 +362,38 @@ fn update_launcher_settings(
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *guard = next;
     Ok(guard.settings.clone())
+}
+
+#[tauri::command]
+fn recoverable_folders(ctx: State<'_, AppContext>) -> Result<Vec<String>, String> {
+    let state = ctx.state.lock().map_err(|e| e.to_string())?;
+    ctx.paths
+        .recoverable_folders(&state)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reconnect_profile(
+    ctx: State<'_, AppContext>,
+    profile: Profile,
+    folder: String,
+) -> Result<Vec<Profile>, String> {
+    let _exclusive = ctx
+        .lifecycle
+        .try_write()
+        .map_err(|_| "Finish running operations before reconnecting a profile.")?;
+    if ctx.uninstalling.load(Ordering::Acquire) {
+        return Err("Uninstall is in progress.".into());
+    }
+    let _activity = reserve_profile(&ctx, &profile.id)?;
+    let _folder = reserve_profile(&ctx, &folder)?;
+    let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
+    twilight_core::library::validate_settings_source(&profile, &state.profiles)
+        .map_err(|e| e.to_string())?;
+    ctx.paths
+        .reconnect_profile(&mut state, profile, folder)
+        .map_err(|e| e.to_string())?;
+    Ok(state.profiles.clone())
 }
 
 #[tauri::command]
@@ -909,19 +941,22 @@ pub fn run() {
         eprintln!("TwilightLauncher is already using this data directory.");
         return;
     };
-    let (initial_state, recovered_state) = twilight_core::load_or_init_state_reporting(&paths)
-        .expect("Failed loading TwilightLauncher state");
-    // A state file that cannot be read is replaced with defaults, which looks exactly
-    // like every profile and account disappearing. Whoever sees it has to be told.
-    // The note is read and cleared on every start, so a recovery whose process died
-    // before the window asked still gets said once, and a note is never said twice.
-    let pending_note = twilight_core::take_state_recovery_note(&paths);
-    let state_recovery = recovered_state.or(pending_note).map(|backup| {
-        format!(
-            "TwilightLauncher could not read its saved state, so it started with defaults: no profiles, \
-             no accounts and default settings. The file it could not read was kept at {}.",
-            backup.display()
-        )
+    let initial_state = match twilight_core::load_or_init_state(&paths) {
+        Ok(state) => state,
+        Err(error) => {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("Twilight could not load your library")
+                .set_description(format!(
+                    "{error}\n\nTwilight stopped instead of resetting your data. Back up this folder before attempting recovery.\n{}",
+                    paths.root.display()
+                ))
+                .show();
+            return;
+        }
+    };
+    let state_recovery = twilight_core::take_state_recovery_note(&paths).map(|backup| {
+        format!("An earlier version reset the library. It kept the previous index at {}.", backup.display())
     });
     let http = reqwest::Client::builder()
         .user_agent(concat!("TwilightLauncher/", env!("CARGO_PKG_VERSION"), " (github.com/vivaan6810/TwilightLauncher)"))
@@ -1011,6 +1046,8 @@ pub fn run() {
             restore_world_save,
             open_world_saves_folder,
             update_launcher_settings,
+            recoverable_folders,
+            reconnect_profile,
             upsert_profile,
             delete_profile,
             fetch_mc_versions,

@@ -64,7 +64,7 @@ impl LauncherPaths {
     }
 
     pub fn state_file(&self) -> PathBuf {
-        self.root.join("state.json")
+        self.root.join("state-v2.json")
     }
 
     /// Launcher-owned scratch space for derived data that can always be rebuilt.
