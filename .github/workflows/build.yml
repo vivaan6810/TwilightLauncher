@@ -161,7 +161,8 @@ jobs:
 
       - name: Test Linux updater, world map sessions and folder opener
         if: matrix.platform == 'ubuntu-22.04'
-        run: cargo test --locked -p twilight-launcher -- updates::tests worldmap::tests folder_opener_reports_failure failure_logs::
+        run: |
+          cargo test --locked -p twilight-launcher -- updates::tests worldmap::tests folder_opener_reports_failure failure_logs::
 
       - name: Stage Linux AppImage, DEB & RPM bundles
         if: matrix.platform == 'ubuntu-22.04'
