@@ -5,11 +5,15 @@ import subprocess
 from playwright.sync_api import expect, sync_playwright
 
 fixture = """
+import {StartScreen} from './src/components/StartScreen';
+import {LauncherBridge} from './src/lib/bridge';
 import {createRoot} from 'react-dom/client';
 import {ProfileWorkspace} from './src/components/ProfileWorkspace';
 const root = createRoot(document.querySelector('#root'));
 window.calls = [];
 window.__TAURI_INTERNALS__ = {invoke: async (command, args) => {
+  if (command === 'recoverable_folders') return ['Minecraft 26.3'];
+  if (command === 'reconnect_profile') { window.reconnected = args; return [args.profile]; }
   if (command === 'open_profile_directory') {
     calls.push(args);
     if (window.fail) throw 'Profile not found';
@@ -20,6 +24,10 @@ window.showProfile = (id, horizon) => root.render(
   <ProfileWorkspace profile={{id, name:'My World', loader:'none', icon:'cube', horizon}}
     mcVersions={[]} allProfiles={[]} logLines={[]} initialTab="worlds" returnWorld={{current:null}} running={horizon}
     onToast={message => window.toast = message}/>
+);
+window.showLibrary = () => root.render(
+  <StartScreen profiles={[]} phases={{}} mcVersions={[{id:'26.3',type:'release'}]}
+    onCreateProfile={(p, folder) => LauncherBridge.upsertProfile(p, folder)}/>
 );
 showProfile('java-id', false);
 """
@@ -44,6 +52,19 @@ with sync_playwright() as pw:
     folder.click()
     page.wait_for_function("window.toast === 'Profile not found'")
     expect(page.get_by_role("button", name="Profile settings")).to_have_attribute("aria-pressed", "false")
+    page.evaluate("showLibrary()")
+    page.get_by_role("button", name="Reconnect Minecraft 26.3").click()
+    reconnect = page.get_by_role("button", name="Reconnect", exact=True)
+    expect(reconnect).to_be_disabled()
+    page.get_by_label("Minecraft version").select_option("26.3")
+    expect(reconnect).to_be_disabled()
+    page.get_by_text("Fabric", exact=True).click()
+    reconnect.click()
+    page.wait_for_function("window.reconnected")
+    result = page.evaluate("window.reconnected")
+    assert result["folder"] == "Minecraft 26.3"
+    assert result["profile"]["loader"] == "fabric"
+    assert result["profile"]["mc_version"] == "26.3"
     assert not errors, errors
-    print("PASS profile folder shortcut, keyboard activation and failure feedback")
+    print("PASS profile folder shortcut, keyboard activation failure feedback and folder reconnection")
     browser.close()

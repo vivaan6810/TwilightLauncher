@@ -2,6 +2,12 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.3
+
+- Migrate a readable `state.json` to `state-v2.json` on first launch. Earlier versions use a separate index after migration. Avoid switching versions against the same game folders.
+- Stop before resetting an unreadable library or initializing over existing instances without an index.
+- Reconnect unlisted instance folders from Profiles. Choose the original game version and loader. Reconnection creates a new profile record and leaves game files in place. It cannot recover overwritten account credentials, settings or modpack links.
+
 ## 1.8.2
 
 - Remove Crash Doctor, including the automated diagnosis, suggested fixes and analysis command.

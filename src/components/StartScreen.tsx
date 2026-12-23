@@ -1,3 +1,4 @@
+import { LauncherBridge } from "../lib/bridge";
 import { InstanceLibrary } from "./InstanceLibrary";
 import { ProfileIcon } from "./ProfileIcon";
 import { ProfileIconPicker } from "./ProfileIconPicker";
@@ -38,7 +39,7 @@ interface Props {
   onStopProfile: (profile: Profile) => void;
   onSelectProfile: (profile: Profile, initialTab?: string) => void;
   onOpenUniversalModrinth: () => void;
-  onCreateProfile: (p: Profile) => Promise<void>;
+  onCreateProfile: (p: Profile, folder?: string) => Promise<void>;
 }
 
 const LOADERS: { id: ModLoaderKind | "horizon"; label: string }[] = [
@@ -64,9 +65,20 @@ export const StartScreen: React.FC<Props> = ({
   onOpenUniversalModrinth,
   onCreateProfile,
 }) => {
+  const [missing, setMissing] = useState<string[]>([]);
+  const [scanError, setScanError] = useState("");
+  const [folder, setFolder] = useState("");
+  useEffect(() => {
+    let active = true;
+    LauncherBridge.recoverableFolders().then(names => {
+      if (active) { setMissing(names); setScanError(""); }
+    }).catch(error => { if (active) setScanError(String(error)); });
+    return () => { active = false; };
+  }, [profiles]);
+
   const releaseVersions = useMemo(
-    () => mcVersions.filter((v) => v.type === "release").slice(0, 60),
-    [mcVersions]
+    () => folder ? mcVersions : mcVersions.filter((v) => v.type === "release").slice(0, 60),
+    [mcVersions, folder]
   );
   const [creating, setCreating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -74,22 +86,31 @@ export const StartScreen: React.FC<Props> = ({
   const [newName, setNewName] = useState("");
   const [newIcon, setNewIcon] = useState("crafting-table");
   const [newVersion, setNewVersion] = useState(releaseVersions[0]?.id ?? "");
-  const [newLoader, setNewLoader] = useState<ModLoaderKind | "horizon">("none");
+  const [newLoader, setNewLoader] = useState<ModLoaderKind | "horizon" | "">("none");
 
   useEffect(() => {
     if (
-      releaseVersions.length > 0 &&
+      !folder && releaseVersions.length > 0 &&
       (!newVersion || !releaseVersions.some((v) => v.id === newVersion))
     ) {
       setNewVersion(releaseVersions[0].id);
     }
-  }, [releaseVersions, newVersion]);
+  }, [folder, releaseVersions, newVersion]);
 
-  const canCreate =
-    newLoader === "horizon" || Boolean(newVersion) && releaseVersions.some((v) => v.id === newVersion);
+  function openForm(existing = "") {
+    setFolder(existing);
+    setNewName(existing);
+    setNewLoader(existing ? "" : "none");
+    setNewVersion(existing ? "" : releaseVersions[0]?.id ?? "");
+    setCreateError(null);
+    setCreating(true);
+  }
+
+  const canCreate = newLoader === "horizon" ||
+    Boolean(newLoader && newVersion) && releaseVersions.some(v => v.id === newVersion);
 
   const submitNewProfile = async () => {
-    if (!canCreate || submitting) return;
+    if (!canCreate || !newLoader || submitting) return;
     setSubmitting(true);
     setCreateError(null);
     const created: Profile = {
@@ -110,7 +131,7 @@ export const StartScreen: React.FC<Props> = ({
       linked_modpack_id: null,
     };
     try {
-      await onCreateProfile(created);
+      await onCreateProfile(created, folder || undefined);
       setCreating(false);
       setNewName("");
       setNewIcon("crafting-table");
@@ -142,13 +163,28 @@ export const StartScreen: React.FC<Props> = ({
             type="button"
             whileTap={PRESS_TAP}
             transition={PRESS_TRANSITION}
-            onClick={() => setCreating(true)}
+            onClick={() => openForm()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-semibold"
           >
             <Plus className="w-3.5 h-3.5" /> New Profile
           </motion.button>
         </div>
       </div>
+
+      {scanError && <p role="alert" className="text-xs text-muted">Could not check for unlisted profiles. {scanError}</p>}
+      {missing.length > 0 && (
+        <section className="rounded-2xl bg-surface p-4 space-y-2">
+          <h2 className="text-sm font-semibold">Unlisted profile folders</h2>
+          <p className="text-xs text-muted">Reconnect a trusted folder to use its existing worlds and mods. Files stay in place.</p>
+          {missing.map(name => (
+            <div key={name} className="flex items-center justify-between gap-2 text-xs">
+              <span className="break-all">{name}</span>
+              <button type="button" aria-label={`Reconnect ${name}`} onClick={() => openForm(name)}
+                className="rounded-lg bg-elevated px-3 py-2 hover:bg-fg/10">Reconnect</button>
+            </div>
+          ))}
+        </section>
+      )}
 
       <InstanceLibrary profiles={profiles} refresh={onLibraryChange}>
         {prof => (
@@ -254,10 +290,10 @@ export const StartScreen: React.FC<Props> = ({
                   exit={MODAL_OUT}
                   transition={MODAL_TRANSITION}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md bg-surface border border-border rounded-2xl p-5 shadow-2xl space-y-4"
+                  className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-surface border border-border rounded-2xl p-5 shadow-2xl space-y-4"
                 >
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold">New Profile</h3>
+                    <h3 className="text-sm font-semibold">{folder ? "Reconnect profile" : "New Profile"}</h3>
                     <button
                       type="button"
                       aria-label="Close"
@@ -268,6 +304,7 @@ export const StartScreen: React.FC<Props> = ({
                     </button>
                   </div>
 
+                  {folder && <p className="text-xs text-muted break-words">Choose the original Minecraft version and loader for {folder}. Other profile settings will use defaults.</p>}
                   <div className="space-y-3">
                     <div className="space-y-1">
                       <label className="text-xs text-muted">Name</label>
@@ -309,6 +346,7 @@ export const StartScreen: React.FC<Props> = ({
                         onChange={(e) => setNewVersion(e.target.value)}
                         className="w-full px-3.5 py-2 rounded-xl bg-elevated border border-border text-xs font-mono text-fg focus:outline-none disabled:opacity-50"
                       >
+                        {folder && <option value="" disabled>Choose original version</option>}
                         {releaseVersions.map((v) => (
                           <option key={v.id} value={v.id}>
                             {v.id}
@@ -353,7 +391,7 @@ export const StartScreen: React.FC<Props> = ({
                       onClick={() => void submitNewProfile()}
                       className="px-4 py-2 rounded-xl text-xs font-semibold bg-fg text-bg disabled:opacity-45"
                     >
-                      Create
+                      {folder ? "Reconnect" : "Create"}
                     </button>
                   </div>
                 </motion.div>

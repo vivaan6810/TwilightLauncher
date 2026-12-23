@@ -343,7 +343,12 @@ export const LauncherBridge = {
     });
   },
 
-  async upsertProfile(profile: Profile): Promise<Profile[]> {
+  async recoverableFolders(): Promise<string[]> {
+    return isTauriDesktop() ? invoke("recoverable_folders") : [];
+  },
+
+  async upsertProfile(profile: Profile, folder?: string): Promise<Profile[]> {
+    if (folder) return invoke("reconnect_profile", { profile, folder });
     if (isTauriDesktop()) return invoke("upsert_profile", { profile });
     return withStorageLock(STORAGE_KEY, () => {
       const s = getInitialWebState();

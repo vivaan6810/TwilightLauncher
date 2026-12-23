@@ -166,9 +166,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     return () => { void stop.then(unlisten => unlisten()); };
   }, []);
 
-  // A state file that could not be read is replaced with defaults, which is
-  // indistinguishable from "all my profiles are gone". This notice is the only
-  // thing that says so, and it is kept in the notification history.
+  // Older releases may have left a pending state recovery notice.
   useEffect(() => {
     if (!isTauriDesktop()) return;
     LauncherBridge.stateRecoveryNotice()
@@ -528,8 +526,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                     setScreen("profile");
                   }}
                   onOpenUniversalModrinth={() => setScreen("modrinth")}
-                  onCreateProfile={async (created) => {
-                    const updated = await LauncherBridge.upsertProfile(created);
+                  onCreateProfile={async (created, folder) => {
+                    const updated = await LauncherBridge.upsertProfile(created, folder);
                     setState((prev) =>
                       prev ? { ...prev, profiles: updated } : prev
                     );
