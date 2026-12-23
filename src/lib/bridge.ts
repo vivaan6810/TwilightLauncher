@@ -315,6 +315,24 @@ export interface MapInfo {
 export type MapOptions = NonNullable<LauncherSettings["map_options"]>;
 export interface MapColumn { y: number | null; biome: string | null; block: string | null; water_depth: number }
 
+function savePreviewProfile(profile: Profile, signal?: AbortSignal) {
+  return withStorageLock(STORAGE_KEY, () => {
+    signal?.throwIfAborted();
+    const s = getInitialWebState();
+    const idx = s.profiles.findIndex((p) => p.id === profile.id);
+    if (idx >= 0) s.profiles[idx] = profile;
+    else s.profiles.push(profile);
+    saveWebState(s);
+
+    const vfs = loadWebVfs(s.profiles);
+    if (!vfs[profile.id]) {
+      vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
+      saveWebVfs(vfs);
+    }
+    return s.profiles;
+  });
+}
+
 export const LauncherBridge = {
   revealWorld: (profileId: string, world: string) => invoke<void>("open_world_saves_folder", {profileId, world}),
   mapOpen: (profileId: string, world: string, dimension: string, requestId: string) =>
@@ -357,20 +375,7 @@ export const LauncherBridge = {
   async upsertProfile(profile: Profile, folder?: string): Promise<Profile[]> {
     if (folder) return invoke("reconnect_profile", { profile, folder });
     if (isTauriDesktop()) return invoke("upsert_profile", { profile });
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
-      const idx = s.profiles.findIndex((p) => p.id === profile.id);
-      if (idx >= 0) s.profiles[idx] = profile;
-      else s.profiles.push(profile);
-      saveWebState(s);
-
-      const vfs = loadWebVfs(s.profiles);
-      if (!vfs[profile.id]) {
-        vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
-        saveWebVfs(vfs);
-      }
-      return s.profiles;
-    });
+    return savePreviewProfile(profile);
   },
 
   async deleteProfile(profileId: string): Promise<Profile[]> {
@@ -972,7 +977,12 @@ export const LauncherBridge = {
       linked_modpack_id: projectId,
       linked_version_id: versionId,
     };
-    await this.upsertProfile(created);
+    try {
+      await savePreviewProfile(created, signal);
+    } catch (error) {
+      if (signal.aborted && error === signal.reason) return null;
+      throw error;
+    }
     return created;
   },
 

@@ -6,6 +6,8 @@ from playwright.sync_api import expect, sync_playwright
 
 fixture = """
 import React from 'react';
+import {LauncherBridge} from './src/lib/bridge';
+window.bridge = LauncherBridge;
 import {createRoot} from 'react-dom/client';
 import {NotificationCenter} from './src/components/NotificationCenter';
 import {ModrinthBrowser} from './src/components/ModrinthBrowser';
@@ -59,7 +61,8 @@ with sync_playwright() as pw:
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.set_content('<div id="root"></div>')
+    page.route("https://twilight.test/", lambda route: route.fulfill(content_type="text/html", body='<div id="root"></div>'))
+    page.goto("https://twilight.test/")
     page.add_script_tag(content=script)
 
     def button(name, scope=page):
@@ -138,6 +141,20 @@ with sync_playwright() as pw:
     expect(dialog).to_have_count(0)
     page.evaluate("finish({id:'created',name:'Test'})")
     page.wait_for_function("window.opened === null")
+    # Abort after the preview save queues but before it acquires its lock.
+    assert page.evaluate("""async () => {
+        delete window.__TAURI_INTERNALS__;
+        const controller = new AbortController();
+        let queued = false;
+        Object.defineProperty(navigator, 'locks', {value: {request: async (_, save) => {
+            queued = true;
+            controller.abort();
+            return save();
+        }}});
+        const result = await bridge.installModpackNewProfile(
+            'pack', 'release', 'Cancelled', null, controller.signal, () => {}, () => {});
+        return queued && result === null;
+    }""")
     assert not errors, errors
     browser.close()
     print("PASS Modrinth profile isolation, installs, disabled mods, updates, removal, retry, modpack release selection, background progress and cancellation")

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use tokio::sync::watch;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
@@ -504,7 +505,8 @@ pub async fn install_pack_version(
     _client: &reqwest::Client, paths: &LauncherPaths, version: &ModrinthProjectVersion,
     custom_profile_name: Option<String>, default_ram_mb: u32,
 ) -> Result<Profile> {
-    install_pack_with_progress(paths, version, custom_profile_name, default_ram_mb, |_| {}).await
+    let (_tx, cancel) = watch::channel(false);
+    install_pack_with_progress(paths, version, custom_profile_name, default_ram_mb, cancel, |_| {}).await
 }
 
 #[derive(Debug, Serialize)]
@@ -517,8 +519,21 @@ pub struct PackProgress {
 pub async fn install_pack_with_progress(
     paths: &LauncherPaths, version: &ModrinthProjectVersion,
     custom_profile_name: Option<String>, default_ram_mb: u32,
-    mut report: impl FnMut(PackProgress) + Send,
+    mut cancel: watch::Receiver<bool>, mut report: impl FnMut(PackProgress) + Send,
 ) -> Result<Profile> {
+    let archive_bytes = tokio::select! {
+        biased;
+        _ = cancel.changed() => anyhow::bail!("Cancelled"),
+        bytes = download_archive(version, &mut report) => bytes?,
+    };
+    let mut profile = import_with_progress(paths, archive_bytes, Some(&version.project_id), custom_profile_name, default_ram_mb, cancel, report).await?;
+    profile.linked_version_id = Some(version.id.clone());
+    Ok(profile)
+}
+
+async fn download_archive(
+    version: &ModrinthProjectVersion, report: &mut (impl FnMut(PackProgress) + Send),
+) -> Result<Vec<u8>> {
     let mrpack_file = pack_archive(version)
         .context("No .mrpack archive found in Modrinth release")?;
 
@@ -544,9 +559,7 @@ pub async fn install_pack_with_progress(
     report(PackProgress { stage: "verifying", completed: 0, total: 0 });
     let expected = mrpack_file.hashes.sha1.as_deref().context("Missing archive checksum")?;
     anyhow::ensure!(hex::encode(Sha1::digest(&archive_bytes)).eq_ignore_ascii_case(expected), "Archive checksum mismatch");
-    let mut profile = import_with_progress(paths, archive_bytes, Some(&version.project_id), custom_profile_name, default_ram_mb, report).await?;
-    profile.linked_version_id = Some(version.id.clone());
-    Ok(profile)
+    Ok(archive_bytes)
 }
 
 fn supported_pack_url(url: &reqwest::Url) -> bool {
@@ -568,19 +581,22 @@ pub async fn import_archive(
     _client: &reqwest::Client, paths: &LauncherPaths, archive_bytes: impl AsRef<[u8]> + Send + 'static,
     project_id: Option<&str>, custom_profile_name: Option<String>, default_ram_mb: u32,
 ) -> Result<Profile> {
-    import_with_progress(paths, archive_bytes, project_id, custom_profile_name, default_ram_mb, |_| {}).await
+    let (_tx, cancel) = watch::channel(false);
+    import_with_progress(paths, archive_bytes, project_id, custom_profile_name, default_ram_mb, cancel, |_| {}).await
 }
 
 async fn import_with_progress(
     paths: &LauncherPaths, archive_bytes: impl AsRef<[u8]> + Send + 'static,
     project_id: Option<&str>, custom_profile_name: Option<String>, default_ram_mb: u32,
-    mut report: impl FnMut(PackProgress) + Send,
+    cancel: watch::Receiver<bool>, mut report: impl FnMut(PackProgress) + Send,
 ) -> Result<Profile> {
+    anyhow::ensure!(!*cancel.borrow(), "Cancelled");
     let worker_paths = paths.clone();
     let (stage, index, archive_bytes) = tokio::task::spawn_blocking(move || {
         let (stage, index) = read_index(&worker_paths, archive_bytes.as_ref())?;
         Ok::<_, anyhow::Error>((stage, index, archive_bytes))
     }).await.context("Archive extraction worker failed")??;
+    anyhow::ensure!(!*cancel.borrow(), "Cancelled");
     let profile_id = uuid::Uuid::new_v4().to_string();
 
     let mc_version = index
@@ -624,19 +640,18 @@ async fn import_with_progress(
     let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_EXPANDED_BYTES);
     if !tasks.is_empty() {
         report(PackProgress { stage: "files", completed: 0, total: tasks.len() as u64 });
-        crate::mojang::download_batch(&pack_client()?, tasks, 16, Some(&budget), |done, total, _| {
+        crate::mojang::download_batch(&pack_client()?, tasks, 16, Some(&budget), Some(&cancel), |done, total, _| {
             report(PackProgress { stage: "files", completed: done as u64, total: total as u64 });
         }).await?;
     }
     report(PackProgress { stage: "extracting", completed: 0, total: 0 });
-    // Let a pending cancel drop the stage before starting the blocking worker.
-    tokio::task::yield_now().await;
+    let worker_cancel = cancel.clone();
     let stage = tokio::task::spawn_blocking(move || {
-        extract_overrides(stage.path(), archive_bytes.as_ref(), budget.into_inner())?;
+        extract_overrides(stage.path(), archive_bytes.as_ref(), budget.into_inner(), &worker_cancel)?;
         Ok::<_, anyhow::Error>(stage)
     }).await.context("Override extraction worker failed")??;
 
-    // No await between publishing the staging directory and returning the profile.
+    anyhow::ensure!(!*cancel.borrow(), "Cancelled");
     report(PackProgress { stage: "finishing", completed: 0, total: 0 });
     std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
     Ok(Profile {
@@ -667,9 +682,29 @@ pub(crate) fn safe_pack_path(name: &str) -> bool {
 }
 
 
+fn staging_root(paths: &LauncherPaths) -> Result<PathBuf> {
+    let root = paths.root.join(".modpack-staging");
+    std::fs::create_dir_all(&root)?;
+    anyhow::ensure!(crate::paths::is_plain_dir(&root.symlink_metadata()?), "Invalid modpack staging directory");
+    Ok(root)
+}
+
+/// Only call at startup under the launcher data lock, before imports can start.
+pub fn cleanup_interrupted_imports(paths: &LauncherPaths) -> Result<()> {
+    for entry in std::fs::read_dir(staging_root(paths)?)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(".import-")
+            && crate::paths::is_plain_dir(&entry.path().symlink_metadata()?)
+        {
+            std::fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn read_index(paths: &LauncherPaths, archive_bytes: &[u8]) -> Result<(tempfile::TempDir, MrpackIndex)> {
-    // Recovery ignores dot-prefixed folders, including in-flight background installs.
-    let stage = tempfile::Builder::new().prefix(".import-").tempdir_in(paths.instances_dir())?;
+    let root = staging_root(paths)?;
+    let stage = tempfile::Builder::new().prefix(".import-").tempdir_in(root)?;
     for sub in crate::paths::PROFILE_DIRS {
         std::fs::create_dir(stage.path().join(sub))?;
     }
@@ -696,11 +731,12 @@ fn read_index(paths: &LauncherPaths, archive_bytes: &[u8]) -> Result<(tempfile::
     Ok((stage, index))
 }
 
-fn extract_overrides(root: &Path, bytes: &[u8], remaining: u64) -> Result<()> {
+fn extract_overrides(root: &Path, bytes: &[u8], remaining: u64, cancel: &watch::Receiver<bool>) -> Result<()> {
     let mut zip_arch = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     let mut expanded = 0u64;
     for prefix in ["overrides/", "client-overrides/"] {
         for i in 0..zip_arch.len() {
+            anyhow::ensure!(!*cancel.borrow(), "Cancelled");
             let entry = zip_arch.by_index(i)?;
             let entry_name = entry.name()?.into_owned();
             let Some(clean_rel) = entry_name.strip_prefix(prefix) else { continue };
@@ -739,25 +775,25 @@ async fn pack_staging_stays_private_and_cleans_up_on_cancel() -> Result<()> {
     paths.save_profile(&mut state, source.clone(), false)?;
     let bytes = fs::read(crate::library::export(&paths, &source, vec!["config".into()])?)?;
     let mut stages = Vec::new();
-    {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let install = import_with_progress(&paths, bytes.clone(), None, None, 4096, |event| {
-            assert!(paths.recoverable_folders(&state).unwrap().is_empty());
-            tx.send(event.stage).unwrap();
-        });
-        tokio::select! {
-            biased;
-            stage = rx.recv() => assert_eq!(stage, Some("extracting")),
-            result = install => panic!("unexpected completion: {result:?}"),
-        }
-    }
-    // A blocking extraction worker may still own the temporary directory.
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while fs::read_dir(paths.instances_dir()).unwrap().count() != 1 {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    }).await?;
-    let profile = import_with_progress(&paths, bytes, None, None, 4096, |e| stages.push(e.stage)).await?;
+    let (tx, cancel) = watch::channel(false);
+    let result = import_with_progress(&paths, bytes.clone(), None, None, 4096, cancel, |event| {
+        assert!(paths.recoverable_folders(&state).unwrap().is_empty());
+        assert_eq!(event.stage, "extracting");
+        tx.send(true).unwrap();
+    }).await;
+    assert_eq!(result.unwrap_err().to_string(), "Cancelled");
+    let staging = staging_root(&paths)?;
+    assert_eq!(fs::read_dir(&staging)?.count(), 0);
+    assert_eq!(fs::read_dir(paths.instances_dir())?.count(), 1);
+    fs::create_dir_all(staging.join(".import-interrupted/mods"))?;
+    fs::create_dir(staging.join("other"))?;
+    fs::create_dir(paths.instances_dir().join(".import-user"))?;
+    cleanup_interrupted_imports(&paths)?;
+    assert!(!staging.join(".import-interrupted").exists());
+    assert!(staging.join("other").is_dir());
+    assert!(paths.instances_dir().join(".import-user").is_dir());
+    let (_tx, cancel) = watch::channel(false);
+    let profile = import_with_progress(&paths, bytes, None, None, 4096, cancel, |e| stages.push(e.stage)).await?;
     assert_eq!(stages, ["extracting", "finishing"]);
     assert!(paths.checked_profile_dir(&profile.id)?.is_dir());
     Ok(())

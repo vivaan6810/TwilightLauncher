@@ -785,7 +785,7 @@ impl Folder {
         }
         let count = tasks.len();
         let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_LOCAL_PACK_BYTES);
-        download_batch(&pack_client()?, tasks, 4, Some(&budget), |_, _, _| {}).await?;
+        download_batch(&pack_client()?, tasks, 4, Some(&budget), None, |_, _, _| {}).await?;
         let dir = self.dir.clone();
         tokio::task::spawn_blocking(move || -> Result<usize> {
             ensure!(dir.canonicalize()? == dir, "Content directory moved");
