@@ -393,11 +393,20 @@ fn previous_image(path: &Path) -> PathBuf {
     image_sidecar(path, ".previous")
 }
 
-fn lock_image(path: &Path) -> Result<std::fs::File, String> {
+struct ImageLock(std::fs::File);
+
+impl Drop for ImageLock {
+    fn drop(&mut self) {
+        // A concurrent fork can hold a duplicate until exec, delaying close-based unlock.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_image(path: &Path) -> Result<ImageLock, String> {
     let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .open(image_sidecar(path, ".update-lock")).map_err(err)?;
     lock.try_lock().map_err(|error| format!("Could not lock the AppImage for an update or restore: {error}"))?;
-    Ok(lock)
+    Ok(ImageLock(lock))
 }
 
 fn image_matches(path: &Path, size: u64, expected: &str) -> std::io::Result<bool> {
@@ -646,9 +655,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let image = dir.path().join("Twilight.AppImage");
         let first = lock_image(&image).unwrap();
+        let _inherited = first.0.try_clone().unwrap();
         assert!(lock_image(&image).is_err());
         drop(first);
-        assert!(lock_image(&image).is_ok());
+        let _second = lock_image(&image).unwrap();
     }
 
     #[test]
