@@ -548,38 +548,57 @@ const BUILTIN_PROFILE_ICONS: &[&str] = &[
     "terminal", "tiny-potato", "zombie",
 ];
 
+#[derive(Default)]
+struct PackDownloads(Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>);
+
+#[tauri::command]
+fn cancel_modpack(downloads: State<'_, PackDownloads>, request_id: String) -> Result<(), String> {
+    if let Some(cancel) = downloads.0.lock().map_err(|e| e.to_string())?.get(&request_id) {
+        let _ = cancel.send(true);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn install_modpack_new_profile_cmd(
-    app: AppHandle,
     ctx: State<'_, AppContext>,
+    downloads: State<'_, PackDownloads>,
     project_id: String,
+    version_id: String,
+    request_id: String,
+    progress: tauri::ipc::Channel<twilight_core::modrinth::PackProgress>,
     custom_name: Option<String>,
     icon: Option<String>,
-) -> Result<Profile, String> {
+) -> Result<Option<Profile>, String> {
+    use twilight_core::modrinth::{self, PackProgress};
     let _lifecycle = ctx.activity_guard()?;
-    let default_ram = {
-        let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        guard.settings.default_memory_mb
+    let ram = ctx.state.lock().map_err(|e| e.to_string())?.settings.default_memory_mb;
+    let (cancel, mut cancelled) = tokio::sync::watch::channel(false);
+    {
+        let mut active = downloads.0.lock().map_err(|e| e.to_string())?;
+        if active.contains_key(&request_id) {
+            return Err("Duplicate modpack request".into());
+        }
+        active.insert(request_id.clone(), cancel);
+    }
+    let _ = progress.send(PackProgress { stage: "preparing", completed: 0, total: 0 });
+    // Only network requests can be dropped. Keep the lifecycle guard through worker cleanup.
+    let result = async {
+        let version = tokio::select! {
+            biased;
+            _ = cancelled.changed() => return Err("Cancelled".to_string()),
+            version = modrinth::fetch_pack_version(&ctx.http, &project_id, &version_id) => version.map_err(|e| e.to_string())?,
+        };
+        modrinth::install_pack_with_progress(&ctx.paths, &version, custom_name, ram, cancelled.clone(), |event| {
+            let _ = progress.send(event);
+        }).await.map_err(|e| e.to_string())
+    }.await;
+    downloads.0.lock().map_err(|e| e.to_string())?.remove(&request_id);
+    let mut new_profile = match result {
+        Ok(profile) => profile,
+        Err(_) if *cancelled.borrow() => return Ok(None),
+        Err(error) => return Err(error.to_string()),
     };
-
-    let _ = app.emit(
-        "twilight://island",
-        IslandEventPayload {
-            status: "Creating profile & unpacking .mrpack...".to_string(),
-            progress: 0.4,
-            active: true,
-        },
-    );
-
-    let mut new_profile = twilight_core::modrinth::install_modpack_as_new_profile(
-        &ctx.http,
-        &ctx.paths,
-        &project_id,
-        custom_name,
-        default_ram,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
 
     if let Some(icon) = icon.filter(|value| {
         value.len() <= 2_000_000
@@ -587,18 +606,7 @@ async fn install_modpack_new_profile_cmd(
     }) {
         new_profile.icon = icon;
     }
-    let new_profile = library::register(&ctx, new_profile)?;
-
-    let _ = app.emit(
-        "twilight://island",
-        IslandEventPayload {
-            status: format!("Modpack ready: {}", new_profile.name),
-            progress: 1.0,
-            active: false,
-        },
-    );
-
-    Ok(new_profile)
+    library::register(&ctx, new_profile).map(Some)
 }
 
 // --- Built-in Directory Explorer, Config Editor & Screenshots ---
@@ -941,6 +949,9 @@ pub fn run() {
         eprintln!("TwilightLauncher is already using this data directory.");
         return;
     };
+    if let Err(error) = twilight_core::modrinth::cleanup_interrupted_imports(&paths) {
+        eprintln!("Could not clean up interrupted modpack installs: {error}");
+    }
     let initial_state = match twilight_core::load_or_init_state(&paths) {
         Ok(state) => state,
         Err(error) => {
@@ -966,6 +977,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(worldmap::Maps::default())
         .manage(updates::DownloadControl::default())
+        .manage(PackDownloads::default())
         .manage(AppContext {
             paths,
             http,
@@ -1065,6 +1077,8 @@ pub fn run() {
             wardrobe::select_official_cape_cmd,
             search_modrinth_cmd,
             install_modrinth_to_profile_cmd,
+            library::modpack_versions,
+            cancel_modpack,
             install_modpack_new_profile_cmd,
             explorer_list_dir,
             explorer_create_dir,

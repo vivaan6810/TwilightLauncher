@@ -1,4 +1,14 @@
 {
+  "1.8.4": {
+    "added": [
+      "Choose a Modrinth modpack release next to the profile name before installing.",
+      "Follow archive download progress and verified file counts in the install dialog or Notifications."
+    ],
+    "changed": [
+      "Cancel stops a modpack download. Closing the dialog with X keeps it running in the background."
+    ],
+    "removed": []
+  },
   "1.8.3": {
     "added": [
       "Reconnect unlisted folders in Profiles to use existing worlds and mods without moving files."

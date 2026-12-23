@@ -202,20 +202,25 @@ pub async fn download_verified_batch<F>(
 where
     F: FnMut(usize, usize, String) + Send,
 {
-    download_batch(client, tasks, concurrency, None, &mut on_progress).await
+    download_batch(client, tasks, concurrency, None, None, &mut on_progress).await
 }
 
 pub(crate) async fn download_batch<F>(
     client: &reqwest::Client, tasks: Vec<DownloadTask>, concurrency: usize,
-    budget: Option<&AtomicU64>, mut on_progress: F,
+    budget: Option<&AtomicU64>, cancel: Option<&tokio::sync::watch::Receiver<bool>>, mut on_progress: F,
 ) -> Result<()> where F: FnMut(usize, usize, String) + Send {
     let total = tasks.len();
     let mut jobs = futures_util::stream::iter(tasks).map(|task| async move {
-        download_with_budget(client, &task, budget).await?;
+        download_with_budget(client, &task, budget, cancel.cloned()).await?;
         Ok::<_, anyhow::Error>(task.label)
     }).buffer_unordered(concurrency.max(1));
     let mut completed = 0;
     while let Some(result) = jobs.next().await {
+        if cancel.is_some_and(|rx| *rx.borrow()) {
+            // Drain writes already in flight before the importer removes the stage.
+            while jobs.next().await.is_some() {}
+            anyhow::bail!("Cancelled");
+        }
         let label = result?;
         completed += 1;
         on_progress(completed, total, label);
@@ -224,10 +229,21 @@ pub(crate) async fn download_batch<F>(
 }
 
 async fn download_single_verified(client: &reqwest::Client, task: &DownloadTask) -> Result<()> {
-    download_with_budget(client, task, None).await
+    download_with_budget(client, task, None, None).await
 }
 
-async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, budget: Option<&AtomicU64>) -> Result<()> {
+async fn download_with_budget(
+    client: &reqwest::Client, task: &DownloadTask, budget: Option<&AtomicU64>,
+    mut cancel: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<()> {
+    if cancel.as_ref().is_some_and(|rx| *rx.borrow()) { anyhow::bail!("Cancelled"); }
+    let cancelled = async {
+        match &mut cancel {
+            Some(rx) => { let _ = rx.changed().await; }
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(cancelled);
     if task.destination.exists() {
         if let Some(expected) = &task.expected_sha1 {
             if let Ok(actual) = compute_file_sha1(&task.destination) {
@@ -249,11 +265,11 @@ async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, bud
     let (output, tmp_path) = temp.into_parts();
 
     let write_and_verify = async {
-        let resp = client
-            .get(&task.url)
-            .send()
-            .await
-            .with_context(|| format!("Failed GET {}", task.url))?
+        let resp = tokio::select! {
+            biased;
+            _ = &mut cancelled => anyhow::bail!("Cancelled"),
+            response = client.get(&task.url).send() => response,
+        }.with_context(|| format!("Failed GET {}", task.url))?
             .error_for_status()?;
 
         let mut stream = resp.bytes_stream();
@@ -261,7 +277,16 @@ async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, bud
         let mut written = 0u64;
         let mut hasher = Sha1::new();
 
-        while let Some(chunk) = stream.next().await {
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                _ = &mut cancelled => {
+                    file.flush().await?;
+                    anyhow::bail!("Cancelled");
+                }
+                chunk = stream.next() => chunk,
+            };
+            let Some(chunk) = chunk else { break };
             let data = chunk?;
             if let Some(remaining) = budget {
                 written += data.len() as u64;
@@ -303,6 +328,32 @@ async fn download_with_budget(client: &reqwest::Client, task: &DownloadTask, bud
         return Err(err);
     }
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_stalled_pack_downloads_drains_pending_files() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/pack", server.local_addr()?);
+    let tasks = (0..3).map(|i| DownloadTask {
+        url: url.clone(), destination: root.path().join(i.to_string()),
+        expected_sha1: None, label: i.to_string(),
+    }).collect();
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let batch = download_batch(&client, tasks, 2, None, Some(&rx), |_, _, _| panic!("Completed"));
+    let cancel = async {
+        let _first = server.accept().await.unwrap();
+        let _second = server.accept().await.unwrap();
+        tx.send(true).unwrap();
+        (_first, _second)
+    };
+    let (result, _) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(batch, cancel)
+    }).await?;
+    assert_eq!(result.unwrap_err().to_string(), "Cancelled");
+    assert_eq!(std::fs::read_dir(root.path())?.count(), 0);
     Ok(())
 }
 

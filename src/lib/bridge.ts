@@ -19,6 +19,13 @@ import type {
   WardrobeAssetKind,
 } from "../types/launcher";
 
+export type PackRelease = { id: string; label: string };
+export type PackProgress = {
+  stage: "preparing" | "archive" | "verifying" | "files" | "extracting" | "finishing";
+  completed: number;
+  total: number;
+};
+
 export const MODRINTH_PAGE_SIZE = 20;
 
 /** What this machine offers the Linux gaming toggles. */
@@ -308,6 +315,24 @@ export interface MapInfo {
 export type MapOptions = NonNullable<LauncherSettings["map_options"]>;
 export interface MapColumn { y: number | null; biome: string | null; block: string | null; water_depth: number }
 
+function savePreviewProfile(profile: Profile, signal?: AbortSignal) {
+  return withStorageLock(STORAGE_KEY, () => {
+    signal?.throwIfAborted();
+    const s = getInitialWebState();
+    const idx = s.profiles.findIndex((p) => p.id === profile.id);
+    if (idx >= 0) s.profiles[idx] = profile;
+    else s.profiles.push(profile);
+    saveWebState(s);
+
+    const vfs = loadWebVfs(s.profiles);
+    if (!vfs[profile.id]) {
+      vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
+      saveWebVfs(vfs);
+    }
+    return s.profiles;
+  });
+}
+
 export const LauncherBridge = {
   revealWorld: (profileId: string, world: string) => invoke<void>("open_world_saves_folder", {profileId, world}),
   mapOpen: (profileId: string, world: string, dimension: string, requestId: string) =>
@@ -350,20 +375,7 @@ export const LauncherBridge = {
   async upsertProfile(profile: Profile, folder?: string): Promise<Profile[]> {
     if (folder) return invoke("reconnect_profile", { profile, folder });
     if (isTauriDesktop()) return invoke("upsert_profile", { profile });
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
-      const idx = s.profiles.findIndex((p) => p.id === profile.id);
-      if (idx >= 0) s.profiles[idx] = profile;
-      else s.profiles.push(profile);
-      saveWebState(s);
-
-      const vfs = loadWebVfs(s.profiles);
-      if (!vfs[profile.id]) {
-        vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
-        saveWebVfs(vfs);
-      }
-      return s.profiles;
-    });
+    return savePreviewProfile(profile);
   },
 
   async deleteProfile(profileId: string): Promise<Profile[]> {
@@ -898,16 +910,54 @@ export const LauncherBridge = {
     return [fileName];
   },
 
-  async installModpackNewProfile(projectId: string, customName: string, iconUrl?: string | null): Promise<Profile> {
+  async modpackVersions(projectId: string): Promise<PackRelease[]> {
+    if (isTauriDesktop()) return invoke("modpack_versions", { projectId });
+    const response = await fetch(`https://api.modrinth.com/v2/project/${encodeURIComponent(projectId)}/version`);
+    if (!response.ok) throw new Error("Could not load modpack versions");
+    const versions: { id: string; version_number: string; game_versions: string[]; loaders: string[]; files: {filename: string}[] }[] = await response.json();
+    return versions.filter(v => v.files.some(f => f.filename.endsWith(".mrpack")))
+      .map(v => ({ id: v.id, label: [v.version_number, v.game_versions.join(", "), v.loaders.join(", ")].join(" · ") }));
+  },
+
+  async installModpackNewProfile(
+    projectId: string, versionId: string, customName: string, iconUrl: string | null | undefined,
+    signal: AbortSignal, onProgress: (progress: PackProgress) => void,
+    onCancelError: (retry: () => void) => void
+  ): Promise<Profile | null> {
     let icon = "crafting-table";
     if (iconUrl?.startsWith("https://cdn.modrinth.com/")) {
       try {
-        const response = await fetch(iconUrl, { signal: AbortSignal.timeout(5000) });
+        const response = await fetch(iconUrl, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
         if (response.ok) icon = await readProfileImage(new File([await response.blob()], "pack-icon"), 128);
       } catch { /* Artwork is optional when the CDN is unavailable. */ }
     }
+    if (signal.aborted) return null;
     if (isTauriDesktop()) {
-      return invoke("install_modpack_new_profile_cmd", { projectId, customName, icon });
+      const requestId = randomId();
+      const progress = new Channel<PackProgress>();
+      let ready = false;
+      let settled = false;
+      const cancel = () => {
+        if (ready && !settled) void invoke("cancel_modpack", { requestId }).catch(() => {
+          if (!settled) onCancelError(cancel);
+        });
+      };
+      progress.onmessage = event => {
+        if (settled) return;
+        // The first event acknowledges registration. An earlier cancel must wait for it.
+        if (!ready) {
+          ready = true;
+          if (signal.aborted) cancel();
+        }
+        if (!signal.aborted) onProgress(event);
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        return await invoke("install_modpack_new_profile_cmd", { projectId, versionId, customName, icon, requestId, progress });
+      } finally {
+        settled = true;
+        signal.removeEventListener("abort", cancel);
+      }
     }
     const s = getInitialWebState();
     const created: Profile = {
@@ -925,8 +975,14 @@ export const LauncherBridge = {
       created_at: new Date().toISOString(),
       last_played: null,
       linked_modpack_id: projectId,
+      linked_version_id: versionId,
     };
-    await this.upsertProfile(created);
+    try {
+      await savePreviewProfile(created, signal);
+    } catch (error) {
+      if (signal.aborted && error === signal.reason) return null;
+      throw error;
+    }
     return created;
   },
 

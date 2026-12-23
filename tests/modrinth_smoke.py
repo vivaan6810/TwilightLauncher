@@ -6,7 +6,10 @@ from playwright.sync_api import expect, sync_playwright
 
 fixture = """
 import React from 'react';
+import {LauncherBridge} from './src/lib/bridge';
+window.bridge = LauncherBridge;
 import {createRoot} from 'react-dom/client';
+import {NotificationCenter} from './src/components/NotificationCenter';
 import {ModrinthBrowser} from './src/components/ModrinthBrowser';
 const profiles = ['Alpha', 'Beta', 'Gamma'].map(id => ({id,name:id,loader:'fabric',mc_version:'26.3'}));
 const hit = {project_id:'P7dR8mSH', title:'Fabric API',slug:'fabric-api',categories:['fabric'],
@@ -15,7 +18,20 @@ const current = {name:'renamed.jar.disabled',version:'2',update:null};
 const old = {...current,version:'1',update:{hash:'original',id:'v2',label:'2'}};
 window.files={Alpha:current,Beta:old};
 window.mutations=[];
-window.__TAURI_INTERNALS__={invoke: async (cmd,args)=>{
+window.cancelled=[];
+window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke: async (cmd,args={})=>{
+  if(cmd==='modpack_versions') return [{id:'current',label:'Latest'}, {id:'old',label:'Previous'}];
+  if(cmd==='install_modpack_new_profile_cmd') {
+    window.pack=args;
+    return new Promise(resolve=>window.finish=resolve);
+  }
+  if(cmd==='cancel_modpack'){
+    if(window.failCancel) { window.failCancel=false; throw Error('Test cancellation failure'); }
+    cancelled.push(args.requestId);
+    finish(null);
+    return;
+  }
+  if(cmd==='get_launcher_state') return {profiles};
   const id=args.profileId;
   if(cmd==='search_modrinth_cmd')return {hits:[hit],total_hits:1};
   if(cmd==='modrinth_inventory'){
@@ -31,8 +47,8 @@ window.__TAURI_INTERNALS__={invoke: async (cmd,args)=>{
   throw Error(cmd);
 }};
 const root=createRoot(document.getElementById('root'));
-window.show=(id)=>root.render(<ModrinthBrowser key={id} scopedProfile={profiles.find(p=>p.id===id)||null}
-  profiles={profiles} onProfilesChanged={()=>{}} onToast={()=>{}}/>);
+window.show=(id)=>root.render(<><NotificationCenter/><ModrinthBrowser key={id} scopedProfile={profiles.find(p=>p.id===id)||null}
+  profiles={profiles} onProfilesChanged={(_,p)=>window.opened=p?.id??null} onToast={()=>{}}/></>);
 window.old=old;
 show('main');
 """
@@ -43,7 +59,10 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_BIN") or shutil.which("google-chrome"))
     page = browser.new_page()
     page.set_default_timeout(5000)
-    page.set_content('<div id="root"></div>')
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("https://twilight.test/", lambda route: route.fulfill(content_type="text/html", body='<div id="root"></div>'))
+    page.goto("https://twilight.test/")
     page.add_script_tag(content=script)
 
     def button(name, scope=page):
@@ -85,5 +104,57 @@ with sync_playwright() as pw:
     page.evaluate("show('main')")
     button("Install").click()
     expect(dialog.get_by_role("button").filter(has_text="Alpha")).to_contain_text("Installed")
+    button("Close", dialog).click()
+    expect(dialog).to_have_count(0)
+    button("Modpacks").click()
+    button("Install").click()
+    picker = dialog.get_by_label("Modpack version")
+    picker.select_option("old")
+    dialog.get_by_label("Profile name").fill("Custom pack")
+    button("Install", dialog).click()
+    expect(picker).to_be_disabled()
+    expect(dialog.get_by_label("Profile name")).to_be_disabled()
+    assert page.evaluate("pack.versionId === 'old' && pack.customName === 'Custom pack'")
+    page.evaluate("pack.progress.onmessage({stage:'archive',completed:50,total:100})")
+    expect(dialog.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "50")
+    page.evaluate("pack.progress.onmessage({stage:'files',completed:3,total:4})")
+    expect(dialog.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "75")
+    button("Close", dialog).click()
+    expect(dialog).to_have_count(0)
+    assert page.evaluate("cancelled.length") == 0
+    button("Notifications").click()
+    expect(page.get_by_text("Verified 3 of 4 files")).to_be_visible()
+    button("Cancel").click()
+    page.wait_for_function("cancelled[0] === pack.requestId")
+    button("Install").click()
+    button("Install", dialog).click()
+    page.evaluate("window.failCancel=true")
+    button("Cancel", dialog).click()
+    page.evaluate("pack.progress.onmessage({stage:'preparing',completed:0,total:0})")
+    expect(dialog.get_by_text("Cancellation failed. Try again.")).to_be_visible()
+    button("Cancel", dialog).click()
+    expect(dialog).to_have_count(0)
+    assert page.evaluate("cancelled.length === 2 && cancelled[1] === pack.requestId")
+    button("Install").click()
+    button("Install", dialog).click()
+    button("Close", dialog).click()
+    expect(dialog).to_have_count(0)
+    page.evaluate("finish({id:'created',name:'Test'})")
+    page.wait_for_function("window.opened === null")
+    # Abort after the preview save queues but before it acquires its lock.
+    assert page.evaluate("""async () => {
+        delete window.__TAURI_INTERNALS__;
+        const controller = new AbortController();
+        let queued = false;
+        Object.defineProperty(navigator, 'locks', {value: {request: async (_, save) => {
+            queued = true;
+            controller.abort();
+            return save();
+        }}});
+        const result = await bridge.installModpackNewProfile(
+            'pack', 'release', 'Cancelled', null, controller.signal, () => {}, () => {});
+        return queued && result === null;
+    }""")
+    assert not errors, errors
     browser.close()
-    print("PASS Modrinth profile isolation, installs, disabled mods, updates, removal and retry")
+    print("PASS Modrinth profile isolation, installs, disabled mods, updates, removal, retry, modpack release selection, background progress and cancellation")
