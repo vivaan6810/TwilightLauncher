@@ -265,15 +265,19 @@ impl LauncherPaths {
     /// re-parse it is where non-UTF-8 names get mangled. Callers that have a `Path`
     /// pass it here and get the identical checks.
     pub fn resolve_inside_profile_path(&self, profile_id: &str, rel: &Path) -> Result<PathBuf> {
-        let root = self.profile_dir(profile_id)?;
-        let joined = join_without_climbing(&root, rel)?;
+        Self::resolve_inside_dir(&self.profile_dir(profile_id)?, rel)
+    }
+
+    pub(crate) fn resolve_inside_dir(root: &Path, rel: &Path) -> Result<PathBuf> {
+        let joined = join_without_climbing(root, rel)?;
 
         // A profile that does not exist holds no links, and the caller is about to
         // create it; a profile that does exist must keep the path inside it.
         if !root.exists() {
             return Ok(joined);
         }
-        let real_root = self.real_profile_dir(profile_id)?;
+        let real_root = root.canonicalize()
+            .with_context(|| format!("Could not resolve {}", root.display()))?;
         let (existing, tail) = deepest_existing(&joined)?;
         let real_existing = existing
             .canonicalize()

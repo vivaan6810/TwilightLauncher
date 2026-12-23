@@ -1,4 +1,6 @@
-import { beginActivity } from "../lib/notifications";
+import { randomId } from "../lib/randomId";
+import { ProgressBar } from "./NotificationCenter";
+import { activity, beginActivity } from "../lib/notifications";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -17,7 +19,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { isTauriDesktop, LauncherBridge, MODRINTH_PAGE_SIZE } from "../lib/bridge";
+import { isTauriDesktop, LauncherBridge, MODRINTH_PAGE_SIZE, type PackProgress, type PackRelease } from "../lib/bridge";
 import {
   PRESS_TAP,
   PRESS_TRANSITION,
@@ -107,6 +109,20 @@ function useInventory(profiles: Profile[], scoped: Profile | null, kind: Modrint
   return { action, folder, refresh: () => setRevision(value => value + 1) };
 }
 
+function describePack({ stage, completed, total }: PackProgress) {
+  const percent = total ? Math.min(100, Math.floor(completed * 100 / total)) : undefined;
+  const mb = (bytes: number) => (bytes / 1048576).toFixed(1);
+  const detail = {
+    preparing: "Preparing download…",
+    archive: `Archive · ${mb(completed)}${total ? " / " + mb(total) : ""} MiB`,
+    verifying: "Verifying archive…",
+    files: `Verified ${completed} of ${total} files`,
+    extracting: "Extracting overrides…",
+    finishing: "Creating profile…",
+  }[stage];
+  return { percent, detail };
+}
+
 export const ModrinthBrowser: React.FC<Props> = ({
   scopedProfile,
   profiles: allProfiles,
@@ -131,6 +147,36 @@ export const ModrinthBrowser: React.FC<Props> = ({
   const [datapackMode, setDatapackMode] = useState<"all_worlds" | "specific">("all_worlds");
   const [chosenWorlds, setChosenWorlds] = useState<string[]>([]);
   const [newModpackName, setNewModpackName] = useState("");
+  const [releases, setReleases] = useState<PackRelease[]>([]);
+  const [versionId, setVersionId] = useState("");
+  const [releaseError, setReleaseError] = useState("");
+  const [packStatus, setPackStatus] = useState<{detail: string; percent?: number; cancel?: () => void} | null>(null);
+  const packDialog = useRef(0);
+  useEffect(() => () => { packDialog.current++; }, []);
+
+  function closeDialog() {
+    if (installingId) return;
+    packDialog.current++;
+    setPackStatus(null);
+    setPendingItem(null);
+  }
+
+  async function loadReleases(hit: ModrinthSearchHit) {
+    const generation = ++packDialog.current;
+    setReleaseError("");
+    setReleases([]);
+    setVersionId("");
+    try {
+      const list = await LauncherBridge.modpackVersions(hit.project_id);
+      if (generation !== packDialog.current) return;
+      if (!list.length) throw new Error("No installable modpack versions found.");
+      setReleases(list);
+      setVersionId(list[0].id);
+    } catch (error) {
+      if (generation === packDialog.current) setReleaseError(String(error));
+    }
+  }
+
   const [installingId, setInstallingId] = useState<string | null>(null);
   const inventory = useInventory(profiles, scopedProfile, kind, pendingItem, hits);
   const selectedAction = pendingItem ? inventory.action(selectedProfileId, pendingItem.project_id) : null;
@@ -200,6 +246,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
     if (kind === "modpack") {
       setPendingItem(hit);
       setNewModpackName(hit.title);
+      void loadReleases(hit);
       return;
     }
 
@@ -268,22 +315,50 @@ export const ModrinthBrowser: React.FC<Props> = ({
     if (!pendingItem) return;
 
     if (kind === "modpack") {
-      setInstallingId(pendingItem.project_id);
-      const finish = beginActivity("Installing modpack · " + pendingItem.title);
+      if (!versionId || packStatus) return;
+      const generation = packDialog.current;
+      const id = randomId();
+      const controller = new AbortController();
+      const text = "Installing " + pendingItem.title;
+      const update = (detail: string, percent?: number, cancel?: () => void) => {
+        if (packDialog.current === generation) setPackStatus({ detail, percent, cancel });
+        activity(id, { text, detail, percent, action: cancel && { label: "Cancel", run: cancel } });
+      };
+      const cancel = () => {
+        if (controller.signal.aborted) return;
+        update("Cancelling…");
+        controller.abort();
+      };
+      update("Preparing download…", undefined, cancel);
       try {
         const created = await LauncherBridge.installModpackNewProfile(
-          pendingItem.project_id,
-          newModpackName.trim() || pendingItem.title, pendingItem.icon_url
+          pendingItem.project_id, versionId, newModpackName.trim() || pendingItem.title,
+          pendingItem.icon_url, controller.signal, event => {
+            const { detail, percent } = describePack(event);
+            update(detail, percent, event.stage === "finishing" ? undefined : cancel);
+          }, retry => update("Cancellation failed. Try again.", undefined, () => {
+            update("Cancelling…");
+            retry();
+          })
         );
-        const state = await LauncherBridge.getState();
-        onProfilesChanged(state.profiles, created);
-        onToast(`Created ${created.name}`);
-        setPendingItem(null);
+        if (created) {
+          const state = await LauncherBridge.getState().catch(() => null);
+          if (!state) {
+            if (generation === packDialog.current) closeDialog();
+            onToast(`Installed ${created.name}. Restart Twilight to refresh the profile list.`);
+            return;
+          }
+          onProfilesChanged(state.profiles, generation === packDialog.current ? created : undefined);
+          onToast(`Created ${created.name}`);
+        } else {
+          onToast(`Cancelled ${pendingItem.title}`);
+        }
+        if (generation === packDialog.current) closeDialog();
       } catch (err) {
         onToast(String(err));
       } finally {
-        finish();
-        setInstallingId(null);
+        activity(id);
+        if (generation === packDialog.current) setPackStatus(null);
       }
       return;
     }
@@ -522,7 +597,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                onClick={() => { if (!installingId) setPendingItem(null); }}
+                onClick={closeDialog}
                 className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-md flex items-center justify-center p-4"
               >
                 <motion.div
@@ -555,7 +630,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                     <button
                       type="button"
                       aria-label="Close"
-                      onClick={() => { if (!installingId) setPendingItem(null); }}
+                      onClick={closeDialog}
                       className="p-1 rounded-lg text-muted hover:text-fg"
                     >
                       <X className="w-4 h-4" />
@@ -568,10 +643,28 @@ export const ModrinthBrowser: React.FC<Props> = ({
                       <input
                         autoFocus
                         aria-label="Profile name"
+                        disabled={!!packStatus}
                         value={newModpackName}
                         onChange={(e) => setNewModpackName(e.target.value)}
                         className="w-full px-3.5 py-2 text-xs rounded-xl bg-elevated border border-border text-fg focus:outline-none focus:border-fg"
                       />
+                      <label className="block pt-2 text-xs text-muted" htmlFor="pack-version">Modpack version</label>
+                      <select id="pack-version" value={versionId} onChange={event => setVersionId(event.target.value)}
+                        disabled={!releases.length || !!packStatus}
+                        className="w-full rounded-xl border border-border bg-elevated px-3 py-2 text-xs text-fg">
+                        {!releases.length && <option value="">{releaseError ? "No versions available" : "Loading versions…"}</option>}
+                        {releases.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
+                      </select>
+                      {releaseError && <p role="alert" className="text-xs text-muted">{releaseError}{" "}
+                        <button type="button" className="underline" onClick={() => void loadReleases(pendingItem)}>Retry</button>
+                      </p>}
+                      {packStatus && <div className="space-y-2 pt-3 text-xs tabular-nums">
+                        <div className="flex justify-between"><span>{packStatus.detail}</span>
+                          {packStatus.percent !== undefined && <span>{packStatus.percent}%</span>}
+                        </div>
+                        <ProgressBar label={pendingItem.title} percent={packStatus.percent} />
+                        <p className="text-muted">Close to keep downloading in Notifications.</p>
+                      </div>}
                     </div>
                   ) : (
                     <>
@@ -722,8 +815,8 @@ export const ModrinthBrowser: React.FC<Props> = ({
                   <div className="flex items-center justify-end gap-2 pt-2">
                     <button
                       type="button"
-                      disabled={!!installingId}
-                      onClick={() => { if (!installingId) setPendingItem(null); }}
+                      disabled={!!installingId || (!!packStatus && !packStatus.cancel)}
+                      onClick={packStatus?.cancel ?? closeDialog}
                       className="px-3.5 py-2 rounded-xl text-xs bg-elevated text-muted hover:text-fg"
                     >
                       Cancel
@@ -734,13 +827,14 @@ export const ModrinthBrowser: React.FC<Props> = ({
                       transition={PRESS_TRANSITION}
                       disabled={
                         Boolean(installingId) || selectedAction?.disabled ||
+                        (kind === "modpack" && (!versionId || !!packStatus)) ||
                         (kind !== "modpack" && !selectedProfileId) ||
                         (kind === "datapack" && datapackMode === "specific" && chosenWorlds.length === 0)
                       }
                       onClick={() => void handleConfirmModal()}
                       className="px-4 py-2 rounded-xl text-xs font-semibold bg-fg text-bg disabled:opacity-45"
                     >
-                      {installingId ? (selectedAction?.selection ? "Updating…" : "Installing…") : selectedAction?.label ?? "Install"}
+                      {packStatus ? "Installing…" : installingId ? (selectedAction?.selection ? "Updating…" : "Installing…") : selectedAction?.label ?? "Install"}
                     </motion.button>
                   </div>
                 </motion.div>

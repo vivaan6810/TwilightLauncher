@@ -2,6 +2,13 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.4
+
+- Select a specific Modrinth modpack release before downloading. Verify the release belongs to the chosen project and install its exact archive.
+- Report archive bytes and verified client files through the same progress channel in the dialog and Notifications.
+- Cancel the selected request and discard its temporary files. Closing the dialog keeps the install running without switching screens on completion.
+- Hide in-progress imports from profile recovery.
+
 ## 1.8.3
 
 - Migrate a readable `state.json` to `state-v2.json` on first launch. Earlier versions use a separate index after migration. Avoid switching versions against the same game folders.

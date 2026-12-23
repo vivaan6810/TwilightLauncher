@@ -151,6 +151,7 @@ jobs:
           }
           run_check tests/library_smoke.py
           run_check tests/profile_folder_smoke.py
+          run_check tests/modrinth_smoke.py
           run_check tests/world_import_smoke.py
           run_check tests/map_smoke.py
           node tests/map_tiles.mjs

@@ -150,6 +150,19 @@ pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids
 pub struct PackRelease { id: String, label: String, recommended: bool }
 
 #[tauri::command]
+pub async fn modpack_versions(ctx: State<'_, AppContext>, project_id: String) -> Result<Vec<PackRelease>, String> {
+    let versions = twilight_core::modrinth::fetch_compatible_versions(&ctx.http, &project_id, None, None)
+        .await.map_err(|e| e.to_string())?;
+    Ok(versions.into_iter()
+        .filter(|v| v.project_id == project_id && v.files.iter().any(|f| f.filename.ends_with(".mrpack")))
+        .map(|v| PackRelease {
+            id: v.id,
+            label: format!("{} · {} · {}", v.version_number, v.game_versions.join(", "), v.loaders.join(", ")),
+            recommended: false,
+        }).collect())
+}
+
+#[tauri::command]
 pub async fn linked_versions(ctx: State<'_, AppContext>, profile_id: String) -> Result<Vec<PackRelease>, String> {
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let project = profile.linked_modpack_id.ok_or("No linked project")?;

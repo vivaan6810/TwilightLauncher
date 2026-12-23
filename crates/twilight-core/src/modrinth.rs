@@ -161,6 +161,16 @@ pub async fn fetch_pack_releases(client: &reqwest::Client, project_id: &str) -> 
         .send().await?.error_for_status()?.json().await?)
 }
 
+pub async fn fetch_pack_version(
+    client: &reqwest::Client, project_id: &str, version_id: &str,
+) -> Result<ModrinthProjectVersion> {
+    anyhow::ensure!(!version_id.is_empty() && version_id.bytes().all(|b| b.is_ascii_alphanumeric()), "Invalid version ID");
+    let version: ModrinthProjectVersion = client.get(format!("{MODRINTH_API_V2}/version/{version_id}"))
+        .send().await?.error_for_status()?.json().await?;
+    anyhow::ensure!(version.id == version_id && version.project_id == project_id, "Modpack release mismatch");
+    Ok(version)
+}
+
 pub async fn fetch_compatible_versions(
     client: &reqwest::Client,
     project_id: &str,
@@ -491,8 +501,23 @@ pub async fn install_modpack_as_new_profile(
 }
 
 pub async fn install_pack_version(
-    client: &reqwest::Client, paths: &LauncherPaths, version: &ModrinthProjectVersion,
+    _client: &reqwest::Client, paths: &LauncherPaths, version: &ModrinthProjectVersion,
     custom_profile_name: Option<String>, default_ram_mb: u32,
+) -> Result<Profile> {
+    install_pack_with_progress(paths, version, custom_profile_name, default_ram_mb, |_| {}).await
+}
+
+#[derive(Debug, Serialize)]
+pub struct PackProgress {
+    pub stage: &'static str,
+    pub completed: u64,
+    pub total: u64,
+}
+
+pub async fn install_pack_with_progress(
+    paths: &LauncherPaths, version: &ModrinthProjectVersion,
+    custom_profile_name: Option<String>, default_ram_mb: u32,
+    mut report: impl FnMut(PackProgress) + Send,
 ) -> Result<Profile> {
     let mrpack_file = pack_archive(version)
         .context("No .mrpack archive found in Modrinth release")?;
@@ -501,16 +526,25 @@ pub async fn install_pack_version(
     let url = reqwest::Url::parse(&mrpack_file.url)?;
     anyhow::ensure!(supported_pack_url(&url), "Unsupported pack download URL");
     let mut response = pack_http.get(url).send().await?.error_for_status()?;
+    let total = response.content_length().unwrap_or(mrpack_file.size);
     let mut archive_bytes = Vec::new();
+    let mut last = std::time::Instant::now();
+    report(PackProgress { stage: "archive", completed: 0, total });
     while let Some(chunk) = response.chunk().await? {
         anyhow::ensure!(archive_bytes.len() as u64 + chunk.len() as u64 <= crate::library::MAX_LOCAL_PACK_BYTES, "Pack exceeds 512 MiB");
         archive_bytes.extend_from_slice(&chunk);
+        let completed = archive_bytes.len() as u64;
+        if completed == total || last.elapsed().as_millis() >= 100 {
+            report(PackProgress { stage: "archive", completed, total });
+            last = std::time::Instant::now();
+        }
     }
 
     use sha1::{Digest, Sha1};
+    report(PackProgress { stage: "verifying", completed: 0, total: 0 });
     let expected = mrpack_file.hashes.sha1.as_deref().context("Missing archive checksum")?;
     anyhow::ensure!(hex::encode(Sha1::digest(&archive_bytes)).eq_ignore_ascii_case(expected), "Archive checksum mismatch");
-    let mut profile = import_archive(client, paths, archive_bytes, Some(&version.project_id), custom_profile_name, default_ram_mb).await?;
+    let mut profile = import_with_progress(paths, archive_bytes, Some(&version.project_id), custom_profile_name, default_ram_mb, report).await?;
     profile.linked_version_id = Some(version.id.clone());
     Ok(profile)
 }
@@ -534,10 +568,18 @@ pub async fn import_archive(
     _client: &reqwest::Client, paths: &LauncherPaths, archive_bytes: impl AsRef<[u8]> + Send + 'static,
     project_id: Option<&str>, custom_profile_name: Option<String>, default_ram_mb: u32,
 ) -> Result<Profile> {
+    import_with_progress(paths, archive_bytes, project_id, custom_profile_name, default_ram_mb, |_| {}).await
+}
+
+async fn import_with_progress(
+    paths: &LauncherPaths, archive_bytes: impl AsRef<[u8]> + Send + 'static,
+    project_id: Option<&str>, custom_profile_name: Option<String>, default_ram_mb: u32,
+    mut report: impl FnMut(PackProgress) + Send,
+) -> Result<Profile> {
     let worker_paths = paths.clone();
-    let (stage, stage_id, index, archive_bytes) = tokio::task::spawn_blocking(move || {
-        let (stage, stage_id, index) = read_index(&worker_paths, archive_bytes.as_ref())?;
-        Ok::<_, anyhow::Error>((stage, stage_id, index, archive_bytes))
+    let (stage, index, archive_bytes) = tokio::task::spawn_blocking(move || {
+        let (stage, index) = read_index(&worker_paths, archive_bytes.as_ref())?;
+        Ok::<_, anyhow::Error>((stage, index, archive_bytes))
     }).await.context("Archive extraction worker failed")??;
     let profile_id = uuid::Uuid::new_v4().to_string();
 
@@ -566,7 +608,7 @@ pub async fn import_archive(
         if item.env.as_ref().and_then(|env| env.get("client")).is_some_and(|v| v == "unsupported") { continue; }
         anyhow::ensure!(safe_pack_path(&item.path), "Invalid pack file path");
         anyhow::ensure!(destinations.insert(item.path.to_lowercase()), "Duplicate pack file path: {}", item.path);
-        let dest = paths.resolve_inside_profile(&stage_id, &item.path)?;
+        let dest = LauncherPaths::resolve_inside_dir(stage.path(), Path::new(&item.path))?;
         {
             let url = item.downloads.iter().find(|url| reqwest::Url::parse(url).is_ok_and(|u| supported_pack_url(&u)))
                 .context("Pack file has no supported download URL")?;
@@ -580,13 +622,22 @@ pub async fn import_archive(
         }
     }
     let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_EXPANDED_BYTES);
-    crate::mojang::download_batch(&pack_client()?, tasks, 16, Some(&budget), |_, _, _| {}).await?;
-    let worker_paths = paths.clone();
+    if !tasks.is_empty() {
+        report(PackProgress { stage: "files", completed: 0, total: tasks.len() as u64 });
+        crate::mojang::download_batch(&pack_client()?, tasks, 16, Some(&budget), |done, total, _| {
+            report(PackProgress { stage: "files", completed: done as u64, total: total as u64 });
+        }).await?;
+    }
+    report(PackProgress { stage: "extracting", completed: 0, total: 0 });
+    // Let a pending cancel drop the stage before starting the blocking worker.
+    tokio::task::yield_now().await;
     let stage = tokio::task::spawn_blocking(move || {
-        extract_overrides(&worker_paths, &stage_id, archive_bytes.as_ref(), budget.into_inner())?;
+        extract_overrides(stage.path(), archive_bytes.as_ref(), budget.into_inner())?;
         Ok::<_, anyhow::Error>(stage)
     }).await.context("Override extraction worker failed")??;
 
+    // No await between publishing the staging directory and returning the profile.
+    report(PackProgress { stage: "finishing", completed: 0, total: 0 });
     std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
     Ok(Profile {
         id: profile_id,
@@ -616,10 +667,12 @@ pub(crate) fn safe_pack_path(name: &str) -> bool {
 }
 
 
-fn read_index(paths: &LauncherPaths, archive_bytes: &[u8]) -> Result<(tempfile::TempDir, String, MrpackIndex)> {
-    let stage = tempfile::Builder::new().prefix("import-").tempdir_in(paths.instances_dir())?;
-    let stage_id = stage.path().file_name().and_then(|s| s.to_str()).context("Invalid staging folder")?.to_owned();
-    paths.ensure_profile_layout(&stage_id)?;
+fn read_index(paths: &LauncherPaths, archive_bytes: &[u8]) -> Result<(tempfile::TempDir, MrpackIndex)> {
+    // Recovery ignores dot-prefixed folders, including in-flight background installs.
+    let stage = tempfile::Builder::new().prefix(".import-").tempdir_in(paths.instances_dir())?;
+    for sub in crate::paths::PROFILE_DIRS {
+        std::fs::create_dir(stage.path().join(sub))?;
+    }
 
     anyhow::ensure!(archive_bytes.len() as u64 <= crate::library::MAX_LOCAL_PACK_BYTES, "Pack exceeds 512 MiB");
     let cursor = std::io::Cursor::new(archive_bytes);
@@ -640,10 +693,10 @@ fn read_index(paths: &LauncherPaths, archive_bytes: &[u8]) -> Result<(tempfile::
     anyhow::ensure!(index.dependencies.contains_key("minecraft") && index.dependencies.values().all(|v|
         !v.is_empty() && !v.starts_with('.') && v.bytes().all(|c| c.is_ascii_alphanumeric() || b".-+_".contains(&c))), "Invalid game or loader version");
     anyhow::ensure!(zip_arch.len() <= crate::library::MAX_PACK_ENTRIES, "Too many archive entries");
-    Ok((stage, stage_id, index))
+    Ok((stage, index))
 }
 
-fn extract_overrides(paths: &LauncherPaths, stage_id: &str, bytes: &[u8], remaining: u64) -> Result<()> {
+fn extract_overrides(root: &Path, bytes: &[u8], remaining: u64) -> Result<()> {
     let mut zip_arch = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     let mut expanded = 0u64;
     for prefix in ["overrides/", "client-overrides/"] {
@@ -655,7 +708,7 @@ fn extract_overrides(paths: &LauncherPaths, stage_id: &str, bytes: &[u8], remain
                 continue;
             }
             anyhow::ensure!(safe_pack_path(clean_rel.trim_end_matches('/')), "Invalid override path");
-            let Ok(out_path) = paths.resolve_inside_profile(&stage_id, clean_rel) else {
+            let Ok(out_path) = LauncherPaths::resolve_inside_dir(root, Path::new(clean_rel)) else {
                 continue;
             };
             expanded = expanded.saturating_add(entry.size());
@@ -673,5 +726,39 @@ fn extract_overrides(paths: &LauncherPaths, stage_id: &str, bytes: &[u8], remain
         }
     }
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn pack_staging_stays_private_and_cleans_up_on_cancel() -> Result<()> {
+    use std::fs;
+    let root = tempfile::tempdir()?;
+    let paths = LauncherPaths::from_root(root.path().canonicalize()?)?;
+    let mut state = crate::load_or_init_state(&paths)?;
+    let source = Profile::default();
+    paths.save_profile(&mut state, source.clone(), false)?;
+    let bytes = fs::read(crate::library::export(&paths, &source, vec!["config".into()])?)?;
+    let mut stages = Vec::new();
+    {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let install = import_with_progress(&paths, bytes.clone(), None, None, 4096, |event| {
+            assert!(paths.recoverable_folders(&state).unwrap().is_empty());
+            tx.send(event.stage).unwrap();
+        });
+        tokio::select! {
+            biased;
+            stage = rx.recv() => assert_eq!(stage, Some("extracting")),
+            result = install => panic!("unexpected completion: {result:?}"),
+        }
+    }
+    // A blocking extraction worker may still own the temporary directory.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while fs::read_dir(paths.instances_dir()).unwrap().count() != 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await?;
+    let profile = import_with_progress(&paths, bytes, None, None, 4096, |e| stages.push(e.stage)).await?;
+    assert_eq!(stages, ["extracting", "finishing"]);
+    assert!(paths.checked_profile_dir(&profile.id)?.is_dir());
     Ok(())
 }
