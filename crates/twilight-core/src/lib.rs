@@ -48,6 +48,15 @@ pub fn take_state_recovery_note(paths: &LauncherPaths) -> Option<std::path::Path
     (!backup.as_os_str().is_empty()).then_some(backup)
 }
 
+/// Compatibility entry point for callers that expect a recovery backup path.
+/// Unreadable indexes now return an error without replacing the file, so a
+/// successful load never creates a recovery backup.
+pub fn load_or_init_state_reporting(
+    paths: &LauncherPaths,
+) -> Result<(LauncherStateSnapshot, Option<std::path::PathBuf>)> {
+    load_or_init_state(paths).map(|state| (state, None))
+}
+
 pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot> {
     // Old launchers overwrite state.json on a schema mismatch. Move it once under
     // the launcher lock, without leaving a duplicate of file-backed credentials.

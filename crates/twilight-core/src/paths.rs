@@ -3,6 +3,17 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use std::path::{Path, PathBuf};
 
+pub(crate) const PROFILE_DIRS: [&str; 8] = [
+    "mods",
+    "config",
+    "resourcepacks",
+    "shaderpacks",
+    "saves",
+    "screenshots",
+    "datapacks_global",
+    "logs",
+];
+
 #[derive(Debug, Default)]
 pub(crate) struct FolderIndex {
     pub names: std::collections::HashMap<String, String>,
@@ -212,16 +223,7 @@ impl LauncherPaths {
 
     pub fn ensure_profile_layout(&self, profile_id: &str) -> Result<PathBuf> {
         let base = self.profile_dir(profile_id)?;
-        for sub in [
-            "mods",
-            "config",
-            "resourcepacks",
-            "shaderpacks",
-            "saves",
-            "screenshots",
-            "datapacks_global",
-            "logs",
-        ] {
+        for sub in PROFILE_DIRS {
             std::fs::create_dir_all(base.join(sub))?;
         }
         Ok(base)

@@ -263,8 +263,9 @@ impl LauncherPaths {
             {
                 continue;
             }
-            if ["saves", "mods", "config", "logs", "instances"]
-                .iter()
+            if crate::paths::PROFILE_DIRS
+                .into_iter()
+                .chain(["instances", "versions", "libraries", "assets"])
                 .any(|sub| {
                     path.join(sub)
                         .symlink_metadata()
@@ -488,6 +489,33 @@ mod tests {
         assert!(other.lock_data_dir()?.is_none());
         drop(guard);
         assert!(other.lock_data_dir()?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_recognizes_individual_game_directories() -> Result<()> {
+        let (_root, paths, state) = fixture()?;
+        let root = paths.instances_dir();
+        let expected = [
+            "assets",
+            "datapacks_global",
+            "libraries",
+            "resourcepacks",
+            "screenshots",
+            "shaderpacks",
+            "versions",
+        ];
+        for name in expected {
+            fs::create_dir_all(root.join(name).join(name))?;
+        }
+        fs::create_dir(root.join("file-only"))?;
+        fs::write(root.join("file-only/versions"), b"not a directory")?;
+        #[cfg(unix)]
+        {
+            fs::create_dir(root.join("linked"))?;
+            std::os::unix::fs::symlink(root.join("assets"), root.join("linked/assets"))?;
+        }
+        assert_eq!(paths.recoverable_folders(&state)?, expected);
         Ok(())
     }
 
