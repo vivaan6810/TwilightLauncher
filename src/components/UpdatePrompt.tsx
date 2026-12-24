@@ -266,8 +266,9 @@ function UpdatePrompt() {
         setDone("");
         setManual(true);
         // The notice still offered "Restart to update" for an installer that is gone.
-        notify("That update is no longer ready. Check again to download it.", 
-          { label: "Check again", run: () => void check(false, true) }, { id: "updater", tone: "error" });
+        notify("That update is no longer ready. Check again to download it.",
+          { label: "Check again", run: () => void check(false, true) },
+          { id: "updater", tone: "error", quiet: !!dialog.current?.open });
       }
     } finally { setChecking(false); request.current = ""; }
   }
