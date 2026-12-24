@@ -40,6 +40,8 @@ TwilightLauncher downloads its own portable Java runtimes, so a separate JDK is 
 
 From v1.8.5, Windows setup (NSIS) installations check GitHub in the background. A signed release can download automatically when Windows reports an unrestricted connection. Choose **Restart to update** or close Twilight normally to install without relaunching. Close Minecraft first. Metered or unknown connections require you to start the download.
 
+A signed Windows release ships `TwilightLauncher_<version>_x64-setup.exe.sig` beside the installer. Before anything is staged, the launcher verifies that Ed25519 signature over the release name, version, file name and SHA-256 digest against the public key compiled into the build. A release without a matching signature is never installed automatically, and the download never replaces a running launcher by itself.
+
 If signing is unavailable, open the [latest release](https://github.com/vivaan6810/TwilightLauncher/releases/latest) and run its matching setup executable. Portable copies still use [TwilightUpdater.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe): close Twilight, place the downloaded file beside the portable launcher, then run it. MSI installations use Windows Installer.
 
 **Maintainers** can [configure Windows update signing](docs/windows-update-signing.md). This is separate from Authenticode.

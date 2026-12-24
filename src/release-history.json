@@ -1,4 +1,20 @@
 {
+  "1.8.6": {
+    "added": [
+      "Dropdowns answer the arrow keys, Home and End, type-ahead and Tab, and a long list opens scrolled to the choice already set."
+    ],
+    "changed": [
+      "Light mode dims the seasonal sky and greys the snow, so a bright theme no longer washes the art out.",
+      "Wardrobe and account heads keep hats, hoods and hair instead of losing the overlay.",
+      "Buttons and switches press in and settle back, so a click feels like a click.",
+      "Choosing a custom background opens the file dialog straight away and saves nothing until you apply it.",
+      "Screens load with one quiet line of text instead of placeholder blocks. Modrinth keeps its own skeleton.",
+      "Picking the value a filter already has no longer empties the results."
+    ],
+    "removed": [
+      "Placeholder skeletons are gone from every screen except the Modrinth browser."
+    ]
+  },
   "1.8.5": {
     "added": [
       "Choose Light, Dark, OLED, Seasonal or a custom background. Preview images and muted looping videos before applying them.",
