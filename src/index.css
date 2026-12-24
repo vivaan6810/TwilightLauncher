@@ -664,3 +664,8 @@ button:enabled:active:not([aria-disabled=true]) {
   animation: none;
   mix-blend-mode: normal;
 }
+
+/* The reveal paints above the live DOM; it must not swallow the click that follows it. */
+::view-transition {
+  pointer-events: none;
+}

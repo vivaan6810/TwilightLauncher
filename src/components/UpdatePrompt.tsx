@@ -114,7 +114,7 @@ function UpdatePrompt() {
         return;
       }
       if (!foreground && result.automatic && !result.previous_failure) {
-        void apply(result);
+        void apply(result, true);
         return;
       }
       if (!foreground && result.signed && !result.previous_failure) {
@@ -190,7 +190,7 @@ function UpdatePrompt() {
     else activity("update");
   }, [progress, status, percent, transferring, bytes, speed, remaining, update]);
 
-  async function apply(release: Update | null) {
+  async function apply(release: Update | null, automatic = false) {
     if (request.current) return;
     const id = request.current = crypto.randomUUID();
     setMessage("");
@@ -202,7 +202,7 @@ function UpdatePrompt() {
     let stage: Progress["stage"] = release ? "preparing" : "restoring";
     setProgress({ stage, total: 0, speed: 0, downloaded: 0 });
     try {
-      let result: keyof typeof results | "cancelled";
+      let result: keyof typeof results | "cancelled" | "metered";
       if (release) {
         const channel = new Channel<Progress>();
         channel.onmessage = event => {
@@ -212,7 +212,7 @@ function UpdatePrompt() {
           setStalled(false);
           setProgress(event);
         };
-        result = await invoke("install_update", { version: release.version, requestId: id, progress: channel });
+        result = await invoke("install_update", { version: release.version, requestId: id, progress: channel, automatic });
       } else {
         await invoke("restore_appimage");
         result = "restored";
@@ -220,6 +220,13 @@ function UpdatePrompt() {
       if (result === "cancelled") {
         setMessage("Download cancelled. You can start again.");
         notify("Launcher download cancelled.", { label: "Retry", run: () => check(false, true, release?.version) }, { id: "updater", quiet: !!dialog.current?.open });
+        return;
+      }
+      if (result === "metered") {
+        // The connection turned metered after the check: stop, and let the player start it.
+        const text = "Automatic download paused on this connection. Start the download when you are ready.";
+        setMessage(text);
+        notify(text, { label: "Download", run: () => void apply(release) }, { id: "updater" });
         return;
       }
       if (result === "ready") {
@@ -258,6 +265,10 @@ function UpdatePrompt() {
         ready.current = false;
         setDone("");
         setManual(true);
+        // The notice still offered "Restart to update" for an installer that is gone.
+        notify("That update is no longer ready. Check again to download it.",
+          { label: "Check again", run: () => void check(false, true) },
+          { id: "updater", tone: "error", quiet: !!dialog.current?.open });
       }
     } finally { setChecking(false); request.current = ""; }
   }
