@@ -11,6 +11,10 @@ on:
         description: Rebuild assets of an existing release from its exact tagged source
         type: boolean
         default: false
+      verify_signing:
+        description: Check the update signing key pair without building or publishing
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -318,3 +322,18 @@ jobs:
           fi
           verify_tag
           gh release edit "${TAG}" --draft=false --latest="$promote"
+
+  signing-check:
+    name: Check update signing keys
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_signing
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository metadata
+        uses: actions/checkout@v4
+
+      - name: Check the update key pair
+        env:
+          TWILIGHT_UPDATE_PUBLIC_KEY: ${{ vars.TWILIGHT_UPDATE_PUBLIC_KEY }}
+          TWILIGHT_UPDATE_PRIVATE_KEY: ${{ secrets.TWILIGHT_UPDATE_PRIVATE_KEY }}
+          TWILIGHT_SIGN_CHECK: "1"
+        run: bash .github/sign-windows.sh

@@ -1,25 +1,72 @@
 #!/usr/bin/env bash
+# Signs the Windows setup executables so an installed NSIS build can update
+# itself. Runs in the publish job on Ubuntu, after the bundles are downloaded.
+# With TWILIGHT_SIGN_CHECK=1 it only proves the key pair works and signs nothing.
 set -euo pipefail
+
 if [[ -z ${TWILIGHT_UPDATE_PRIVATE_KEY:-} || -z ${TWILIGHT_UPDATE_PUBLIC_KEY:-} ]]; then
+  if [[ ${TWILIGHT_SIGN_CHECK:-} == 1 ]]; then
+    echo "::error::Windows update signing is not configured. Set the TWILIGHT_UPDATE_PUBLIC_KEY variable and the TWILIGHT_UPDATE_PRIVATE_KEY secret, then run this check again."
+    exit 1
+  fi
   echo "::notice::Windows signing is not configured. NSIS updates will require manual installation."
   exit 0
 fi
-version=$(jq -r .version src-tauri/tauri.conf.json)
+
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
 printf '%s\n' "$TWILIGHT_UPDATE_PRIVATE_KEY" > "$work/key"
+if ! openssl pkey -in "$work/key" -noout 2>/dev/null; then
+  # A PEM pasted as one line keeps its "\n" escapes; decode those before
+  # giving up on the secret.
+  printf '%b\n' "$TWILIGHT_UPDATE_PRIVATE_KEY" > "$work/key"
+fi
 unset TWILIGHT_UPDATE_PRIVATE_KEY
-openssl pkey -in "$work/key" -pubout -outform DER -out "$work/public"
-[[ $(tail -c 32 "$work/public" | od -An -v -tx1 | tr -d ' \n') == "$TWILIGHT_UPDATE_PUBLIC_KEY" ]] || { echo "Update key mismatch"; exit 1; }
+if ! openssl pkey -in "$work/key" -pubout -outform DER -out "$work/public" 2>"$work/openssl"; then
+  echo "::error::TWILIGHT_UPDATE_PRIVATE_KEY is not a readable PEM private key: $(tr '\n' ' ' < "$work/openssl" | cut -c1-200)"
+  exit 1
+fi
+
+# The public half is not a secret: it ships inside every built launcher, so a
+# mismatch can say exactly which value the variable should hold.
+derived=$(tail -c 32 "$work/public" | od -An -v -tx1 | tr -d ' \n')
+expected=$(printf '%s' "$TWILIGHT_UPDATE_PUBLIC_KEY" | tr -d '[:space:]' | tr 'A-F' 'a-f')
+if [[ $derived != "$expected" ]]; then
+  echo "::error::TWILIGHT_UPDATE_PUBLIC_KEY does not match TWILIGHT_UPDATE_PRIVATE_KEY."
+  echo "::notice::The secret derives the public key ${derived}. Set the variable to exactly that."
+  exit 1
+fi
+
+if [[ ${TWILIGHT_SIGN_CHECK:-} == 1 ]]; then
+  echo "::notice::The update key pair matches. Public key ${derived}. Nothing was signed."
+  exit 0
+fi
+
+version=$(jq -r .version src-tauri/tauri.conf.json)
 cd release-assets
 shopt -s nullglob
 installers=(Twilight*-setup.exe)
-(( ${#installers[@]} > 0 )) || exit 1
+if (( ${#installers[@]} == 0 )); then
+  echo "::error::No Twilight*-setup.exe in release-assets, so there is nothing to sign."
+  exit 1
+fi
 for file in "${installers[@]}"; do
   hash=$(sha256sum -- "$file" | cut -c1-64)
   printf 'TwilightLauncher\n%s\n%s\n%s\n' "$version" "$file" "$hash" > "$work/message"
-  openssl pkeyutl -sign -rawin -inkey "$work/key" -in "$work/message" -out "$file.sig"
-  openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/public" -in "$work/message" -sigfile "$file.sig"
-  [[ $(stat -c %s "$file.sig") == 64 ]]
+  if ! openssl pkeyutl -sign -rawin -inkey "$work/key" -in "$work/message" -out "$file.sig"; then
+    echo "::error::Signing ${file} failed."
+    exit 1
+  fi
+  if ! openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/public" -in "$work/message" -sigfile "$file.sig"; then
+    echo "::error::The signature for ${file} did not verify against the public key."
+    exit 1
+  fi
+  size=$(stat -c %s "$file.sig")
+  if [[ $size != 64 ]]; then
+    echo "::error::${file}.sig is ${size} bytes, expected 64."
+    exit 1
+  fi
+  echo "::notice::Signed ${file} for ${version}."
 done
