@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -96,35 +96,42 @@ export function Select({
       box.scrollTop = node.offsetTop + node.offsetHeight - box.clientHeight;
   }
 
-  useLayoutEffect(() => {
-    if (!open) return;
+  /**
+   * Measure and place the list against its trigger. Kept callable so a list
+   * that grows while it is open can be measured again.
+   */
+  const place = useCallback(() => {
     const node = menu.current;
     const button = trigger.current;
     if (!node || !button) return;
-    const place = () => {
-      const rect = button.getBoundingClientRect();
-      const width = Math.min(Math.max(rect.width, MIN_WIDTH), innerWidth - MARGIN * 2);
-      node.style.width = width + "px";
-      node.style.fontSize = getComputedStyle(button).fontSize;
-      // Flipping alone does not keep the menu on screen: a 320px list under a
-      // trigger near the bottom still runs off the window. Measure the natural
-      // height, then cap it at the room the trigger actually has.
-      node.style.maxHeight = "";
-      const natural = node.offsetHeight;
-      const below = innerHeight - rect.bottom - MARGIN;
-      const above = rect.top - MARGIN;
-      const flip = natural > below && above > below;
-      // Shrink below the designed cap when the side is short, never grow past it.
-      const room = Math.max(MIN_HEIGHT, flip ? above : below);
-      node.style.maxHeight = Math.round(Math.min(natural, room)) + "px";
-      const height = node.offsetHeight;
-      setSide(flip ? "top" : "bottom");
-      node.style.left =
-        Math.round(Math.min(Math.max(MARGIN, rect.left), Math.max(MARGIN, innerWidth - width - MARGIN))) + "px";
-      // Flush with the trigger's edge, so the two boxes share one seam.
-      node.style.top = Math.round(flip ? rect.top - height : rect.bottom) + "px";
-      if (rect.bottom < 0 || rect.top > innerHeight) setOpen(false);
-    };
+    const rect = button.getBoundingClientRect();
+    const width = Math.min(Math.max(rect.width, MIN_WIDTH), innerWidth - MARGIN * 2);
+    node.style.width = width + "px";
+    node.style.fontSize = getComputedStyle(button).fontSize;
+    // Flipping alone does not keep the menu on screen: a 320px list under a
+    // trigger near the bottom still runs off the window. Measure the natural
+    // height, then cap it at the room the trigger actually has.
+    node.style.maxHeight = "";
+    const natural = node.offsetHeight;
+    const below = innerHeight - rect.bottom - MARGIN;
+    const above = rect.top - MARGIN;
+    const flip = natural > below && above > below;
+    // Shrink below the designed cap when the side is short, never grow past it.
+    const room = Math.max(MIN_HEIGHT, flip ? above : below);
+    node.style.maxHeight = Math.round(Math.min(natural, room)) + "px";
+    const height = node.offsetHeight;
+    setSide(flip ? "top" : "bottom");
+    node.style.left =
+      Math.round(Math.min(Math.max(MARGIN, rect.left), Math.max(MARGIN, innerWidth - width - MARGIN))) + "px";
+    // Flush with the trigger's edge, so the two boxes share one seam.
+    node.style.top = Math.round(flip ? rect.top - height : rect.bottom) + "px";
+    if (rect.bottom < 0 || rect.top > innerHeight) setOpen(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const node = menu.current;
+    if (!node) return;
     place();
     node.focus({ preventScroll: true });
     // The current option can be far down a long list (80 Minecraft versions),
@@ -142,7 +149,14 @@ export function Select({
       removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", outside, true);
     };
-  }, [open]);
+  }, [open, place]);
+
+  // Options can arrive while the menu is open (Horizon worlds after a request),
+  // which changes how tall it needs to be: measure again rather than keeping the
+  // cap that fitted a one-row list.
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [items.length, open, place]);
 
   // Only keyboard moves pull the list; scrolling under a resting pointer must not.
   useEffect(() => {

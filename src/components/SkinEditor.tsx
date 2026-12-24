@@ -52,6 +52,43 @@ const TOOLS: { id: Tool; name: string; key: string; Icon: typeof Pencil }[] = [
 
 const MAX_UNDO = 40;
 
+/**
+ * Give a 64×32 legacy skin the left arm and leg a 64×64 texture is expected to
+ * carry. The game mirrors the right limbs for a legacy texture; once the editor
+ * saves a square one, nothing mirrors for it, so the copies are baked in here.
+ */
+function modernizeLegacySkin(ctx: CanvasRenderingContext2D) {
+  const mirror = (sx: number, sy: number, w: number, h: number, dx: number, dy: number) => {
+    const source = ctx.getImageData(sx, sy, w, h);
+    const target = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const from = (y * w + (w - 1 - x)) * 4;
+        const to = (y * w + x) * 4;
+        target.data[to] = source.data[from];
+        target.data[to + 1] = source.data[from + 1];
+        target.data[to + 2] = source.data[from + 2];
+        target.data[to + 3] = source.data[from + 3];
+      }
+    }
+    ctx.putImageData(target, dx, dy);
+  };
+  // Right leg -> left leg, face by face, flipped across the seam.
+  mirror(4, 16, 4, 4, 20, 48);
+  mirror(8, 16, 4, 4, 24, 48);
+  mirror(8, 20, 4, 12, 16, 52);
+  mirror(4, 20, 4, 12, 20, 52);
+  mirror(0, 20, 4, 12, 24, 52);
+  mirror(12, 20, 4, 12, 28, 52);
+  // Right arm -> left arm.
+  mirror(44, 16, 4, 4, 36, 48);
+  mirror(48, 16, 4, 4, 40, 48);
+  mirror(48, 20, 4, 12, 32, 52);
+  mirror(44, 20, 4, 12, 36, 52);
+  mirror(40, 20, 4, 12, 40, 52);
+  mirror(52, 20, 4, 12, 44, 52);
+}
+
 function hexOf(rgba: Uint8ClampedArray | number[]): string {
   return "#" + [rgba[0], rgba[1], rgba[2]].map(value => value.toString(16).padStart(2, "0")).join("");
 }
@@ -105,6 +142,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
   // A texture larger than the canvas would be cropped on save, so it may not
   // replace the original: the player keeps the big one and gets a new copy.
   const [oversized, setOversized] = useState<{ width: number; height: number } | null>(null);
+  // Nothing may be painted or exported until the texture is actually on the
+  // canvas: saving a half-loaded one would overwrite the original with blank.
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">(initial ? "loading" : "ready");
   const [confirming, setConfirming] = useState(false);
 
   const context = useCallback(() => canvas.current?.getContext("2d", { willReadFrequently: true }) ?? null, []);
@@ -150,9 +190,14 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
       // A 64x32 legacy skin lands in the top half exactly as the game reads it,
       // so it keeps its pixels instead of being stretched.
       else ctx.drawImage(image, 0, 0);
+      if (kind === "skin" && height === 32) modernizeLegacySkin(ctx);
+      setStatus("ready");
       refreshPreview();
     };
-    image.onerror = () => setError("That texture could not be read. Painting starts from a blank one.");
+    image.onerror = () => {
+      setStatus("failed");
+      setError("That texture could not be read, so it is left untouched. Saving adds a new blank one instead.");
+    };
     image.src = initial;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial]);
@@ -234,7 +279,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const ctx = context();
     const point = pixelAt(event);
-    if (!ctx || !point || saving) return;
+    if (!ctx || !point || saving || status !== "ready") return;
     event.currentTarget.setPointerCapture(event.pointerId);
     if (tool === "picker") {
       pickColour(ctx, point);
@@ -326,7 +371,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
 
   const save = async (replace: boolean) => {
     const node = canvas.current;
-    if (!node || saving) return;
+    if (!node || saving || status === "loading") return;
     setSaving(true);
     setError("");
     try {
@@ -338,6 +383,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
     }
   };
 
+  const canReplace = Boolean(sourceName) && status === "ready" && !oversized;
   const pixelSize = { width: size.width * zoom, height: size.height * zoom };
 
   return (
@@ -450,7 +496,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
             {kind === "skin"
               ? <SkinHead skinUrl={preview ?? ""} plate />
               : <div className="relative aspect-[10/16] w-16 overflow-hidden rounded-md bg-elevated">
-                  {preview && <img src={preview} alt="" className="absolute [image-rendering:pixelated]"
+                  {preview && <img src={preview} alt="" className="absolute max-w-none [image-rendering:pixelated]"
                     style={{ width: "640%", height: "200%", left: "-10%", top: "-6.25%" }} />}
                 </div>}
             <p className="text-center text-[10px] leading-relaxed text-muted">
@@ -474,25 +520,29 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
         ) : (
           <footer className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
             <p className="mr-auto text-[11px] text-muted">
-              {oversized
-                ? `This texture is ${oversized.width} × ${oversized.height}. The editor paints ${size.width} × ${size.height}, so it can only be saved as a new ${size.noun}.`
-                : sourceName
-                  ? `Saving asks whether to replace ${sourceName} or keep it.`
-                  : `This becomes a new ${size.noun} in your wardrobe and is equipped on save.`}
+              {status === "loading"
+                ? "Reading the texture…"
+                : status === "failed"
+                  ? "The original is untouched. Saving here adds a new blank texture."
+                  : oversized
+                    ? `This texture is ${oversized.width} × ${oversized.height}. The editor paints ${size.width} × ${size.height}, so it can only be saved as a new ${size.noun}.`
+                    : sourceName
+                      ? `Saving asks whether to replace ${sourceName} or keep it.`
+                      : `This becomes a new ${size.noun} in your wardrobe and is equipped on save.`}
             </p>
-            {sourceName && !oversized && (
+            {sourceName && status !== "loading" && (
               <button type="button" disabled={saving} onClick={() => void save(false)}
                 className={`rounded-lg border border-border px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                  kind === "cape" ? "bg-fg text-bg" : ""
+                  canReplace && kind === "cape" ? "bg-fg text-bg" : ""
                 }`}>
                 Save as new
               </button>
             )}
-            <button type="button" disabled={saving} onClick={() => void save(Boolean(sourceName) && !oversized)}
+            <button type="button" disabled={saving || status === "loading"} onClick={() => void save(canReplace)}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                sourceName && !oversized && kind === "cape" ? "border border-border" : "bg-fg text-bg"
+                canReplace && kind === "cape" ? "border border-border" : "bg-fg text-bg"
               }`}>
-              {saving ? "Saving…" : sourceName && !oversized ? `Replace ${sourceName}` : `Save ${size.noun}`}
+              {saving ? "Saving…" : canReplace ? `Replace ${sourceName}` : `Save ${size.noun}`}
             </button>
           </footer>
         )}

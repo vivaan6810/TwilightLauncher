@@ -65,6 +65,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     initial: string | null;
     name?: string;
     sha256?: string;
+    /** The model the edited asset was saved with, so a save keeps it. */
+    variant?: SkinVariant;
   } | null>(null);
 
   const activeAccount =
@@ -243,28 +245,48 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   };
 
   const handleEditorSave = async (png: string, replace: boolean) => {
-    if (!activeAccount || !editor) return;
+    const session = editor;
+    if (!activeAccount || !session) return;
     const reqId = ++wardrobeReqSeqRef.current;
-    const kind = editor.kind;
-    const name = editor.name ?? (kind === "skin" ? "skin" : "cape");
+    const kind = session.kind;
+    const name = session.name ?? (kind === "skin" ? "skin" : "cape");
+    // An edited asset keeps the model it was saved with; only a brand new one
+    // follows whichever model the account is using right now.
+    const variant = session.variant ?? skinVariant;
     try {
       let next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
         activeAccount.id,
         name,
         png,
         kind,
-        skinVariant
+        variant
       ));
       // Wardrobe entries are addressed by their content hash, so an unchanged
       // texture lands on the same entry — deleting "the old one" would delete
       // what was just saved. Only drop a hash that actually differs.
       const equipped = next.accounts.find(account => account.id === activeAccount.id);
       const saved = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
-      if (replace && editor.sha256 && saved !== editor.sha256) {
-        next = await remote(activeAccount.id, LauncherBridge.removeWardrobeItem(editor.sha256, kind));
+      if (replace && session.sha256 && saved && saved !== session.sha256) {
+        // An import names a new skin after the count, so restore the old name.
+        if (kind === "skin" && session.name) {
+          try {
+            next = await remote(activeAccount.id, LauncherBridge.renameWardrobeSkin(saved, session.name));
+          } catch {
+            // The copy keeps the generated name; it is still equipped.
+          }
+        }
+        // Another account may still be wearing the texture being replaced, and
+        // removing it would blank that account's skin without a word.
+        const stillWorn = next.accounts.some(account => account.id !== activeAccount.id
+          && (kind === "skin" ? account.skin_sha256 : account.custom_cape_sha256) === session.sha256);
+        if (!stillWorn) {
+          next = await remote(activeAccount.id, LauncherBridge.removeWardrobeItem(session.sha256, kind));
+        }
       }
       applyIfCurrent(reqId, next, kind === "skin");
-      setEditor(null);
+      // A slow save must only close the session that started it: the player can
+      // have opened another editor and started painting in the meantime.
+      setEditor(current => current === session ? null : current);
       onToast(replace ? `Replaced ${name}` : `Saved a new ${kind}`);
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
@@ -512,7 +534,13 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           aria-label={`Edit ${skin.name}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setEditor({ kind: "skin", initial: skin.preview_data_url, name: skin.name, sha256: skin.sha256 });
+                            setEditor({
+                              kind: "skin",
+                              initial: skin.preview_data_url,
+                              name: skin.name,
+                              sha256: skin.sha256,
+                              variant: skin.variant,
+                            });
                           }}
                           className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
                         >
