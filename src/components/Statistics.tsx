@@ -1,4 +1,3 @@
-import { Skeleton } from "./Skeleton";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop } from "../lib/bridge";
@@ -129,7 +128,6 @@ export function Statistics({ profiles }: { profiles: Profile[] }) {
     return { id, seconds, start, end: pieOffset, color: colors.get(id)! };
   });
 
-  if (pending) return <Skeleton label="statistics" rows={4} />;
   return <section className="space-y-5">
     <h1 className="launcher-heading text-3xl">Statistics</h1>
     {error && <p role="alert" className="text-sm text-red-300">Could not load play history: {error}</p>}

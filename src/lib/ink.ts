@@ -18,8 +18,9 @@ export function revealTheme([x, y]: number[], apply: () => void) {
     return;
   }
   const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-  const frames = Array.from({length: 9}, (_, i) => {
-    const t = i / 8;
+  const steps = 20;
+  const frames = Array.from({length: steps}, (_, i) => {
+    const t = i / (steps - 1);
     const points = Array.from({length: 96}, (_, j) => {
       const a = 2 * Math.PI * j / 96;
       const wave = .11 * Math.sin(5*a + t*4) + .07 * Math.cos(8*a - t*3) + .035 * Math.sin(13*a + t*6);
@@ -30,6 +31,6 @@ export function revealTheme([x, y]: number[], apply: () => void) {
   });
   const transition = document.startViewTransition(() => flushSync(apply));
   void transition.ready.then(() => document.documentElement.animate(frames, {
-    duration: 550, easing: "cubic-bezier(.22,.68,.25,1)", pseudoElement: "::view-transition-new(root)"
+    duration: 1150, easing: "cubic-bezier(.3,.55,.2,1)", pseudoElement: "::view-transition-new(root)"
   })).catch(() => { /* A newer transition can skip this reveal. */ });
 }

@@ -19,30 +19,50 @@ async function normalizeSkinHeadTexture(src: string): Promise<string> {
   img.src = src;
   await img.decode();
 
-  const scale = Math.max(1, Math.round(img.naturalWidth / 64));
+  // The faces below read a 64px skin at 4x. Anything else — an HD 128px or 256px
+  // export, or a legacy 32px texture — has to keep that layout, or the face shows
+  // the pixels beside the head instead of the head.
+  const scale = Math.max(1, img.naturalWidth / 64);
+  const width = Math.max(1, Math.round(img.naturalWidth / scale));
+  const height = Math.max(1, Math.round(img.naturalHeight / scale));
   const canvas = document.createElement("canvas");
-  canvas.width = 64 * scale;
-  canvas.height = 64 * scale;
+  canvas.width = 64;
+  canvas.height = 64;
   const ctx = canvas.getContext("2d");
   if (!ctx) return src;
 
   ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0);
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.drawImage(img, 0, 0, width, height);
 
-  const srcW = Math.max(1, Math.min(canvas.width, img.naturalWidth));
-  const srcH = Math.max(1, Math.min(canvas.height, img.naturalHeight));
-  const skinPixels = ctx.getImageData(0, 0, srcW, srcH).data;
-  let hasTransparency = false;
-  for (let i = 3; i < skinPixels.length; i += 4) {
-    if (skinPixels[i] < 255) {
-      hasTransparency = true;
-      break;
+  // The head is cut from the six base faces, but a hat, hood or fringe lives in
+  // the overlay layer beside them. Composite the overlay onto the faces before
+  // they are cut, the way the game draws a head, so the preview keeps it.
+  const sheet = ctx.getImageData(0, 0, 64, 64);
+  const baked = new ImageData(new Uint8ClampedArray(sheet.data), 64, 64);
+  const faceOffsets: [number, number, number, number][] = [
+    // [base x/y, overlay x/y] for front, back, right, left, top, bottom.
+    [8, 8, 40, 8], [24, 8, 56, 8], [16, 8, 48, 8], [0, 8, 32, 8], [8, 0, 40, 0], [16, 0, 48, 0],
+  ];
+  for (const [faceX, faceY, hatX, hatY] of faceOffsets) {
+    for (let y = 0; y < 8; y += 1) {
+      for (let x = 0; x < 8; x += 1) {
+        const from = ((hatY + y) * 64 + hatX + x) * 4;
+        const alpha = sheet.data[from + 3];
+        if (!alpha) continue;
+        const to = ((faceY + y) * 64 + faceX + x) * 4;
+        const over = alpha / 255;
+        for (let channel = 0; channel < 3; channel += 1) {
+          baked.data[to + channel] = Math.round(sheet.data[from + channel] * over + baked.data[to + channel] * (1 - over));
+        }
+        baked.data[to + 3] = Math.min(255, alpha + Math.round(baked.data[to + 3] * (1 - over)));
+      }
     }
   }
-  if (!hasTransparency) {
-    ctx.clearRect(32 * scale, 0, 32 * scale, 16 * scale);
-  }
+  ctx.putImageData(baked, 0, 0);
+  // The overlay area is finished with: unused pixels there would otherwise sit
+  // beside the head if a larger face ever sampled them.
+  ctx.clearRect(32, 0, 32, 16);
 
   const normalized = canvas.toDataURL("image/png");
   if (normalizedSkinCache.size >= MAX_NORMALIZED_CACHE) {
@@ -53,7 +73,7 @@ async function normalizeSkinHeadTexture(src: string): Promise<string> {
   return normalized;
 }
 
-export function SkinHead({ skinUrl }: { skinUrl: string }) {
+export function SkinHead({ skinUrl, plate = false }: { skinUrl: string; plate?: boolean }) {
   const [resolvedUrl, setResolvedUrl] = useState<string>(
     () => normalizedSkinCache.get(skinUrl) ?? skinUrl
   );
@@ -87,7 +107,9 @@ export function SkinHead({ skinUrl }: { skinUrl: string }) {
   const safeCssUrl = resolvedUrl.replace(/["\\\r\n]/g, "");
 
   return (
-    <div aria-hidden="true" className="grid size-14 shrink-0 place-items-center [perspective:140px]">
+    <div aria-hidden="true" className={`grid size-14 shrink-0 place-items-center [perspective:140px] ${
+      plate ? "rounded-xl bg-elevated/70 ring-1 ring-border/60" : ""
+    }`}>
       <div
         data-skin-head
         className="relative size-8 [transform-style:preserve-3d] [transform:rotateX(var(--head-pitch,-12deg))_rotateY(var(--head-yaw,-20deg))] transition-transform duration-150 ease-out motion-reduce:transition-none motion-reduce:[transform:rotateX(-12deg)_rotateY(-20deg)]"
@@ -95,23 +117,17 @@ export function SkinHead({ skinUrl }: { skinUrl: string }) {
         {faces.map(({ name, x, y, rotation }) => (
           <div
             key={name}
-            className="absolute inset-0 [backface-visibility:hidden] [image-rendering:pixelated] bg-no-repeat"
+            className="absolute inset-0 [backface-visibility:hidden] [image-rendering:pixelated] bg-transparent bg-no-repeat"
             style={{
-              transform: `${rotation} translateZ(16px)`,
+              // Overlap the faces by 3%: they are separate 3D layers, and
+              // antialiased edges leave a hairline of the plate showing between
+              // them. Overlapping fills that seam with skin instead.
+              transform: `${rotation} translateZ(16px) scale(1.06)`,
               backgroundImage: `url("${safeCssUrl}")`,
               backgroundSize: "256px 256px",
               backgroundPosition: `${-x * 4}px ${-y * 4}px`,
             }}
-          >
-            <div
-              className="absolute inset-0 bg-no-repeat"
-              style={{
-                backgroundImage: `url("${safeCssUrl}")`,
-                backgroundSize: "256px 256px",
-                backgroundPosition: `${-(x + 32) * 4}px ${-y * 4}px`,
-              }}
-            />
-          </div>
+          />
         ))}
       </div>
     </div>

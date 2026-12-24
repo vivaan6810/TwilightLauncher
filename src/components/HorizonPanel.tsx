@@ -4,6 +4,7 @@ import type { Profile } from "../types/launcher";
 import { isTauriDesktop } from "../lib/bridge";
 import { SquishSwitch } from "./SquishSwitch";
 import { HorizonMods, ModIcon, type Hit, type CatalogueAction } from "./HorizonMods";
+import { Select } from "./Select";
 
 type Setup = { signed_in: boolean; prepared: boolean; release: string | null };
 type Release = { tag: string; available_here: boolean };
@@ -392,13 +393,11 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
         setSearchSerial(n => n + 1);
       }}>
         {!showInstalled && <input className={control + " min-w-0 flex-1"} aria-label="Search Horizon" placeholder="Search Horizon content" value={query} onChange={e => setQuery(e.target.value)}/>}
-        <select className={control} aria-label="Content type" value={kind} onChange={e => { setHits([]); setKind(e.target.value); }}>
-          <option value="mod">Mods</option><option value="resource">Resource packs</option><option value="shader">Shaders</option><option value="datapack">Data packs</option>
-        </select>
-        {kind === "datapack" && <select className={control} aria-label="World for data packs" value={world} onChange={e => { setHits([]); setWorld(e.target.value); }}>
-          <option value="">{worlds.length ? "Choose a world" : "Create a world first"}</option>
-          {worlds.map(item => <option value={item.folder} key={item.folder}>{item.name}</option>)}
-        </select>}
+        <Select className={control} label="Content type" value={kind} onChange={value => { setHits([]); setKind(value); }}
+          items={[{ value: "mod", label: "Mods" }, { value: "resource", label: "Resource packs" }, { value: "shader", label: "Shaders" }, { value: "datapack", label: "Data packs" }]} />
+        {kind === "datapack" && <Select className={control} label="World for data packs" value={world} onChange={value => { setHits([]); setWorld(value); }}
+          items={[{ value: "", label: worlds.length ? "Choose a world" : "Create a world first" },
+            ...worlds.map(item => ({ value: item.folder, label: item.name }))]} />}
         <button className={control}>{showInstalled ? "Refresh" : "Search"}</button>
       </form>
       {showInstalled ? <ul className="space-y-2 text-sm">
@@ -434,14 +433,15 @@ export function HorizonPanel({ profile, content, visible, showInstalled = false,
         <button className={control} onClick={() => void run("Checking releases…", loadReleases, "Release list updated.")}>Refresh releases</button>
       </div>
       <div className="flex flex-wrap gap-2">
-        <select aria-label="Horizon release" className={control} value={version} onChange={e => setDraft(e.target.value)}>
-          <option value="latest">Latest compatible release</option>
-          {setup?.release && !versions.some(v => v.tag === setup.release) &&
-            <option value={setup.release}>{setup.release}</option>}
-          {draft && draft !== "latest" && draft !== setup?.release && !versions.some(v => v.tag === draft) &&
-            <option value={draft}>{draft}</option>}
-          {versions.map(v => <option value={v.tag} key={v.tag}>{v.tag}</option>)}
-        </select>
+        <Select label="Horizon release" className={control} value={version} onChange={setDraft}
+          items={[
+            { value: "latest", label: "Latest compatible release" },
+            ...(setup?.release && !versions.some(v => v.tag === setup.release)
+              ? [{ value: setup.release, label: setup.release }] : []),
+            ...(draft && draft !== "latest" && draft !== setup?.release && !versions.some(v => v.tag === draft)
+              ? [{ value: draft, label: draft }] : []),
+            ...versions.map(v => ({ value: v.tag, label: v.tag })),
+          ]} />
         <button className={control} onClick={() => void run("Installing and preparing Horizon…", async () => {
           await request("prepare", version);
           await loadSetup();

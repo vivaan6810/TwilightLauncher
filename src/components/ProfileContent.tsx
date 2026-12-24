@@ -1,10 +1,10 @@
-import { Skeleton } from "./Skeleton";
 import { beginActivity } from "../lib/notifications";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LinkedPackControl } from "./InstanceTools";
 import { RepoIcon } from "./RepoIcon";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
+import { Select } from "./Select";
 import type { FileNode, Profile } from "../types/launcher";
 
 const categories = [
@@ -247,10 +247,8 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
     <div className="flex flex-wrap gap-2">
       {categories.map(item => <button key={item.folder} disabled={busy || !!pending} aria-pressed={kind === item}
         onClick={() => setKind(item)} className={`rounded-lg px-3 py-2 text-xs ${kind === item ? "bg-accent text-accent-fg" : "bg-elevated text-muted"}`}>{item.title}</button>)}
-      {kind.folder === "datapacks_global" && <select disabled={busy || !!pending} aria-label="World for data packs" className={button} value={world} onChange={event => setWorld(event.target.value)}>
-        <option value="">All-worlds packs</option>
-        {worlds.map(name => <option key={name}>{name}</option>)}
-      </select>}
+      {kind.folder === "datapacks_global" && <Select disabled={busy || !!pending} label="World for data packs" className={button} value={world} onChange={setWorld}
+        items={[{ value: "", label: "All-worlds packs" }, ...worlds.map(name => ({ value: name, label: name }))]} />}
     </div>
     {status && <p role="status" className="text-xs text-muted">{status}</p>}
     {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}
@@ -267,7 +265,7 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       <button className={button} disabled={locked} onClick={() => edit("remove", selected)}>Delete</button>
       <button className={button} onClick={() => select([])}>Clear</button>
     </div>}
-    {loading ? <Skeleton label="installed content" />
+    {loading ? <p role="status" className="text-sm text-muted">Loading files…</p>
       : !entries.length ? !error && <p className="text-sm text-muted">Nothing installed in this category.</p>
       : <div className="divide-y divide-border overflow-hidden rounded-xl border border-border text-sm">
         <div className={grid + " bg-elevated py-2 text-xs font-medium text-muted"}>
@@ -317,11 +315,10 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
             </div>
             {details === name && <p className="break-all px-3 pb-3 text-xs text-muted">{item.relative_path} · {(item.size_bytes / 1024).toFixed(1)} KiB</p>}
             {picker?.name === name && !pending && <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-              <select autoFocus className={button + " min-w-0 max-w-full"} aria-label="Compatible version" value="" disabled={locked}
-                onChange={e => { const choice = picker.versions.find(v => v.id === e.target.value); if (choice) update([{ ...choice, name }]); }}>
-                <option value="" disabled>Change version…</option>
-                {picker.versions.map(v => <option key={v.id} value={v.id}>{v.label} · {v.channel}</option>)}
-              </select>
+              <Select autoFocus label="Compatible version" className={button + " min-w-0 max-w-full"} value="" disabled={locked}
+                onChange={id => { const choice = picker.versions.find(v => v.id === id); if (choice) update([{ ...choice, name }]); }}
+                items={[{ value: "", label: "Change version…", disabled: true },
+                  ...picker.versions.map(v => ({ value: v.id, label: `${v.label} · ${v.channel}` }))]} />
               <button className={button} onClick={() => setPicker(null)}>Cancel</button>
             </div>}
           </div>;

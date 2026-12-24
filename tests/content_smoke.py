@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 from playwright.sync_api import expect, sync_playwright
+from fixtures.select import choose
 
 fixture = """
 import React from "react";
@@ -69,7 +70,7 @@ with sync_playwright() as pw:
     assert page.evaluate("window.notice") == "Test · Updated 2 files."
     assert sorted(s["name"] for s in updates()[0]["selections"]) == ["first.jar", "second.jar"]
     click("Change version of first.jar")
-    page.get_by_label("Compatible version").select_option("new")
+    choose(page, "Compatible version", "new")
     click("Confirm")
     expect(page.get_by_text("Updated 1 file.")).to_be_visible()
     assert updates()[1]["selections"][0]["name"] == "first.jar"
@@ -77,7 +78,7 @@ with sync_playwright() as pw:
     click("Cancel")
     expect(page.get_by_label("Select first.jar")).to_be_visible()
     click("Data packs")
-    page.get_by_label("World for data packs").select_option("Home")
+    choose(page, "World for data packs", "Home")
     click("Update pack.zip")
     click("Confirm")
     expect(page.get_by_text("Updated 1 file.")).to_be_visible()

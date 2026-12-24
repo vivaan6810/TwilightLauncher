@@ -8,7 +8,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AccountPicker } from "./components/AccountPicker";
 import React, { Suspense, useEffect, useRef, useState } from "react";
-import { Skeleton } from "./components/Skeleton";
 import type { ToastStack } from "./components/ToastStack";
 // Register the custom element; ToastStack above is only referenced as a type.
 import "./components/ToastStack";
@@ -207,7 +206,11 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         document.documentElement.setAttribute("data-theme", saved.theme);
         setState(prev => prev && { ...prev, settings: saved });
       };
-      if (saved.theme !== state.settings.theme || !!saved.custom_background_enabled !== !!state.settings.custom_background_enabled)
+      if (
+        saved.theme !== state.settings.theme ||
+        !!saved.custom_background_enabled !== !!state.settings.custom_background_enabled ||
+        saved.background_image !== state.settings.background_image
+      )
         revealTheme(point, apply);
       else apply();
     } catch (err) {
@@ -490,9 +493,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
             </Suspense>
           ) : isWardrobeScreen ? (
             <Suspense
-              fallback={
-                <Skeleton label="wardrobe" rows={6} grid />
-              }
+              fallback={<p role="status" className="p-6 text-sm text-muted">Loading wardrobe…</p>}
             >
               <WardrobeView
                 state={state}
@@ -519,7 +520,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
               />
             </Suspense>
           ) : (
-            <Suspense fallback={<Skeleton label={screen} rows={4} grid={screen === "profiles"} />}><div className="max-w-5xl mx-auto">
+            <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading…</p>}><div className="max-w-5xl mx-auto">
               {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
                 play={(profile, world, server) => void handleLaunch(profile, world, server)}
                 openProfiles={() => setScreen("profiles")}

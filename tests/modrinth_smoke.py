@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 from playwright.sync_api import expect, sync_playwright
+from fixtures.select import choose
 
 fixture = """
 import React from 'react';
@@ -109,7 +110,7 @@ with sync_playwright() as pw:
     button("Modpacks").click()
     button("Install").click()
     picker = dialog.get_by_label("Modpack version")
-    picker.select_option("old")
+    choose(page, "Modpack version", "old")
     dialog.get_by_label("Profile name").fill("Custom pack")
     button("Install", dialog).click()
     expect(picker).to_be_disabled()

@@ -2,6 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.6
+
+- Replace every native `<select>` with the portalled listbox in `src/components/Select.tsx`: `data-value` options, height capped to the room on the side it opens towards, scroll-to-current on open, Tab wrapped inside a modal dialog and no change event for a value that is already set.
+- Composite the hat and hood overlay onto the six base head faces before the 64px cut, so wardrobe previews and account portraits keep them.
+- Retune light mode: cap the seasonal art brightness, grey the snow and keep contrast on cards and controls.
+- Custom background opens the file chooser from its own click and stays staged until Apply. Choosing a preset clears a staged Custom panel.
+- Drop skeletons everywhere but the Modrinth browser. Each screen renders a one-line `role="status"` while it loads.
+- Smoke tests drive the custom dropdowns through `tests/fixtures/select.py`, and follow the background flow with `expect_file_chooser`.
+- Bump the release to 1.8.6 across `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `Cargo.toml`, `Cargo.lock` and `src/release-history.json`, so the next tag publishes a signed Windows installer.
+
 ## 1.8.5
 
 - Stage verified NSIS installers in the background on unmetered Windows connections. Check Ed25519 signatures over the release version, filename and SHA-256 digest. Fall back to GitHub when signing is unavailable. Preserve portable, MSI and Linux update paths.

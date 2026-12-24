@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Crosshair, Download, LocateFixed, SlidersHorizontal } from "lucide-react";
 import { MapCanvas, type Controls } from "../components/MapCanvas";
+import { Select } from "../components/Select";
 import { isTauriDesktop, LauncherBridge as api, type MapInfo, type MapOptions } from "../lib/bridge";
 import { randomId } from "../lib/randomId";
 import type { LauncherSettings } from "../types/launcher";
@@ -151,18 +152,13 @@ export default function WorldMapView({ profileId, world, running, settings, save
         {info && (
           <div ref={toolBar} className="relative flex flex-wrap items-center gap-2">
             {info.dimensions.length > 1 && (
-              <select
-                aria-label="Dimension"
+              <Select
+                label="Dimension"
                 className={button + " max-w-40"}
                 value={dimension}
-                onChange={(e) => setDimension(e.target.value)}
-              >
-                {info.dimensions.map((d) => (
-                  <option key={d} value={d}>
-                    {dimensionName(d)}
-                  </option>
-                ))}
-              </select>
+                onChange={setDimension}
+                items={info.dimensions.map((d) => ({ value: d, label: dimensionName(d) }))}
+              />
             )}
             <button
               className={button}

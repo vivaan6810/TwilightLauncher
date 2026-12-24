@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { isTauriDesktop, LauncherBridge, MODRINTH_PAGE_SIZE, type PackProgress, type PackRelease } from "../lib/bridge";
+import { Select } from "./Select";
 import {
   PRESS_TAP,
   PRESS_TRANSITION,
@@ -514,7 +515,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
 
       {/* Results Grid (Original Colorful Icons Preserved) */}
       {loading ? (
-        <Skeleton label="Modrinth results" rows={6} grid />
+        <Skeleton label="Modrinth results" rows={6} />
       ) : searchError ? (
         <p role="alert" className="rounded-2xl border border-border bg-surface p-4 text-sm">
           Modrinth search failed. {searchError}
@@ -651,12 +652,12 @@ export const ModrinthBrowser: React.FC<Props> = ({
                         className="w-full px-3.5 py-2 text-xs rounded-xl bg-elevated border border-border text-fg focus:outline-none focus:border-fg"
                       />
                       <label className="block pt-2 text-xs text-muted" htmlFor="pack-version">Modpack version</label>
-                      <select id="pack-version" value={versionId} onChange={event => setVersionId(event.target.value)}
+                      <Select id="pack-version" label="Modpack version" value={versionId} onChange={setVersionId}
                         disabled={!releases.length || !!packStatus}
-                        className="w-full rounded-xl border border-border bg-elevated px-3 py-2 text-xs text-fg">
-                        {!releases.length && <option value="">{releaseError ? "No versions available" : "Loading versions…"}</option>}
-                        {releases.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
-                      </select>
+                        className="w-full rounded-xl border border-border bg-elevated px-3 py-2 text-xs text-fg"
+                        items={releases.length
+                          ? releases.map(v => ({ value: v.id, label: v.label }))
+                          : [{ value: "", label: releaseError ? "No versions available" : "Loading versions…" }]} />
                       {releaseError && <p role="alert" className="text-xs text-muted">{releaseError}{" "}
                         <button type="button" className="underline" onClick={() => void loadReleases(pendingItem)}>Retry</button>
                       </p>}
