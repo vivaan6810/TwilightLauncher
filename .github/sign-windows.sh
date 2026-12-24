@@ -17,15 +17,21 @@ umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The secret has to arrive as a PEM, but the ways it usually does not are worth
+# handling: one line of PEM with literal "\n" escapes, or the raw PKCS#8 DER
+# handed out base64-encoded by a keyring instead of the PEM itself.
 printf '%s\n' "$TWILIGHT_UPDATE_PRIVATE_KEY" > "$work/key"
 if ! openssl pkey -in "$work/key" -noout 2>/dev/null; then
-  # A PEM pasted as one line keeps its "\n" escapes; decode those before
-  # giving up on the secret.
   printf '%b\n' "$TWILIGHT_UPDATE_PRIVATE_KEY" > "$work/key"
+fi
+if ! openssl pkey -in "$work/key" -noout 2>/dev/null; then
+  if printf '%s' "$TWILIGHT_UPDATE_PRIVATE_KEY" | tr -d '[:space:]' | base64 -d > "$work/key.der" 2>/dev/null; then
+    openssl pkey -inform DER -in "$work/key.der" -out "$work/key" 2>/dev/null || true
+  fi
 fi
 unset TWILIGHT_UPDATE_PRIVATE_KEY
 if ! openssl pkey -in "$work/key" -pubout -outform DER -out "$work/public" 2>"$work/openssl"; then
-  echo "::error::TWILIGHT_UPDATE_PRIVATE_KEY is not a readable PEM private key: $(tr '\n' ' ' < "$work/openssl" | cut -c1-200)"
+  echo "::error::TWILIGHT_UPDATE_PRIVATE_KEY is not a readable Ed25519 private key. Paste the PEM, or its base64 PKCS#8 DER: $(tr '\n' ' ' < "$work/openssl" | cut -c1-160)"
   exit 1
 fi
 
