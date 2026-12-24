@@ -33,7 +33,9 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
   async function switchTo(next: LauncherSettings["theme"] | "custom") {
     setBusy(true);
     setError("");
-    try { await onModeChange(next); }
+    // A saved preset clears the staged Custom panel even when the setting did
+    // not change, which the reset effect above would otherwise never notice.
+    try { await onModeChange(next); setDraft(false); }
     catch (err) { setError(String(err)); setDraft(false); }
     finally { setBusy(false); }
   }
@@ -65,10 +67,12 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
               onClick={async () => {
                 if (value === "custom") {
                   setError("");
-                  // An existing background just needs re-enabling; a new one needs
-                  // the OS dialog, which only opens from this click.
-                  if (image) { setDraft(true); await switchTo("custom"); }
-                  else { setDraft(true); picker.current?.click(); }
+                  // Only a click can open the OS dialog, so it opens from this one
+                  // whether or not a background is already saved. Nothing is
+                  // written here: Apply is what turns Custom on. Cancelling the
+                  // dialog leaves the saved background staged and ready to apply.
+                  setDraft(true);
+                  picker.current?.click();
                   return;
                 }
                 await switchTo(value);

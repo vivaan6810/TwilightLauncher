@@ -265,7 +265,7 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       <button className={button} disabled={locked} onClick={() => edit("remove", selected)}>Delete</button>
       <button className={button} onClick={() => select([])}>Clear</button>
     </div>}
-    {loading ? null
+    {loading ? <p role="status" className="text-sm text-muted">Loading files…</p>
       : !entries.length ? !error && <p className="text-sm text-muted">Nothing installed in this category.</p>
       : <div className="divide-y divide-border overflow-hidden rounded-xl border border-border text-sm">
         <div className={grid + " bg-elevated py-2 text-xs font-medium text-muted"}>

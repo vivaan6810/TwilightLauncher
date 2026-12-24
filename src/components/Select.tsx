@@ -25,6 +25,8 @@ export interface SelectProps {
 
 const MARGIN = 8;
 const MIN_WIDTH = 168;
+// Even on a cramped window the menu keeps a couple of rows reachable.
+const MIN_HEIGHT = 96;
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -77,8 +79,21 @@ export function Select({
 
   function choose(item: SelectItem | undefined) {
     if (!item || item.disabled) return;
-    onChange(item.value);
+    // Re-picking the current value is not a change: consumers such as the
+    // Horizon filters reload their list on every notification and would blank
+    // results the user did not ask to refresh.
+    if (item.value !== value) onChange(item.value);
     close();
+  }
+
+  /** Scroll the list itself, so the page behind the portal stays put. */
+  function revealActive(at: number) {
+    const box = menu.current;
+    const node = box?.querySelector<HTMLElement>(`[data-at="${at}"]`);
+    if (!box || !node) return;
+    if (node.offsetTop < box.scrollTop) box.scrollTop = node.offsetTop;
+    else if (node.offsetTop + node.offsetHeight > box.scrollTop + box.clientHeight)
+      box.scrollTop = node.offsetTop + node.offsetHeight - box.clientHeight;
   }
 
   useLayoutEffect(() => {
@@ -91,10 +106,16 @@ export function Select({
       const width = Math.min(Math.max(rect.width, MIN_WIDTH), innerWidth - MARGIN * 2);
       node.style.width = width + "px";
       node.style.fontSize = getComputedStyle(button).fontSize;
-      const height = node.offsetHeight;
+      // Flipping alone does not keep the menu on screen: a 320px list under a
+      // trigger near the bottom still runs off the window. Measure the natural
+      // height, then cap it at the room the trigger actually has.
+      node.style.maxHeight = "";
+      const natural = node.offsetHeight;
       const below = innerHeight - rect.bottom - MARGIN;
       const above = rect.top - MARGIN;
-      const flip = height > below && above > below;
+      const flip = natural > below && above > below;
+      node.style.maxHeight = Math.round(Math.max(MIN_HEIGHT, flip ? above : below)) + "px";
+      const height = node.offsetHeight;
       setSide(flip ? "top" : "bottom");
       node.style.left =
         Math.round(Math.min(Math.max(MARGIN, rect.left), Math.max(MARGIN, innerWidth - width - MARGIN))) + "px";
@@ -104,6 +125,9 @@ export function Select({
     };
     place();
     node.focus({ preventScroll: true });
+    // The current option can be far down a long list (80 Minecraft versions),
+    // so the first opening scrolls to it even though no key was pressed yet.
+    if (active >= 0) revealActive(active);
     addEventListener("resize", place);
     addEventListener("scroll", place, true);
     const outside = (event: PointerEvent) => {
@@ -121,21 +145,35 @@ export function Select({
   // Only keyboard moves pull the list; scrolling under a resting pointer must not.
   useEffect(() => {
     if (!open || active < 0 || !byKeyboard.current) return;
-    menu.current?.querySelector(`[data-at="${active}"]`)?.scrollIntoView({ block: "nearest" });
+    revealActive(active);
   }, [active, open]);
 
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     const { key } = event;
     const enabled = items.map((item, at) => (item.disabled ? -1 : at)).filter((at) => at >= 0);
     if (key === "Tab") {
-      event.preventDefault();
       const start = trigger.current;
+      // A modal <dialog> makes the page behind it inert, so walking out of it
+      // would land on a control that cannot take focus and lose the caret.
+      const modal = start?.closest("dialog");
       close(false);
       if (!start) return;
-      const nodes = Array.from(document.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+      if (!modal) {
+        // Outside a modal the browser's own order is right: hand Tab back from
+        // the trigger instead of blocking it.
+        start.focus({ preventScroll: true });
+        return;
+      }
+      event.preventDefault();
+      const nodes = Array.from(modal.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
         (el) => el.getClientRects().length > 0 && !el.closest("[inert]"),
       );
-      nodes[nodes.indexOf(start) + (event.shiftKey ? -1 : 1)]?.focus();
+      if (!nodes.length) return;
+      const at = nodes.indexOf(start);
+      // Wrap in both directions, so Shift+Tab on the first control lands on the
+      // last one rather than on nothing.
+      const next = at < 0 ? 0 : (at + (event.shiftKey ? -1 : 1) + nodes.length) % nodes.length;
+      nodes[next]?.focus();
       return;
     }
     if (key === "Escape") {

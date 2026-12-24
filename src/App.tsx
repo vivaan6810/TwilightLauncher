@@ -493,7 +493,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
             </Suspense>
           ) : isWardrobeScreen ? (
             <Suspense
-              fallback={null}
+              fallback={<p role="status" className="p-6 text-sm text-muted">Loading wardrobe…</p>}
             >
               <WardrobeView
                 state={state}
@@ -520,7 +520,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
               />
             </Suspense>
           ) : (
-            <Suspense fallback={null}><div className="max-w-5xl mx-auto">
+            <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading…</p>}><div className="max-w-5xl mx-auto">
               {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
                 play={(profile, world, server) => void handleLaunch(profile, world, server)}
                 openProfiles={() => setScreen("profiles")}
