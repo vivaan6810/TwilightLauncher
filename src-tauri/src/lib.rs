@@ -976,6 +976,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(worldmap::Maps::default())
+        .manage(updates::signed::Pending::default())
         .manage(updates::DownloadControl::default())
         .manage(PackDownloads::default())
         .manage(AppContext {
@@ -1034,6 +1035,7 @@ pub fn run() {
             take_launcher_notices,
             take_state_recovery,
             play_history,
+            updates::signed::restart_to_update,
             updates::check_update,
             updates::download_windows_updater,
             updates::install_update,
@@ -1096,6 +1098,9 @@ pub fn run() {
             stop_profile,
             launch_profile_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running TwilightLauncher");
+        .build(tauri::generate_context!())
+        .expect("error while building TwilightLauncher")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) { updates::signed::on_exit(app); }
+        });
 }

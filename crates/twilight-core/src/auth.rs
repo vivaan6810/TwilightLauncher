@@ -83,6 +83,26 @@ fn md5_bytes(msg: &[u8]) -> [u8; 16] {
     out
 }
 
+pub fn validate_offline_name(name: &str, accounts: &[Account]) -> Result<()> {
+    let name = name.trim();
+    anyhow::ensure!((3..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "Use 3–16 letters (A–Z), numbers or underscores.");
+    anyhow::ensure!(!accounts.iter().any(|a| a.account_type == AccountType::Offline && a.username.eq_ignore_ascii_case(name)),
+        "This offline account already exists.");
+    Ok(())
+}
+
+#[test]
+fn offline_names_are_validated_before_activation() {
+    let accounts = [create_offline_account("Player_1")];
+    for name in ["!", "ab", "a b", "ééé", "12345678901234567", " player_1 "] {
+        assert!(validate_offline_name(name, &accounts).is_err());
+    }
+    for name in ["A_1", "1234567890123456"] {
+        assert!(validate_offline_name(name, &accounts).is_ok());
+    }
+}
+
 pub fn create_offline_account(username: &str) -> Account {
     let trimmed = username.trim();
     Account {

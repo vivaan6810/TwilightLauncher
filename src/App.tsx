@@ -1,9 +1,14 @@
+import { inkOrigin, revealTheme } from "./lib/ink";
+import manifest from "../package.json";
+import { Changelog } from "./components/Changelog";
 import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
+import { BackgroundMedia } from "./components/BackgroundMedia";
 import { Weather } from "./components/Weather";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AccountPicker } from "./components/AccountPicker";
 import React, { Suspense, useEffect, useRef, useState } from "react";
+import { Skeleton } from "./components/Skeleton";
 import type { ToastStack } from "./components/ToastStack";
 // Register the custom element; ToastStack above is only referenced as a type.
 import "./components/ToastStack";
@@ -46,13 +51,14 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [screen, setScreen] = useState<
-    "home" | "profiles" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics" | "map"
+    "home" | "profiles" | "profile" | "modpacks" | "modrinth" | "accounts" | "settings" | "saves" | "statistics" | "map"
   >("home");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [mapTarget, setMapTarget] = useState<{ profileId: string; world: string } | null>(null);
   const returnWorld = useRef<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const toastStack = useRef<ToastStack>(null);
   const [launchSequence, setLaunchSequence] = useState(0);
   const [profileLogs, setProfileLogs] = useState<Record<string, string[]>>({});
@@ -155,7 +161,17 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   }, []);
 
   const showToast = (msg: string) => notify(msg);
-  useEffect(() => notifications.onToast((text, action) => toastStack.current?.push(text, action)), []);
+  useEffect(() => {
+    if (!toastStack.current || !isTauriDesktop()) return;
+    try {
+      const key = "twilight.lastVersion";
+      const previous = localStorage.getItem(key);
+      localStorage.setItem(key, manifest.version);
+      if (previous && previous !== manifest.version) notify("Twilight " + manifest.version + " installed.",
+        {label: "What's new", run: () => setNotesOpen(true)}, {tone: "success"});
+    } catch { /* Storage may be unavailable. */ }
+  }, [!!state, starting, skippedAccounts, idleWhilePlaying, state?.accounts.length]);
+  useEffect(() => notifications.onToast((text, action, tone) => toastStack.current?.push(text, action, tone)), []);
   useEffect(() => {
     if (!isTauriDesktop()) return;
     const collect = () => invoke<string[]>("take_launcher_notices")
@@ -185,12 +201,18 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const handleSaveSettings = async (nextSettings: LauncherSettings, reportInSettings = false) => {
     try {
       if (!state) return;
+      const point = inkOrigin();
       const saved = await LauncherBridge.updateSettings(nextSettings, state.settings);
-      document.documentElement.setAttribute("data-theme", saved.theme);
-      setState((prev) => (prev ? { ...prev, settings: saved } : prev));
+      const apply = () => {
+        document.documentElement.setAttribute("data-theme", saved.theme);
+        setState(prev => prev && { ...prev, settings: saved });
+      };
+      if (saved.theme !== state.settings.theme || !!saved.custom_background_enabled !== !!state.settings.custom_background_enabled)
+        revealTheme(point, apply);
+      else apply();
     } catch (err) {
       if (reportInSettings) throw err;
-      showToast(String(err));
+      notify(String(err), undefined, {tone: "error"});
     }
   };
 
@@ -215,7 +237,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
     if (profile.horizon && !state.accounts.some(account => account.id.startsWith("horizon:"))) {
       setScreen("settings");
-      showToast("Sign in with Microsoft to play Rust Edition.");
+      notify("Sign in with Microsoft to play Rust Edition.", undefined, {tone: "warning"});
       return;
     }
     if (!state.accounts.length && !profile.horizon) {
@@ -278,7 +300,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     } catch (err) {
       appendLog(`Launch failed: ${err}`);
       if (isTauriDesktop()) await report(profile.horizon ? "Rust Edition failed to launch" : "Minecraft failed to launch", String(err));
-      else showToast(String(err));
+      else notify(String(err), undefined, {tone: "error"});
     } finally {
       launchingProfiles.current.delete(profile.id);
       setPhases(previous => { const next = { ...previous }; delete next[profile.id]; return next; });
@@ -332,7 +354,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       if (session && launchingProfiles.current.get(profile.id) === session) {
         setPhases(previous => ({ ...previous, [profile.id]: "running" }));
       }
-      showToast(String(err));
+      notify(String(err), undefined, {tone: "error"});
     }
   };
 
@@ -390,9 +412,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     <div className="launcher-shell launcher-reveal relative isolate h-screen w-screen flex flex-col text-fg overflow-hidden">
       {(state.settings.custom_background_enabled ?? Boolean(state.settings.background_image)) && state.settings.background_image && (
         <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none" aria-hidden="true">
-          <img src={state.settings.background_image} alt="" className="h-full w-full object-cover"
-            style={{ filter: `blur(${Math.min(32, Math.max(0, state.settings.background_blur ?? 0))}px)`, transform: "scale(1.12)" }} />
-          <div className="absolute inset-0 bg-bg/65" />
+          <BackgroundMedia source={state.settings.background_image} options={state.settings} suspended={gameRunning}
+            onError={() => notify("Background unavailable. Choose another file in Appearance.", undefined, {tone:"warning"})} />
         </div>
       )}
       <Weather settings={state?.settings} />
@@ -404,7 +425,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           <nav className="space-y-1">
             {navItems.map((item) => {
               const active =
-                screen === item.id || (item.id === "profiles" && screen === "profile");
+                screen === item.id || (item.id === "profiles" && (screen === "profile" || screen === "modpacks"));
               return (
                 <button
                   key={item.id}
@@ -470,9 +491,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           ) : isWardrobeScreen ? (
             <Suspense
               fallback={
-                <div className="w-full h-full flex items-center justify-center font-mono text-xs text-muted">
-                  Loading...
-                </div>
+                <Skeleton label="wardrobe" rows={6} grid />
               }
             >
               <WardrobeView
@@ -500,7 +519,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
               />
             </Suspense>
           ) : (
-            <Suspense fallback={<span role="status">Loading…</span>}><div className="max-w-5xl mx-auto">
+            <Suspense fallback={<Skeleton label={screen} rows={4} grid={screen === "profiles"} />}><div className="max-w-5xl mx-auto">
               {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
                 play={(profile, world, server) => void handleLaunch(profile, world, server)}
                 openProfiles={() => setScreen("profiles")}
@@ -525,7 +544,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                     setProfileInitialTab(initialTab);
                     setScreen("profile");
                   }}
-                  onOpenUniversalModrinth={() => setScreen("modrinth")}
+                  onOpenUniversalModrinth={() => setScreen("modpacks")}
                   onCreateProfile={async (created, folder) => {
                     const updated = await LauncherBridge.upsertProfile(created, folder);
                     setState((prev) =>
@@ -590,8 +609,10 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                 />
               )}
 
-              {screen === "modrinth" && (
+              {(screen === "modrinth" || screen === "modpacks") && (
                 <ModrinthBrowser
+                  modpacksOnly={screen === "modpacks"}
+                  onBack={screen === "modpacks" ? () => setScreen("profiles") : undefined}
                   scopedProfile={null}
                   profiles={state.profiles}
                   onProfilesChanged={(profiles, created) => {
@@ -617,9 +638,9 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                     const settings = latestSettings.current;
                     if (settings) await handleSaveSettings({ ...settings, accent_color: color }, true);
                   }}
-                  onSaveBackground={async (image, blur) => {
+                  onSaveBackground={async (image, options) => {
                     const settings = latestSettings.current;
-                    if (settings) await handleSaveSettings({ ...settings, background_image: image, background_blur: blur }, true);
+                    if (settings) await handleSaveSettings({ ...settings, ...options, background_image: image, custom_background_enabled: !!image }, true);
                   }}
                   onStateChange={setState}
                   onToast={showToast}
@@ -631,6 +652,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         </div>
       </div>
 
+      {notesOpen && <Changelog onClose={() => setNotesOpen(false)} />}
       {failures[0] && <CrashDialog key={failures[0].id}
         failure={failures[0]} dismiss={() => setFailures(previous => previous.slice(1))}/>}
       {/* Command Palette */}
@@ -640,6 +662,11 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         profiles={state.profiles}
         accounts={state.accounts}
         onLaunchProfile={(p) => void handleLaunch(p)}
+        onWorld={(profileId, world) => {
+          setSelectedProfileId(profileId);
+          setMapTarget({profileId, world});
+          setScreen("map");
+        }}
         onOpenProfileTab={(p, tab) => {
           setSelectedProfileId(p.id);
           setProfileInitialTab(tab);
@@ -647,14 +674,14 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         }}
         onNavigate={(target) =>
           setScreen(
-            target as "home" | "profiles" | "profile" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
+            target as "home" | "profiles" | "profile" | "modpacks" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
           )
         }
         onSwitchAccount={async (id) => {
           try {
             setState(await LauncherBridge.setActiveAccount(id));
           } catch (err) {
-            showToast(String(err));
+            notify(String(err), undefined, {tone: "error"});
           }
         }}
         theme={state.settings.theme}

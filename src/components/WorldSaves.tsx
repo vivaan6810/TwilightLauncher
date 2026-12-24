@@ -1,3 +1,4 @@
+import { Skeleton } from "./Skeleton";
 import { MapContextMenu } from "./MapContextMenu";
 import { activity, notify } from "../lib/notifications";
 import { useEffect, useRef, useState } from "react";
@@ -154,7 +155,7 @@ export function ProfileWorlds({ profile, running, openSaves, openMap, returnWorl
     </header>
     {running && <p className="text-xs text-muted">Close the game to import, save or delete worlds.</p>}
     {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}
-    {!ready && !error && <p className="text-sm text-muted">Loading worlds…</p>}
+    {!ready && !error && <Skeleton label="worlds" />}
     {ready && !worlds.length && <p className="py-6 text-center text-sm text-muted">No worlds yet. Create one in Minecraft, import a world or restore a copy from Saves.</p>}
     <div className="divide-y divide-border">
       {worlds.map(world => {
@@ -263,6 +264,7 @@ export function SavesView({ profiles }: { profiles: Profile[] }) {
         {isTauriDesktop() && <button className={button} onClick={() => void LauncherBridge.openWorldSavesFolder().catch(e => setMessage(String(e)))}>Open ZIP folder</button>}
       </div>
     </header>
+    {!ready && !message && <Skeleton label="backups" />}
     {ready && !saves.length && <p className="rounded-2xl bg-surface p-5 text-sm text-muted">Open a profile and choose Worlds to save a backup here.</p>}
     {!!saves.length && <label className="flex flex-wrap items-center gap-3 text-sm">Restore into
       <select className={button} value={target} onChange={e => setTarget(e.target.value)}>

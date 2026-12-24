@@ -22,7 +22,7 @@ export function ProfileIconPicker({ icon, disabled, onChange }: {
   }
   return <fieldset disabled={disabled || busy} className="space-y-2">
     <legend className="text-xs font-medium">Profile icon</legend>
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-1.5 max-h-36 [@media(max-height:620px)]:max-h-24 overflow-auto p-1">
       {profileIconOptions.map(([id, name]) => <button key={id} type="button"
         aria-label={name} title={name} aria-pressed={icon === id}
         className="rounded-xl aria-pressed:ring-2 aria-pressed:ring-accent"

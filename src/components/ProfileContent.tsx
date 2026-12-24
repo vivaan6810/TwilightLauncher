@@ -1,3 +1,4 @@
+import { Skeleton } from "./Skeleton";
 import { beginActivity } from "../lib/notifications";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -266,7 +267,7 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       <button className={button} disabled={locked} onClick={() => edit("remove", selected)}>Delete</button>
       <button className={button} onClick={() => select([])}>Clear</button>
     </div>}
-    {loading ? <p role="status" className="text-sm text-muted">Loading installed content…</p>
+    {loading ? <Skeleton label="installed content" />
       : !entries.length ? !error && <p className="text-sm text-muted">Nothing installed in this category.</p>
       : <div className="divide-y divide-border overflow-hidden rounded-xl border border-border text-sm">
         <div className={grid + " bg-elevated py-2 text-xs font-medium text-muted"}>

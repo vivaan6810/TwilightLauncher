@@ -1,4 +1,20 @@
 {
+  "1.8.5": {
+    "added": [
+      "Choose Light, Dark, OLED, Seasonal or a custom background. Preview images and muted looping videos before applying them.",
+      "Search worlds, profiles, settings and recent commands with Ctrl+K.",
+      "See download rates and estimated time remaining for modpack archives. Notifications stack in the bottom-right corner."
+    ],
+    "changed": [
+      "Windows setup installations can stage signed releases in the background and install on exit or restart. Unsigned releases require a manual download.",
+      "Profiles opens Modrinth in modpack mode. The sidebar still shows every category.",
+      "New Profile keeps its actions in view on small screens. Profile settings show memory guidance and save status.",
+      "Offline account creation checks names and duplicates before changing the active account."
+    ],
+    "removed": [
+      "The launcher no longer waits for the update check to finish before showing your library."
+    ]
+  },
   "1.8.4": {
     "added": [
       "Choose a Modrinth modpack release next to the profile name before installing.",

@@ -21,6 +21,7 @@ window.__TAURI_INTERNALS__ = {
       if (window.slow) await new Promise(resolve => window.finishCheck = resolve);
       return structuredClone(window.release);
     }
+    if (cmd === 'restart_to_update') { window.restarted = true; return; }
     if (cmd === 'download_windows_updater') { window.manual = true; return; }
     if (cmd === 'can_restore_appimage') return false;
     if (cmd === 'install_update') return new Promise((resolve,reject) => {
@@ -53,8 +54,6 @@ with sync_playwright() as pw:
         page.get_by_role('button', name=name, exact=True).click()
 
     dialog = page.get_by_role("dialog")
-    expect(page.get_by_text("Loading launcher")).to_be_visible()
-    expect(dialog).to_have_count(0)
     expect(dialog).to_be_visible()
     assert page.evaluate("checks === 1 && attempts.length === 0")
     click("Download update")
@@ -116,23 +115,39 @@ with sync_playwright() as pw:
     page.evaluate("attempts[4].resolve('restarting')")
     expect(dialog).to_contain_text("Restarting Twilight")
     page.reload()
-    # Freeze time before React schedules the startup timers. Otherwise real time
-    # between assertions also counts toward the 1,200 ms minimum.
-    page.clock.install(time=1700000000)
-    page.clock.pause_at(1700000060)
+    # A stalled GitHub request must not block the launcher.
     page.evaluate("window.slow=true")
     page.add_script_tag(content=script)
-    expect(page.get_by_text("Loading launcher")).to_be_visible()
+    page.wait_for_function("window.finishCheck !== undefined")
+    expect(page.get_by_text("Loading launcher")).to_have_count(0)
+    expect(page.get_by_role("button", name="Notifications")).to_be_visible()
     expect(dialog).to_have_count(0)
-    # Just before the 1.2s startup minimum the check is still pending, so the
-    # loading screen must remain and no dialog may appear.
-    page.clock.fast_forward(1199)
-    expect(page.get_by_text("Loading launcher")).to_be_visible()
-    expect(dialog).to_have_count(0)
-    # Finishing the check early must not dismiss loading before 1.2s elapses.
     page.evaluate("finishCheck()")
-    expect(dialog).to_have_count(0)
-    page.clock.fast_forward(1)
     expect(dialog).to_be_visible()
     assert page.evaluate("checks === 1 && attempts.length === 0")
+    page.evaluate("window.slow=false; window.release.manual_only=true; window.dispatchEvent(new Event('twilight:check-update'))")
+    expect(dialog.get_by_role("button", name="Open GitHub")).to_be_visible()
+    expect(dialog.get_by_role("button", name="Download update")).to_have_count(0)
+    page.evaluate("window.release={...release, signed:true, manual_only:false}; window.dispatchEvent(new Event('twilight:check-update'))")
+    click("Download update")
+    page.evaluate("attempts[0].resolve('ready')")
+    expect(dialog).to_contain_text("Verified and ready")
+    click("Restart to update")
+    assert page.evaluate("window.restarted")
+    for automatic in [False, True]:
+        page.reload()
+        page.evaluate("window.slow=true")
+        page.add_script_tag(content=script)
+        page.wait_for_function("window.finishCheck !== undefined")
+        page.evaluate("auto => { release.signed=true; release.automatic=auto; finishCheck() }", automatic)
+        if automatic:
+            page.wait_for_function("attempts.length === 1")
+            page.evaluate("attempts[0].resolve('ready')")
+            click('Notifications')
+            expect(page.get_by_text('is ready.', exact=False)).to_be_visible()
+        else:
+            click('Notifications')
+            expect(page.get_by_text('paused on this connection', exact=False)).to_be_visible()
+            assert page.evaluate("attempts.length === 0")
+        expect(dialog).to_have_count(0)
     browser.close()

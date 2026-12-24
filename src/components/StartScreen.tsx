@@ -290,7 +290,7 @@ export const StartScreen: React.FC<Props> = ({
                   exit={MODAL_OUT}
                   transition={MODAL_TRANSITION}
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-surface border border-border rounded-2xl p-5 shadow-2xl space-y-4"
+                  role="dialog" aria-modal="true" aria-label={folder ? "Reconnect profile" : "New Profile"} className="flex flex-col w-full max-w-md max-h-full overflow-hidden bg-surface border border-border rounded-2xl p-5 shadow-2xl space-y-4"
                 >
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold">{folder ? "Reconnect profile" : "New Profile"}</h3>
@@ -304,6 +304,7 @@ export const StartScreen: React.FC<Props> = ({
                     </button>
                   </div>
 
+                  <div className="min-h-0 overflow-y-auto overscroll-contain px-1 space-y-3">
                   {folder && <p className="text-xs text-muted break-words">Choose the original Minecraft version and loader for {folder}. Other profile settings will use defaults.</p>}
                   <div className="space-y-3">
                     <div className="space-y-1">
@@ -376,8 +377,9 @@ export const StartScreen: React.FC<Props> = ({
                     </div>
                   </div>
 
+                  </div>
                   {createError && <p role="alert" className="text-xs text-fg">{createError}</p>}
-                  <div className="flex items-center justify-end gap-2 pt-2">
+                  <div className="flex items-center justify-end gap-2 pt-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setCreating(false)}
@@ -391,7 +393,7 @@ export const StartScreen: React.FC<Props> = ({
                       onClick={() => void submitNewProfile()}
                       className="px-4 py-2 rounded-xl text-xs font-semibold bg-fg text-bg disabled:opacity-45"
                     >
-                      {folder ? "Reconnect" : "Create"}
+                      {submitting ? "Saving…" : folder ? "Reconnect" : "Create"}
                     </button>
                   </div>
                 </motion.div>

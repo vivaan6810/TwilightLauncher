@@ -1,0 +1,128 @@
+// Only a signed NSIS install is eligible for unattended Windows updates.
+use super::*;
+use tauri::Manager;
+
+const KEY: Option<&str> = option_env!("TWILIGHT_UPDATE_PUBLIC_KEY");
+
+pub(super) fn configured() -> bool {
+    KEY.and_then(|s| hex::decode(s.trim()).ok()).is_some_and(|bytes| bytes.len() == 32)
+}
+
+#[cfg(windows)]
+pub(super) fn unmetered() -> bool {
+    use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
+    NetworkInformation::GetInternetConnectionProfile().and_then(|profile| profile.GetConnectionCost())
+        .is_ok_and(|cost| cost.NetworkCostType().ok() == Some(NetworkCostType::Unrestricted)
+            && cost.Roaming().ok() == Some(false) && cost.OverDataLimit().ok() == Some(false))
+}
+
+#[cfg(not(windows))]
+pub(super) fn unmetered() -> bool { false }
+
+fn verify(key: &[u8], version: &str, name: &str, hash: &str, signature: &[u8]) -> Result<(), String> {
+    use ring::signature::{UnparsedPublicKey, ED25519};
+    let message = format!("TwilightLauncher\n{version}\n{name}\n{hash}\n");
+    UnparsedPublicKey::new(&ED25519, key).verify(message.as_bytes(), signature)
+        .map_err(|_| "Invalid installer signature. Nothing was installed.".into())
+}
+
+struct Installer {
+    path: tempfile::TempPath,
+    version: String,
+    hash: String,
+    size: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct Pending(std::sync::Mutex<Option<Installer>>);
+
+pub(super) async fn stage(
+    ctx: &AppContext, found: &Found, progress: &tauri::ipc::Channel<Progress>, pending: &Pending,
+) -> Result<&'static str, String> {
+    let key = hex::decode(KEY.unwrap_or_default().trim()).map_err(err)?;
+    let asset = &found.asset;
+    let version = found.version.to_string();
+    let name = &asset.name;
+    let url = format!("{RELEASE_DOWNLOADS}v{version}/{name}");
+    let hash = digest(asset).ok_or("Missing checksum.")?;
+    if !configured() || !found.signed || url != asset.browser_download_url ||
+        !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c)) {
+        return Err("Signed updates unavailable. Download the installer from GitHub.".into());
+    }
+    let mut response = ctx.http.get(format!("{url}.sig")).timeout(Duration::from_secs(15))
+        .send().await.map_err(err)?.error_for_status().map_err(err)?;
+    let mut signature = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(err)? {
+        if signature.len() + chunk.len() > 64 { return Err("Invalid signature length.".into()); }
+        signature.extend_from_slice(&chunk);
+    }
+    verify(&key, &version, name, hash, &signature)?;
+    let mut file = tempfile::Builder::new().prefix("twilight-update-").suffix(".exe").tempfile().map_err(err)?;
+    download(&ctx.http, &url, asset.size, hash, &mut file, |event| { let _ = progress.send(event); }).await?;
+    file.as_file().sync_all().map_err(err)?;
+    *pending.0.lock().map_err(err)? = Some(Installer {
+        path: file.into_temp_path(), hash: hash.to_string(), size: asset.size, version,
+    });
+    Ok("ready")
+}
+
+fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
+    let ctx = app.state::<AppContext>();
+    let pending = app.state::<Pending>();
+    let mut slot = pending.0.lock().map_err(err)?;
+    let Some(installer) = slot.as_ref() else {
+        return if restart { Err("No update is ready.".into()) } else { Ok(()) };
+    };
+    let _exclusive = ctx.lifecycle.try_write().map_err(|_| "Close Minecraft and finish other operations before updating.")?;
+    if ctx.uninstalling.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Uninstall is in progress.".into());
+    }
+    // Deny writes and deletion between re-verification and Windows opening the executable.
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1);
+    }
+    let file = options.open(&installer.path).map_err(err)?;
+    if !file_matches(file.try_clone().map_err(err)?, installer.size, &installer.hash).map_err(err)? {
+        slot.take();
+        return Err("The installer changed. Download the update again.".into());
+    }
+    let dir = ctx.paths.root.join("updates").join(&installer.version);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    // If the same older launcher starts again, offer manual recovery instead of looping.
+    let marker = dir.join("signed-attempt");
+    if !marker.exists() { std::fs::File::create_new(marker).map_err(err)?; }
+    let mut command = Command::new(installer.path.as_os_str());
+    command.args(["/S", "/UPDATE"]);
+    if restart { command.arg("/R"); }
+    command.spawn().map_err(err)?;
+    // Windows must be able to read the installer after the launcher exits.
+    if let Some(installer) = slot.take() { let _ = installer.path.keep(); }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn restart_to_update(app: tauri::AppHandle) -> Result<(), String> {
+    launch(&app, true)?;
+    app.exit(0);
+    Ok(())
+}
+
+pub(crate) fn on_exit(app: &tauri::AppHandle) {
+    if let Err(error) = launch(app, false) { eprintln!("Update deferred: {error}"); }
+}
+
+#[test]
+fn signature_binds_version_filename_and_digest() {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let signature = pair.sign(b"TwilightLauncher\n2.0.0\nsetup.exe\nabc\n");
+    let check = |version, name, hash| verify(pair.public_key().as_ref(), version, name, hash, signature.as_ref());
+    assert!(check("2.0.0", "setup.exe", "abc").is_ok());
+    assert!(check("2.0.1", "setup.exe", "abc").is_err());
+    assert!(check("2.0.0", "other.exe", "abc").is_err());
+    assert!(check("2.0.0", "setup.exe", "def").is_err());
+}

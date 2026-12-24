@@ -1,3 +1,4 @@
+import { Skeleton } from "./Skeleton";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -698,7 +699,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           />
         </div>
 
-        {isMicrosoft && !activeSkinUrl ? <div role="status" className="m-auto text-sm text-muted">{loadingAppearance ? "Loading Minecraft skin…" : "Minecraft skin unavailable"}</div> : <SkinViewer3D
+        {isMicrosoft && !activeSkinUrl ? loadingAppearance ? <Skeleton label="Minecraft skin" /> : <div role="status" className="m-auto text-sm text-muted">Minecraft skin unavailable</div> : <SkinViewer3D
           skinUrl={activeSkinUrl}
           capeUrl={activeCapeUrl}
           waveRequest={wave && wave.accountId === activeAccount?.id ? wave.request : 0}

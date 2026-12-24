@@ -1,6 +1,7 @@
 let serial = 0;
 const uniqueId = () => Date.now() + "-" + ++serial;
 export type Action = { label: string; run: () => unknown };
+export type Tone = "info" | "success" | "error" | "warning";
 type Notice = { id: string; text: string; time: number; unread: boolean; action?: Action; persistent?: boolean };
 type Activity = { text: string; detail?: string; percent?: number; action?: Action };
 const key = "twilight.alerts.v1";
@@ -14,11 +15,11 @@ function restore(): Notice[] {
 }
 let snapshot = { history: restore(), tasks: new Map<string, Activity>() };
 const listeners = new Set<() => void>();
-const toasts = new Set<(text: string, action?: Action) => void>();
+const toasts = new Set<(text: string, action?: Action, tone?: Tone) => void>();
 export const notifications = {
   read: () => snapshot,
   subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
-  onToast(fn: (text: string, action?: Action) => void) { toasts.add(fn); return () => { toasts.delete(fn); }; },
+  onToast(fn: (text: string, action?: Action, tone?: Tone) => void) { toasts.add(fn); return () => { toasts.delete(fn); }; },
   dismiss(id?: string) { save(id ? snapshot.history.filter(n => n.id !== id) : []); },
   markRead() { if (snapshot.history.some(n => n.unread)) save(snapshot.history.map(n => ({ ...n, unread: false }))); },
 };
@@ -31,15 +32,15 @@ function save(history: Notice[]) {
   } catch { /* The current session still has its history. */ }
   listeners.forEach(fn => fn());
 }
-export function notify(text: string, action?: Action, options: { id?: string; persistent?: boolean; quiet?: boolean } = {}) {
+export function notify(text: string, action?: Action, options: { id?: string; persistent?: boolean; quiet?: boolean; tone?: Tone } = {}) {
   const id = options.id ?? uniqueId();
   const entry = { id, text, action, time: Date.now(), unread: true, persistent: options.persistent };
   save([entry, ...snapshot.history.filter(n => n.id !== id)].slice(0, 100));
-  if (!options.quiet) toasts.forEach(fn => fn(text, action));
+  if (!options.quiet) toasts.forEach(fn => fn(text, action, options.tone));
 }
 export async function runAction(action: Action) {
   try { await action.run(); }
-  catch (error) { notify(String(error)); }
+  catch (error) { notify(String(error), undefined, {tone: "error"}); }
 }
 export function activity(id: string, task?: Activity) {
   const tasks = new Map(snapshot.tasks);

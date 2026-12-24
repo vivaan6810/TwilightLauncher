@@ -1,5 +1,6 @@
 #[path = "../../crates/twilight-updater/src/nsis.rs"]
 mod nsis;
+pub(crate) mod signed;
 
 use crate::AppContext;
 use twilight_core::update_download::{download, Progress};
@@ -88,7 +89,11 @@ const UPDATER: &str = "TwilightUpdater.exe";
 pub fn download_windows_updater() -> Result<(), String> {
     if !installed().is_some_and(replaces_itself) { return Err("Unsupported installation.".into()); }
     Command::new("explorer.exe")
-        .arg("https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe")
+        .arg(if installed() == Some(Package::Nsis) {
+            "https://github.com/vivaan6810/TwilightLauncher/releases/latest"
+        } else {
+            "https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe"
+        })
         .spawn().map(|_| ()).map_err(err)
 }
 
@@ -289,7 +294,7 @@ fn matches_asset(name: &str, package: Package, arch: &str) -> bool {
             Package::Deb => n.ends_with(".deb"),
             Package::Rpm => n.ends_with(".rpm"),
             Package::Msi => n.ends_with(".msi"),
-            Package::Nsis => false, // Setup is only for fresh installations.
+            Package::Nsis => n.ends_with("-setup.exe"),
             Package::Portable => n.ends_with(".exe") && parts.contains(&"portable"),
         }
 }
@@ -299,6 +304,7 @@ struct Found {
     version: Version,
     package: Package,
     asset: Asset,
+    signed: bool,
     updater: Option<Asset>,
     changelog: String,
 }
@@ -323,15 +329,18 @@ async fn latest(http: &Client) -> Result<Option<Found>, String> {
     {
         return Ok(None);
     }
-    let kind = if replaces_itself(package) { Package::Portable } else { package };
+    let kind = package;
     let Some((_, asset)) = pick(&release.assets, &[kind], std::env::consts::ARCH)? else {
         if replaces_itself(package) { return Err("The release lacks a verified portable launcher.".into()); }
         return Ok(None);
     };
+    let signed = package == Package::Nsis && signed::configured() && release.assets.iter().any(|a|
+        a.name == format!("{}.sig", asset.name) && a.size == 64);
     let updater = release.assets.into_iter().find(|a| a.name == UPDATER);
     Ok(Some(Found {
         version,
         package,
+        signed,
         updater,
         asset,
         changelog: release.body.unwrap_or_default(),
@@ -345,6 +354,9 @@ fn err(e: impl std::fmt::Display) -> String {
 pub struct AvailableUpdate {
     package: String,
     version: String,
+    automatic: bool,
+    signed: bool,
+    manual_only: bool,
     native: bool,
     previous_failure: bool,
     pending: bool,
@@ -355,14 +367,17 @@ pub struct AvailableUpdate {
 #[tauri::command]
 pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
     if installed().is_some_and(replaces_itself) && replacement_pending(&replacement_lock(&ctx.paths.root)) {
-        return Ok(Some(AvailableUpdate { native: true, package: String::new(), version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
+        return Ok(Some(AvailableUpdate { automatic: false, signed: false, manual_only: false, native: true, package: String::new(), version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
     }
     Ok(latest(&ctx.http).await?.map(|found| {
         let version = found.version.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
         let native = replaces_itself(found.package);
-        let previous_failure = native && dir.join("replacement-failed").is_file();
+        let previous_failure = native && (dir.join("replacement-failed").is_file() || dir.join("signed-attempt").is_file());
         AvailableUpdate {
+            automatic: found.signed && !previous_failure && signed::unmetered(),
+            signed: found.signed,
+            manual_only: found.package == Package::Nsis && !found.signed,
             native,
             package: found.asset.name,
             version,
@@ -511,6 +526,20 @@ pub async fn install_update(
         return Err("The release changed. Check for updates again.".into());
     }
     let kind = found.package;
+    if kind == Package::Nsis {
+        use tauri::Manager;
+        let _lifecycle = ctx.activity_guard()?;
+        let pending = app.state::<signed::Pending>();
+        let (cancel, cancelled) = oneshot::channel();
+        *control.0.lock().map_err(err)? = Some((request_id, cancel));
+        let result = tokio::select! {
+            biased;
+            _ = cancelled => Ok("cancelled"),
+            result = signed::stage(&ctx, &found, &progress, &pending) => result,
+        };
+        control.0.lock().map_err(err)?.take();
+        return result;
+    }
     if replaces_itself(kind) {
         let _exclusive = ctx.lifecycle.try_write().map_err(|_| "Close Minecraft and finish other operations before updating.")?;
         if ctx.uninstalling.load(std::sync::atomic::Ordering::Acquire) {
@@ -695,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_is_never_an_update_payload() {
+    fn setup_is_never_a_portable_payload() {
         let asset = |name: &str| Asset {
             name: name.into(), browser_download_url: String::new(),
             digest: Some(format!("sha256:{}", "a".repeat(64))), size: 1,
@@ -727,7 +756,7 @@ mod tests {
             Package::Nsis,
             "x86_64"
         ));
-        assert!(!matches_asset(
+        assert!(matches_asset(
             "TwilightLauncher_2.0.0_x64-setup.exe",
             Package::Nsis,
             "x86_64"

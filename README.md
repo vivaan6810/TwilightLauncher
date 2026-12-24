@@ -38,9 +38,11 @@ TwilightLauncher downloads its own portable Java runtimes, so a separate JDK is 
 
 ### Windows updates
 
-From v1.7.5, portable and NSIS installations download TwilightUpdater.exe automatically when you accept an update. Close Minecraft first. Twilight stays open during the download and restarts once the new file is verified.
+From v1.8.5, Windows setup (NSIS) installations check GitHub in the background. A signed release can download automatically when Windows reports an unrestricted connection. Choose **Restart to update** or close Twilight normally to install without relaunching. Close Minecraft first. Metered or unknown connections require you to start the download.
 
-For manual updates, including upgrading from an older launcher, download [TwilightUpdater.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe) from the latest GitHub release. Close Twilight, then run the updater. For a portable or custom installation, place it beside the launcher first. Confirm the displayed path. The updater requires write access to that folder and a connection to GitHub. MSI copies use Windows Installer.
+If signing is unavailable, open the [latest release](https://github.com/vivaan6810/TwilightLauncher/releases/latest) and run its matching setup executable. Portable copies still use [TwilightUpdater.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe). MSI installations use Windows Installer.
+
+**Maintainers** can [configure Windows update signing](docs/windows-update-signing.md). This is separate from Authenticode.
 
 ## Features
 

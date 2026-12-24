@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { LauncherBridge } from "../lib/bridge";
 import { RepoIcon } from "./RepoIcon";
 import {
   Archive,
   Box,
   Compass,
-  FolderOpen,
+  FolderOpen, Globe,
   Home,
   Play,
   Search,
@@ -18,8 +19,8 @@ import { type Account, type MonotoneTheme, type Profile } from "../types/launche
 const LIST_ID = "command-palette-list";
 const optionId = (index: number) => `command-palette-option-${index}`;
 
-const THEME_ORDER: MonotoneTheme[] = ["dark", "oled", "seasonal"];
-const THEME_NAMES: Record<MonotoneTheme, string> = { dark: "Dark", oled: "OLED", seasonal: "Seasonal" };
+const THEME_ORDER: MonotoneTheme[] = ["dark", "oled", "seasonal", "light"];
+const THEME_NAMES: Record<MonotoneTheme, string> = { light: "Light", dark: "Dark", oled: "OLED", seasonal: "Seasonal" };
 
 interface CommandItem {
   id: string;
@@ -35,6 +36,7 @@ interface Props {
   profiles: Profile[];
   accounts: Account[];
   onLaunchProfile: (profile: Profile) => void;
+  onWorld: (id: string, world: string) => void;
   onOpenProfileTab: (profile: Profile, tab: string) => void;
   onNavigate: (screen: string) => void;
   onSwitchAccount: (accountId: string) => void;
@@ -43,12 +45,41 @@ interface Props {
   onSetTheme: (theme: MonotoneTheme) => void;
 }
 
+const recentKey = "twilight.commands.v1";
+function recentIds(): string[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(recentKey) || "[]");
+    return Array.isArray(data) ? data.filter(id => typeof id === "string").slice(0, 4) : [];
+  } catch { return []; }
+}
+function runCommand(command: CommandItem) {
+  try { localStorage.setItem(recentKey, JSON.stringify([command.id, ...recentIds().filter(id => id !== command.id)].slice(0,4))); }
+  catch { /* Storage is optional. */ }
+  command.run();
+}
+function group(id: string) {
+  if (id.startsWith("nav-")) return "Navigation";
+  if (id.startsWith("world-")) return "Worlds";
+  if (id.startsWith("acct-")) return "Accounts";
+  return id.includes("theme") ? "Appearance" : "Profiles";
+}
+// One substitution, insertion, deletion or adjacent transposition.
+function near(a: string, b: string) {
+  if (a.length < 4 || Math.abs(a.length-b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length !== b.length) return a.slice(i + Number(a.length > b.length)) === b.slice(i + Number(b.length > a.length));
+  return a.slice(i+1) === b.slice(i+1) ||
+    (a[i] === b[i+1] && a[i+1] === b[i] && a.slice(i+2) === b.slice(i+2));
+}
+
 export const CommandPalette: React.FC<Props> = ({
   open,
   onClose,
   profiles,
   accounts,
   onLaunchProfile,
+  onWorld,
   onOpenProfileTab,
   onNavigate,
   onSwitchAccount,
@@ -93,6 +124,24 @@ export const CommandPalette: React.FC<Props> = ({
     };
   }, [open]);
 
+  const [worlds, setWorlds] = useState<{profile: Profile; name: string}[]>([]);
+  const recent = useMemo(() => open ? recentIds() : [], [open]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    async function load() {
+      const found = [];
+      for (const profile of profiles) {
+        if (!active) return;
+        const names = await LauncherBridge.listProfileWorlds(profile.id).catch(() => []);
+        for (const name of names) found.push({profile, name});
+      }
+      if (active) setWorlds(found);
+    }
+    setWorlds([]);
+    void load();
+    return () => { active = false; };
+  }, [open, profiles]);
   const commands = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
       {
@@ -163,6 +212,14 @@ export const CommandPalette: React.FC<Props> = ({
       });
     }
 
+    for (const p of profiles) items.push({
+      id: "settings-" + p.id, label: p.name + " settings", hint: "Edit profile",
+      icon: <Settings className="size-4" />, run: () => onOpenProfileTab(p, "settings"),
+    });
+    for (const {profile, name} of worlds) items.push({
+      id: "world-" + JSON.stringify([profile.id, name]), label: name, hint: profile.name,
+      icon: <Globe className="size-4" />, run: () => onWorld(profile.id, name),
+    });
     for (const a of accounts) {
       items.push({
         id: `acct-${a.id}`,
@@ -174,13 +231,14 @@ export const CommandPalette: React.FC<Props> = ({
     }
 
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (i) =>
-        i.label.toLowerCase().includes(q) || i.hint.toLowerCase().includes(q)
-    );
+    if (!q) return items.sort((a,b) => {
+      const rank = (id: string) => recent.includes(id) ? recent.indexOf(id) : 4;
+      return rank(a.id) - rank(b.id);
+    });
+    const exact = items.filter(i => i.label.toLowerCase().includes(q) || i.hint.toLowerCase().includes(q));
+    return exact.length ? exact : items.filter(i => i.label.toLowerCase().split(/\s+/).some(word => near(q, word)));
   }, [
-    query,
+    query, worlds, onWorld, recent,
     profiles,
     accounts,
     onLaunchProfile,
@@ -219,7 +277,7 @@ export const CommandPalette: React.FC<Props> = ({
         const command = commands[current];
         if (!command) return;
         e.preventDefault();
-        command.run();
+        runCommand(command);
         onClose();
       } else if (e.key === "Tab") {
         // The overlay covers the window but not its focus order. Without this,
@@ -246,16 +304,16 @@ export const CommandPalette: React.FC<Props> = ({
     open && (
         <div
           onClick={onClose}
-          className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-md flex items-start justify-center pt-24 px-4"
+          className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-md flex items-start justify-center pt-[12vh] px-4"
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Command palette"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg bg-surface border border-border rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full max-w-2xl bg-surface/95 backdrop-blur-xl border border-border rounded-2xl shadow-2xl overflow-hidden"
           >
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-border">
+            <div className="flex items-center gap-3 px-5 py-5 border-b border-border">
               <Search className="w-4 h-4 text-muted shrink-0" />
               <input
                 ref={input}
@@ -275,7 +333,7 @@ export const CommandPalette: React.FC<Props> = ({
                 // this the list is announced as a pile of buttons and nothing says
                 // which one Enter would run.
                 aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
-                className="w-full bg-transparent text-xs text-fg placeholder:text-muted focus:outline-none"
+                className="w-full bg-transparent text-base text-fg placeholder:text-muted focus:outline-none"
               />
               <span role="status" aria-live="polite" className="sr-only">
                 {commands.length === 1 ? "1 command" : `${commands.length} commands`}
@@ -285,15 +343,18 @@ export const CommandPalette: React.FC<Props> = ({
               </span>
             </div>
 
-            <div id={LIST_ID} role="listbox" aria-label="Commands" className="max-h-72 overflow-y-auto p-2 space-y-1">
+            <div id={LIST_ID} role="listbox" aria-label="Commands" className="max-h-[55vh] overflow-y-auto p-2 space-y-1">
               {commands.length === 0 ? (
                 <div className="py-6 text-center text-xs text-muted">No results</div>
               ) : (
                 commands.map((cmd, idx) => {
                   const active = idx === activeIndex;
+                  const category = (id: string) => !query.trim() && recent.includes(id) ? "Recent" : group(id);
+                  const heading = !idx || category(cmd.id) !== category(commands[idx-1].id);
                   return (
+                    <React.Fragment key={cmd.id}>
+                    {heading && <div aria-hidden="true" className="px-3 pt-3 pb-1 text-[11px] font-medium text-muted">{category(cmd.id)}</div>}
                     <button
-                      key={cmd.id}
                       id={optionId(idx)}
                       role="option"
                       aria-selected={active}
@@ -304,11 +365,11 @@ export const CommandPalette: React.FC<Props> = ({
                       type="button"
                       onMouseMove={() => setSelectedIndex(idx)}
                       onClick={() => {
-                        cmd.run();
+                        runCommand(cmd);
                         onClose();
                       }}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-colors ${
-                        active ? "bg-fg text-bg" : "text-fg hover:bg-elevated"
+                      className={`w-full flex items-center justify-between gap-3 px-3 py-3 rounded-xl text-sm transition-colors duration-100 ${
+                        active ? "bg-elevated text-fg" : "text-fg hover:bg-elevated"
                       }`}
                     >
                       <span className="flex items-center gap-2.5 font-medium">
@@ -317,16 +378,22 @@ export const CommandPalette: React.FC<Props> = ({
                       </span>
                       <span
                         className={`text-[10px] font-mono ${
-                          active ? "text-bg/75" : "text-muted"
+                          active ? "text-fg" : "text-muted"
                         }`}
                       >
                         {cmd.hint}
                       </span>
                     </button>
+                    </React.Fragment>
                   );
                 })
               )}
             </div>
+            <footer className="flex items-center gap-2 border-t border-border px-5 py-3 text-xs text-muted">
+              <kbd className="rounded bg-elevated px-2 py-1">↑ ↓</kbd> Navigate
+              <span className="ml-auto truncate text-fg">{commands[activeIndex]?.label}</span>
+              <kbd className="rounded bg-elevated px-2 py-1">Enter ↵</kbd>
+            </footer>
           </div>
         </div>
       ),

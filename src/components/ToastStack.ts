@@ -1,4 +1,4 @@
-import { runAction, type Action } from "../lib/notifications";
+import { runAction, type Action, type Tone } from "../lib/notifications";
 // The container handles layout. Its children animate independently of the toast surfaces.
 export class ToastStack extends HTMLElement {
   private readonly motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
@@ -37,35 +37,39 @@ export class ToastStack extends HTMLElement {
     }
   }
 
-  push(message: string, action?: Action) {
+  push(message: string, action?: Action, tone: Tone = "info") {
     const previous = this.positions();
     const row = document.createElement("div");
     const card = document.createElement("div");
     card.className = "launcher-toast";
+    card.dataset.tone = tone;
+    const badge = document.createElement("strong");
+    badge.textContent = { info: "Twilight", success: "Done", warning: "Attention", error: "Error" }[tone];
     const label = document.createElement("span");
-    label.setAttribute("role", "status");
+    label.setAttribute("role", tone === "error" ? "alert" : "status");
     label.textContent = message;
     const close = document.createElement("button");
     close.type = "button";
     close.setAttribute("aria-label", "Dismiss notification");
     close.textContent = "×";
+    label.prepend(badge);
     card.append(label, close);
     row.append(card);
-    this.prepend(row);
+    this.append(row);
 
-    let remaining = 4000;
+    let remaining = tone === "error" || action ? 8000 : 4500;
     let started = 0;
     let timer: number | undefined;
     const dismiss = () => {
       if (!this.cleanups.has(row)) return;
       const positions = this.positions();
-      const top = positions.get(row)! - this.getBoundingClientRect().top;
+      const top = row.getBoundingClientRect().bottom - this.getBoundingClientRect().bottom;
       const current = getComputedStyle(card);
       const from = { opacity: current.opacity, transform: current.transform };
       cleanup();
       this.cleanups.delete(row);
       for (const animation of row.getAnimations({ subtree: true })) animation.cancel();
-      row.style.cssText = `position:absolute;top:${top}px;left:0;right:0;pointer-events:none`;
+      row.style.cssText = `position:absolute;bottom:${-top}px;left:0;right:0;pointer-events:none`;
       row.inert = true;
       this.glide(positions);
       if (this.motionPreference.matches) row.remove();

@@ -4,7 +4,7 @@ import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { activity, notifications, notify } from "../lib/notifications";
 import { ProgressBar } from "./NotificationCenter";
 
-type Update = { native: boolean; version: string; package: string; previous_failure: boolean; pending: boolean; size: number; changelog: string };
+type Update = { automatic?: boolean; signed?: boolean; manual_only?: boolean; native: boolean; version: string; package: string; previous_failure: boolean; pending: boolean; size: number; changelog: string };
 const stages = {
   preparing: "Confirming release", connecting: "Connecting to GitHub", downloading: "Downloading update",
   verifying: "Verifying SHA-256 checksum", dependencies: "Checking system dependencies",
@@ -13,6 +13,7 @@ const stages = {
 };
 type Progress = { stage: keyof typeof stages; downloaded: number; total: number; speed: number };
 const results = {
+  ready: "Verified and ready. Restart now or install when Twilight closes.",
   restarting: "Restarting Twilight to finish the update…",
   appimage: "AppImage updated. Close and reopen Twilight to use the new version.",
   installed: "Update installed. Reopen Twilight to use the new version.",
@@ -33,25 +34,18 @@ const secondary = "rounded-xl bg-elevated px-4 py-2 hover:bg-fg/10 disabled:opac
 
 // The launcher state loads in parallel. A slow release request may finish after startup.
 export function LauncherStartup({ children }: { children: (starting: boolean) => React.ReactNode }) {
-  const [elapsed, setElapsed] = useState(false);
-  const [checked, setChecked] = useState(false);
-  // The browser preview has no desktop backend, so the startup screen is only
-  // reachable through `?preview=startup`. Add `&hold=1` to keep it on screen.
-  const desktop = isTauriDesktop();
   const query = new URLSearchParams(window.location.search);
-  const preview = !desktop && query.get("preview") === "startup";
-  const hold = preview && query.get("hold") === "1";
-  const starting = (desktop || preview) && !(elapsed && checked);
+  const preview = !isTauriDesktop() && query.get("preview") === "startup";
+  const [starting, setStarting] = useState(preview);
   useEffect(() => {
-    if (!desktop && (!preview || hold)) return;
-    const minimum = window.setTimeout(() => setElapsed(true), 1200);
-    const limit = window.setTimeout(() => setChecked(true), 2500);
-    return () => { clearTimeout(minimum); clearTimeout(limit); };
-  }, [desktop, preview, hold]);
-  return <>{children(starting)}<UpdatePrompt starting={starting} onChecked={() => setChecked(true)} /></>;
+    if (!preview || query.get("hold") === "1") return;
+    const timer = setTimeout(() => setStarting(false), 1200);
+    return () => clearTimeout(timer);
+  }, [preview]);
+  return <>{children(starting)}<UpdatePrompt /></>;
 }
 
-function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: () => void }) {
+function UpdatePrompt() {
   const [visible, show] = useState(false);
   const [update, setUpdate] = useState<Update | null>(null);
   const [restore, setRestore] = useState(false);
@@ -66,13 +60,15 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
   const [stalled, setStalled] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const request = useRef("");
+  const ready = useRef(false);
+  const offered = useRef("");
   const revision = useRef(0);
   const last = useRef(0);
   const timer = useRef<number>();
   const dialog = useRef<HTMLDialogElement>(null);
 
   async function check(forRestore = false, foreground = true, retryVersion?: string) {
-    if (request.current) { show(true); return; }
+    if (request.current || ready.current) { if (foreground) show(true); return; }
     const id = ++revision.current;
     clearTimeout(timer.current);
     show(foreground);
@@ -108,10 +104,27 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
       }
       if (!result) { setMessage("No newer compatible release is available."); return; }
       setUpdate(result);
+      if (!foreground && offered.current === result.version && !result.automatic) return;
+      offered.current = result.version;
+      if (result.manual_only) {
+        setManual(true);
+        setMessage("A signed automatic update is unavailable. Download the Windows setup file from GitHub.");
+        if (foreground) show(true);
+        else notify("Twilight " + result.version + " is available.", details, {id: "updater"});
+        return;
+      }
+      if (!foreground && result.automatic && !result.previous_failure) {
+        void apply(result);
+        return;
+      }
+      if (!foreground && result.signed && !result.previous_failure) {
+        notify("Update available. Automatic download paused on this connection.", details, {id: "updater"});
+        return;
+      }
       if (retryVersion && retryVersion === result.version) { void apply(result); return; }
       if (result.previous_failure) {
         setManual(result.native);
-        setError("The last update didn’t finish. Retry or download the updater from GitHub.");
+        setError("The last update didn’t finish. Retry or open the release on GitHub.");
       }
       show(true);
     } catch (cause) {
@@ -123,12 +136,17 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
   }
 
   useEffect(() => {
+    if (!isTauriDesktop() || visible || checking || progress || done || (error && update) || message.startsWith("Download cancelled")) return;
+    const interval = setInterval(() => {
+      if (!document.hidden && !document.documentElement.hasAttribute("data-game-mode")) void check(false, false);
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [visible, checking, progress, done, error, message, update]);
+
+  useEffect(() => {
     if (!isTauriDesktop()) return;
     let active = true;
-    timer.current = window.setTimeout(async () => {
-      await check(false, false);
-      if (active) onChecked();
-    }, 0);
+    timer.current = window.setTimeout(() => void check(false, false), 0);
     void invoke<boolean>("can_restore_appimage").then(value => {
       if (active && !request.current) setCanRestore(value);
     }).catch(() => {});
@@ -150,7 +168,7 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
   }, [canRestore]);
   useEffect(() => {
     if (visible && dialog.current && !dialog.current.open) dialog.current.showModal();
-  }, [visible, starting]);
+  }, [visible]);
 
   const transferring = progress?.stage === "downloading" || progress?.stage === "connecting";
   useEffect(() => {
@@ -204,22 +222,44 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
         notify("Launcher download cancelled.", { label: "Retry", run: () => check(false, true, release?.version) }, { id: "updater", quiet: !!dialog.current?.open });
         return;
       }
+      if (result === "ready") {
+        ready.current = true;
+        setDone(results.ready);
+        notify("Twilight " + release?.version + " is ready.", {label: "Restart to update", run: restart},
+          {id: "updater", tone: "success", quiet: !!dialog.current?.open});
+        return;
+      }
       setDone(results[result]);
       notify(results[result], undefined, { id: "updater", quiet: !!dialog.current?.open });
       setCanRestore(await invoke<boolean>("can_restore_appimage").catch(() => false));
     } catch (cause) {
       if (release?.native && !String(cause).startsWith("Close Minecraft") && !String(cause).startsWith("Uninstall")) {
         setManual(true);
-        show(true);
+        if (!release.signed) show(true);
       }
       const summary = release ? "Update failed · " + stages[stage] : "Could not restore the previous version.";
       setError(summary + "\n" + String(cause));
       notify(summary, { label: "Retry", run: () => check(!release, true, release?.version) },
-        { id: "updater", persistent: true, quiet: !!dialog.current?.open });
+        { id: "updater", tone: "error", persistent: true, quiet: !!dialog.current?.open });
     } finally {
       request.current = "";
       setProgress(undefined);
     }
+  }
+  async function restart() {
+    if (!ready.current || request.current) return;
+    request.current = "restart";
+    setChecking(true);
+    try { await invoke("restart_to_update"); }
+    catch (cause) {
+      setError(String(cause));
+      show(true);
+      if (!String(cause).startsWith("Close Minecraft")) {
+        ready.current = false;
+        setDone("");
+        setManual(true);
+      }
+    } finally { setChecking(false); request.current = ""; }
   }
   async function cancel() {
     setCancelling(true);
@@ -229,9 +269,9 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
   function hide() {
     show(false);
   }
-  if (!visible || starting) return null;
+  if (!visible) return null;
   return <dialog ref={dialog} aria-labelledby="update-title" onCancel={e => { e.preventDefault(); hide(); }}
-    className="fixed inset-0 m-auto w-[min(92vw,31rem)] rounded-2xl border border-border bg-surface p-6 text-sm text-fg shadow-2xl backdrop:bg-black/70">
+    className="fixed inset-0 m-auto max-h-[90vh] overflow-auto w-[min(92vw,31rem)] rounded-2xl border border-border bg-surface p-6 text-sm text-fg shadow-2xl backdrop:bg-black/70">
     <h1 id="update-title" className="launcher-heading text-xl">{restore ? "Restore previous version" :
       manual ? "Updater unavailable" : update ? "Twilight Launcher " + update.version : "Launcher updates"}</h1>
     {update && <p className="mt-1 break-all text-xs text-muted">{update.package} · {size(update.size)}</p>}
@@ -249,8 +289,10 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
       {restore && canRestore && keychainAccounts && !checking && !progress && !done &&
         <p className="mt-3">The previous version cannot read Java-only Microsoft accounts from the system keychain. You’ll need to sign in again after restoring.</p>}
       {error && <p role="alert" className="mt-3 max-h-36 overflow-auto whitespace-pre-wrap break-words">{error}</p>}
-      {manual && <p className="mt-3 text-muted">Download TwilightUpdater.exe from GitHub. Close Twilight, then run the updater. For a custom installation or portable copy, place it beside the launcher first.</p>}
-      {update?.native && !manual && !error && !done && !progress && <p className="text-muted">Twilight will download the updater and restart automatically. Close Minecraft first.</p>}
+      {manual && (update?.manual_only || update?.signed) && <p className="mt-3 text-muted">Use the setup.exe from the latest release.</p>}
+      {manual && !update?.manual_only && !update?.signed && <p className="mt-3 text-muted">Download TwilightUpdater.exe from GitHub. Close Twilight, then run the updater. For a custom installation or portable copy, place it beside the launcher first.</p>}
+      {update?.signed && !manual && !done && !progress && <p className="text-muted">The installer will be verified before it runs when you exit.</p>}
+      {update?.native && !update.signed && !manual && !error && !done && !progress && <p className="text-muted">Twilight will download the updater and restart automatically. Close Minecraft first.</p>}
       {!progress && !done && update?.changelog && <details className="mt-3">
         <summary className="cursor-pointer">Changelog</summary>
         <div className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-muted">{update.changelog}</div>
@@ -259,8 +301,9 @@ function UpdatePrompt({ starting, onChecked }: { starting: boolean; onChecked: (
     <div className="flex flex-wrap justify-end gap-2">
       {transferring && <button className={secondary} disabled={cancelling} onClick={cancel}>Cancel download</button>}
       <button className={secondary} onClick={hide}>{progress ? "Run in background" : manual ? "Later" : update && !done ? "Skip" : "Close"}</button>
-      {manual && <button className={secondary} onClick={() => void invoke("download_windows_updater").catch(cause => setError(String(cause)))}>Download Updater</button>}
-      {!checking && !progress && !done && (error || update || (restore && canRestore)) &&
+      {manual && <button className={secondary} onClick={() => void invoke("download_windows_updater").catch(cause => setError(String(cause)))}>{update?.signed || update?.manual_only ? "Open GitHub" : "Download Updater"}</button>}
+      {ready.current && <button className="rounded-xl bg-accent px-4 py-2 text-accent-fg" disabled={checking} onClick={restart}>Restart to update</button>}
+      {!update?.manual_only && !checking && !progress && !done && (error || update || (restore && canRestore)) &&
         <button className="rounded-xl bg-accent px-4 py-2 font-medium text-accent-fg"
           onClick={() => error ? void check(restore, true, update?.version) : void apply(update)}>
           {error ? "Retry" : restore ? "Restore" : "Download update"}</button>}

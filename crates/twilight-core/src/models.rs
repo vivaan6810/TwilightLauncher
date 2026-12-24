@@ -19,8 +19,7 @@ impl Default for WindowLaunchAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MonotoneTheme {
-    /// `light` is accepted so state files written before 1.3.3 still load.
-    #[serde(alias = "light")]
+    Light,
     Dark,
     Oled,
     Seasonal,
@@ -65,6 +64,10 @@ pub struct LauncherSettings {
     pub background_image: Option<String>,
     pub custom_background_enabled: Option<bool>,
     pub background_blur: u8,
+    pub background_fit: String,
+    pub background_brightness: u8,
+    pub background_paused: bool,
+    pub background_economy: bool,
     /// Default memory allocation for newly created profiles (MB).
     pub default_memory_mb: u32,
     /// Concurrent HTTP download workers.
@@ -94,6 +97,10 @@ impl Default for LauncherSettings {
             background_image: None,
             custom_background_enabled: None,
             background_blur: 0,
+            background_fit: "cover".into(),
+            background_brightness: 45,
+            background_paused: false,
+            background_economy: false,
             default_memory_mb: 4096,
             concurrent_downloads: 24,
             global_jvm_args: vec![
