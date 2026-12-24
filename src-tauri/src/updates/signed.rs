@@ -66,6 +66,31 @@ pub(super) async fn stage(
     Ok("ready")
 }
 
+fn record_kept(root: &Path, path: &Path) {
+    let record = root.join("updates").join("signed-cleanup");
+    if let Some(dir) = record.parent() { let _ = std::fs::create_dir_all(dir); }
+    let line = format!("{}\n", path.display());
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(&record)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+}
+
+/// Remove installers a previous run had to keep for Windows setup.
+pub(crate) fn sweep_kept(root: &Path) {
+    let record = root.join("updates").join("signed-cleanup");
+    let Ok(text) = std::fs::read_to_string(&record) else { return };
+    let mut remaining = String::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        // Setup still holds its own file; that entry survives to the next start.
+        let path = Path::new(line);
+        if path.exists() && std::fs::remove_file(path).is_err() {
+            remaining.push_str(line);
+            remaining.push('\n');
+        }
+    }
+    let _ = if remaining.is_empty() { std::fs::remove_file(&record) }
+        else { std::fs::write(&record, remaining) };
+}
+
 fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
     let ctx = app.state::<AppContext>();
     let pending = app.state::<Pending>();
@@ -99,8 +124,13 @@ fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
     command.args(["/S", "/UPDATE"]);
     if restart { command.arg("/R"); }
     command.spawn().map_err(err)?;
-    // Windows must be able to read the installer after the launcher exits.
-    if let Some(installer) = slot.take() { let _ = installer.path.keep(); }
+    // Windows must be able to read the installer after the launcher exits. Setup owns
+    // it from here, so record it and let the next launch clean it up.
+    if let Some(installer) = slot.take() {
+        let kept = installer.path.to_path_buf();
+        let _ = installer.path.keep();
+        record_kept(&ctx.paths.root, &kept);
+    }
     Ok(())
 }
 

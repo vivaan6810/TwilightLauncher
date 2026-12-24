@@ -949,6 +949,8 @@ pub fn run() {
         eprintln!("TwilightLauncher is already using this data directory.");
         return;
     };
+    // Installers that Windows setup needed are deleted once setup has let go of them.
+    updates::signed::sweep_kept(&paths.root);
     if let Err(error) = twilight_core::modrinth::cleanup_interrupted_imports(&paths) {
         eprintln!("Could not clean up interrupted modpack installs: {error}");
     }

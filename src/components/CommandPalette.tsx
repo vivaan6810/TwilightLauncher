@@ -88,7 +88,7 @@ export const CommandPalette: React.FC<Props> = ({
   onSetTheme,
 }) => {
   const [query, setQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   // Closing a dialog must put the keyboard back where it was. Without this, a
   // keyboard user who opened the palette from a row lands on <body> and has to tab
@@ -99,7 +99,7 @@ export const CommandPalette: React.FC<Props> = ({
     if (!open) return;
     returnFocusTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
-    setSelectedIndex(0);
+    setSelectedId(null);
     // The list scrolls; the page behind it must not.
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -250,6 +250,14 @@ export const CommandPalette: React.FC<Props> = ({
     onSetTheme,
   ]);
 
+  // The highlight follows the command itself: worlds finish loading after the palette
+  // opened and are inserted before the account commands, which used to shift whatever
+  // was already selected onto a different command.
+  const selectedIndex = useMemo(() => {
+    const index = selectedId ? commands.findIndex(command => command.id === selectedId) : -1;
+    return index >= 0 ? index : 0;
+  }, [commands, selectedId]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -269,10 +277,10 @@ export const CommandPalette: React.FC<Props> = ({
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIndex(count ? (current + 1) % count : 0);
+        setSelectedId(count ? commands[(current + 1) % count]?.id ?? null : null);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setSelectedIndex(count ? (current - 1 + count) % count : 0);
+        setSelectedId(count ? commands[(current - 1 + count) % count]?.id ?? null : null);
       } else if (e.key === "Enter") {
         const command = commands[current];
         if (!command) return;
@@ -321,7 +329,7 @@ export const CommandPalette: React.FC<Props> = ({
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
-                  setSelectedIndex(0);
+                  setSelectedId(null);
                 }}
                 placeholder="Search..."
                 role="combobox"
@@ -363,7 +371,7 @@ export const CommandPalette: React.FC<Props> = ({
                       tabIndex={-1}
                       ref={active ? activeButton : null}
                       type="button"
-                      onMouseMove={() => setSelectedIndex(idx)}
+                      onMouseMove={() => setSelectedId(cmd.id)}
                       onClick={() => {
                         runCommand(cmd);
                         onClose();

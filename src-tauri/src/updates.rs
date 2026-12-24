@@ -515,7 +515,7 @@ async fn native_update(ctx: &AppContext, found: &Found, progress: &tauri::ipc::C
 #[tauri::command]
 pub async fn install_update(
     app: tauri::AppHandle, ctx: State<'_, AppContext>, control: State<'_, DownloadControl>, version: String,
-    request_id: String, progress: tauri::ipc::Channel<Progress>,
+    request_id: String, progress: tauri::ipc::Channel<Progress>, automatic: Option<bool>,
 ) -> Result<&'static str, String> {
     let _guard = ctx
         .updating
@@ -528,6 +528,12 @@ pub async fn install_update(
     let kind = found.package;
     if kind == Package::Nsis {
         use tauri::Manager;
+        // `check_update` decided on an unrestricted connection. A metered connection
+        // that appeared since then must not start the download by itself; the player
+        // can still start it from the prompt.
+        if automatic == Some(true) && !signed::unmetered() {
+            return Ok("metered");
+        }
         let _lifecycle = ctx.activity_guard()?;
         let pending = app.state::<signed::Pending>();
         let (cancel, cancelled) = oneshot::channel();
