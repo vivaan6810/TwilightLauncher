@@ -130,6 +130,7 @@ jobs:
 
       - name: Build Tauri native bundles
         env:
+          TWILIGHT_UPDATE_PUBLIC_KEY: ${{ vars.TWILIGHT_UPDATE_PUBLIC_KEY }}
           TWILIGHT_XBOX_TITLE_ID: ${{ vars.TWILIGHT_XBOX_TITLE_ID }}
           TWILIGHT_MICROSOFT_CLIENT_ID: ${{ vars.TWILIGHT_MICROSOFT_CLIENT_ID }}
           NO_STRIP: "true"
@@ -162,7 +163,7 @@ jobs:
       - name: Test Linux updater, world map sessions and folder opener
         if: matrix.platform == 'ubuntu-22.04'
         run: |
-          cargo test --locked -p twilight-launcher -- updates::tests worldmap::tests folder_opener_reports_failure failure_logs::
+          cargo test --locked -p twilight-launcher -- updates:: worldmap::tests folder_opener_reports_failure failure_logs::
 
       - name: Stage Linux AppImage, DEB & RPM bundles
         if: matrix.platform == 'ubuntu-22.04'
@@ -226,6 +227,12 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Sign Windows installers for automatic updates
+        env:
+          TWILIGHT_UPDATE_PUBLIC_KEY: ${{ vars.TWILIGHT_UPDATE_PUBLIC_KEY }}
+          TWILIGHT_UPDATE_PRIVATE_KEY: ${{ secrets.TWILIGHT_UPDATE_PRIVATE_KEY }}
+        run: bash .github/sign-windows.sh
 
       - name: Publish a new version
         env:

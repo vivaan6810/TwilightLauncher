@@ -2,6 +2,15 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.5
+
+- Stage verified NSIS installers in the background on unmetered Windows connections. Check Ed25519 signatures over the release version, filename and SHA-256 digest. Fall back to GitHub when signing is unavailable. Preserve portable, MSI and Linux update paths.
+- Remove the startup network gate. Add loading placeholders, immediate button feedback, bottom-right notifications and modpack download estimates.
+- Validate offline names and duplicates in the UI, preview storage lock and native account transaction. Keep existing accounts intact.
+- Pin the profile dialog actions, reorganize profile settings and separate modpack discovery from regular browsing.
+- Restore Light, add ink transitions and expand Ctrl+K with grouped results, typo matching, worlds and recent commands.
+- Keep custom media in local webview storage, with preview, layout, brightness, blur, playback and low-power options. Codec availability depends on the host.
+
 ## 1.8.4
 
 - Select a specific Modrinth modpack release before downloading. Verify the release belongs to the chosen project and install its exact archive.

@@ -10,7 +10,7 @@ import { RubberSegment } from "./RubberSegment";
 import { SquishSwitch } from "./SquishSwitch";
 import { ArrowLeft, Check, ChevronRight, Download, Palette, Plus, Trash2 } from "lucide-react";
 import { UninstallDialog } from "./UninstallDialog";
-import { isTauriDesktop, LauncherBridge, type LinuxGamingStatus } from "../lib/bridge";
+import { isTauriDesktop, LauncherBridge, offlineNameError, type LinuxGamingStatus } from "../lib/bridge";
 import {
   type Account,
   type JavaRuntimeInfo,
@@ -24,7 +24,7 @@ interface Props {
   accounts: Account[];
   onSaveSettings: (next: LauncherSettings) => Promise<void>;
   onSaveAccent: (color: string | null) => Promise<void>;
-  onSaveBackground: (image: string | null, blur: number) => Promise<void>;
+  onSaveBackground: (image: string | null, options: import("../lib/background").BackgroundOptions) => Promise<void>;
   onStateChange: (next: LauncherStateSnapshot) => void;
   onToast: (msg: string) => void;
 }
@@ -161,10 +161,11 @@ export const SettingsView: React.FC<Props> = ({
     };
   }, []);
 
+  const invalidOffline = offlineNameError(offlineName, accounts);
   const handleAddOffline = async () => {
     if (addingOffline) return;
     const clean = offlineName.trim();
-    if (!clean) return;
+    if (invalidOffline) return;
     setAddingOffline(true);
     try {
       const next = await LauncherBridge.createOfflineAccount(clean, null);
@@ -323,7 +324,7 @@ export const SettingsView: React.FC<Props> = ({
             <span className="text-xs font-medium">Offline Account</span>
             <div className="flex items-center gap-2">
               <input
-                aria-label="Offline account username"
+                aria-label="Offline account username" aria-invalid={!!offlineName && !!invalidOffline} aria-describedby="offline-hint"
                 value={offlineName}
                 disabled={addingOffline}
                 onChange={(e) => setOfflineName(e.target.value)}
@@ -335,13 +336,14 @@ export const SettingsView: React.FC<Props> = ({
               />
               <button
                 type="button"
-                disabled={addingOffline}
+                disabled={addingOffline || !!invalidOffline}
                 onClick={() => void handleAddOffline()}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-fg text-bg text-xs font-semibold disabled:opacity-50"
               >
-                <Plus className="w-3.5 h-3.5" /> Add
+                <Plus className="w-3.5 h-3.5" /> {addingOffline ? "Adding…" : "Add"}
               </button>
             </div>
+            <p id="offline-hint" aria-live="polite" className="w-full text-xs text-muted empty:hidden">{offlineName && invalidOffline}</p>
           </div>
 
           <details className="px-5 py-2 text-xs">

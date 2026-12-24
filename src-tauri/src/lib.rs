@@ -949,6 +949,8 @@ pub fn run() {
         eprintln!("TwilightLauncher is already using this data directory.");
         return;
     };
+    // Installers that Windows setup needed are deleted once setup has let go of them.
+    updates::signed::sweep_kept(&paths.root);
     if let Err(error) = twilight_core::modrinth::cleanup_interrupted_imports(&paths) {
         eprintln!("Could not clean up interrupted modpack installs: {error}");
     }
@@ -976,6 +978,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(worldmap::Maps::default())
+        .manage(updates::signed::Pending::default())
         .manage(updates::DownloadControl::default())
         .manage(PackDownloads::default())
         .manage(AppContext {
@@ -1034,6 +1037,7 @@ pub fn run() {
             take_launcher_notices,
             take_state_recovery,
             play_history,
+            updates::signed::restart_to_update,
             updates::check_update,
             updates::download_windows_updater,
             updates::install_update,
@@ -1096,6 +1100,9 @@ pub fn run() {
             stop_profile,
             launch_profile_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running TwilightLauncher");
+        .build(tauri::generate_context!())
+        .expect("error while building TwilightLauncher")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) { updates::signed::on_exit(app); }
+        });
 }

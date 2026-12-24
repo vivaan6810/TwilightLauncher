@@ -1,3 +1,4 @@
+import { Skeleton } from "./Skeleton";
 import { ProfileIcon } from "./ProfileIcon";
 import { RepoIcon, type RepoIconName } from "./RepoIcon";
 import React, { useEffect, useRef, useState } from "react";
@@ -93,11 +94,14 @@ export const ProfileWorkspace: React.FC<Props> = ({
   onToast,
 }) => {
   const [tab, setTab] = useState(initialTab);
+  const [saveState, setSaveState] = useState("");
+  const saving = useRef(0);
+  const [checkingRam, setCheckingRam] = useState(isTauriDesktop);
   const [systemRam, setSystemRam] = useState<number | null>(null);
   useEffect(() => {
     let active = true;
     if (isTauriDesktop()) void invoke<number | null>("system_memory_mb")
-      .then(total => { if (active) setSystemRam(total); }).catch(() => {});
+      .then(total => { if (active) setSystemRam(total); }).catch(() => {}).finally(() => { if (active) setCheckingRam(false); });
     return () => { active = false; };
   }, []);
   const [nameDraft, setNameDraft] = useState(profile.name);
@@ -269,10 +273,22 @@ export const ProfileWorkspace: React.FC<Props> = ({
     }
   };
 
-  const saveGeneral = (updated: Profile) => onSaveProfile(updated).catch(err => onToast(String(err)));
+  const saveSettings = async (updated: Profile) => {
+    const id = ++saving.current;
+    setSaveState("Saving…");
+    try {
+      await onSaveProfile(updated);
+      if (saving.current === id) setSaveState("Saved");
+    } catch (error) {
+      if (saving.current === id) setSaveState("Save failed");
+      throw error;
+    }
+  };
+  const saveGeneral = (updated: Profile) => saveSettings(updated).catch(err => onToast(String(err)));
 
   const commitRam = () => {
-    const value = allocatedRam;
+    if (ramDraft === null) return;
+    const value = Math.min(ramLimit, allocatedRam);
     setRamDraft(null);
     if (value !== profile.allocated_ram_mb) {
       void saveGeneral({ ...profile, allocated_ram_mb: value });
@@ -288,7 +304,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
     if (trimmed !== profile.name) {
       submittedNameRef.current = trimmed;
       setNameDraft(trimmed);
-      void onSaveProfile({ ...profile, name: trimmed }).catch((err) => {
+      void saveSettings({ ...profile, name: trimmed }).catch((err) => {
         submittedNameRef.current = null;
         onToast(String(err));
       });
@@ -410,18 +426,22 @@ export const ProfileWorkspace: React.FC<Props> = ({
         setTab("files");
       }} />}
       {tab === "settings" && (
-        <fieldset disabled={running} className="max-w-3xl rounded-2xl border-x border-b border-border bg-surface divide-y divide-border">
+        <fieldset disabled={running} className="min-w-0 w-full rounded-2xl border border-border bg-surface divide-y divide-border">
           <legend className="sr-only">Profile settings</legend>
-          <h2 className="px-4 py-3 font-semibold">Profile settings</h2>
-          <ProfileArtwork profile={profile} onSave={onSaveProfile} />
-          {!profile.horizon && (
-            <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-2 p-5">
+            <h2 className="launcher-heading text-xl">Profile settings</h2>
+            <span role="status" className="text-xs text-muted">{running ? "Stop the game to edit" : saveState}</span>
+          </div>
+          <ProfileArtwork profile={profile} onSave={saveSettings} />
+          {!profile.horizon && (checkingRam ? <Skeleton label="memory" rows={1} /> :
+            <div className="grid grid-cols-[1fr_auto] items-center gap-4 p-5">
               <div>
               <label htmlFor="profile-ram" className="text-xs font-medium">
-                Memory ({gb(allocatedRam)} GB)
+                Memory allocation · {gb(allocatedRam)} GB
               </label>
                 <p className="text-xs text-muted">{systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Safe max {gb(ramLimit)} GB · Suggested {gb(suggestedRam)} GB</p>
               </div>
+              {allocatedRam > ramLimit && <p role="alert" className="col-span-full text-xs text-muted">Above the recommended maximum. Reduce memory to avoid slowdowns.</p>}
               <input
                 id="profile-ram"
                 type="range"
@@ -433,9 +453,9 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 onPointerUp={() => commitRam()}
                 onKeyUp={() => commitRam()}
                 onBlur={() => commitRam()}
-                className="w-56 max-w-[55%] accent-current"
+                className="col-span-full row-start-2 w-full accent-accent"
               />
-              <button type="button" className="rounded-lg bg-elevated px-3 py-2 text-xs"
+              <button type="button" className="rounded-lg bg-elevated px-3 py-2 text-xs col-start-2 row-start-1"
                 onClick={() => {
                   setRamDraft(null);
                   void saveGeneral({ ...profile, allocated_ram_mb: suggestedRam });
@@ -445,11 +465,14 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </fieldset>
       )}
       {tab === "settings" && <>
-        <fieldset disabled={running} className="max-w-3xl rounded-2xl bg-surface border border-border divide-y divide-border">
-          <div className="px-4 py-3 flex items-center justify-between gap-3">
+        <fieldset disabled={running} className="min-w-0 w-full rounded-2xl bg-surface border border-border divide-y divide-border">
+          <h3 className="p-4 text-xs font-mono uppercase tracking-wider text-muted">Name and game version</h3>
+          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium">Name</span>
+            {!nameDraft.trim() && <span role="alert" className="text-xs text-muted">Enter a profile name.</span>}
             <input
               aria-label="Profile name"
+              aria-invalid={!nameDraft.trim()}
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
               onBlur={commitNameDraft}

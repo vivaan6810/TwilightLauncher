@@ -1,7 +1,7 @@
 import { TwilightSignIn } from "./TwilightSignIn";
 import { Weather } from "./Weather";
 import { useState } from "react";
-import { LauncherBridge } from "../lib/bridge";
+import { LauncherBridge, offlineNameError } from "../lib/bridge";
 import type { LauncherStateSnapshot } from "../types/launcher";
 import { TitleBar } from "./TitleBar";
 
@@ -12,6 +12,7 @@ export function AccountWelcome({ settings, onAccount, onSkip }: {
 }) {
   const [method, setMethod] = useState<"offline" | null>(null);
   const [input, setInput] = useState("");
+  const invalid = offlineNameError(input);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -31,7 +32,7 @@ export function AccountWelcome({ settings, onAccount, onSkip }: {
           <form className="flex w-full max-w-sm flex-col items-center gap-3" onSubmit={async event => {
             event.preventDefault();
             const value = input.trim();
-            if (busy || !value) return;
+            if (busy || invalid) return;
             setBusy(true);
             setError("");
             try {
@@ -45,14 +46,16 @@ export function AccountWelcome({ settings, onAccount, onSkip }: {
           }}>
             <input autoFocus required disabled={busy} type="text" aria-label="Username" placeholder="Username"
               className="w-full rounded-xl bg-elevated px-4 py-3 text-sm"
-              value={input} onChange={event => setInput(event.currentTarget.value)} />
+              aria-invalid={!!input && !!invalid} aria-describedby="name-hint"
+              value={input} onChange={event => { setInput(event.currentTarget.value); setError(""); }} />
+            <span id="name-hint" aria-live="polite" className="text-xs text-muted">{input && invalid}</span>
             <div className="flex gap-3">
               <button type="button" disabled={busy} className="rounded-xl px-4 py-2 text-xs text-muted" onClick={() => {
                 setMethod(null);
                 setInput("");
                 setError("");
               }}>Back</button>
-              <button disabled={busy || !input.trim()} className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg disabled:opacity-50">
+              <button disabled={busy || !!invalid} className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-fg disabled:opacity-50">
                 {busy ? "Saving…" : "Continue"}
               </button>
             </div>

@@ -1,3 +1,5 @@
+import { transferRate } from "../lib/transfer";
+import { Skeleton } from "./Skeleton";
 import { randomId } from "../lib/randomId";
 import { ProgressBar } from "./NotificationCenter";
 import { activity, beginActivity } from "../lib/notifications";
@@ -36,6 +38,7 @@ import {
 } from "../types/launcher";
 
 interface Props {
+  modpacksOnly?: boolean;
   scopedProfile: Profile | null;
   profiles: Profile[];
   onBack?: () => void;
@@ -124,14 +127,14 @@ function describePack({ stage, completed, total }: PackProgress) {
 }
 
 export const ModrinthBrowser: React.FC<Props> = ({
-  scopedProfile,
+  scopedProfile, modpacksOnly,
   profiles: allProfiles,
   onBack,
   onProfilesChanged,
   onToast,
 }) => {
   const profiles = allProfiles.filter(p => !p.horizon);
-  const [kind, setKind] = useState<ModrinthContentKind>("mod");
+  const [kind, setKind] = useState<ModrinthContentKind>(modpacksOnly ? "modpack" : "mod");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [totalHits, setTotalHits] = useState(0);
@@ -319,6 +322,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
       const generation = packDialog.current;
       const id = randomId();
       const controller = new AbortController();
+      const rate = transferRate();
       const text = "Installing " + pendingItem.title;
       const update = (detail: string, percent?: number, cancel?: () => void) => {
         if (packDialog.current === generation) setPackStatus({ detail, percent, cancel });
@@ -335,7 +339,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
           pendingItem.project_id, versionId, newModpackName.trim() || pendingItem.title,
           pendingItem.icon_url, controller.signal, event => {
             const { detail, percent } = describePack(event);
-            update(detail, percent, event.stage === "finishing" ? undefined : cancel);
+            update(detail + (event.stage === "archive" ? rate(event.completed, event.total) : ""), percent, event.stage === "finishing" ? undefined : cancel);
           }, retry => update("Cancellation failed. Try again.", undefined, () => {
             update("Cancelling…");
             retry();
@@ -449,13 +453,13 @@ export const ModrinthBrowser: React.FC<Props> = ({
             <ArrowLeft className="w-4 h-4" />
           </motion.button>
         )}
-        <h2 className="launcher-heading text-3xl">Modrinth</h2>
+        <h2 className="launcher-heading text-3xl">{modpacksOnly ? "Modrinth modpacks" : "Modrinth"}</h2>
       </div>
 
       {/* Category Tabs + Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex max-w-full flex-wrap gap-1 rounded-2xl bg-surface p-1">
-          {CONTENT_TABS.map((tab) => {
+          {CONTENT_TABS.filter(tab => !modpacksOnly || tab.id === "modpack").map((tab) => {
             const active = kind === tab.id;
             return (
               <button
@@ -510,9 +514,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
 
       {/* Results Grid (Original Colorful Icons Preserved) */}
       {loading ? (
-        <div className="py-16 flex items-center justify-center text-muted">
-          <Loader2 className="w-5 h-5 animate-spin" />
-        </div>
+        <Skeleton label="Modrinth results" rows={6} grid />
       ) : searchError ? (
         <p role="alert" className="rounded-2xl border border-border bg-surface p-4 text-sm">
           Modrinth search failed. {searchError}

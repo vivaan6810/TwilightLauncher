@@ -13,10 +13,11 @@ pub(crate) fn create_offline_account_cmd(
     external_yggdrasil_url: Option<String>,
 ) -> Result<LauncherStateSnapshot, CommandError> {
     let _lifecycle = ctx.activity_guard().map_err(|error| CommandError::new("uninstall_in_progress", error))?;
+    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+    twilight_core::auth::validate_offline_name(&username, &guard.accounts)
+        .map_err(|e| CommandError::new("invalid_offline_name", e.to_string()))?;
     let mut acct = twilight_core::auth::create_offline_account(&username);
     acct.external_yggdrasil_url = external_yggdrasil_url;
-
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     let mut next = guard.clone();
     for a in &mut next.accounts {
         a.active = false;

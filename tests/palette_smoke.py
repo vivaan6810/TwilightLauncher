@@ -80,6 +80,8 @@ with sync_playwright() as p:
     expect(search).to_be_focused()
 
     # Filtering resets the highlight to the first match.
+    search.fill("setings")
+    expect(page.get_by_role("option", name="Settings Preferences")).to_be_visible()
     search.fill("Saves")
     expect(page.get_by_role("option")).to_have_count(1)
     assert page.get_by_role("option").first.get_attribute("aria-selected") == "true"

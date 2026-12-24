@@ -186,7 +186,7 @@ function saveWebVfs(vfs: WebVfsMap) {
   localStorage.setItem(VFS_KEY, JSON.stringify(vfs));
 }
 
-const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled", "seasonal"];
+const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled", "seasonal", "light"];
 
 /** The preview VFS is stored as one map, so two windows saving at once would
  *  drop one another's work; the shared storage lock serialises the write. */
@@ -226,8 +226,6 @@ function getInitialWebState(initialize = false): LauncherStateSnapshot {
           ...(stored.settings ?? {}),
           linux_gaming: { ...DEFAULT_WEB_SETTINGS.linux_gaming, ...(stored.settings?.linux_gaming ?? {}) },
         };
-        // `light` was removed in 1.3.3; drop it so an old preview state cannot
-        // hand an unsupported theme to the pickers or to `data-theme`.
         if (!SUPPORTED_THEMES.includes(settings.theme)) settings.theme = "dark";
         return {
           settings,
@@ -331,6 +329,13 @@ function savePreviewProfile(profile: Profile, signal?: AbortSignal) {
     }
     return s.profiles;
   });
+}
+
+export function offlineNameError(input: string, accounts: LauncherStateSnapshot["accounts"] = []) {
+  const name = input.trim();
+  if (!/^[a-zA-Z0-9_]{3,16}$/.test(name)) return "Use 3–16 letters (A–Z), numbers or underscores.";
+  return accounts.some(a => a.account_type === "offline" && a.username.toLowerCase() === name.toLowerCase())
+    ? "This offline account already exists." : "";
 }
 
 export const LauncherBridge = {
@@ -609,6 +614,8 @@ export const LauncherBridge = {
     }
     return withStorageLock(STORAGE_KEY, () => {
       const s = getInitialWebState();
+      const error = offlineNameError(username, s.accounts);
+      if (error) throw new Error(error);
       s.accounts.forEach((a) => (a.active = false));
       s.accounts.push({
         id: `offline-${randomId()}`,
@@ -1415,7 +1422,7 @@ const FALLBACK_MODRINTH_CATALOG: ModrinthSearchHit[] = [
     icon_url: null,
     categories: ["fabric", "neoforge", "quilt"],
     versions: ["1.21.4", "1.21.1", "1.20.1"],
-    latest_version: "1.8.4",
+    latest_version: "1.8.5",
   },
   {
     project_id: "1KVo5zza",

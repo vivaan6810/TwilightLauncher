@@ -1,3 +1,4 @@
+import { Skeleton } from "./Skeleton";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop } from "../lib/bridge";
@@ -78,6 +79,7 @@ function donutPath(start: number, end: number) {
 }
 
 export function Statistics({ profiles }: { profiles: Profile[] }) {
+  const [pending, setPending] = useState(true);
   const [visits, setVisits] = useState<Visit[]>([]);
   const [error, setError] = useState("");
   const [time, setTime] = useState(Date.now);
@@ -91,6 +93,7 @@ export function Statistics({ profiles }: { profiles: Profile[] }) {
         const rows = isTauriDesktop() ? await invoke<Visit[]>("play_history") : [];
         if (mounted) { setVisits(rows); setTime(Date.now()); setError(""); }
       } catch (cause) { if (mounted) setError(String(cause)); }
+      if (mounted) setPending(false);
       if (mounted) timer = window.setTimeout(refresh, 30000);
     }
     void refresh();
@@ -126,6 +129,7 @@ export function Statistics({ profiles }: { profiles: Profile[] }) {
     return { id, seconds, start, end: pieOffset, color: colors.get(id)! };
   });
 
+  if (pending) return <Skeleton label="statistics" rows={4} />;
   return <section className="space-y-5">
     <h1 className="launcher-heading text-3xl">Statistics</h1>
     {error && <p role="alert" className="text-sm text-red-300">Could not load play history: {error}</p>}

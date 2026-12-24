@@ -1,3 +1,4 @@
+import { Skeleton } from "./Skeleton";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Globe, Play, Server } from "lucide-react";
@@ -16,6 +17,7 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
   openProfiles: () => void;
   openProfile: (profile: Profile) => void;
 }) {
+  const [pending, setPending] = useState(isTauriDesktop);
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [error, setError] = useState("");
   const shelves = loadShelves();
@@ -32,6 +34,7 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
         const items = await invoke<Destination[]>("recent_destinations", { visibleProfileIds: visible.map(profile => profile.id) });
         if (active) { setDestinations(items); setError(""); }
       } catch (cause) { if (active) setError(String(cause)); }
+      if (active) setPending(false);
       if (active && playing) timer = setTimeout(refresh, 15000);
     }
     void refresh();
@@ -47,7 +50,8 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
     <section aria-labelledby="jump-back" className="space-y-3">
       <h1 id="jump-back" className="launcher-heading text-3xl">Jump back in</h1>
       {error && <p role="alert" className="text-sm text-muted">{error}</p>}
-      {!places.length && !error && <p className="text-sm text-muted">Your recent worlds and servers will appear here.</p>}
+      {pending && <Skeleton label="recent worlds" grid rows={2} />}
+      {!pending && !places.length && !error && <p className="text-sm text-muted">Your recent worlds and servers will appear here.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {places.map(item => {
           const profile = byId.get(item.profile)!;

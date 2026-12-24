@@ -148,7 +148,7 @@
 
 .launcher-toasts {
   position: fixed;
-  top: 2.75rem;
+  bottom: 1rem;
   right: 1rem;
   width: min(21rem, calc(100vw - 2rem));
   display: grid;
@@ -156,7 +156,15 @@
   z-index: 110;
   pointer-events: none;
 }
+.launcher-toast strong { display: block; font-size: .7rem; margin-bottom: .2rem; color: var(--tw-muted); }
+.launcher-toast[data-tone=success] { border-inline-start-color: #63ab83; }
+.launcher-toast[data-tone=warning] { border-inline-start-color: #dfa14a; }
+.launcher-toast[data-tone=error] { border-inline-start-color: #dc6868; }
 .launcher-toast {
+  border: 1px solid var(--tw-border);
+  border-inline-start: 3px solid var(--tw-accent);
+  max-height: 32vh;
+  overflow: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -632,4 +640,32 @@
 @keyframes map-reveal {
   from { opacity: 0; transform: scale(.96); }
   to { opacity: 1; transform: scale(1); }
+}
+
+/* Native press feedback, independent of React renders and network latency. */
+button:enabled:active:not([aria-disabled=true]) {
+  filter: brightness(.86);
+}
+@media (prefers-reduced-motion:no-preference) {
+  button:enabled:active:not([aria-disabled=true]) { scale: .975; transition-duration: 60ms; }
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --tw-bg-rgb: 244 243 238;
+  --tw-surface-rgb: 255 254 250;
+  --tw-elevated-rgb: 233 234 226;
+  --tw-border-rgb: 210 213 202;
+  --tw-fg-rgb: 31 37 31;
+  --tw-muted-rgb: 88 97 86;
+  --tw-spotlight: rgb(64 85 59 / .06);
+}
+::view-transition-old(root), ::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* The reveal paints above the live DOM; it must not swallow the click that follows it. */
+::view-transition {
+  pointer-events: none;
 }
