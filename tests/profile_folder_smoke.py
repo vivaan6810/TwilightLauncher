@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 from playwright.sync_api import expect, sync_playwright
+from fixtures.select import choose
 
 fixture = """
 import {StartScreen} from './src/components/StartScreen';
@@ -56,7 +57,7 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Reconnect Minecraft 26.3").click()
     reconnect = page.get_by_role("button", name="Reconnect", exact=True)
     expect(reconnect).to_be_disabled()
-    page.get_by_label("Minecraft version").select_option("26.3")
+    choose(page, "Minecraft version", "26.3")
     expect(reconnect).to_be_disabled()
     page.get_by_text("Fabric", exact=True).click()
     reconnect.click()

@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 from playwright.sync_api import expect, sync_playwright
+from fixtures.select import choose
 
 fixture = """
 import {createRoot} from "react-dom/client";
@@ -68,9 +69,9 @@ with sync_playwright() as pw:
     page.evaluate("show(false)")
     expect(page.get_by_role("button", name="Installed Zoom").first).to_be_disabled()
     page.wait_for_function("document.querySelector('aside img')?.naturalWidth > 0")
-    page.get_by_label("Filter results by category").select_option("HUD")
+    choose(page, "Filter results by category", "HUD")
     expect(page.locator("aside h3")).to_have_text("FPS Counter")
-    page.get_by_label("Filter results by category").select_option("")
+    choose(page, "Filter results by category", "")
     page.evaluate("show(true)")
     expect(page.get_by_text("Zoom", exact=True)).to_be_visible()
     page.evaluate("show(false)")

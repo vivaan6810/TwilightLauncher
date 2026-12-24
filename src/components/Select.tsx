@@ -227,6 +227,7 @@ export function Select({
                 id={`${listId}-${at}`}
                 role="option"
                 data-at={at}
+                data-value={item.value}
                 data-active={at === active ? "true" : undefined}
                 aria-selected={item.value === value}
                 aria-disabled={item.disabled || undefined}
