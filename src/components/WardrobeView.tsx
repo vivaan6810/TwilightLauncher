@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { invokeCommand, isTauriDesktop, LauncherBridge, LauncherError, RECONNECT_CODES } from "../lib/bridge";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import {
@@ -11,6 +11,7 @@ import {
 } from "../types/launcher";
 import { RubberSegment } from "./RubberSegment";
 import { SkinHead } from "./SkinHead";
+import { SkinEditor } from "./SkinEditor";
 import { SkinViewer3D } from "./SkinViewer3D";
 
 interface Props {
@@ -57,6 +58,14 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const wardrobeReqSeqRef = useRef(0);
 
   const [wave, setWave] = useState<{ accountId: string; request: number } | null>(null);
+  // What the editor is working on: a new texture, or an existing wardrobe item
+  // whose name and hash drive the "replace or keep" prompt on save.
+  const [editor, setEditor] = useState<{
+    kind: WardrobeAssetKind;
+    initial: string | null;
+    name?: string;
+    sha256?: string;
+  } | null>(null);
 
   const activeAccount =
     state.accounts.find((a) => a.active) ?? state.accounts[0];
@@ -233,6 +242,36 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     e.target.value = "";
   };
 
+  const handleEditorSave = async (png: string, replace: boolean) => {
+    if (!activeAccount || !editor) return;
+    const reqId = ++wardrobeReqSeqRef.current;
+    const kind = editor.kind;
+    const name = editor.name ?? (kind === "skin" ? "skin" : "cape");
+    try {
+      let next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
+        activeAccount.id,
+        name,
+        png,
+        kind,
+        skinVariant
+      ));
+      // Wardrobe entries are addressed by their content hash, so an unchanged
+      // texture lands on the same entry — deleting "the old one" would delete
+      // what was just saved. Only drop a hash that actually differs.
+      const equipped = next.accounts.find(account => account.id === activeAccount.id);
+      const saved = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
+      if (replace && editor.sha256 && saved !== editor.sha256) {
+        next = await remote(activeAccount.id, LauncherBridge.removeWardrobeItem(editor.sha256, kind));
+      }
+      applyIfCurrent(reqId, next, kind === "skin");
+      setEditor(null);
+      onToast(replace ? `Replaced ${name}` : `Saved a new ${kind}`);
+    } catch (err) {
+      await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
+      throw err;
+    }
+  };
+
   const handleEquipDefaultSteve = async () => {
     if (!activeAccount) return;
     const reqId = ++wardrobeReqSeqRef.current;
@@ -402,6 +441,13 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    onClick={() => setEditor({ kind: "skin", initial: steveDataUrl })}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Create skin
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => skinInputRef.current?.click()}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fg text-bg text-[11px] font-semibold"
                   >
@@ -461,6 +507,17 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
+                        <button
+                          type="button"
+                          aria-label={`Edit ${skin.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditor({ kind: "skin", initial: skin.preview_data_url, name: skin.name, sha256: skin.sha256 });
+                          }}
+                          className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
 
                         {selected && <Check aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-accent" />}
                         <SkinHead skinUrl={skin.preview_data_url} plate />
@@ -497,13 +554,22 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                 <span className="text-xs font-semibold tracking-tight">Capes</span>
 
                 {!isMicrosoft && (
-                  <button
-                    type="button"
-                    onClick={() => capeInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fg text-bg text-[11px] font-semibold"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditor({ kind: "cape", initial: null })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> Create cape
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => capeInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fg text-bg text-[11px] font-semibold"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -629,6 +695,17 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
+                          <button
+                            type="button"
+                            aria-label={`Edit ${cape.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditor({ kind: "cape", initial: cape.preview_data_url, name: cape.name, sha256: cape.sha256 });
+                            }}
+                            className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
 
                           <CapeThumbnail src={cape.preview_data_url} alt={cape.name} />
                           <span className="text-[11px] font-medium truncate w-full text-center">
@@ -707,6 +784,16 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           allowSteveFallback={!isMicrosoft}
         />}
       </div>
+
+      {editor && (
+        <SkinEditor
+          kind={editor.kind === "cape" ? "cape" : "skin"}
+          initial={editor.initial}
+          sourceName={editor.name}
+          onSave={handleEditorSave}
+          onClose={() => setEditor(null)}
+        />
+      )}
     </div>
   );
 };
