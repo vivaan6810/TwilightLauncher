@@ -10,6 +10,8 @@
   padding: 3px;
   border-radius: 12px;
   background: var(--tw-surface);
+  /* Without an edge the track disappears into a light page. */
+  box-shadow: inset 0 0 0 1px var(--tw-border);
   touch-action: pan-y;
   user-select: none;
   max-width: 100%;

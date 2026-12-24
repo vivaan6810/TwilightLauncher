@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Select } from "./Select";
 
 export type Hit = {
   id: string; title: string; summary: string; author: string; about?: string[];
@@ -43,13 +44,10 @@ export function HorizonMods({ hits, actions, apply }: {
   return <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,31%)]">
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Sort results" className={control} value={sort} onChange={e => setSort(e.target.value)}>
-          <option value="match">Best match</option><option value="downloads">Downloads</option><option value="name">Name</option>
-        </select>
-        {!!categories.length && <select className={control} value={filter} aria-label="Filter results by category" onChange={e => setCategory(e.target.value)}>
-          <option value="">All categories</option>
-          {categories.map(c => <option key={c}>{c}</option>)}
-        </select>}
+        <Select label="Sort results" className={control} value={sort} onChange={setSort}
+          items={[{ value: "match", label: "Best match" }, { value: "downloads", label: "Downloads" }, { value: "name", label: "Name" }]} />
+        {!!categories.length && <Select className={control} label="Filter results by category" value={filter} onChange={setCategory}
+          items={[{ value: "", label: "All categories" }, ...categories.map(c => ({ value: c, label: c }))]} />}
         <span className="text-xs text-muted">{rows.length} shown</span>
       </div>
       <ul className="max-h-[55vh] space-y-1 overflow-y-auto">

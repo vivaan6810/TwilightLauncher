@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LauncherSettings } from "../types/launcher";
 
 import { BackgroundMedia } from "./BackgroundMedia";
 import { mediaStore, prepareBackground, type BackgroundOptions } from "../lib/background";
+import { Select } from "./Select";
 
 export function BackgroundSettings({ settings, onSave, onModeChange }: {
   settings: LauncherSettings;
@@ -16,9 +17,26 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [options, set] = useState<BackgroundOptions>({});
+  const picker = useRef<HTMLInputElement>(null);
+  // Choosing "Custom" only stages the panel: the mode is saved when a background
+  // is applied, so the ink reveal lands on the applied result instead of on a
+  // button that has not picked anything yet.
+  const [draft, setDraft] = useState(false);
   const current = {...settings, ...options};
   const source = file ?? image;
-  useEffect(() => { setFile(undefined); set({}); setError(""); setReady(false); }, [image, mode]);
+  const custom = draft || mode === "custom";
+  useEffect(() => {
+    setFile(undefined); set({}); setError(""); setReady(false);
+    if (mode !== "custom") setDraft(false);
+  }, [image, mode]);
+
+  async function switchTo(next: LauncherSettings["theme"] | "custom") {
+    setBusy(true);
+    setError("");
+    try { await onModeChange(next); }
+    catch (err) { setError(String(err)); setDraft(false); }
+    finally { setBusy(false); }
+  }
 
   async function apply(remove = false) {
     setBusy(true);
@@ -41,42 +59,54 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
       <div className="space-y-4 rounded-2xl bg-surface p-5">
         <div role="group" aria-label="Background mode" className="flex flex-wrap gap-2">
           {(["light", "dark", "oled", "seasonal", "custom"] as const).map(value =>
-            <button key={value} type="button" disabled={busy} aria-pressed={mode === value}
+            <button key={value} type="button" disabled={busy}
+              aria-pressed={value === "custom" ? custom : !custom && mode === value}
               className="rounded-lg border border-border px-3 py-2 text-xs aria-pressed:border-accent aria-pressed:bg-elevated"
               onClick={async () => {
-                setBusy(true);
-                setError("");
-                try { await onModeChange(value); }
-                catch (err) { setError(String(err)); }
-                finally { setBusy(false); }
+                if (value === "custom") {
+                  setError("");
+                  // An existing background just needs re-enabling; a new one needs
+                  // the OS dialog, which only opens from this click.
+                  if (image) { setDraft(true); await switchTo("custom"); }
+                  else { setDraft(true); picker.current?.click(); }
+                  return;
+                }
+                await switchTo(value);
               }}>{value === "oled" ? "OLED" : value[0].toUpperCase() + value.slice(1)}</button>
           )}
         </div>
-        {mode === "seasonal" && <p className="text-xs text-muted">The landscape follows your local season and hemisphere.</p>}
-        {mode === "custom" && <>
+        {!custom && mode === "seasonal" && <p className="text-xs text-muted">The landscape follows your local season and hemisphere.</p>}
+        <input ref={picker} type="file" hidden disabled={busy} aria-label="Background image or video"
+          accept=".png,.jpg,.jpeg,.apng,.gif,.avif,.webp,.bmp,.heif,.heic,.tif,.tiff,.mp4,.m4v,.webm,.ogv,.mov,.avi,.mkv"
+          onChange={async event => {
+            const picked = event.target.files?.[0];
+            event.target.value = "";
+            if (!picked) return;
+            setDraft(true);
+            setBusy(true);
+            setError("");
+            try { const blob = await prepareBackground(picked); setReady(false); setFile(blob); }
+            catch (cause) { setError(String(cause)); }
+            finally { setBusy(false); }
+          }} />
+        {custom && <>
           <fieldset disabled={busy} className="min-w-0 space-y-4 text-xs">
-            <input type="file" aria-label="Background image or video" className="max-w-full file:rounded-lg file:bg-elevated file:p-2 file:text-fg"
-              accept=".png,.jpg,.jpeg,.apng,.gif,.avif,.webp,.bmp,.heif,.heic,.tif,.tiff,.mp4,.m4v,.webm,.ogv,.mov,.avi,.mkv"
-              onChange={async event => {
-                const picked = event.target.files?.[0];
-                event.target.value = "";
-                if (!picked) return;
-                setBusy(true);
-                setError("");
-                try { const blob = await prepareBackground(picked); setReady(false); setFile(blob); }
-                catch (cause) { setError(String(cause)); }
-                finally { setBusy(false); }
-              }} />
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="rounded-lg border border-border px-3 py-2 text-xs"
+                onClick={() => picker.current?.click()}>
+                {file || image ? "Replace image or video" : "Choose image or video"}
+              </button>
+              <span className="text-muted">{file ? "Ready to apply." : image ? "In use as the background." : "Nothing chosen yet."}</span>
+            </div>
             {source && <>
               <div className="h-44 overflow-hidden rounded-xl bg-bg">
                 <BackgroundMedia source={source} options={current} preview onReady={() => setReady(true)}
                   onError={() => { setReady(false); setError("This image or video codec could not be opened. Try PNG or WebM."); }} />
               </div>
               <div className="flex flex-wrap items-center gap-4">
-                <label>Layout <select className="rounded-lg bg-elevated p-2" value={current.background_fit ?? "cover"}
-                  onChange={e => set({...options, background_fit: e.target.value as BackgroundOptions["background_fit"]})}>
-                  <option value="cover">Fill</option><option value="contain">Fit</option><option value="fill">Stretch</option><option value="none">Original</option>
-                </select></label>
+                <div className="flex items-center gap-2">Layout <Select label="Layout" className="rounded-lg bg-elevated p-2" value={current.background_fit ?? "cover"}
+                  onChange={value => set({...options, background_fit: value as BackgroundOptions["background_fit"]})}
+                  items={[{ value: "cover", label: "Fill" }, { value: "contain", label: "Fit" }, { value: "fill", label: "Stretch" }, { value: "none", label: "Original" }]} /></div>
                 <label>Blur · {current.background_blur ?? 0}px <input type="range" max="32" disabled={current.background_economy}
                   value={current.background_blur ?? 0} onChange={e => set({...options, background_blur: e.target.valueAsNumber})} /></label>
                 <label>Brightness · {current.background_brightness ?? 45}% <input type="range" min="10" max="125"

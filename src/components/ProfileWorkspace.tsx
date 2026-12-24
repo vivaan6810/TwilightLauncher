@@ -1,4 +1,3 @@
-import { Skeleton } from "./Skeleton";
 import { ProfileIcon } from "./ProfileIcon";
 import { RepoIcon, type RepoIconName } from "./RepoIcon";
 import React, { useEffect, useRef, useState } from "react";
@@ -44,6 +43,7 @@ import { ProfileArtwork } from "./ProfileArtwork";
 import { ProfileWorlds } from "./WorldSaves";
 import { LiveLogs } from "./LiveLogs";
 import { ModrinthBrowser } from "./ModrinthBrowser";
+import { Select } from "./Select";
 
 interface Props {
   profile: Profile;
@@ -433,7 +433,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             <span role="status" className="text-xs text-muted">{running ? "Stop the game to edit" : saveState}</span>
           </div>
           <ProfileArtwork profile={profile} onSave={saveSettings} />
-          {!profile.horizon && (checkingRam ? <Skeleton label="memory" rows={1} /> :
+          {!profile.horizon && !checkingRam && (
             <div className="grid grid-cols-[1fr_auto] items-center gap-4 p-5">
               <div>
               <label htmlFor="profile-ram" className="text-xs font-medium">
@@ -496,20 +496,13 @@ export const ProfileWorkspace: React.FC<Props> = ({
                   onClick={() => setShowSnapshots(!showSnapshots)}>Snapshots</span>
               </span>
             </div>
-            <select
-              aria-label="Minecraft version"
+            <Select
+              label="Minecraft version"
               value={profile.mc_version}
-              onChange={(e) =>
-                void saveGeneral({ ...profile, mc_version: e.target.value })
-              }
+              onChange={(value) => void saveGeneral({ ...profile, mc_version: value })}
               className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono text-fg focus:outline-none"
-            >
-              {versionChoices.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.id}
-                </option>
-              ))}
-            </select>
+              items={versionChoices.map((v) => ({ value: v.id, label: v.id }))}
+            />
           </div>
 
           <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -524,26 +517,23 @@ export const ProfileWorkspace: React.FC<Props> = ({
             <>
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <span className="text-xs font-medium">Loader Version</span>
-                <select
-                  aria-label="Loader version"
+                <Select
+                  label="Loader version"
                   value={profile.loader_version}
-                  onChange={(e) =>
+                  onChange={(value) =>
                     void saveGeneral({
                       ...profile,
-                      loader_version: e.target.value,
+                      loader_version: value,
                       auto_update_loader:
-                        e.target.value === "latest" ? true : profile.auto_update_loader,
+                        value === "latest" ? true : profile.auto_update_loader,
                     })
                   }
                   className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono"
-                >
-                  <option value="latest">latest</option>
-                  {loaderOptions.map((opt) => (
-                    <option key={opt.version} value={opt.version}>
-                      {opt.version}
-                    </option>
-                  ))}
-                </select>
+                  items={[
+                    { value: "latest", label: "latest" },
+                    ...loaderOptions.map((opt) => ({ value: opt.version, label: opt.version })),
+                  ]}
+                />
               </div>
 
               <label className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">

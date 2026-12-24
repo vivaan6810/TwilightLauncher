@@ -19,20 +19,23 @@ async function normalizeSkinHeadTexture(src: string): Promise<string> {
   img.src = src;
   await img.decode();
 
-  const scale = Math.max(1, Math.round(img.naturalWidth / 64));
+  // The faces below read a 64px skin at 4x. Anything else — an HD 128px or 256px
+  // export, or a legacy 32px texture — has to keep that layout, or the face shows
+  // the pixels beside the head instead of the head.
+  const scale = Math.max(1, img.naturalWidth / 64);
+  const width = Math.max(1, Math.round(img.naturalWidth / scale));
+  const height = Math.max(1, Math.round(img.naturalHeight / scale));
   const canvas = document.createElement("canvas");
-  canvas.width = 64 * scale;
-  canvas.height = 64 * scale;
+  canvas.width = 64;
+  canvas.height = 64;
   const ctx = canvas.getContext("2d");
   if (!ctx) return src;
 
   ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0);
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.drawImage(img, 0, 0, width, height);
 
-  const srcW = Math.max(1, Math.min(canvas.width, img.naturalWidth));
-  const srcH = Math.max(1, Math.min(canvas.height, img.naturalHeight));
-  const skinPixels = ctx.getImageData(0, 0, srcW, srcH).data;
+  const skinPixels = ctx.getImageData(0, 0, 64, 64).data;
   let hasTransparency = false;
   for (let i = 3; i < skinPixels.length; i += 4) {
     if (skinPixels[i] < 255) {
@@ -41,7 +44,8 @@ async function normalizeSkinHeadTexture(src: string): Promise<string> {
     }
   }
   if (!hasTransparency) {
-    ctx.clearRect(32 * scale, 0, 32 * scale, 16 * scale);
+    // A 64x32 texture has no hat layer: clear the area it would occupy.
+    ctx.clearRect(32, 0, 32, 16);
   }
 
   const normalized = canvas.toDataURL("image/png");
@@ -53,7 +57,7 @@ async function normalizeSkinHeadTexture(src: string): Promise<string> {
   return normalized;
 }
 
-export function SkinHead({ skinUrl }: { skinUrl: string }) {
+export function SkinHead({ skinUrl, plate = false }: { skinUrl: string; plate?: boolean }) {
   const [resolvedUrl, setResolvedUrl] = useState<string>(
     () => normalizedSkinCache.get(skinUrl) ?? skinUrl
   );
@@ -87,7 +91,9 @@ export function SkinHead({ skinUrl }: { skinUrl: string }) {
   const safeCssUrl = resolvedUrl.replace(/["\\\r\n]/g, "");
 
   return (
-    <div aria-hidden="true" className="grid size-14 shrink-0 place-items-center [perspective:140px]">
+    <div aria-hidden="true" className={`grid size-14 shrink-0 place-items-center [perspective:140px] ${
+      plate ? "rounded-xl bg-elevated/70 ring-1 ring-border/60" : ""
+    }`}>
       <div
         data-skin-head
         className="relative size-8 [transform-style:preserve-3d] [transform:rotateX(var(--head-pitch,-12deg))_rotateY(var(--head-yaw,-20deg))] transition-transform duration-150 ease-out motion-reduce:transition-none motion-reduce:[transform:rotateX(-12deg)_rotateY(-20deg)]"
@@ -95,23 +101,17 @@ export function SkinHead({ skinUrl }: { skinUrl: string }) {
         {faces.map(({ name, x, y, rotation }) => (
           <div
             key={name}
-            className="absolute inset-0 [backface-visibility:hidden] [image-rendering:pixelated] bg-no-repeat"
+            className="absolute inset-0 [backface-visibility:hidden] [image-rendering:pixelated] bg-transparent bg-no-repeat"
             style={{
-              transform: `${rotation} translateZ(16px)`,
+              // Overlap the faces by 3%: they are separate 3D layers, and
+              // antialiased edges leave a hairline of the plate showing between
+              // them. Overlapping fills that seam with skin instead.
+              transform: `${rotation} translateZ(16px) scale(1.06)`,
               backgroundImage: `url("${safeCssUrl}")`,
               backgroundSize: "256px 256px",
               backgroundPosition: `${-x * 4}px ${-y * 4}px`,
             }}
-          >
-            <div
-              className="absolute inset-0 bg-no-repeat"
-              style={{
-                backgroundImage: `url("${safeCssUrl}")`,
-                backgroundSize: "256px 256px",
-                backgroundPosition: `${-(x + 32) * 4}px ${-y * 4}px`,
-              }}
-            />
-          </div>
+          />
         ))}
       </div>
     </div>

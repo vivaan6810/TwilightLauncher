@@ -1,4 +1,3 @@
-import { Skeleton } from "./Skeleton";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, ChevronLeft, ChevronRight, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -418,14 +417,14 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                     type="button"
                     onClick={() => void handleEquipDefaultSteve()}
                     aria-pressed={steveSelected}
-                    className={`p-2.5 relative rounded-2xl text-left transition-colors flex flex-col items-center gap-2 ${
+                    className={`p-2.5 relative rounded-2xl border text-left pressable flex flex-col items-center gap-2 ${
                       steveSelected
-                        ? "bg-accent/10"
-                        : "hover:bg-elevated"
+                        ? "border-accent/60 bg-accent/10"
+                        : "border-border/70 bg-surface shadow-sm hover:-translate-y-px hover:border-border hover:bg-elevated"
                     }`}
                   >
                     {steveSelected && <Check aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-accent" />}
-                    <SkinHead skinUrl={steveDataUrl} />
+                    <SkinHead skinUrl={steveDataUrl} plate />
                     <span className="text-[11px] font-medium truncate w-full text-center">
                       Steve
                     </span>
@@ -448,10 +447,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                             void handleEquipSkin(skin.sha256, skin.variant);
                           }
                         }}
-                        className={`group relative cursor-pointer p-2.5 rounded-2xl transition-colors flex flex-col items-center gap-2 ${
+                        className={`group relative cursor-pointer p-2.5 rounded-2xl border pressable flex flex-col items-center gap-2 ${
                           selected
-                            ? "bg-accent/10"
-                            : "hover:bg-elevated"
+                            ? "border-accent/60 bg-accent/10"
+                            : "border-border/70 bg-surface shadow-sm hover:-translate-y-px hover:border-border hover:bg-elevated"
                         }`}
                       >
                         <button
@@ -464,7 +463,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                         </button>
 
                         {selected && <Check aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-accent" />}
-                        <SkinHead skinUrl={skin.preview_data_url} />
+                        <SkinHead skinUrl={skin.preview_data_url} plate />
                         {rename?.sha256 === skin.sha256 ? <form className="flex w-full flex-wrap justify-center gap-1"
                           onClick={event => event.stopPropagation()} onSubmit={async event => {
                             event.preventDefault();
@@ -546,11 +545,11 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                         await refreshLatestStateAfterSyncError(reqId, err);
                       }
                     }}
-                    className={`p-2.5 rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 min-h-[158px] ${
+                    className={`p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 min-h-[158px] ${
                       (isMicrosoft || !activeAccount?.custom_cape_sha256) &&
                       !activeAccount?.official_cape_id
                         ? "border-fg bg-elevated"
-                        : "border-border bg-surface hover:border-fg/40"
+                        : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40"
                     }`}
                   >
                     <span className="text-[11px] font-medium">None</span>
@@ -577,10 +576,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                               await refreshLatestStateAfterSyncError(reqId, err);
                             }
                           }}
-                          className={`min-h-[158px] p-2.5 rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 ${
+                          className={`min-h-[158px] p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 ${
                             selected
                               ? "border-accent bg-elevated"
-                              : "border-border bg-surface hover:border-fg/40"
+                              : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40"
                           }`}
                         >
                           {cape.url ? <CapeThumbnail src={cape.url} alt={cape.alias} /> : (
@@ -591,7 +590,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           <span className="text-[11px] font-medium truncate w-full text-center">
                             {cape.alias}
                           </span>
-                          {selected && <span className="text-[10px] font-semibold text-green-500">Equipped</span>}
+                          {selected && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">Equipped</span>}
                         </button>
                       );
                     })}
@@ -614,10 +613,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                               void handleEquipCape(cape.sha256);
                             }
                           }}
-                          className={`group relative min-h-[158px] cursor-pointer p-2.5 rounded-xl border transition-colors flex flex-col items-center justify-center gap-2 ${
+                          className={`group relative min-h-[158px] cursor-pointer p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 ${
                             selected
                               ? "border-accent bg-elevated"
-                              : "border-border bg-surface hover:border-fg/40"
+                              : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40"
                           }`}
                         >
                           <button
@@ -635,7 +634,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           <span className="text-[11px] font-medium truncate w-full text-center">
                             {cape.name}
                           </span>
-                          {selected && <span className="text-[10px] font-semibold text-green-500">Equipped</span>}
+                          {selected && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">Equipped</span>}
                         </div>
                       );
                     })}
@@ -699,7 +698,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           />
         </div>
 
-        {isMicrosoft && !activeSkinUrl ? loadingAppearance ? <Skeleton label="Minecraft skin" /> : <div role="status" className="m-auto text-sm text-muted">Minecraft skin unavailable</div> : <SkinViewer3D
+        {isMicrosoft && !activeSkinUrl ? loadingAppearance ? <div role="status" className="m-auto text-sm text-muted">Loading skin…</div> : <div role="status" className="m-auto text-sm text-muted">Minecraft skin unavailable</div> : <SkinViewer3D
           skinUrl={activeSkinUrl}
           capeUrl={activeCapeUrl}
           waveRequest={wave && wave.accountId === activeAccount?.id ? wave.request : 0}

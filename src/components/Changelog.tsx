@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import history from "../release-history.json";
 import manifest from "../../package.json";
+import { Select } from "./Select";
 
 const releases = Object.entries(history);
 const sections = [
@@ -32,12 +33,12 @@ export function Changelog({ onClose }: { onClose: () => void }) {
     <div className="sticky top-0 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface p-5">
       <h1 id="changelog-title" className="launcher-heading text-2xl">Changelog</h1>
       <div className="flex items-center gap-2 text-sm">
-        <select aria-label="Release version" value={selected} onChange={event => setSelected(event.target.value)}
-          className="rounded-lg border border-border bg-elevated px-3 py-2">
-          {releases.map(([version]) => <option value={version} key={version}>
-            v{version}{version === manifest.version ? " · Current" : ""}
-          </option>)}
-        </select>
+        <Select label="Release version" value={selected} onChange={setSelected}
+          className="rounded-lg border border-border bg-elevated px-3 py-2"
+          items={releases.map(([version]) => ({
+            value: version,
+            label: `v${version}${version === manifest.version ? " · Current" : ""}`,
+          }))} />
         <button type="button" onClick={onClose} className="rounded-lg bg-elevated px-3 py-2">Close</button>
       </div>
     </div>

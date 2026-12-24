@@ -2,6 +2,7 @@ import { LauncherBridge } from "../lib/bridge";
 import { InstanceLibrary } from "./InstanceLibrary";
 import { ProfileIcon } from "./ProfileIcon";
 import { ProfileIconPicker } from "./ProfileIconPicker";
+import { Select } from "./Select";
 import { StopButton } from "./StopButton";
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -340,20 +341,17 @@ export const StartScreen: React.FC<Props> = ({
                           Failed to load versions
                         </div>
                       )}
-                      <select
-                        aria-label="Minecraft version"
+                      <Select
+                        label="Minecraft version"
                         value={newVersion}
                         disabled={releaseVersions.length === 0}
-                        onChange={(e) => setNewVersion(e.target.value)}
+                        onChange={(value) => setNewVersion(value)}
                         className="w-full px-3.5 py-2 rounded-xl bg-elevated border border-border text-xs font-mono text-fg focus:outline-none disabled:opacity-50"
-                      >
-                        {folder && <option value="" disabled>Choose original version</option>}
-                        {releaseVersions.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.id}
-                          </option>
-                        ))}
-                      </select>
+                        items={[
+                          ...(folder ? [{ value: "", label: "Choose original version", disabled: true }] : []),
+                          ...releaseVersions.map((v) => ({ value: v.id, label: v.id })),
+                        ]}
+                      />
                     </div>}
 
                     <div className="space-y-1">

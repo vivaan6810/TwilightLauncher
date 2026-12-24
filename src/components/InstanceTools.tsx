@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LauncherBridge } from "../lib/bridge";
 import type { Profile } from "../types/launcher";
+import { Select } from "./Select";
 
 type Release = { id: string; label: string; recommended: boolean };
 interface Props {
@@ -23,15 +24,14 @@ export function InstanceTools({ profile, profiles, running, save, changed, notif
   }
 
   return <fieldset disabled={running || !!busy} className="max-w-3xl space-y-4 rounded-2xl border border-border bg-surface p-4">
-    <label className="flex flex-wrap items-center gap-3 text-sm">Sync settings before launch
-      <select className={control} value={profile.settings_source ?? ""} onChange={e => {
-        const source = e.target.value || null;
+    <div className="flex flex-wrap items-center gap-3 text-sm"><span>Sync settings before launch</span>
+      <Select label="Sync settings before launch" className={control} value={profile.settings_source ?? ""} onChange={value => {
+        const source = value || null;
         void run("Saving…", () => save({ ...profile, settings_source: source }));
-      }}>
-        <option value="">Off</option>
-        {profiles.filter(p => p.id !== profile.id).map(p => <option key={p.id} value={p.id}>From {p.name}</option>)}
-      </select>
-    </label>
+      }}
+        items={[{ value: "", label: "Off" },
+          ...profiles.filter(p => p.id !== profile.id).map(p => ({ value: p.id, label: "From " + p.name }))]} />
+    </div>
     {profile.settings_source && <p className="text-xs text-muted">Copies keybinds, game options and resource-pack order from the selected instance. Close its game before launching this one.</p>}
     <LinkedPackControl profile={profile} running={running || !!busy} changed={changed} notify={notify} />
     {busy && <p role="status" className="text-xs">{busy}</p>}
@@ -58,10 +58,10 @@ export function LinkedPackControl({ profile, running, changed, notify }: Pick<Pr
           setVersion(versions.find(release => release.recommended)?.id ?? "");
           if (!versions.length) notify("No downloadable releases found.");
         })}>Browse modpack versions</button>
-        {!!releases.length && <><select aria-label="Modpack version" className={control} value={version} onChange={e => setVersion(e.target.value)}>
-          <option value="">Choose release</option>
-          {releases.map(v => <option key={v.id} disabled={v.id === profile.linked_version_id} value={v.id}>{v.label}{v.id === profile.linked_version_id ? " (installed)" : v.recommended ? " (available update)" : ""}</option>)}
-        </select><button className={control} disabled={!version} onClick={() => void run("Preparing instance and saving worlds…", async () => {
+        {!!releases.length && <><Select label="Modpack version" className={control} value={version} onChange={setVersion}
+          items={[{ value: "", label: "Choose release" },
+            ...releases.map(v => ({ value: v.id, disabled: v.id === profile.linked_version_id,
+              label: v.label + (v.id === profile.linked_version_id ? " (installed)" : v.recommended ? " (available update)" : "") }))]} /><button className={control} disabled={!version} onClick={() => void run("Preparing instance and saving worlds…", async () => {
           const next = await invoke<Profile>("switch_version", { profileId: profile.id, versionId: version });
           changed((await LauncherBridge.getState()).profiles, next);
           notify("Switched to " + next.name);

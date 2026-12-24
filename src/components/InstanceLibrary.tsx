@@ -6,6 +6,7 @@ import { RepoIcon } from "./RepoIcon";
 import { isTauriDesktop } from "../lib/bridge";
 import { withStorageLock } from "../lib/lock";
 import type { Profile } from "../types/launcher";
+import { Select } from "./Select";
 
 type Shelf = { favorite?: boolean; hidden?: boolean; group?: string };
 type Shelves = Record<string, Shelf>;
@@ -212,10 +213,9 @@ export function InstanceLibrary({ profiles, refresh, children }: {
   }
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      <select aria-label="Library view" value={filter} className={button} onChange={e => {setFilter(e.target.value); setSelection([]); setExporting(false);}}>
-        <option value="all">All profiles</option><option value="favorites">Favorites</option><option value="hidden">Hidden</option>
-        {groups.map(g => <option key={g} value={"group:"+g}>{g}</option>)}
-      </select>
+      <Select label="Library view" value={filter} className={button} onChange={value => { setFilter(value); setSelection([]); setExporting(false); }}
+        items={[{ value: "all", label: "All profiles" }, { value: "favorites", label: "Favorites" }, { value: "hidden", label: "Hidden" },
+          ...groups.map(g => ({ value: "group:" + g, label: g }))]} />
       <button className={button} aria-pressed={selecting} onClick={() => {setSelecting(!selecting); setSelection([]); setExporting(false);}}>{selecting ? "Done" : "Select profiles"}</button>
       {desktop && <><button className={`${button} inline-flex items-center gap-1.5`} disabled={busy} onClick={() => picker.current?.click()}><RepoIcon name="mrpack" className="size-3.5" />Import .mrpack</button>
         <input type="file" accept=".mrpack" hidden ref={picker} onChange={e => {
