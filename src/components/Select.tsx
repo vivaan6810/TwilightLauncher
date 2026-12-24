@@ -114,7 +114,9 @@ export function Select({
       const below = innerHeight - rect.bottom - MARGIN;
       const above = rect.top - MARGIN;
       const flip = natural > below && above > below;
-      node.style.maxHeight = Math.round(Math.max(MIN_HEIGHT, flip ? above : below)) + "px";
+      // Shrink below the designed cap when the side is short, never grow past it.
+      const room = Math.max(MIN_HEIGHT, flip ? above : below);
+      node.style.maxHeight = Math.round(Math.min(natural, room)) + "px";
       const height = node.offsetHeight;
       setSide(flip ? "top" : "bottom");
       node.style.left =

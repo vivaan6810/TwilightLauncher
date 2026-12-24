@@ -3,6 +3,7 @@ import type { LauncherSettings } from "../types/launcher";
 
 import { BackgroundMedia } from "./BackgroundMedia";
 import { mediaStore, prepareBackground, type BackgroundOptions } from "../lib/background";
+import { randomId } from "../lib/randomId";
 import { Select } from "./Select";
 
 export function BackgroundSettings({ settings, onSave, onModeChange }: {
@@ -43,7 +44,7 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
   async function apply(remove = false) {
     setBusy(true);
     setError("");
-    const key = file && !remove ? "media:" + crypto.randomUUID() : null;
+    const key = file && !remove ? "media:" + randomId() : null;
     try {
       if (key && file) await mediaStore(key, file);
       await onSave(remove ? null : key ?? image ?? null, remove ? {background_blur: 0} : options);

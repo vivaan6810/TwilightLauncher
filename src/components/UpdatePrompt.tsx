@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
+import { randomId } from "../lib/randomId";
 import { activity, notifications, notify } from "../lib/notifications";
 import { ProgressBar } from "./NotificationCenter";
 
@@ -192,7 +193,7 @@ function UpdatePrompt() {
 
   async function apply(release: Update | null, automatic = false) {
     if (request.current) return;
-    const id = request.current = crypto.randomUUID();
+    const id = request.current = randomId();
     setMessage("");
     setError("");
     setManual(false);
