@@ -6,6 +6,7 @@ import {
   Wand2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
+import { notify } from "../lib/notifications";
 import { SkinViewer3D } from "./SkinViewer3D";
 import { ColourPicker } from "./ColourPicker";
 import { PartDiagram } from "./PartDiagram";
@@ -535,6 +536,14 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   useEffect(() => { composite(); }, [composite]);
   useEffect(() => { drawDecorations(); }, [drawDecorations, hasSelection, inverted]);
 
+  // The texture canvases only exist in Texture view, so the first paint after
+  // they mount has to come from somewhere: opening the view repaints both.
+  useEffect(() => {
+    if (view !== "texture") return;
+    composite();
+    drawDecorations();
+  }, [view, composite, drawDecorations]);
+
   // --- painting primitives -------------------------------------------------
 
   const target = useCallback(() => layerCtx(layer), [layerCtx, layer]);
@@ -1005,6 +1014,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       else if (tool === "fill") floodFill({ x, y });
       else if (tool === "shade") shadeAt(x, y, false);
       else if (tool === "stamp") stampAt(x, y);
+      else if (tool === "noise") noiseAt(x, y);
       else if (tool === "mirror") mirrorPart({ x, y });
       else if (tool === "pencil" || tool === "eraser") paintDot(x, y, brush, tool === "eraser");
       composite();
@@ -1137,7 +1147,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [flatten, onSave, saving, status, variant]);
 
   const close = useCallback(() => {
-    if (dirty && !confirming) {
+    // Backing out of an open prompt is the same answer as "keep editing"; only
+    // the prompt's own buttons may discard.
+    if (confirming) {
+      setConfirming(false);
+      return;
+    }
+    if (dirty) {
       setConfirming(true);
       return;
     }
@@ -1159,11 +1175,20 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const intercept = (event: MouseEvent) => {
       if (leaving.current.bypass) return;
       const target = event.target as HTMLElement | null;
-      const dock = target?.closest<HTMLElement>(".launcher-dock");
-      if (!dock || rootRef.current?.contains(dock)) return;
+      if (!target || rootRef.current?.contains(target)) return;
+      if (target.closest("[data-palette-trigger]")) {
+        // The palette navigates straight through setScreen, so it cannot be
+        // allowed to open on top of edits that have no answer yet.
+        event.preventDefault();
+        event.stopPropagation();
+        notify("Save or discard your changes before searching.", undefined, { tone: "info" });
+        return;
+      }
+      const button = target.closest<HTMLElement>(".launcher-dock button");
+      if (!button) return;
       event.preventDefault();
       event.stopPropagation();
-      leaving.current.pending = dock;
+      leaving.current.pending = button;
       setConfirming(true);
     };
     document.addEventListener("click", intercept, true);
@@ -1176,6 +1201,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const onKey = (event: KeyboardEvent) => {
       const element = event.target as HTMLElement | null;
       if (element && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && dirty) {
+        event.preventDefault();
+        event.stopPropagation();
+        notify("Save or discard your changes before searching.", undefined, { tone: "info" });
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         if (cursorRef.current > 0) restore(cursorRef.current - 1);
@@ -1193,6 +1224,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       if (match) {
         setTool(match.id);
         if (FLAT_TOOLS.includes(match.id)) setView("texture");
+        if (match.id === "rotate") setView("model");
         return;
       }
       if (key === "[") setBrush((current) => Math.max(1, current - 1));
@@ -1217,9 +1249,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         else close();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [applySelectionMask, close, colour, colour2, composite, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [applySelectionMask, close, colour, colour2, composite, dirty, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
 
   const undo = () => {
     if (cursorRef.current > 0) restore(cursorRef.current - 1);

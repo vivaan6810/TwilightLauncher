@@ -63,7 +63,12 @@ export const ColourPicker: React.FC<Props> = ({ colour, onChange, swatches, labe
   const square = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setHsv(hexToHsv(colour));
+    setHsv((current) => {
+      const next = hexToHsv(colour);
+      // Grey and black carry no hue of their own, so keep the one being dragged
+      // instead of snapping the ring back to red.
+      return next.s === 0 || next.v === 0 ? { ...next, h: current.h } : next;
+    });
     setHexDraft(colour);
   }, [colour]);
 

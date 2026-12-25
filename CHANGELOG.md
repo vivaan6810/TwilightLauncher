@@ -18,6 +18,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 - Escape backs out of the editor when there is no selection to clear, and clears the selection first when there is.
 - Dock clicks are captured in the capture phase while the editor is dirty: the click is stopped, the pending button is remembered, and it is replayed once after Discard or a successful save, which keeps a stray navigation from silently dropping the work.
 - Publish again: `64573d4` added a workflow-level `permissions: contents: read` cap, and every publish since has stopped at the release call — 1.8.7 was the last release to appear. The cap is gone, each job now declares what it needs (read for the builds and the signing check, write for the publisher), and the publisher traps errors so a failure names the command that broke instead of leaving a bare exit code.
+- Review fixes: the texture repaints when its canvases mount, Noise acts on a single click on the model, `O` switches to the model it turns, a second Escape (or Back) cancels the discard prompt instead of discarding, the dock guard replays the button rather than the dock, the palette is held back while there are unsaved edits, the wheel keeps its hue through grey, a patched toast can show its new detail line and shed `sticky`, and the toast registry drops handles for cards that are gone.
 - Bump to 1.8.9.
 
 ## 1.8.8

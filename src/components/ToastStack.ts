@@ -41,6 +41,8 @@ export class ToastStack extends HTMLElement {
 
   disconnectedCallback() {
     this.motionPreference.removeEventListener("change", this.finishMotion);
+    // Any handle the registry holds now points at a card that no longer exists.
+    window.dispatchEvent(new Event("twilight-toasts-gone"));
     for (const cleanup of this.cleanups.values()) cleanup();
     this.cleanups.clear();
     this.cards.clear();
@@ -69,7 +71,10 @@ export class ToastStack extends HTMLElement {
     if (!parts) return;
     if (patch.title) parts.title.textContent = patch.title;
     if (patch.text) parts.title.textContent = patch.text;
-    if (patch.detail !== undefined) parts.detail.textContent = patch.detail;
+    if (patch.detail !== undefined) {
+      parts.detail.textContent = patch.detail;
+      parts.detail.hidden = !patch.detail;
+    }
     if (patch.progress !== undefined) {
       if (!parts.fill) {
         // The bar can arrive late: a download that only just reported progress.
@@ -89,7 +94,7 @@ export class ToastStack extends HTMLElement {
     action?: Action,
     tone: Tone = "info",
     options: ToastOptions = {}
-  ): ((patch: ToastPatch) => void) | undefined {
+  ): ((patch: ToastPatch) => boolean) | undefined {
     const previous = this.positions();
     const row = document.createElement("div");
     row.className = "toast-row";
@@ -147,7 +152,8 @@ export class ToastStack extends HTMLElement {
     this.append(row);
     this.cards.set(row, { body, fill, detail, title });
 
-    let remaining = options.sticky ? 0 : tone === "error" || action ? 8000 : 4500;
+    const lifetime = options.sticky ? 0 : tone === "error" || action ? 8000 : 4500;
+    let remaining = lifetime;
     let started = 0;
     let timer: number | undefined;
     let closed = false;
@@ -210,8 +216,17 @@ export class ToastStack extends HTMLElement {
     resume();
 
     return (patch: ToastPatch) => {
+      if (!this.cards.has(row)) return false;
       this.patch(row, patch);
-      if (patch.sticky === false && !remaining) resume();
+      if (patch.sticky === true) {
+        // Pinning a live card stops its clock where it stands.
+        pause();
+        remaining = 0;
+      } else if (patch.sticky === false && !remaining) {
+        remaining = lifetime || 4500;
+        resume();
+      }
+      return true;
     };
   }
 }

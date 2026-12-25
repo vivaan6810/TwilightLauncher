@@ -12,7 +12,8 @@ export type ToastOptions = {
   sticky?: boolean;
 };
 export type ToastPatch = Partial<ToastOptions & { text: string }>;
-type ToastHandle = ((patch: ToastPatch) => void) | undefined;
+/** Returns false once the card is gone, so the registry can drop the handle. */
+type ToastHandle = ((patch: ToastPatch) => boolean) | undefined;
 type ToastFn = (text: string, action: Action | undefined, tone: Tone | undefined, options?: ToastOptions) => ToastHandle;
 type Notice = { id: string; text: string; time: number; unread: boolean; action?: Action; persistent?: boolean };
 type Activity = { text: string; detail?: string; percent?: number; action?: Action };
@@ -66,7 +67,14 @@ export function notify(text: string, action?: Action, options: {
  * changes while the card stays put. A no-op once the card is gone.
  */
 export function updateToast(id: string, patch: ToastPatch) {
-  live.get(id)?.(patch);
+  const handle = live.get(id);
+  if (!handle) return;
+  if (!handle(patch)) live.delete(id);
+}
+
+// A torn-down stack leaves no card behind, so nothing should keep referencing one.
+if (typeof window !== "undefined") {
+  window.addEventListener("twilight-toasts-gone", () => live.clear());
 }
 export async function runAction(action: Action) {
   try { await action.run(); }
