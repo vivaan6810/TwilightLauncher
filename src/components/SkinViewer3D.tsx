@@ -23,7 +23,19 @@ interface Props {
   /** Texture the model is mapped onto, so a hit can be turned into a pixel. */
   textureSize?: { w: number; h: number };
   /** Texture pixel under the pointer, with the phase of the gesture. */
-  onPixel?: (x: number, y: number, phase: "down" | "move" | "up") => void;
+  /**
+   * A hit on the model, as a texture pixel plus the face it landed on. The face
+   * matters: two separate faces can sit next to each other in the texture, and a
+   * stroke that jumped between them would paint pixels nobody pointed at.
+   */
+  onPixel?: (
+    x: number,
+    y: number,
+    phase: "down" | "move" | "up",
+    surface?: string,
+    /** Shift is the tool's alternate action, exactly as it is in the flat view. */
+    shift?: boolean,
+  ) => void;
   /** Hides the second layer, so the base under a hat can be painted. */
   hideOuterLayer?: boolean;
   /** Body parts the diagram has switched off; they stop rendering entirely. */
@@ -234,7 +246,7 @@ export const SkinViewer3D: React.FC<Props> = ({
       });
   }, [capeUrl]);
 
-  const unpick = (event: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } | null => {
+  const unpick = (event: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number; surface: string } | null => {
     const viewer = viewerRef.current;
     const canvas = canvasRef.current;
     if (!viewer || !canvas || !textureSize) return null;
@@ -265,7 +277,13 @@ export const SkinViewer3D: React.FC<Props> = ({
       if (hitFilter && belongsTo(hit.object) !== hitFilter) continue;
       const x = Math.min(textureSize.w - 1, Math.max(0, Math.floor(hit.uv.x * textureSize.w)));
       const y = Math.min(textureSize.h - 1, Math.max(0, Math.floor((1 - hit.uv.y) * textureSize.h)));
-      return { x, y };
+      // One box has six faces, so the mesh plus the face's own normal names the
+      // surface: "head:0,0,1" is the face of the head that looks at +z.
+      const normal = hit.face?.normal;
+      const direction = normal
+        ? `${Math.round(normal.x)},${Math.round(normal.y)},${Math.round(normal.z)}`
+        : "none";
+      return { x, y, surface: `${hit.object.name || hit.object.uuid}:${direction}` };
     }
     return null;
   };
@@ -282,7 +300,7 @@ export const SkinViewer3D: React.FC<Props> = ({
     if (!hit) return;
     if (phase === "down") {
       event.currentTarget.setPointerCapture(event.pointerId);
-      onPixel(hit.x, hit.y, "down");
+      onPixel(hit.x, hit.y, "down", hit.surface, event.shiftKey);
       return;
     }
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
@@ -292,7 +310,7 @@ export const SkinViewer3D: React.FC<Props> = ({
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
     });
-    onPixel(hit.x, hit.y, "move");
+    onPixel(hit.x, hit.y, "move", hit.surface, event.shiftKey);
   };
 
   if (unavailable) {

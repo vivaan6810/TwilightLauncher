@@ -989,15 +989,15 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   // --- painting straight onto the model ------------------------------------
 
-  const modelLast = useRef<{ x: number; y: number } | null>(null);
+  const modelLast = useRef<{ x: number; y: number; surface?: string } | null>(null);
 
   /**
    * A hit on the model arrives as a texture pixel, so the same brush, mask,
    * symmetry, layer and undo apply as in the flat view. Consecutive hits are
-   * joined unless they are far apart, which happens when the pointer crosses a
-   * face seam and would otherwise smear paint along the texture.
+   * joined only while they stay on one face: a seam is a jump in the texture,
+   * and joining across it would smear paint over pixels nobody pointed at.
    */
-  const handleModelPixel = useCallback((x: number, y: number, phase: "down" | "move" | "up") => {
+  const handleModelPixel = useCallback((x: number, y: number, phase: "down" | "move" | "up", surface?: string, shift = false) => {
     if (status !== "ready" || saving) return;
     const label = TOOLS.find((entry) => entry.id === tool)?.name ?? "Paint";
     if (phase === "up") {
@@ -1010,10 +1010,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     if (phase === "down") {
-      modelLast.current = { x, y };
-      if (tool === "picker") pickAt(x, y, false);
+      modelLast.current = { x, y, surface };
+      if (tool === "picker") pickAt(x, y, shift);
       else if (tool === "fill") floodFill({ x, y });
-      else if (tool === "shade") shadeAt(x, y, false);
+      else if (tool === "shade") shadeAt(x, y, shift);
       else if (tool === "stamp") stampAt(x, y);
       else if (tool === "noise") noiseAt(x, y);
       else if (tool === "mirror") mirrorPart({ x, y });
@@ -1024,14 +1024,18 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     }
     const last = modelLast.current;
     if (tool === "pencil" || tool === "eraser") {
-      const near = last && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
+      // The same face and a short hop: everything else is a seam, where a line
+      // would paint the texture between two unrelated surfaces.
+      const sameFace = last?.surface === surface;
+      const near = sameFace && last !== null
+        && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
       if (last && near) strokeLine(last, { x, y }, tool === "eraser");
       else paintDot(x, y, brush, tool === "eraser");
-    } else if (tool === "shade") shadeAt(x, y, false);
+    } else if (tool === "shade") shadeAt(x, y, shift);
     else if (tool === "noise") noiseAt(x, y);
     else if (tool === "stamp") stampAt(x, y);
     else return;
-    modelLast.current = { x, y };
+    modelLast.current = { x, y, surface };
     composite();
     schedulePreview();
   }, [brush, composite, floodFill, mirrorPart, noiseAt, paintDot, pickAt, pushSnapshot, refreshPreview,

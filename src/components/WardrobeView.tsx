@@ -65,6 +65,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     initial: string | null;
     name?: string;
     sha256?: string;
+    /** The wardrobe this edit belongs to, whatever the picker says at save time. */
+    accountId?: string;
     /** The model the edited asset was saved with, so a save keeps it. */
     variant?: SkinVariant;
   } | null>(null);
@@ -247,6 +249,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const handleEditorSave = async (png: string, replace: boolean, chosenVariant: SkinVariant) => {
     const session = editor;
     if (!activeAccount || !session) return;
+    // The account picker stays usable while the editor is open, so a save has to
+    // land in the wardrobe the edit started in rather than on whoever happens to
+    // be active by the time Save is pressed.
+    const owner = (session.accountId && state.accounts.find(a => a.id === session.accountId)) || activeAccount;
     const reqId = ++wardrobeReqSeqRef.current;
     const kind = session.kind;
     const name = session.name ?? (kind === "skin" ? "skin" : "cape");
@@ -254,8 +260,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     // opens on the model it was saved with.
     const variant = chosenVariant ?? session.variant ?? skinVariant;
     try {
-      let next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
-        activeAccount.id,
+      let next = await remote(owner.id, LauncherBridge.importAndEquipWardrobePng(
+        owner.id,
         name,
         png,
         kind,
@@ -264,30 +270,31 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       // Wardrobe entries are addressed by their content hash, so an unchanged
       // texture lands on the same entry — deleting "the old one" would delete
       // what was just saved. Only drop a hash that actually differs.
-      const equipped = next.accounts.find(account => account.id === activeAccount.id);
+      const equipped = next.accounts.find(account => account.id === owner.id);
       const saved = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
       if (replace && session.sha256 && saved && saved !== session.sha256) {
         // An import names a new skin after the count, so restore the old name.
         if (kind === "skin" && session.name) {
           try {
-            next = await remote(activeAccount.id, LauncherBridge.renameWardrobeSkin(saved, session.name));
+            next = await remote(owner.id, LauncherBridge.renameWardrobeSkin(saved, session.name));
           } catch {
             // The copy keeps the generated name; it is still equipped.
           }
         }
         // Another account may still be wearing the texture being replaced, and
         // removing it would blank that account's skin without a word.
-        const stillWorn = next.accounts.some(account => account.id !== activeAccount.id
+        const stillWorn = next.accounts.some(account => account.id !== owner.id
           && (kind === "skin" ? account.skin_sha256 : account.custom_cape_sha256) === session.sha256);
         if (!stillWorn) {
-          next = await remote(activeAccount.id, LauncherBridge.removeWardrobeItem(session.sha256, kind));
+          next = await remote(owner.id, LauncherBridge.removeWardrobeItem(session.sha256, kind));
         }
       }
       applyIfCurrent(reqId, next, kind === "skin");
       // A slow save must only close the session that started it: the player can
       // have opened another editor and started painting in the meantime.
       setEditor(current => current === session ? null : current);
-      onToast(replace ? `Replaced ${name}` : `Saved a new ${kind}`);
+      const elsewhere = owner.id !== activeAccount.id ? ` in ${owner.username}'s wardrobe` : "";
+      onToast(`${replace ? `Replaced ${name}` : `Saved a new ${kind}`}${elsewhere}`);
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
       throw err;
@@ -479,7 +486,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setEditor({ kind: "skin", initial: steveDataUrl })}
+                    onClick={() => setEditor({ kind: "skin", initial: steveDataUrl, accountId: activeAccount?.id })}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold"
                   >
                     <Pencil className="w-3.5 h-3.5" /> Create skin
@@ -556,6 +563,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                               name: skin.name,
                               sha256: skin.sha256,
                               variant: skin.variant,
+                              accountId: activeAccount?.id,
                             });
                           }}
                           className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
@@ -601,7 +609,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setEditor({ kind: "cape", initial: null })}
+                      onClick={() => setEditor({ kind: "cape", initial: null, accountId: activeAccount?.id })}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold"
                     >
                       <Pencil className="w-3.5 h-3.5" /> Create cape
@@ -744,7 +752,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                             aria-label={`Edit ${cape.name}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setEditor({ kind: "cape", initial: cape.preview_data_url, name: cape.name, sha256: cape.sha256 });
+                              setEditor({ kind: "cape", initial: cape.preview_data_url, name: cape.name, sha256: cape.sha256, accountId: activeAccount?.id });
                             }}
                             className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
                           >
