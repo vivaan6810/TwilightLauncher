@@ -213,8 +213,13 @@ export class ToastStack extends HTMLElement {
     card.addEventListener("focusin", pause);
     card.addEventListener("focusout", resume);
     this.glide(previous);
-    // A card taller than what is left of the window, or one that arrived while the
-    // column was scrolled down, is brought into view instead of expiring off-screen.
+    // The new card is at the top of the column, so showing it means showing the
+    // top. A column scrolled down would otherwise hide it — the card's clock starts
+    // either way, and a message nobody can see must not be able to expire.
+    if (this.scrollTop > 0) {
+      this.scrollTo({ top: 0, behavior: this.motionPreference.matches ? "auto" : "smooth" });
+    }
+    // A card taller than the column still needs its own top edge in sight.
     row.scrollIntoView({ block: "nearest", behavior: this.motionPreference.matches ? "auto" : "smooth" });
     if (!this.motionPreference.matches) {
       card.animate([{ opacity: 0, transform: "translateY(-10px) scale(.98)" }, { opacity: 1, transform: "none" }],
