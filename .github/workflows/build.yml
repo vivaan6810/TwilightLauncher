@@ -147,6 +147,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: Lint the frontend
+        run: npm run lint
+
       - name: Build Tauri native bundles
         env:
           TWILIGHT_UPDATE_PUBLIC_KEY: ${{ vars.TWILIGHT_UPDATE_PUBLIC_KEY }}
