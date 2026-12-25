@@ -541,6 +541,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 <SettingsCard index={2}>
                   <SettingsRow
                     stacked
+                    htmlFor="profile-ram"
                     label={`Memory allocation · ${gb(allocatedRam)} GB`}
                     hint={`${systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Safe max ${gb(ramLimit)} GB · Suggested ${gb(suggestedRam)} GB`}
                     control={
@@ -559,7 +560,6 @@ export const ProfileWorkspace: React.FC<Props> = ({
                     <input
                       id="profile-ram"
                       type="range"
-                      aria-label="Memory allocation"
                       min={1024}
                       max={ramSliderMax}
                       step={512}
