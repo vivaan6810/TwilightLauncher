@@ -39,9 +39,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPAIR_RELEASE: "false"
-          # The commit the failing run was publishing, so the tag check passes
-          # exactly as it did there.
-          GITHUB_SHA: 96ecf7669cf023a0aaa242f8378d6788c4db045a
         run: |
           cat > publish-body.sh <<'PUBLISH_BODY'
           set -euo pipefail
@@ -122,7 +119,9 @@ jobs:
           gh release edit "${TAG}" --draft=false --latest="$promote"
           PUBLISH_BODY
           set +e
-          bash -x publish-body.sh > publish.log 2>&1
+          # GITHUB_SHA is reserved by the runner, so override it for the child,
+          # with the commit the failing run was publishing.
+          env GITHUB_SHA=96ecf7669cf023a0aaa242f8378d6788c4db045a bash -x publish-body.sh > publish.log 2>&1
           echo "exit=$?" >> publish.log
 
       - name: Report
