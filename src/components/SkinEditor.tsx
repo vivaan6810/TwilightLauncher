@@ -16,7 +16,7 @@ import type { SkinVariant } from "../types/launcher";
 import {
   PART_LABELS, PART_ORDER, clearEverything, clearRegion, copyLimb, flipRegionVertical, modernizeLegacySkin,
   hexToRgb, layerMask, paletteFromTexture, paletteToGplFile, paletteToHexFile, parsePaletteFile,
-  partAt, partsFor, randomCharacter, rgbToHex, shadesOf, type EditorKind, type PartId,
+  faceAt, partAt, partsFor, randomCharacter, rgbToHex, shadesOf, type EditorKind, type PartId,
   type Rect, type PartFaces,
 } from "../lib/skinParts";
 import {
@@ -666,13 +666,25 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (!visible) setLayer((current) => (current === id ? otherLayer(id) : current));
   }, []);
 
+  /**
+   * Mirror a pixel *inside the face it belongs to*: the chest's front face mirrors
+   * left ↔ right onto itself. Reflecting across the middle of the whole sheet —
+   * which this used to do — sent a chest pixel into the arm rectangle next door,
+   * so a stroke on the left of the chest appeared on the wrong limb entirely.
+   * Capes have no parts to mirror, so they are left alone.
+   */
   const mirrorPoints = useCallback((x: number, y: number) => {
     const points = [{ x, y }];
-    if (symmetry.x) points.push({ x: tex.w - 1 - x, y });
-    if (symmetry.y) points.push({ x, y: tex.h - 1 - y });
-    if (symmetry.x && symmetry.y) points.push({ x: tex.w - 1 - x, y: tex.h - 1 - y });
+    if (kind !== "skin" || !(symmetry.x || symmetry.y)) return points;
+    const face = faceAt(parts, x, y, layer, tex.w);
+    if (!face || !face.w || !face.h) return points;
+    const mx = face.x + face.w - 1 - (x - face.x);
+    const my = face.y + face.h - 1 - (y - face.y);
+    if (symmetry.x) points.push({ x: mx, y });
+    if (symmetry.y) points.push({ x, y: my });
+    if (symmetry.x && symmetry.y) points.push({ x: mx, y: my });
     return points;
-  }, [symmetry.x, symmetry.y, tex.w, tex.h]);
+  }, [kind, layer, parts, symmetry.x, symmetry.y, tex.w, tex.h]);
 
   const paintDot = useCallback((x: number, y: number, size = brush, erase = false, tint?: string) => {
     const ctx = target();
@@ -2079,13 +2091,18 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 <>
                   <PanelSection title="Mirror">
                     <div className="space-y-1">
-                      {/* The reflection is across the middle of the whole sheet, not
-                          across the middle of a body part, and the hint has to say
-                          what the brush actually does. */}
-                      <AxisSwitch label="Left and right" hint="Across the sheet's vertical middle"
+                      {/* Two mirrors, both through the middle of the face being
+                          painted: left ↔ right, and top ↔ bottom, of that one
+                          surface. Nothing crosses into a neighbouring part. */}
+                      <AxisSwitch label="Left and right" hint="Through the middle of the face you paint"
                         on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
-                      <AxisSwitch label="Top and bottom" hint="Across its horizontal middle"
+                      <AxisSwitch label="Top and bottom" hint="Through its horizontal middle"
                         on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
+
+                      <p className="text-[10px] leading-snug text-muted">
+                        Both mirrors stay on the face under the pen: a stroke on the left of the chest
+                        lands on its right, never on the arm.
+                      </p>
                     </div>
                     {kind === "skin" && (
                       <div className={`mt-2 transition-opacity ${mirrorOn ? "" : "pointer-events-none opacity-40"}`}>
