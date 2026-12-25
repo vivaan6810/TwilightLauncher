@@ -240,44 +240,6 @@ export function reflectFaces(ctx: CanvasRenderingContext2D, src: Record<PartFace
   }
 }
 
-/**
- * Fill transparent base pixels with the part's own colour, so a skin that was
- * cleared by a stray transparent save comes back looking whole.
- */
-export function repairSkin(ctx: CanvasRenderingContext2D, parts: Record<PartId, PartFaces>) {
-  for (const id of PART_ORDER) {
-    const rect = parts[id].base;
-    if (rect.w <= 0) continue;
-    const image = ctx.getImageData(rect.x, rect.y, rect.w, rect.h);
-    const counts = new Map<string, number>();
-    for (let i = 0; i < image.data.length; i += 4) {
-      if (image.data[i + 3] === 0) continue;
-      const key = `${image.data[i]},${image.data[i + 1]},${image.data[i + 2]}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    if (counts.size === 0) continue;
-    let fill = "";
-    let best = 0;
-    for (const [key, count] of counts) {
-      if (count > best) {
-        best = count;
-        fill = key;
-      }
-    }
-    const [r, g, b] = fill.split(",").map(Number);
-    let changed = false;
-    for (let i = 0; i < image.data.length; i += 4) {
-      if (image.data[i + 3] !== 0) continue;
-      image.data[i] = r;
-      image.data[i + 1] = g;
-      image.data[i + 2] = b;
-      image.data[i + 3] = 255;
-      changed = true;
-    }
-    if (changed) ctx.putImageData(image, rect.x, rect.y);
-  }
-}
-
 // --- colour helpers --------------------------------------------------------
 
 export function hexToRgb(hex: string): [number, number, number] {
@@ -380,14 +342,3 @@ export function randomCharacter(ctx: CanvasRenderingContext2D, width: number, he
   ctx.globalCompositeOperation = "source-over";
 }
 
-/** Scale a texture with nearest-neighbour sampling, keeping every pixel crisp. */
-export function resample(source: HTMLCanvasElement, width: number, height: number): string {
-  const out = document.createElement("canvas");
-  out.width = width;
-  out.height = height;
-  const ctx = out.getContext("2d");
-  if (!ctx) return source.toDataURL("image/png");
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(source, 0, 0, width, height);
-  return out.toDataURL("image/png");
-}

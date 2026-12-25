@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
+  ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2,
   History, Layers, Maximize, Move, PaintBucket, Palette, PanelRightClose, PanelRightOpen,
   Pencil, Pipette, Redo2, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2,
   Upload, Users, X, ZoomIn, ZoomOut,

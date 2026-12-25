@@ -1,4 +1,4 @@
-import { runAction, type Action, type Tone } from "../lib/notifications";
+import { runAction, type Action, type Tone, type ToastPatch } from "../lib/notifications";
 
 /** What a toast can carry beyond its message. */
 export interface ToastOptions {
@@ -11,7 +11,7 @@ export interface ToastOptions {
   sticky?: boolean;
 }
 
-export type ToastPatch = Partial<ToastOptions & { text: string }>;
+export type { ToastPatch };
 
 const ICONS: Record<Tone, string> = {
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
