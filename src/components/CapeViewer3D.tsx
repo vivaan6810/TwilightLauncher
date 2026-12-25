@@ -67,6 +67,20 @@ function applyBoxUv(geometry: BoxGeometry, rects: Record<Face, Rect>, size: { w:
   uv.needsUpdate = true;
 }
 
+/** Frees a stage's geometry, materials and the texture each material maps. */
+const disposeObject = (root: Group | null) => {
+  root?.traverse((child) => {
+    const mesh = child as Mesh;
+    mesh.geometry?.dispose();
+    const material = mesh.material as MeshLambertMaterial | MeshLambertMaterial[] | undefined;
+    const list = Array.isArray(material) ? material : material ? [material] : [];
+    list.forEach((entry) => {
+      entry.map?.dispose();
+      entry.dispose();
+    });
+  });
+};
+
 export interface CapeViewerProps {
   textureUrl: string | null;
   mode: "cape" | "elytra";
@@ -148,6 +162,12 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
     return () => {
       observer.disconnect();
       if (frameRef.current) cancelAnimationFrame(frameRef.current);
+      // Unmounting is the biggest leak of all: nothing else will ever reach this
+      // stage again, and the renderer does not free what it was drawing.
+      if (stageRef.current) {
+        disposeObject(stageRef.current);
+        stageRef.current = null;
+      }
       renderer.dispose();
       rendererRef.current = null;
     };
@@ -176,6 +196,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
     if (!scene) return;
     if (stageRef.current) {
       scene.remove(stageRef.current);
+      disposeObject(stageRef.current);
       stageRef.current = null;
     }
     const material = new MeshLambertMaterial({
@@ -250,7 +271,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       draw();
     });
     return () => { cancelled = true; };
-  }, [textureUrl, mode]);
+  }, [textureUrl, mode, pose]);
 
   // --- pointer: left paints, right (or drag) turns -------------------------
   const unpick = (event: React.PointerEvent<HTMLCanvasElement>) => {

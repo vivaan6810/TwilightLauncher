@@ -152,6 +152,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   // The right column is a tool, not a given: a painter who only wants the model
   // and the texture can fold it away.
   const [railOpen, setRailOpen] = useState(true);
+  const railRef = useRef<HTMLElement | null>(null);
+  const railToggleRef = useRef<HTMLButtonElement | null>(null);
   // A cape and its elytra share one 64×32 sheet, so this only chooses what the
   // workspace shows and paints — never a second texture.
   const [capeMode, setCapeMode] = useState<"cape" | "elytra">("cape");
@@ -189,6 +191,19 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   // A cape is never replaced: saving one always adds the next numbered cape, so
   // the editor only ever offers "replace" for a skin.
   const canReplace = kind === "skin" && Boolean(sourceName) && status === "ready" && !oversized;
+
+  // Folding the panels hides them, but `aria-hidden`, zero width and
+  // `pointer-events: none` all leave their buttons in the tab order, so a
+  // keyboard could still land on a control nobody can see. `inert` takes the
+  // whole column out of focus, and focus goes back to the toggle that closed it.
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    (rail as HTMLElement & { inert: boolean }).inert = !railOpen;
+    if (!railOpen && rail.contains(document.activeElement)) {
+      railToggleRef.current?.focus();
+    }
+  }, [railOpen]);
   const dirty = history.cursor > 0 || dirtyRef.current;
 
   const layerCtx = useCallback((which: Layer) => {
@@ -1517,7 +1532,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               className="ml-1 rounded-xl bg-accent px-3 py-1.5 text-[11px] font-semibold text-accent-fg transition hover:brightness-110 disabled:opacity-50">
               {saving ? "Saving…" : "Save"}
             </button>
-            <button type="button" onClick={() => setRailOpen((open) => !open)}
+            <button type="button" ref={railToggleRef} onClick={() => setRailOpen((open) => !open)}
               aria-expanded={railOpen} aria-controls="editor-panels"
               title={railOpen ? "Hide the panels" : "Show the panels"}
               className="grid h-8 w-8 place-items-center rounded-xl border border-border bg-surface hover:bg-elevated">
@@ -1676,6 +1691,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
           <aside
             id="editor-panels"
+            ref={railRef}
             aria-hidden={!railOpen}
             className={`flex shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface/85 backdrop-blur-sm transition-[width,opacity] duration-200 ease-out ${
               railOpen ? "w-[300px] opacity-100" : "pointer-events-none w-0 border-transparent opacity-0"

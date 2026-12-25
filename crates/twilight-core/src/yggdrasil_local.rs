@@ -185,7 +185,14 @@ pub async fn spawn_local_yggdrasil_skin_server(
             let url_ref = base_clone.clone();
 
             tokio::spawn(async move {
-                let Some((headers, body)) = read_http_request(&mut stream).await else {
+                let Some((headers, body)) = tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    read_http_request(&mut stream),
+                )
+                .await
+                .ok()
+                .flatten()
+                else {
                     return;
                 };
                 let request_line = headers.lines().next().unwrap_or_default();
@@ -327,16 +334,20 @@ pub async fn spawn_local_yggdrasil_skin_server(
                     // account keeps using Mojang for that, so it is forwarded without
                     // being read. Without this, injecting a cape would break every
                     // online server the account joins.
-                    let upstream = if path.starts_with("/sessionserver/") {
-                        "https://sessionserver.mojang.com"
-                    } else if path.starts_with("/authserver/") {
-                        "https://authserver.mojang.com"
+                    // The client's URL carries our routing prefix; the host it
+                    // belongs to does not. `/sessionserver/session/minecraft/join`
+                    // is `/session/minecraft/join` at sessionserver.mojang.com.
+                    let (upstream, forwarded) = if let Some(rest) = path.strip_prefix("/sessionserver") {
+                        ("https://sessionserver.mojang.com", rest.to_string())
+                    } else if let Some(rest) = path.strip_prefix("/authserver") {
+                        ("https://authserver.mojang.com", rest.to_string())
                     } else {
-                        "https://api.minecraftservices.com"
+                        ("https://api.minecraftservices.com", path.clone())
                     };
+                    let forwarded = if forwarded.is_empty() { "/".to_string() } else { forwarded };
                     let method = reqwest::Method::from_bytes(method.as_bytes())
                         .unwrap_or(reqwest::Method::POST);
-                    let mut request = client_ref.request(method, format!("{upstream}{path}"));
+                    let mut request = client_ref.request(method, format!("{upstream}{forwarded}"));
                     if let Some(content_type) = &content_type {
                         request = request.header("content-type", content_type);
                     }
@@ -370,6 +381,11 @@ pub async fn spawn_local_yggdrasil_skin_server(
 /// get forwarded are POSTs with a JSON body, and reading only the bytes that came
 /// with the headers cut those short.
 async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+    // Whatever runs on this machine can reach the port, so nothing here trusts
+    // the client: an oversized header or body closes the connection instead of
+    // being buffered, and the caller bounds the whole exchange in time.
+    const MAX_HEADER_BYTES: usize = 32 * 1024;
+    const MAX_BODY_BYTES: usize = 256 * 1024;
     let mut raw: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -379,7 +395,7 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<(String
         {
             break position + 4;
         }
-        if raw.len() > 64 * 1024 {
+        if raw.len() > MAX_HEADER_BYTES {
             return None;
         }
         match stream.read(&mut chunk).await {
@@ -399,6 +415,9 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<(String
             }
         })
         .unwrap_or(0);
+    if body_len > MAX_BODY_BYTES {
+        return None;
+    }
     while raw.len() < header_end + body_len {
         match stream.read(&mut chunk).await {
             Ok(0) | Err(_) => break,

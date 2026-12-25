@@ -308,8 +308,11 @@ export const SkinViewer3D: React.FC<Props> = ({
 
   const paintEvent = (phase: "down" | "move" | "up") => (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (mode !== "paint" || !onPixel) return;
-    // The right button belongs to the camera; only the left one paints.
-    if (phase !== "up" && event.button !== 0) return;
+    // The right button belongs to the camera; only the left one paints. A move
+    // reports `button === -1` for the whole drag, so a move is judged by the
+    // buttons that are still held rather than by the one that started it.
+    if (phase === "down" && event.button !== 0) return;
+    if (phase === "move" && (event.buttons & 1) !== 1) return;
     if (phase === "up") {
       if (frame.current) cancelAnimationFrame(frame.current);
       frame.current = 0;

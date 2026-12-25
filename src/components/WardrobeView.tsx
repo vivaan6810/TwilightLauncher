@@ -383,6 +383,11 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     if (!activeAccount) return;
     const reqId = ++wardrobeReqSeqRef.current;
     try {
+      // The other half of the official/custom pair: wearing a custom cape takes
+      // the official one off, so exactly one card can say "Equipped".
+      if (activeAccount.official_cape_id) {
+        await remote(activeAccount.id, LauncherBridge.selectOfficialCape(activeAccount.id, null));
+      }
       const next = await LauncherBridge.equipExistingWardrobeItem(
         activeAccount.id,
         sha256,
@@ -711,6 +716,18 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                           onClick={async () => {
                             const reqId = ++wardrobeReqSeqRef.current;
                             try {
+                              // An official cape has to take the custom one off first:
+                              // the preview and the in-game profile both prefer a custom
+                              // cape, so choosing an official one would otherwise change
+                              // nothing but the badge on the card.
+                              if (activeAccount.custom_cape_sha256) {
+                                await LauncherBridge.equipExistingWardrobeItem(
+                                  activeAccount.id,
+                                  "",
+                                  "cape",
+                                  skinVariant
+                                );
+                              }
                               const next = await remote(activeAccount.id, LauncherBridge.selectOfficialCape(
                                 activeAccount.id,
                                 cape.id
