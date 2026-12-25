@@ -5,7 +5,6 @@ import {
   RotateCcw, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2, Upload, Users,
   Wand2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
-import { SkinHead } from "./SkinHead";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import { SkinViewer3D } from "./SkinViewer3D";
 import type { SkinVariant } from "../types/launcher";
@@ -192,11 +191,30 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [tex.w, tex.h]);
 
   const refreshPreview = useCallback(() => {
-    const png = flatten();
-    setPreview(png);
+    setPreview(flatten());
+  }, [flatten]);
+
+  // Reading every pixel costs far more than encoding the texture, so the
+  // palette is rebuilt when a texture is opened or replaced, not per stroke.
+  const refreshSwatches = useCallback(() => {
     const ctx = viewRef.current?.getContext("2d", { willReadFrequently: true });
-    if (ctx) setSwatches([...new Set([...paletteFromTexture(ctx, tex.w, tex.h, 24), ...BASE_SWATCHES])].slice(0, 30));
-  }, [flatten, tex.w, tex.h]);
+    if (!ctx) return;
+    setSwatches([...new Set([...paletteFromTexture(ctx, tex.w, tex.h, 24), ...BASE_SWATCHES])].slice(0, 30));
+  }, [tex.w, tex.h]);
+
+  // The 3D card reloads its texture on every new preview, so a drag asks for one
+  // at most every 140 ms instead of once per painted pixel.
+  const previewTimer = useRef<number | undefined>(undefined);
+  const schedulePreview = useCallback(() => {
+    if (previewTimer.current !== undefined) return;
+    previewTimer.current = window.setTimeout(() => {
+      previewTimer.current = undefined;
+      refreshPreview();
+    }, 140);
+  }, [refreshPreview]);
+  useEffect(() => () => {
+    if (previewTimer.current !== undefined) window.clearTimeout(previewTimer.current);
+  }, []);
 
   const pushSnapshot = useCallback((label: string) => {
     const base = layerCtx("base");
@@ -460,6 +478,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       composite();
       drawDecorations();
       refreshPreview();
+      refreshSwatches();
     };
     image.onerror = () => {
       setStatus("failed");
@@ -833,7 +852,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     drag.last = point;
     composite();
     drawDecorations();
-  }, [composite, drawDecorations, noiseAt, shadeAt, strokeLine, tool]);
+    schedulePreview();
+  }, [composite, drawDecorations, noiseAt, schedulePreview, shadeAt, strokeLine, tool]);
 
   const endDrag = useCallback((label: string) => {
     const drag = dragRef.current;
@@ -957,12 +977,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         pushSnapshot("Imported");
         composite();
         refreshPreview();
+        refreshSwatches();
       };
       image.onerror = () => setError("That file is not an image the editor can read.");
       image.src = dataUrl;
     };
     reader.readAsDataURL(file);
-  }, [composite, kind, layerCtx, paintImage, pushSnapshot, refreshPreview, tex.w, tex.h]);
+  }, [composite, kind, layerCtx, paintImage, pushSnapshot, refreshPreview, refreshSwatches, tex.w, tex.h]);
 
   const download = useCallback((dataUrl: string, extension: string, label: string) => {
     const link = document.createElement("a");
@@ -1176,6 +1197,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     pushSnapshot("Character builder");
     composite();
     refreshPreview();
+    refreshSwatches();
   };
 
 
@@ -1422,6 +1444,24 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           </div>
 
           <aside className="flex w-[300px] shrink-0 flex-col border-l border-border">
+            {/* One WebGL canvas at a time: the 3D view is this card, enlarged. */}
+            {view === "2d" && (
+              <div className="border-b border-border p-2">
+                <div className="relative h-[190px] overflow-hidden rounded-xl border border-border bg-elevated">
+                  <SkinViewer3D
+                    skinUrl={kind === "skin" ? preview : null}
+                    capeUrl={kind === "cape" ? preview : null}
+                    variant={variant}
+                    waveRequest={0}
+                    allowSteveFallback
+                    compact
+                  />
+                </div>
+                <p className="mt-1 text-center text-[10px] text-muted">
+                  {kind === "skin" ? "The player updates as you paint." : "The cape, on a player, as you paint."}
+                </p>
+              </div>
+            )}
             <div className="grid grid-cols-6 gap-0.5 border-b border-border p-1">
               {PANELS.map(({ id, name, Icon }) => (
                 <button key={id} type="button" title={name} onClick={() => setPanel(id)}
@@ -1586,7 +1626,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 <>
                   <PanelSection title="This texture">
                     <button type="button"
-                      onClick={() => { setSwatches([...new Set([...swatches])]); setNotice("Swatches refreshed from the texture."); }}
+                      onClick={() => { refreshSwatches(); setNotice("Swatches refreshed from the texture."); }}
                       className="w-full rounded-lg border border-border px-2 py-1.5 text-[11px]">
                       Palette from this {noun}
                     </button>

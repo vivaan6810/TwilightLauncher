@@ -11,6 +11,8 @@ interface Props {
   variant: SkinVariant;
   waveRequest: number;
   allowSteveFallback?: boolean;
+  /** Fits a sidebar or a corner card: keeps the model legible at ~200px. */
+  compact?: boolean;
   onDecodeError?: (msg: string) => void;
 }
 
@@ -28,6 +30,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   variant,
   waveRequest,
   allowSteveFallback = true,
+  compact = false,
   onDecodeError,
 }) => {
   const [unavailable, setUnavailable] = useState(false);
@@ -50,8 +53,8 @@ export const SkinViewer3D: React.FC<Props> = ({
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
 
-    const initW = Math.max(240, container.clientWidth || 420);
-    const initH = Math.max(300, container.clientHeight || 520);
+    const initW = Math.max(compact ? 160 : 240, container.clientWidth || 420);
+    const initH = Math.max(compact ? 150 : 300, container.clientHeight || 520);
 
     let viewer: SkinViewer;
     try {
@@ -62,7 +65,7 @@ export const SkinViewer3D: React.FC<Props> = ({
     }
     mountedRef.current = true;
     viewer.fov = 50;
-    viewer.zoom = 0.86;
+    viewer.zoom = compact ? 1.05 : 0.86;
     viewer.controls.enableRotate = true;
     viewer.controls.enableZoom = true;
     viewer.controls.enablePan = false;
@@ -73,8 +76,8 @@ export const SkinViewer3D: React.FC<Props> = ({
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry || !viewerRef.current) return;
-      const w = Math.max(180, Math.floor(entry.contentRect.width));
-      const h = Math.max(220, Math.floor(entry.contentRect.height));
+      const w = Math.max(compact ? 140 : 180, Math.floor(entry.contentRect.width));
+      const h = Math.max(compact ? 130 : 220, Math.floor(entry.contentRect.height));
       viewerRef.current.setSize(w, h);
     });
     observer.observe(container);
@@ -87,7 +90,8 @@ export const SkinViewer3D: React.FC<Props> = ({
       viewer.dispose();
       viewerRef.current = null;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compact]);
 
   useEffect(() => {
     if (viewerRef.current) {
