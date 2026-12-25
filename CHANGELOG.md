@@ -13,6 +13,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 - Profile settings is rebuilt on it: Artwork, General, Performance, Danger zone, then Instance tools. The bug behind the doubled line was structural — the two settings `<fieldset>`s were siblings of a wrapper with no gap, so their borders met; the tab now stacks with `space-y-6` and hairlines come from `box-shadow` between rows only.
 - The global Settings screen, Appearance, accent and background cards, and the instance tools all use the same card and label classes, so the family matches.
 - Motion: `--dur-1…3` (120/180/240ms) with the existing `--ease-out`; `.enter-rise` fades a card in with a 6px rise and staggers stacked cards 35ms apart; `.launcher-tab-content` finally has a definition, so switching tabs animates instead of snapping; `.pressable` gives controls a 3% press. All of it is switched off under `prefers-reduced-motion`.
+- Review fix (Greptile): `ProfileArtwork` wrapped a `display:none` file input in a `<label>`, so the banner picker was unreachable by keyboard — the label cannot take focus and the input is out of the tab order. It is a `<button>` that clicks a ref to the hidden input now, and `SkinEditor`'s `FileButton` had the identical label-versus-hidden-input shape and got the same treatment.
 - Bump to 1.9.1.
 
 ## 1.8.9

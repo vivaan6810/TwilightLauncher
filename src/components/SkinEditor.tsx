@@ -2025,17 +2025,21 @@ const Range: React.FC<{
   </label>
 );
 
-const FileButton: React.FC<{ label: string; accept: string; onFile: (file: File) => void }> = ({ label, accept, onFile }) => (
-  <label className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px] hover:bg-panel">
-    <Upload size={12} /> {label}
-    <input type="file" accept={accept} className="hidden"
+const FileButton: React.FC<{ label: string; accept: string; onFile: (file: File) => void }> = ({ label, accept, onFile }) => {
+  const picker = useRef<HTMLInputElement>(null);
+  return <>
+    <button type="button" onClick={() => picker.current?.click()}
+      className="flex w-full items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px] hover:bg-panel">
+      <Upload size={12} /> {label}
+    </button>
+    <input ref={picker} type="file" accept={accept} className="hidden" tabIndex={-1} aria-hidden="true"
       onChange={(event) => {
         const file = event.target.files?.[0];
         if (file) onFile(file);
         event.target.value = "";
       }} />
-  </label>
-);
+  </>;
+};
 
 const UsernameImport: React.FC<{ onImport: (name: string) => void }> = ({ onImport }) => {
   const [value, setValue] = useState("");

@@ -8,7 +8,8 @@
     "changed": [
       "Roomier rows, a single hairline between rows instead of a border on every box, and 8/12/16/20/24 spacing everywhere.",
       "Motion is slower to look at and faster to feel: cards fade and rise 6px on entry, tab panels do the same at 240ms, and every pressable control answers with a 3% press.",
-      "Publishing checks that Cargo.toml, Cargo.lock, package.json and the desktop config all name the same version, so a release cannot go out with one of them left behind again."
+      "Publishing checks that Cargo.toml, Cargo.lock, package.json and the desktop config all name the same version, so a release cannot go out with one of them left behind again.",
+      "The banner picker and the skin and cape file pickers are real buttons now, so they can be reached with the keyboard instead of only with a mouse."
     ],
     "removed": [
       "The doubled line at the top of profile settings, where two cards sat against each other with no gap.",
