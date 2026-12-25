@@ -102,6 +102,14 @@ export function faceRects(
   const slim = variant === "slim" && (part === "rightArm" || part === "leftArm");
   const [w, h, d] = slim ? [3, box.size[1], box.size[2]] as [number, number, number] : box.size;
   const [u, v] = offset[layer];
+  return boxFaces(u, v, w, h, d, scale);
+}
+
+export function capeFaces(wing: boolean, width: number) {
+  return wing ? boxFaces(22, 0, 10, 20, 2, width / 64) : boxFaces(0, 0, 10, 16, 1, width / 64);
+}
+
+function boxFaces(u: number, v: number, w: number, h: number, d: number, scale: number) {
   const raw: Record<PartFace, [number, number, number, number]> = {
     nx: [u, v + d, d, h],
     nz: [u + d, v + d, w, h],
@@ -180,33 +188,8 @@ export function layerMask(width: number, height: number): Uint8Array {
  * conversion is baked in before the player paints.
  */
 export function modernizeLegacySkin(ctx: CanvasRenderingContext2D) {
-  const mirror = (sx: number, sy: number, w: number, h: number, dx: number, dy: number) => {
-    const source = ctx.getImageData(sx, sy, w, h);
-    const target = ctx.createImageData(w, h);
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        const from = (y * w + (w - 1 - x)) * 4;
-        const to = (y * w + x) * 4;
-        target.data[to] = source.data[from];
-        target.data[to + 1] = source.data[from + 1];
-        target.data[to + 2] = source.data[from + 2];
-        target.data[to + 3] = source.data[from + 3];
-      }
-    }
-    ctx.putImageData(target, dx, dy);
-  };
-  mirror(4, 16, 4, 4, 20, 48);
-  mirror(8, 16, 4, 4, 24, 48);
-  mirror(8, 20, 4, 12, 16, 52);
-  mirror(4, 20, 4, 12, 20, 52);
-  mirror(0, 20, 4, 12, 24, 52);
-  mirror(12, 20, 4, 12, 28, 52);
-  mirror(44, 16, 4, 4, 36, 48);
-  mirror(48, 16, 4, 4, 40, 48);
-  mirror(48, 20, 4, 12, 32, 52);
-  mirror(44, 20, 4, 12, 36, 52);
-  mirror(40, 20, 4, 12, 40, 52);
-  mirror(52, 20, 4, 12, 44, 52);
+  copyLimb(ctx, "leg", "base");
+  copyLimb(ctx, "arm", "base");
 }
 
 /** Clear one part, or the whole texture, without touching the rest. */
@@ -231,28 +214,30 @@ export function flipRegionVertical(ctx: CanvasRenderingContext2D, rect: Rect) {
   ctx.putImageData(out, rect.x, rect.y);
 }
 
-/** Swap the two arms or the two legs, mirroring each face onto its twin. */
-export function copyLimb(ctx: CanvasRenderingContext2D, parts: Record<PartId, PartFaces>, from: "arm" | "leg", layer: "base" | "overlay") {
-  const [source, target]: [PartId, PartId] =
-    from === "arm" ? ["rightArm", "leftArm"] : ["rightLeg", "leftLeg"];
-  const src = parts[source][layer];
-  const dst = parts[target][layer];
-  if (src.w <= 0 || dst.w <= 0) return;
-  const image = ctx.getImageData(src.x, src.y, src.w, src.h);
-  const out = ctx.createImageData(src.w, src.h);
-  // Faces run left, front, right, back, so a mirrored copy reverses the row of
-  // faces as well as each face; the plain reverse keeps the seams lined up.
-  for (let y = 0; y < src.h; y += 1) {
-    for (let x = 0; x < src.w; x += 1) {
-      const from = (y * src.w + (src.w - 1 - x)) * 4;
-      const to = (y * src.w + x) * 4;
-      out.data[to] = image.data[from];
-      out.data[to + 1] = image.data[from + 1];
-      out.data[to + 2] = image.data[from + 2];
-      out.data[to + 3] = image.data[from + 3];
-    }
+/** Reflect each face separately. Only the two side faces exchange places. */
+export function copyLimb(
+  ctx: CanvasRenderingContext2D, limb: "arm" | "leg",
+  layer: "base" | "overlay", variant: ArmVariant = "classic",
+) {
+  const src = faceRects(limb === "arm" ? "rightArm" : "rightLeg", layer, ctx.canvas.width, variant);
+  const dst = faceRects(limb === "arm" ? "leftArm" : "leftLeg", layer, ctx.canvas.width, variant);
+  reflectFaces(ctx, src, dst);
+}
+
+export function reflectFaces(ctx: CanvasRenderingContext2D, src: Record<PartFace, Rect>, dst = src) {
+  // Read both sides before writing either when reflecting in place.
+  const images = FACE_ORDER.map(face => {
+    const { x, y, w, h } = src[face];
+    return ctx.getImageData(x, y, w, h);
+  });
+  for (const [i, face] of FACE_ORDER.entries()) {
+    const { w, h } = src[face];
+    const target = dst[face === "nx" ? "px" : face === "px" ? "nx" : face];
+    const image = images[i];
+    const pixels = new Uint32Array(image.data.buffer);
+    for (let row = 0; row < h; row++) pixels.subarray(row * w, (row + 1) * w).reverse();
+    ctx.putImageData(image, target.x, target.y);
   }
-  ctx.putImageData(out, dst.x, dst.y);
 }
 
 /**
@@ -338,13 +323,15 @@ export function parsePaletteFile(text: string): string[] {
     if (line.startsWith(";")) continue;
     if (line.startsWith("#") && !/^#[0-9a-f]{6}$/i.test(line)) continue;
     if (/^(GIMP|Name:|Columns:)/i.test(line)) continue;
-    const hex = /#?([0-9a-f]{6})\b/i.exec(line);
-    if (hex) {
-      out.push(`#${hex[1].toLowerCase()}`);
+    // A GPL colour name can itself resemble a hex code. RGB fields win.
+    const rgb = /^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s|$)/.exec(line);
+    if (rgb) {
+      const channels = rgb.slice(1).map(Number);
+      if (channels.every(value => value <= 255)) out.push(rgbToHex(channels[0], channels[1], channels[2]));
       continue;
     }
-    const rgb = /^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})/.exec(line);
-    if (rgb) out.push(rgbToHex(Number(rgb[1]), Number(rgb[2]), Number(rgb[3])));
+    const hex = /^(?:#|[0-9a-f]{2})?([0-9a-f]{6})(?:\s*;.*)?$/i.exec(line);
+    if (hex) out.push(`#${hex[1].toLowerCase()}`);
   }
   return [...new Set(out)].slice(0, 256);
 }

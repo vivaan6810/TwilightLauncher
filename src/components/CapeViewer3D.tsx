@@ -147,13 +147,8 @@ function capeOnWings(image: HTMLImageElement | HTMLCanvasElement, w: number, h: 
   if (!isEmpty([24, 2, 10, 20]) || !isEmpty([36, 2, 10, 20])) return null;
   const cape = ctx.getImageData(1 * scale, 1 * scale, 10 * scale, 16 * scale);
   if (!cape.data.some((value, index) => index % 4 === 3 && value > 8)) return null;
-  const face = document.createElement("canvas");
-  face.width = 10 * scale;
-  face.height = 16 * scale;
-  face.getContext("2d")?.putImageData(cape, 0, 0);
-  for (const x of [24, 36]) {
-    ctx.drawImage(face, 0, 0, face.width, face.height, x * scale, 2 * scale, 10 * scale, 20 * scale);
-  }
+  // Match the editor copy exactly, including transparent pixels and padding.
+  for (const x of [24, 36]) ctx.putImageData(cape, x * scale, 4 * scale);
   return canvas;
 }
 
@@ -179,7 +174,7 @@ export interface CapeViewerProps {
   onPixel?: (
     x: number,
     y: number,
-    phase: "down" | "move" | "up",
+    phase: "down" | "move" | "up" | "cancel",
     surface?: string,
     shift?: boolean,
   ) => void;
@@ -223,7 +218,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
   const zoomRef = useRef(2.35);
   const dragRef = useRef<{ x: number; y: number; turning: boolean } | null>(null);
   const lastPixel = useRef<{ x: number; y: number; surface: string } | null>(null);
-  const frameRef = useRef(0);
+
   const [unavailable, setUnavailable] = useState(false);
 
   // --- renderer, camera, lights: built once --------------------------------
@@ -269,7 +264,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
     resize();
     return () => {
       observer.disconnect();
-      if (frameRef.current) cancelAnimationFrame(frameRef.current);
+
       // Unmounting is the biggest leak of all: nothing else will ever reach this
       // stage again, and the renderer does not free what it was drawing.
       if (stageRef.current) {
@@ -395,8 +390,8 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       texture.colorSpace = SRGBColorSpace;
       // An elytra with no wing artwork of its own wears the cape, as it does in
       // the game. Painting is unaffected: this is a display copy of the sheet.
-      const sheet = textureSize ?? { w: 64, h: 32 };
       const image = texture.image as HTMLImageElement | HTMLCanvasElement | undefined;
+      const sheet = textureSize ?? { w: image?.width || 64, h: image?.height || 32 };
       const dressed = mode === "elytra" && image && image.width && image.height
         ? capeOnWings(image, sheet.w, sheet.h)
         : null;
@@ -446,12 +441,13 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       const facing = normal
         ? `${Math.round(normal.x)},${Math.round(normal.y)},${Math.round(normal.z)}`
         : "none";
-      return { x, y, surface: `${hit.object.name || "piece"}:${facing}` };
+      return { x, y, surface: `${hit.object.uuid}:${facing}` };
     }
     return null;
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!event.isPrimary) return;
     if (event.button !== 0 || !onPixel) {
       dragRef.current = { x: event.clientX, y: event.clientY, turning: true };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -469,6 +465,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!event.isPrimary) return;
     const drag = dragRef.current;
     if (drag) {
       const dx = event.clientX - drag.x;
@@ -480,8 +477,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       return;
     }
     if (!onPixel || !lastPixel.current) return;
-    if (frameRef.current) return;
-    frameRef.current = requestAnimationFrame(() => { frameRef.current = 0; });
+
     const hit = unpick(event);
     if (!hit) return;
     lastPixel.current = hit;
@@ -489,14 +485,14 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
   };
 
   const endStroke = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!event.isPrimary) return;
     if (dragRef.current) {
       dragRef.current = null;
       return;
     }
     if (!onPixel || !lastPixel.current) return;
     lastPixel.current = null;
-    onPixel(0, 0, "up");
-    void event;
+    onPixel(0, 0, event.type === "pointerup" ? "up" : "cancel");
   };
 
   if (unavailable) {
@@ -517,6 +513,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
         onPointerMove={onPointerMove}
         onPointerUp={endStroke}
         onPointerCancel={endStroke}
+        onLostPointerCapture={endStroke}
         onWheel={(event) => {
           event.preventDefault();
           zoomRef.current = Math.max(1.4, Math.min(4.4, zoomRef.current + event.deltaY * 0.0012));

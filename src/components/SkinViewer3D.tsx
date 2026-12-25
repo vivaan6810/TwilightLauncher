@@ -31,7 +31,7 @@ interface Props {
   onPixel?: (
     x: number,
     y: number,
-    phase: "down" | "move" | "up",
+    phase: "down" | "move" | "up" | "cancel",
     surface?: string,
     /** Shift is the tool's alternate action, exactly as it is in the flat view. */
     shift?: boolean,
@@ -87,7 +87,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   const capeGenRef = useRef(0);
   const lastWave = useRef(0);
   const raycaster = useRef(new Raycaster());
-  const frame = useRef(0);
+  const painting = useRef(false);
   const onDecodeErrorRef = useRef(onDecodeError);
 
   useEffect(() => {
@@ -315,33 +315,27 @@ export const SkinViewer3D: React.FC<Props> = ({
     return null;
   };
 
-  const paintEvent = (phase: "down" | "move" | "up") => (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (mode !== "paint" || !onPixel) return;
+  const paintEvent = (phase: "down" | "move" | "up" | "cancel") => (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (mode !== "paint" || !onPixel || !event.isPrimary) return;
     // The right button belongs to the camera; only the left one paints. A move
     // reports `button === -1` for the whole drag, so a move is judged by the
     // buttons that are still held rather than by the one that started it.
     if (phase === "down" && event.button !== 0) return;
     if (phase === "move" && (event.buttons & 1) !== 1) return;
-    if (phase === "up") {
-      if (frame.current) cancelAnimationFrame(frame.current);
-      frame.current = 0;
-      onPixel(0, 0, "up");
+    if (phase === "up" || phase === "cancel") {
+      if (painting.current) onPixel(0, 0, phase);
+      painting.current = false;
       return;
     }
     const hit = unpick(event);
     if (!hit) return;
     if (phase === "down") {
       event.currentTarget.setPointerCapture(event.pointerId);
+      painting.current = true;
       onPixel(hit.x, hit.y, "down", hit.surface, event.shiftKey);
       return;
     }
-    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    // Re-picking per frame is enough for a smooth stroke and keeps the pointer
-    // handler from queueing work faster than the compositor.
-    if (frame.current) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = 0;
-    });
+    if (!painting.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
     onPixel(hit.x, hit.y, "move", hit.surface, event.shiftKey);
   };
 
@@ -365,7 +359,8 @@ export const SkinViewer3D: React.FC<Props> = ({
         onPointerDown={paintEvent("down")}
         onPointerMove={paintEvent("move")}
         onPointerUp={paintEvent("up")}
-        onPointerCancel={paintEvent("up")}
+        onPointerCancel={paintEvent("cancel")}
+        onLostPointerCapture={paintEvent("cancel")}
         // The right button turns the model, so it must not also raise a menu.
         onContextMenu={(event) => { if (mode === "paint") event.preventDefault(); }}
       />
