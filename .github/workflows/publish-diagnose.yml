@@ -1,0 +1,60 @@
+name: Diagnose the release publish step
+
+# Temporary: runs the same commands the publisher runs, but reports every exit
+# code as a check annotation (job logs are not downloadable from here).
+on:
+  push:
+    branches: [arena/b3bda5ad-twilightlauncher]
+    paths: ['.github/workflows/publish-diagnose.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    name: Probe publish steps
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Probe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          report() {
+            local out
+            out=$(printf '%s' "$2" | tr '\n' ' ' | tr -s ' ' | tail -c 700)
+            printf '::error title=%s::%s\n' "$1" "$out"
+          }
+          echo "ref=$GITHUB_REF sha=$GITHUB_SHA"
+          VERSION="$(jq -r '.version' src-tauri/tauri.conf.json 2>&1)"; report "jq=$VERSION" "exit $?"
+          TAG="v${VERSION}"
+
+          node .github/release-notes.mjs > /tmp/notes.md 2>/tmp/notes.err
+          report "notes exit" "exit $? err=$(cat /tmp/notes.err) head=$(head -c 120 /tmp/notes.md)"
+          wc -c /tmp/notes.md | report "notes size" "$(cat)"
+
+          info=$(gh release view "$TAG" --json isDraft,targetCommitish 2>&1)
+          report "release view exit" "exit $? out=$info"
+
+          remote_tag=$(git ls-remote --tags origin "refs/tags/${TAG}" 2>&1)
+          report "ls-remote exit" "exit $? out=$remote_tag"
+
+          fetch=$(git fetch --no-tags origin "refs/tags/${TAG}" 2>&1)
+          report "fetch exit" "exit $? out=$fetch"
+          report "fetch head" "FETCH_HEAD=$(git rev-parse 'FETCH_HEAD^{commit}' 2>&1) sha=$GITHUB_SHA"
+
+          perms=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions' 2>&1)
+          report "repo perms" "$perms"
+
+          dpkg --compare-versions "1.8.8" lt "1.8.7"
+          report "dpkg 1.8.8 lt 1.8.7" "exit $?"
+
+          # Can the token see tags/releases at all?
+          gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.ref'
+          report "ref api exit" "exit $?"
+
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id'
+          report "release api exit" "exit $?"
