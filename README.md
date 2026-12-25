@@ -12,16 +12,15 @@ A Minecraft launcher for Windows and Linux. Play vanilla, build your own modded 
 | Fedora | `.rpm` |
 | Other Linux distributions | [Slim AppImage](./docs/player-guide.md#linux-appimage) |
 
-Twilight downloads Java for you.
-
 ## Start playing
 
-Sign in with the Microsoft account you use for Minecraft. Then choose how you want to play.
+Sign in with the Microsoft account or add an offline account . Then choose how you want to play.
 
-- **Vanilla or your own mods** — Open **Profiles → New Profile**, choose a Minecraft version and select **Create**.
+- **Custom** — Open **Profiles → New Profile**, choose a Minecraft version and select **A loader** and **create**.
 - **Modpacks** — Open **Profiles → Modrinth**, pick a pack and choose the release you want.
 
-Each profile keeps its own mods, settings and worlds. Open **Worlds** in a profile to back up a save or explore its map. In **Wardrobe**, you can paint your own skins and capes.
+— Comes with a skin/cape editor
+— Also worldmap viewing for worlds by going to **Profile** —> **Worlds** and **Right Click** then **Open Map**
 
 [Player guide](./docs/player-guide.md) · [Recover a missing profile](./docs/player-guide.md#recover-an-unlisted-profile) · [Report a bug](https://github.com/vivaan6810/TwilightLauncher/issues)
 
