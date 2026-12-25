@@ -344,6 +344,11 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
         if (mirror) piece.scale.x = -1;
         const pivot = new Group();
         pivot.add(piece);
+        // The shoulder joint is the cape's top edge, so switching Cape → Elytra
+        // keeps the model where it was instead of dropping it half a unit: the
+        // cape box is centred on the origin (top edge +8/16), and the wing hangs
+        // its full 20/16 from the same line.
+        pivot.position.y = 8 / 16;
         return pivot;
       };
       const left = wing(false);
@@ -351,7 +356,6 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       const right = wing(true);
       right.rotation.z = -angle;
       stage.add(left, right);
-      stage.position.y = -0.1;
     }
 
     scene.add(stage);
