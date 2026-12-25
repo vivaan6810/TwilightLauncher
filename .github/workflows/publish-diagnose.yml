@@ -1,7 +1,7 @@
 name: Diagnose the release publish step
 
-# Temporary: runs the release-creating call the publisher runs, on a throwaway
-# tag, and reports the result as a check annotation.
+# Temporary: downloads the same artifacts the publisher does and reports what is
+# inside them as check annotations (job logs are not downloadable from here).
 on:
   push:
     branches: [arena/b3bda5ad-twilightlauncher]
@@ -10,23 +10,28 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   probe:
-    name: Probe release create
+    name: Probe release assets
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Probe
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download the artifacts of the 1.8.8 publish run
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+          run-id: 51697044475
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Report
         run: |
-          set -x
           set +e
-          report() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | tail -c 700)"; }
-          out=$(gh release create probe-rel --verify-tag --target "$GITHUB_SHA" --draft --title probe --notes "probe" 2>&1)
-          code=$?
-          report "release create" "exit $code out=$out"
-          del=$(gh release delete probe-rel --yes --cleanup-tag 2>&1)
-          report "release delete" "exit $? out=$del"
+          report() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | tr -s ' ' | tail -c 900)"; }
+          report "dirs" "$(find release-assets -maxdepth 3 -type d | sort | tr '\n' ' ')"
+          report "files" "$(find release-assets -maxdepth 3 -type f | sort | tr '\n' ' ')"
+          out=$(cd release-assets && files=(*) && sha256sum -- "${files[@]}" 2>&1)
+          report "sha256sum" "exit $? out=$out"
