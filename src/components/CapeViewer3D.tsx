@@ -98,14 +98,15 @@ function checkerTexture(): Texture {
 }
 
 /** The sheet a cape or wing is cut from, so the backing grid lines up with texels. */
-function backPiece(geometry: BoxGeometry, size: { w: number; h: number }) {
+function backPiece(geometry: BoxGeometry, size: { w: number; h: number }, wing = false) {
   const grid = checkerTexture();
+  if (wing) grid.colorSpace = SRGBColorSpace;
   grid.repeat.set(size.w / 2, size.h / 2);
   const backing = new Mesh(
     geometry.clone(),
     // Translucent: the grid has to show the shape of an empty sheet without
     // drowning the artwork painted on the faces in front of it.
-    new MeshBasicMaterial({ map: grid, side: DoubleSide, depthWrite: false, transparent: true, opacity: 0.55 }),
+    new MeshBasicMaterial({ map: grid, side: wing ? FrontSide : DoubleSide, depthWrite: false, transparent: true, opacity: 0.55 }),
   );
   backing.name = "backing";
   // A hair inside the cape, so the artwork always wins where the two overlap.
@@ -113,7 +114,7 @@ function backPiece(geometry: BoxGeometry, size: { w: number; h: number }) {
   backing.renderOrder = -1;
   const outline = new LineSegments(
     new EdgesGeometry(geometry),
-    new LineBasicMaterial({ color: 0x8a93a3, transparent: true, opacity: 0.7 }),
+    new LineBasicMaterial({ color: 0x8a93a3, transparent: true, opacity: wing ? 0.25 : 0.7 }),
   );
   const group = new Group();
   group.add(backing, outline);
@@ -292,7 +293,9 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       stage.rotation.y = yawRef.current;
       stage.rotation.x = pitchRef.current;
     }
-    camera.position.set(0, 0.1, zoomRef.current);
+    // Allow for the spread tips in narrow previews while preserving wheel zoom.
+    const fit = stage?.name === "elytra" ? Math.max(1.12, 1.55 / camera.aspect) : 1;
+    camera.position.set(0, 0.1, zoomRef.current * fit);
     camera.lookAt(0, 0, 0);
     renderer.render(scene, camera);
   };
@@ -326,6 +329,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       mesh.position.y = 0;
       stage.add(backPiece(geometry, sheet), mesh);
     } else {
+      stage.name = "elytra";
       const angle = (POSE[pose] * Math.PI) / 180;
       // The artwork, its checkerboard and its outline all live in one group, so a
       // wing that is offset from the shoulder and mirrored keeps its guides on top
@@ -338,9 +342,11 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
         // Vanilla hangs the wing off the shoulder: the box spans -10/16 to 0 in x
         // and -20/16 to 0 in y, so the group's origin is the shoulder joint and a
         // rotation opens the wing the way the game does.
-        mesh.position.set(-10 / 32, -10 / 16, 0);
         const piece = new Group();
-        piece.add(backPiece(geometry, sheet), mesh);
+        piece.add(backPiece(geometry, sheet, true), mesh);
+        // Offset the entire box, including its guides. A group's own scale
+        // does not mirror its translation, so reflect the centre explicitly.
+        piece.position.set((mirror ? 10 : -10) / 32, -10 / 16, 0);
         if (mirror) piece.scale.x = -1;
         const pivot = new Group();
         pivot.add(piece);
@@ -352,9 +358,10 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
         return pivot;
       };
       const left = wing(false);
-      left.rotation.z = angle;
+      // In Y-up space a negative turn opens the left tip away from the seam.
+      left.rotation.z = -angle;
       const right = wing(true);
-      right.rotation.z = -angle;
+      right.rotation.z = angle;
       stage.add(left, right);
     }
 
@@ -412,7 +419,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       draw();
     });
     return () => { cancelled = true; };
-  }, [textureUrl, mode, pose]);
+  }, [textureUrl, mode, pose, textureSize?.w, textureSize?.h]);
 
   // --- pointer: left paints, right (or drag) turns -------------------------
   const unpick = (event: React.PointerEvent<HTMLCanvasElement>) => {
