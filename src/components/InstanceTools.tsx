@@ -23,7 +23,7 @@ export function InstanceTools({ profile, profiles, running, save, changed, notif
     finally { setBusy(""); }
   }
 
-  return <fieldset disabled={running || !!busy} className="max-w-3xl space-y-4 rounded-2xl border border-border bg-surface p-4">
+  return <fieldset disabled={running || !!busy} className="settings-card m-0 max-w-3xl space-y-4 border-0 p-5">
     <div className="flex flex-wrap items-center gap-3 text-sm"><span>Sync settings before launch</span>
       <Select label="Sync settings before launch" className={control} value={profile.settings_source ?? ""} onChange={value => {
         const source = value || null;

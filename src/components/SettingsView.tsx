@@ -227,7 +227,7 @@ export const SettingsView: React.FC<Props> = ({
 
   return (
     <>
-    <div hidden={!appearance} className="max-w-3xl space-y-6 pb-8">
+    <div hidden={!appearance} className="enter-rise max-w-3xl space-y-6 pb-8">
       <div className="flex items-center gap-3">
         <button ref={backLink} type="button" onClick={() => showAppearance(false)}
           aria-label="Back to Settings" className="rounded-lg bg-surface p-2 hover:bg-elevated">
@@ -238,9 +238,9 @@ export const SettingsView: React.FC<Props> = ({
       <AccentSettings color={settings.accent_color} onSave={onSaveAccent} />
       <BackgroundSettings settings={settings} onSave={onSaveBackground} onModeChange={mode =>
         onSaveSettings({ ...settings, theme: mode === "custom" ? settings.theme : mode, custom_background_enabled: mode === "custom" })} />
-      <section className="space-y-2">
-        <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Seasonal details</h3>
-        <div className="divide-y divide-border rounded-2xl bg-surface">
+      <section className="space-y-2.5">
+        <h3 className="settings-group-label px-1">Seasonal details</h3>
+        <div className="settings-card">
           {([
             ["weather_particles", "Falling weather"],
             ["weather_ground", "Ground accumulation"],
@@ -249,7 +249,7 @@ export const SettingsView: React.FC<Props> = ({
             ["weather_cottage", "Seasonal cottage"],
             ["weather_tree", "Seasonal tree"],
           ] as const).map(([key, label]) => (
-            <div key={key} className="flex items-center justify-between gap-3 px-5 py-3.5">
+            <div key={key} className="settings-row">
               <span className="text-xs font-medium">{label}</span>
               <SquishSwitch label={label} checked={settings[key] ?? true}
                 onChange={checked => void onSaveSettings({ ...settings, [key]: checked })} />
@@ -258,11 +258,11 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       </section>
     </div>
-    <div hidden={appearance} className="max-w-3xl space-y-6 pb-8">
+    <div hidden={appearance} className="enter-rise max-w-3xl space-y-6 pb-8">
       <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
       <button ref={appearanceLink} type="button" onClick={() => showAppearance(true)}
         aria-label="Appearance" aria-describedby="appearance-summary"
-        className="flex w-full items-center gap-3 rounded-2xl bg-surface px-5 py-4 text-left hover:bg-elevated">
+        className="pressable flex w-full items-center gap-3 rounded-2xl bg-surface px-5 py-4 text-left hover:bg-elevated">
         <Palette size={18} aria-hidden="true" className="text-muted" />
         <span className="flex-1">
           <span className="block text-sm font-medium">Appearance</span>
@@ -271,15 +271,15 @@ export const SettingsView: React.FC<Props> = ({
         <ChevronRight size={16} aria-hidden="true" className="text-muted" />
       </button>
 
-      <section className="space-y-2">
-        <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
+      <section className="space-y-2.5">
+        <h3 className="settings-group-label px-1">
           Accounts
         </h3>
-        <div className="rounded-2xl bg-surface divide-y divide-border/40">
+        <div className="settings-card">
           {accounts.map((acct) => (
             <div
               key={acct.id}
-              className="px-5 py-3.5 flex items-center justify-between gap-3"
+              className="settings-row"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="text-xs font-semibold truncate">{acct.username}</span>
@@ -320,7 +320,7 @@ export const SettingsView: React.FC<Props> = ({
           ))}
 
           {/* Add Offline Account Row */}
-          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">Offline Account</span>
             <div className="flex items-center gap-2">
               <input
@@ -363,7 +363,7 @@ export const SettingsView: React.FC<Props> = ({
             </form>
             <div className="mt-2"><MicrosoftSignIn label="Sign in for Java only" onAccount={onStateChange} /></div>
           </details>
-          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">Minecraft account · Java and Rust Edition</span>
             <TwilightSignIn onAccount={onStateChange} />
           </div>
@@ -371,12 +371,12 @@ export const SettingsView: React.FC<Props> = ({
       </section>
 
       {/* GENERAL & WINDOW (Vertical Line Format) */}
-      <section className="space-y-2">
-        <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
+      <section className="space-y-2.5">
+        <h3 className="settings-group-label px-1">
           Window & Launch
         </h3>
-        <div className="rounded-2xl bg-surface divide-y divide-border/40">
-          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="settings-card">
+          <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">On Launch</span>
             <RubberSegment
               label="On Launch"
@@ -386,7 +386,7 @@ export const SettingsView: React.FC<Props> = ({
             />
           </div>
 
-          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
+          <div className="settings-row">
               <span className="text-xs font-medium">Fullscreen on Launch</span>
               <SquishSwitch label="Fullscreen on Launch"
               checked={settings.auto_fullscreen}
@@ -396,7 +396,7 @@ export const SettingsView: React.FC<Props> = ({
               />
             </div>
 
-          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
+          <div className="settings-row">
               <span className="text-xs font-medium">Restore Window on Exit</span>
               <SquishSwitch label="Restore Window on Exit"
               checked={settings.restore_on_game_close}
@@ -412,11 +412,11 @@ export const SettingsView: React.FC<Props> = ({
       </section>
 
       {/* JAVA RUNTIMES (Vertical Line Format) */}
-      <section className="space-y-2">
-        <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
+      <section className="space-y-2.5">
+        <h3 className="settings-group-label px-1">
           Java
         </h3>
-        <div className="rounded-2xl bg-surface divide-y divide-border/40">
+        <div className="settings-card">
           {Array.from(new Set([...javaMajors, ...javas.map((j) => j.major_version)]))
             .sort((a, b) => a - b)
             .map((major) => {
@@ -425,7 +425,7 @@ export const SettingsView: React.FC<Props> = ({
               return (
                 <div
                   key={major}
-                  className="px-5 py-3.5 flex items-center justify-between gap-3"
+                  className="settings-row"
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="text-xs font-medium font-mono">
@@ -486,14 +486,14 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       </section>
 
-      {platform === "linux" && <section className="space-y-2">
-        <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
+      {platform === "linux" && <section className="space-y-2.5">
+        <h3 className="settings-group-label px-1">
           Linux
         </h3>
         {linuxUnread && (
           <p className="px-1 text-[11px] text-muted">Could not read this machine's tools.</p>
         )}
-        <div className="rounded-2xl bg-surface divide-y divide-border/40">
+        <div className="settings-card">
           {(
             [
               { key: "discrete_gpu_dri_prime", label: "Discrete GPU (DRI_PRIME=1)" },
@@ -505,7 +505,7 @@ export const SettingsView: React.FC<Props> = ({
           ).map((item) => (
             <div
               key={item.key}
-              className="px-5 py-3.5 flex items-center justify-between gap-3"
+              className="settings-row"
             >
               <div className="min-w-0">
                 <span className="text-xs font-medium">{item.label}</span>
@@ -530,24 +530,24 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       </section>}
 
-      <section className="space-y-2">
-        <h3 className="text-xs font-mono uppercase tracking-wider text-muted px-1">
+      <section className="space-y-2.5">
+        <h3 className="settings-group-label px-1">
           Updates & Release Notes
         </h3>
-        <div className="rounded-2xl bg-surface divide-y divide-border/40">
-          {isTauriDesktop() && <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="settings-card">
+          {isTauriDesktop() && <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">Launcher updates</span>
             <button type="button" onClick={() => window.dispatchEvent(new Event("twilight:check-update"))}
               className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">Check for updates</button>
           </div>}
-          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">Release notes</span>
             <button type="button" onClick={() => setChangelogOpen(true)}
               className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">
               View changelog
             </button>
           </div>
-          {isTauriDesktop() && canRestorePreviousVersion && <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          {isTauriDesktop() && canRestorePreviousVersion && <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">Previous AppImage backup available</span>
             <button type="button" onClick={() => window.dispatchEvent(new Event("twilight:restore-previous-version"))}
               className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">
@@ -556,8 +556,8 @@ export const SettingsView: React.FC<Props> = ({
           </div>}
         </div>
       </section>
-      {canUninstall && <section className="space-y-2">
-        <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Uninstall</h3>
+      {canUninstall && <section className="space-y-2.5">
+        <h3 className="settings-group-label px-1">Uninstall</h3>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface px-5 py-4">
           <span className="text-xs text-muted">Remove TwilightLauncher from this device.</span>
           <button type="button" onClick={() => setUninstallOpen(true)}

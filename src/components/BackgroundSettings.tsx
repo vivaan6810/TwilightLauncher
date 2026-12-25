@@ -59,7 +59,7 @@ export function BackgroundSettings({ settings, onSave, onModeChange }: {
   return (
     <section className="space-y-2">
       <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Backgrounds</h3>
-      <div className="space-y-4 rounded-2xl bg-surface p-5">
+      <div className="settings-card space-y-4 p-5">
         <div role="group" aria-label="Background mode" className="flex flex-wrap gap-2">
           {(["light", "dark", "oled", "seasonal", "custom"] as const).map(value =>
             <button key={value} type="button" disabled={busy}

@@ -2,6 +2,14 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.0
+
+- `SettingsKit.tsx` is the settings surface in one place: `SettingsCard` (one outline, one radius, an inset hairline instead of a border), `SettingsGroup` (label outside the card), `SettingsRow` (label, optional hint, control right or under it) and `SettingsValue` (the little pill for a read-only value). Spacing lives in the stylesheet as `--space-1…8`, so no screen invents its own padding.
+- Profile settings is rebuilt on it: Artwork, General, Performance, Danger zone, then Instance tools. The bug behind the doubled line was structural — the two settings `<fieldset>`s were siblings of a wrapper with no gap, so their borders met; the tab now stacks with `space-y-6` and hairlines come from `box-shadow` between rows only.
+- The global Settings screen, Appearance, accent and background cards, and the instance tools all use the same card and label classes, so the family matches.
+- Motion: `--dur-1…3` (120/180/240ms) with the existing `--ease-out`; `.enter-rise` fades a card in with a 6px rise and staggers stacked cards 35ms apart; `.launcher-tab-content` finally has a definition, so switching tabs animates instead of snapping; `.pressable` gives controls a 3% press. All of it is switched off under `prefers-reduced-motion`.
+- Bump to 1.9.0.
+
 ## 1.8.9
 
 - The editor edits the skin on the model. `SkinViewer3D` grew a `paint` mode: pointer events are raycast against the player, the hit is turned into a UV and then into a texture pixel (with a vertical flip, since three.js counts up from the bottom), and every tool that works on one pixel — pencil, eraser, fill, shade, noise, stamp, eyedropper, symmetry — runs through the same handler as the flat canvas.

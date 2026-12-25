@@ -44,6 +44,7 @@ import { ProfileWorlds } from "./WorldSaves";
 import { LiveLogs } from "./LiveLogs";
 import { ModrinthBrowser } from "./ModrinthBrowser";
 import { Select } from "./Select";
+import { SettingsCard, SettingsGroup, SettingsRow, SettingsValue } from "./SettingsKit";
 
 interface Props {
   profile: Profile;
@@ -392,7 +393,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 mt-4 pt-2">
+        <div className="flex flex-wrap gap-1.5 mt-5">
           {TABS.map((t) => {
             const active = tab === t.id;
             return (
@@ -426,148 +427,189 @@ export const ProfileWorkspace: React.FC<Props> = ({
         setTab("files");
       }} />}
       {tab === "settings" && (
-        <fieldset disabled={running} className="min-w-0 w-full rounded-2xl border border-border bg-surface divide-y divide-border">
-          <legend className="sr-only">Profile settings</legend>
-          <div className="flex items-center justify-between gap-2 p-5">
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
             <h2 className="launcher-heading text-xl">Profile settings</h2>
-            <span role="status" className="text-xs text-muted">{running ? "Stop the game to edit" : saveState}</span>
+            <span role="status" className="settings-hint">{running ? "Stop the game to edit" : saveState}</span>
           </div>
-          <ProfileArtwork profile={profile} onSave={saveSettings} />
+
+          <SettingsGroup title="Artwork">
+            <fieldset disabled={running} className="m-0 min-w-0 border-0 p-0">
+              <SettingsCard index={0}>
+                <ProfileArtwork profile={profile} onSave={saveSettings} />
+              </SettingsCard>
+            </fieldset>
+          </SettingsGroup>
+
+          <SettingsGroup title="General">
+            <fieldset disabled={running} className="m-0 min-w-0 border-0 p-0">
+              <SettingsCard index={1}>
+                <SettingsRow
+                  label="Name"
+                  htmlFor="profile-name"
+                  hint={!nameDraft.trim() ? "Enter a profile name." : undefined}
+                  control={
+                    <input
+                      id="profile-name"
+                      aria-invalid={!nameDraft.trim()}
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onBlur={commitNameDraft}
+                      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                      className="w-56 rounded-lg border border-transparent bg-elevated px-3 py-1.5 text-xs text-fg transition-colors focus:border-fg focus:outline-none"
+                    />
+                  }
+                />
+
+                {!profile.horizon && (
+                  <>
+                    <SettingsRow
+                      label="Version"
+                      hint="Snapshots stay hidden until you ask for them"
+                      control={
+                        <div className="flex items-center gap-3">
+                          <label className="flex cursor-pointer select-none items-center gap-2">
+                            <SquishSwitch label="Show snapshots" checked={showSnapshots} onChange={setShowSnapshots} />
+                            <span aria-hidden="true" className="settings-hint">Snapshots</span>
+                          </label>
+                          <Select
+                            label="Minecraft version"
+                            value={profile.mc_version}
+                            onChange={(value) => void saveGeneral({ ...profile, mc_version: value })}
+                            className="w-40 rounded-lg border border-transparent bg-elevated px-3 py-1.5 font-mono text-xs text-fg focus:outline-none"
+                            items={versionChoices.map((v) => ({ value: v.id, label: v.id }))}
+                          />
+                        </div>
+                      }
+                    />
+
+                    <SettingsRow
+                      label="Loader"
+                      control={
+                        <SettingsValue>
+                          <RepoIcon name={(profile.loader === "none" ? "vanilla" : profile.loader) as RepoIconName} className="size-3.5" />
+                          <span className="capitalize">{profile.loader === "none" ? "Vanilla" : profile.loader}</span>
+                        </SettingsValue>
+                      }
+                    />
+
+                    {profile.loader !== "none" && (
+                      <>
+                        <SettingsRow
+                          label="Loader version"
+                          control={
+                            <Select
+                              label="Loader version"
+                              value={profile.loader_version}
+                              onChange={(value) =>
+                                void saveGeneral({
+                                  ...profile,
+                                  loader_version: value,
+                                  auto_update_loader: value === "latest" ? true : profile.auto_update_loader,
+                                })
+                              }
+                              className="w-40 rounded-lg border border-transparent bg-elevated px-3 py-1.5 font-mono text-xs text-fg"
+                              items={[
+                                { value: "latest", label: "latest" },
+                                ...loaderOptions.map((opt) => ({ value: opt.version, label: opt.version })),
+                              ]}
+                            />
+                          }
+                        />
+                        <SettingsRow
+                          label="Auto-update loader"
+                          hint="Keeps the loader in step with the version above"
+                          control={
+                            <SquishSwitch
+                              label="Auto-update loader"
+                              checked={profile.auto_update_loader}
+                              onChange={(checked) => void saveGeneral({ ...profile, auto_update_loader: checked })}
+                            />
+                          }
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+              </SettingsCard>
+            </fieldset>
+          </SettingsGroup>
+
           {!profile.horizon && !checkingRam && (
-            <div className="grid grid-cols-[1fr_auto] items-center gap-4 p-5">
-              <div>
-              <label htmlFor="profile-ram" className="text-xs font-medium">
-                Memory allocation · {gb(allocatedRam)} GB
-              </label>
-                <p className="text-xs text-muted">{systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Safe max {gb(ramLimit)} GB · Suggested {gb(suggestedRam)} GB</p>
-              </div>
-              {allocatedRam > ramLimit && <p role="alert" className="col-span-full text-xs text-muted">Above the recommended maximum. Reduce memory to avoid slowdowns.</p>}
-              <input
-                id="profile-ram"
-                type="range"
-                min={1024}
-                max={ramSliderMax}
-                step={512}
-                value={allocatedRam}
-                onChange={(e) => setRamDraft(Number(e.target.value))}
-                onPointerUp={() => commitRam()}
-                onKeyUp={() => commitRam()}
-                onBlur={() => commitRam()}
-                className="col-span-full row-start-2 w-full accent-accent"
-              />
-              <button type="button" className="rounded-lg bg-elevated px-3 py-2 text-xs col-start-2 row-start-1"
-                onClick={() => {
-                  setRamDraft(null);
-                  void saveGeneral({ ...profile, allocated_ram_mb: suggestedRam });
-                }}>Use suggested</button>
-            </div>
+            <SettingsGroup title="Performance">
+              <fieldset disabled={running} className="m-0 min-w-0 border-0 p-0">
+                <SettingsCard index={2}>
+                  <SettingsRow
+                    stacked
+                    label={`Memory allocation · ${gb(allocatedRam)} GB`}
+                    hint={`${systemRam ? `${gb(systemRam)} GB detected` : "System RAM unavailable"} · Safe max ${gb(ramLimit)} GB · Suggested ${gb(suggestedRam)} GB`}
+                    control={
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRamDraft(null);
+                          void saveGeneral({ ...profile, allocated_ram_mb: suggestedRam });
+                        }}
+                        className="pressable rounded-lg bg-elevated px-3 py-1.5 text-xs text-muted hover:text-fg"
+                      >
+                        Use suggested
+                      </button>
+                    }
+                  >
+                    <input
+                      id="profile-ram"
+                      type="range"
+                      aria-label="Memory allocation"
+                      min={1024}
+                      max={ramSliderMax}
+                      step={512}
+                      value={allocatedRam}
+                      onChange={(e) => setRamDraft(Number(e.target.value))}
+                      onPointerUp={() => commitRam()}
+                      onKeyUp={() => commitRam()}
+                      onBlur={() => commitRam()}
+                      className="mt-3 w-full accent-accent"
+                    />
+                    {allocatedRam > ramLimit && (
+                      <p role="alert" className="mt-1 text-xs text-amber-500">
+                        Above the recommended maximum. Reduce memory to avoid slowdowns.
+                      </p>
+                    )}
+                  </SettingsRow>
+                </SettingsCard>
+              </fieldset>
+            </SettingsGroup>
           )}
-        </fieldset>
+
+          <SettingsGroup title="Danger zone">
+            <fieldset disabled={running} className="m-0 min-w-0 border-0 p-0">
+              <SettingsCard index={3}>
+                <SettingsRow
+                  muted
+                  label="Delete profile"
+                  hint="Removes this profile and everything it downloaded"
+                  control={
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteProfile(profile.id)}
+                      className="pressable inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-muted hover:bg-red-500/10 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete Profile
+                    </button>
+                  }
+                />
+              </SettingsCard>
+            </fieldset>
+          </SettingsGroup>
+        </div>
       )}
-      {tab === "settings" && <>
-        <fieldset disabled={running} className="min-w-0 w-full rounded-2xl bg-surface border border-border divide-y divide-border">
-          <h3 className="p-4 text-xs font-mono uppercase tracking-wider text-muted">Name and game version</h3>
-          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-medium">Name</span>
-            {!nameDraft.trim() && <span role="alert" className="text-xs text-muted">Enter a profile name.</span>}
-            <input
-              aria-label="Profile name"
-              aria-invalid={!nameDraft.trim()}
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              onBlur={commitNameDraft}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.currentTarget.blur();
-                }
-              }}
-              className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs text-fg focus:outline-none focus:border-fg"
-            />
-          </div>
 
-          {!profile.horizon && <><div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-medium">Version</span>
-              <span className="flex items-center gap-2 text-[11px] text-muted">
-                <SquishSwitch label="Show snapshots" checked={showSnapshots} onChange={setShowSnapshots} />
-                {/* The switch carries the accessible name, so the visible text is
-                    a pointer shortcut rather than a second control. */}
-                <span aria-hidden="true" className="cursor-pointer select-none"
-                  onClick={() => setShowSnapshots(!showSnapshots)}>Snapshots</span>
-              </span>
-            </div>
-            <Select
-              label="Minecraft version"
-              value={profile.mc_version}
-              onChange={(value) => void saveGeneral({ ...profile, mc_version: value })}
-              className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono text-fg focus:outline-none"
-              items={versionChoices.map((v) => ({ value: v.id, label: v.id }))}
-            />
-          </div>
-
-          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-medium">Loader</span>
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-elevated px-3 py-1.5 text-xs capitalize text-muted">
-              <RepoIcon name={(profile.loader === "none" ? "vanilla" : profile.loader) as RepoIconName} className="size-3.5" />
-              {profile.loader === "none" ? "Vanilla" : profile.loader}
-            </span>
-          </div>
-
-          {profile.loader !== "none" && (
-            <>
-              <div className="px-4 py-3 flex items-center justify-between gap-3">
-                <span className="text-xs font-medium">Loader Version</span>
-                <Select
-                  label="Loader version"
-                  value={profile.loader_version}
-                  onChange={(value) =>
-                    void saveGeneral({
-                      ...profile,
-                      loader_version: value,
-                      auto_update_loader:
-                        value === "latest" ? true : profile.auto_update_loader,
-                    })
-                  }
-                  className="w-56 px-3 py-1.5 rounded-lg bg-elevated border border-border text-xs font-mono"
-                  items={[
-                    { value: "latest", label: "latest" },
-                    ...loaderOptions.map((opt) => ({ value: opt.version, label: opt.version })),
-                  ]}
-                />
-              </div>
-
-              <label className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
-                <span className="text-xs font-medium">Auto-Update Loader</span>
-                <input
-                  type="checkbox"
-                  checked={profile.auto_update_loader}
-                  onChange={(e) =>
-                    void saveGeneral({
-                      ...profile,
-                      auto_update_loader: e.target.checked,
-                    })
-                  }
-                  className="w-4 h-4 accent-current"
-                />
-              </label>
-            </>
-          )}
-
-          </>}
-          <div className="px-4 py-3 flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => void onDeleteProfile(profile.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-muted hover:text-fg hover:bg-elevated"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Delete Profile
-            </button>
-          </div>
-        </fieldset>
-      </>}
-
-      {tab === "settings" && !profile.horizon && isTauriDesktop() && <InstanceTools profile={profile} profiles={allProfiles}
-        running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>}
+      {tab === "settings" && !profile.horizon && isTauriDesktop() && (
+        <SettingsGroup title="Instance tools" className="mt-6">
+          <InstanceTools profile={profile} profiles={allProfiles}
+            running={running} save={onSaveProfile} changed={onProfilesChanged} notify={onToast}/>
+        </SettingsGroup>
+      )}
 
       {tab === "overview" && !profile.horizon && <ProfileContent changed={onProfilesChanged} notify={onToast} key={profile.id} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
 
