@@ -864,16 +864,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const ry = height / 2;
       const cx = left + rx;
       const cy = top + ry;
+      // The border is a second ellipse `brush` pixels inside the first, so the
+      // width is measured on each axis separately: shrinking both radii by one
+      // ratio would erase the middle of a wide or tall ellipse's flat edges.
+      const innerRx = rx - brush;
+      const innerRy = ry - brush;
       for (let y = top; y < top + height; y += 1) {
         for (let x = left; x < left + width; x += 1) {
           const nx = (x + 0.5 - cx) / Math.max(rx, 0.5);
           const ny = (y + 0.5 - cy) / Math.max(ry, 0.5);
-          const distance = Math.sqrt(nx * nx + ny * ny);
-          if (distance > 1) continue;
-          // Thickness is in pixels, so convert it to the ellipse's normalised
-          // radius: one pixel is `1 / max(rx, ry)` of it.
-          const ring = brush / Math.max(rx, ry, 0.5);
-          if (!filled && distance < Math.max(0, 1 - ring)) continue;
+          if (nx * nx + ny * ny > 1) continue;
+          if (!filled && innerRx > 0 && innerRy > 0) {
+            const ix = (x + 0.5 - cx) / innerRx;
+            const iy = (y + 0.5 - cy) / innerRy;
+            if (ix * ix + iy * iy <= 1) continue;
+          }
           if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
       }
