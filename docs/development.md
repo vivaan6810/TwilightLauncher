@@ -84,7 +84,7 @@ Published assets per release:
 - **Linux (`ubuntu-22.04`):** `*-Slim.AppImage`, `*.deb` and `*.rpm`
 - **Checksums:** `SHA256SUMS.txt` is attached to every release
 
-Release notes come from `src/release-history.json` and are shown inside the app's changelog.
+Release notes come from `src/release-history.json` and are shown inside the app's changelog. The newest version must be the first key in that file, and patch numbers stay single digit: after `1.8.9` the next release is `1.9.0`, never `1.8.10`. `release-notes.mjs` refuses to publish otherwise.
 
 ## Minecraft account sign-in
 

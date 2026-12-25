@@ -2,15 +2,6 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
-## 1.8.10
-
-- `SkinEditor` is a page, not a `<dialog>`: `role="region"`, `h-full`, its own header with a back arrow, the asset line (name · size · model) and a primary Save button. The wardrobe swaps the editor in for its own content, so its WebGL canvas unmounts and only one 3D context is ever alive.
-- Leaving is guarded. `close()` opens the prompt whenever the history cursor has moved or the texture was touched, and the prompt now offers Keep editing, Discard and Save and go back; the last one runs the same save path as the header button and only navigates when the save resolved.
-- `save()` returns a boolean so the prompt can tell a failed save (error stays on screen) from a good one.
-- Escape backs out of the editor when there is no selection to clear, and clears the selection first when there is.
-- Dock clicks are captured in the capture phase while the editor is dirty: the click is stopped, the pending button is remembered, and it is replayed once after Discard or a successful save, which keeps a stray navigation from silently dropping the work.
-- Bump to 1.8.10.
-
 ## 1.8.9
 
 - The editor edits the skin on the model. `SkinViewer3D` grew a `paint` mode: pointer events are raycast against the player, the hit is turned into a UV and then into a texture pixel (with a vertical flip, since three.js counts up from the bottom), and every tool that works on one pixel — pencil, eraser, fill, shade, noise, stamp, eyedropper, symmetry — runs through the same handler as the flat canvas.
@@ -21,6 +12,11 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 - `PartDiagram` is a front-view player of clickable blocks; hiding a part sets `visible` on the matching skinview3d group (`head`, `leftArm`, …), which the editor and the model both honour.
 - Layer wording follows the game: Body and Outer layer, with the real geometry in the hint — 0.5 px above the body, 1 px above the head, transparency allowed, and a body layer that Java draws opaque so a transparent pixel there is black.
 - Toasts are cards now: icon square, bold title, muted detail, optional progress bar, dismiss button, stacked bottom-left, still pausing on hover and gliding when one closes. `notify()` takes `title`, `detail`, `progress` and `sticky`, and `updateToast(id, …)` moves a bar that is already on screen.
+- `SkinEditor` is a page, not a `<dialog>`: `role="region"`, `h-full`, its own header with a back arrow, the asset line (name · size · model) and a primary Save button. The wardrobe swaps the editor in for its own content, so its WebGL canvas unmounts and only one 3D context is ever alive.
+- Leaving is guarded. `close()` opens the prompt whenever the history cursor has moved or the texture was touched, and the prompt now offers Keep editing, Discard and Save and go back; the last one runs the same save path as the header button and only navigates when the save resolved.
+- `save()` returns a boolean so the prompt can tell a failed save (error stays on screen) from a good one.
+- Escape backs out of the editor when there is no selection to clear, and clears the selection first when there is.
+- Dock clicks are captured in the capture phase while the editor is dirty: the click is stopped, the pending button is remembered, and it is replayed once after Discard or a successful save, which keeps a stray navigation from silently dropping the work.
 - Bump to 1.8.9.
 
 ## 1.8.8
