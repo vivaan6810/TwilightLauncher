@@ -1,112 +1,89 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Eraser, PaintBucket, Pencil, Pipette, Redo2, Undo2, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
+  History, Layers, Maximize, Move, PaintBucket, Palette, Pencil, Pipette, Redo2,
+  RotateCcw, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2, Upload, Users,
+  Wand2, X, ZoomIn, ZoomOut,
+} from "lucide-react";
 import { SkinHead } from "./SkinHead";
+import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
+import { SkinViewer3D } from "./SkinViewer3D";
+import type { SkinVariant } from "../types/launcher";
+import {
+  PART_LABELS, PART_ORDER, clearEverything, clearRegion, copyLimb, flipRegionVertical, modernizeLegacySkin,
+  hexToRgb, layerMask, paletteFromTexture, paletteToGplFile, paletteToHexFile, parsePaletteFile,
+  partAt, partsFor, randomCharacter, repairSkin, rgbToHex, shadesOf, type EditorKind, type PartId,
+  type Rect, type PartFaces,
+} from "../lib/skinParts";
+import {
+  loadDrafts, loadPalettes, markTipsSeen, removeDraft, removePalette, saveDraft, savePalette,
+  tipsSeen, type Draft, type SavedPalette,
+} from "../lib/skinStudio";
 
-export type EditorKind = "skin" | "cape";
+export type { EditorKind };
 
-type Tool = "pencil" | "eraser" | "fill" | "picker";
+type Tool =
+  | "pencil" | "eraser" | "fill" | "picker" | "line" | "box" | "circle" | "select"
+  | "move" | "shade" | "noise" | "fade" | "stamp" | "mirror";
 
-/** Texture size Minecraft reads for each asset, and the words used in the UI. */
-const SIZES: Record<EditorKind, { width: number; height: number; noun: string }> = {
-  skin: { width: 64, height: 64, noun: "skin" },
-  cape: { width: 64, height: 32, noun: "cape" },
-};
+type Layer = "base" | "overlay";
+type Panel = "brush" | "parts" | "import" | "symmetry" | "palette" | "more";
 
-/**
- * The UV islands Minecraft reads. Drawn as a faint outline so a pixel lands on
- * the part the player expects; the overlay layer of each part sits in its own
- * box beside the base one.
- */
-const GUIDES: Record<EditorKind, { x: number; y: number; w: number; h: number; name: string }[]> = {
-  skin: [
-    { x: 0, y: 0, w: 32, h: 16, name: "Head" },
-    { x: 32, y: 0, w: 32, h: 16, name: "Hat" },
-    { x: 0, y: 16, w: 16, h: 16, name: "Right leg" },
-    { x: 16, y: 16, w: 24, h: 16, name: "Body" },
-    { x: 40, y: 16, w: 16, h: 16, name: "Right arm" },
-    { x: 0, y: 32, w: 56, h: 16, name: "Clothing" },
-    { x: 0, y: 48, w: 16, h: 16, name: "Left leg" },
-    { x: 16, y: 48, w: 16, h: 16, name: "Left leg" },
-    { x: 32, y: 48, w: 16, h: 16, name: "Left arm" },
-    { x: 48, y: 48, w: 16, h: 16, name: "Left sleeve" },
-  ],
-  cape: [
-    { x: 1, y: 1, w: 10, h: 16, name: "Cape" },
-    { x: 12, y: 1, w: 10, h: 16, name: "Elytra" },
-  ],
-};
+interface ToolSpec {
+  id: Tool;
+  name: string;
+  key: string;
+  Icon: typeof Pencil;
+}
 
-const SWATCHES = [
+const TOOLS: ToolSpec[] = [
+  { id: "pencil", name: "Pencil", key: "P", Icon: Pencil },
+  { id: "eraser", name: "Eraser", key: "E", Icon: Eraser },
+  { id: "fill", name: "Fill", key: "B", Icon: PaintBucket },
+  { id: "picker", name: "Pick colour", key: "I", Icon: Pipette },
+  { id: "line", name: "Line", key: "L", Icon: Slash },
+  { id: "box", name: "Box", key: "R", Icon: Square },
+  { id: "circle", name: "Circle", key: "C", Icon: Circle },
+  { id: "select", name: "Select", key: "S", Icon: Scissors },
+  { id: "move", name: "Move", key: "M", Icon: Move },
+  { id: "shade", name: "Shade", key: "H", Icon: Contrast },
+  { id: "noise", name: "Noise", key: "N", Icon: Dices },
+  { id: "fade", name: "Fade", key: "D", Icon: Blend },
+  { id: "stamp", name: "Stamp", key: "T", Icon: Stamp },
+  { id: "mirror", name: "Mirror", key: "F", Icon: FlipHorizontal2 },
+];
+
+const PANELS: { id: Panel; name: string; Icon: typeof Pencil }[] = [
+  { id: "brush", name: "Brush & files", Icon: PaintBucket },
+  { id: "parts", name: "Body parts", Icon: Layers },
+  { id: "symmetry", name: "Symmetry", Icon: FlipHorizontal2 },
+  { id: "palette", name: "Palette", Icon: Palette },
+  { id: "import", name: "Import", Icon: Users },
+  { id: "more", name: "Layers & more", Icon: History },
+];
+
+const SKIN_SIZES = [64, 128, 256];
+const CAPE_SIZES: [number, number][] = [[64, 32], [128, 64], [256, 128], [512, 256]];
+const MAX_HISTORY = 30;
+
+const BASE_SWATCHES = [
   "#f2d0b3", "#d8a07b", "#a86f4c", "#6f4630",
   "#e8e8e8", "#9aa0a6", "#3c3c3c", "#111114",
   "#c0392b", "#e07a1f", "#f1c40f", "#4d9a3a",
   "#2f7fb5", "#3b4fa0", "#7d4bb5", "#d05a9a",
 ];
 
-const TOOLS: { id: Tool; name: string; key: string; Icon: typeof Pencil }[] = [
-  { id: "pencil", name: "Pencil", key: "P", Icon: Pencil },
-  { id: "eraser", name: "Eraser", key: "E", Icon: Eraser },
-  { id: "fill", name: "Fill", key: "B", Icon: PaintBucket },
-  { id: "picker", name: "Pick colour", key: "I", Icon: Pipette },
-];
-
-const MAX_UNDO = 40;
-
-/**
- * Give a 64×32 legacy skin the left arm and leg a 64×64 texture is expected to
- * carry. The game mirrors the right limbs for a legacy texture; once the editor
- * saves a square one, nothing mirrors for it, so the copies are baked in here.
- */
-function modernizeLegacySkin(ctx: CanvasRenderingContext2D) {
-  const mirror = (sx: number, sy: number, w: number, h: number, dx: number, dy: number) => {
-    const source = ctx.getImageData(sx, sy, w, h);
-    const target = ctx.createImageData(w, h);
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        const from = (y * w + (w - 1 - x)) * 4;
-        const to = (y * w + x) * 4;
-        target.data[to] = source.data[from];
-        target.data[to + 1] = source.data[from + 1];
-        target.data[to + 2] = source.data[from + 2];
-        target.data[to + 3] = source.data[from + 3];
-      }
-    }
-    ctx.putImageData(target, dx, dy);
-  };
-  // Right leg -> left leg, face by face, flipped across the seam.
-  mirror(4, 16, 4, 4, 20, 48);
-  mirror(8, 16, 4, 4, 24, 48);
-  mirror(8, 20, 4, 12, 16, 52);
-  mirror(4, 20, 4, 12, 20, 52);
-  mirror(0, 20, 4, 12, 24, 52);
-  mirror(12, 20, 4, 12, 28, 52);
-  // Right arm -> left arm.
-  mirror(44, 16, 4, 4, 36, 48);
-  mirror(48, 16, 4, 4, 40, 48);
-  mirror(48, 20, 4, 12, 32, 52);
-  mirror(44, 20, 4, 12, 36, 52);
-  mirror(40, 20, 4, 12, 40, 52);
-  mirror(52, 20, 4, 12, 44, 52);
+interface Snapshot {
+  label: string;
+  base: ImageData;
+  overlay: ImageData;
 }
 
-function hexOf(rgba: Uint8ClampedArray | number[]): string {
-  return "#" + [rgba[0], rgba[1], rgba[2]].map(value => value.toString(16).padStart(2, "0")).join("");
-}
-
-function parseHex(hex: string): [number, number, number] {
-  const clean = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#000000";
-  return [1, 3, 5].map(at => Number.parseInt(clean.slice(at, at + 2), 16)) as [number, number, number];
-}
-
-/** Colours already on the texture, so a skin's own palette is one click away. */
-function textureSwatches(ctx: CanvasRenderingContext2D, width: number, height: number): string[] {
-  const data = ctx.getImageData(0, 0, width, height).data;
-  const seen = new Set<string>();
-  for (let at = 0; at < data.length && seen.size < 12; at += 4) {
-    if (data[at + 3] < 24) continue;
-    seen.add(hexOf(data.slice(at, at + 3)));
-  }
-  return [...seen];
+interface DragState {
+  start: { x: number; y: number };
+  last: { x: number; y: number };
+  points: { x: number; y: number }[];
+  active: boolean;
 }
 
 export interface SkinEditorProps {
@@ -115,83 +92,373 @@ export interface SkinEditorProps {
   initial: string | null;
   /** Name of the asset being edited; absent means this is a new one. */
   sourceName?: string;
-  /** Called with the painted PNG. `replace` asks to take the old asset's place. */
-  onSave: (png: string, replace: boolean) => Promise<void>;
+  /** The model the edited asset was saved with. */
+  initialVariant?: SkinVariant;
+  onSave: (png: string, replace: boolean, variant: SkinVariant) => Promise<void>;
   onClose: () => void;
 }
 
-export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceName, onSave, onClose }) => {
-  const size = SIZES[kind];
+export const SkinEditor: React.FC<SkinEditorProps> = ({
+  kind, initial, sourceName, initialVariant, onSave, onClose,
+}) => {
   const dialog = useRef<HTMLDialogElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const past = useRef<ImageData[]>([]);
-  const future = useRef<ImageData[]>([]);
-  const drawing = useRef(false);
-  const lastPixel = useRef<{ x: number; y: number } | null>(null);
+  const viewRef = useRef<HTMLCanvasElement>(null);
+  const decorRef = useRef<HTMLCanvasElement>(null);
+  const baseRef = useRef<HTMLCanvasElement | null>(null);
+  const overRef = useRef<HTMLCanvasElement | null>(null);
+  const maskRef = useRef<Uint8Array | null>(null);
+  const selectionRef = useRef<Uint8Array | null>(null);
+  const historyRef = useRef<Snapshot[]>([]);
+  const cursorRef = useRef(0);
+  const dragRef = useRef<DragState>({ start: { x: 0, y: 0 }, last: { x: 0, y: 0 }, points: [], active: false });
+  const stampRef = useRef<HTMLCanvasElement | null>(null);
+  const floatRef = useRef<{ canvas: HTMLCanvasElement; dx: number; dy: number } | null>(null);
+  const originalRef = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
 
+  if (!baseRef.current && typeof document !== "undefined") {
+    baseRef.current = document.createElement("canvas");
+    overRef.current = document.createElement("canvas");
+  }
+
+  const [tex, setTex] = useState({ w: kind === "skin" ? 64 : 64, h: kind === "skin" ? 64 : 32 });
   const [tool, setTool] = useState<Tool>("pencil");
-  const [color, setColor] = useState("#c0392b");
+  const [colour, setColour] = useState("#c0392b");
+  const [colour2, setColour2] = useState("#111114");
   const [brush, setBrush] = useState(1);
+  const [opacity, setOpacity] = useState(100);
+  const [tolerance, setTolerance] = useState(16);
   const [zoom, setZoom] = useState(kind === "skin" ? 8 : 10);
+  const [grid, setGrid] = useState(false);
   const [guides, setGuides] = useState(true);
-  const [swatches, setSwatches] = useState<string[]>(SWATCHES);
-  const [history, setHistory] = useState({ past: 0, future: 0, dirty: false });
+  const [names, setNames] = useState(false);
+  const [layer, setLayer] = useState<Layer>("base");
+  const [show, setShow] = useState({ base: true, overlay: true });
+  const [locked, setLocked] = useState(true);
+  const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
+  const [panel, setPanel] = useState<Panel>("brush");
+  const [view, setView] = useState<"2d" | "3d">("2d");
+  const [variant, setVariant] = useState<SkinVariant>(initialVariant ?? "classic");
+  const [history, setHistory] = useState({ entries: 0, cursor: 0 });
   const [preview, setPreview] = useState<string | null>(initial);
+  const [swatches, setSwatches] = useState<string[]>(BASE_SWATCHES);
+  const [shades, setShades] = useState<string[]>(shadesOf("#c0392b"));
+  const [palettes, setPalettes] = useState<SavedPalette[]>([]);
+  const [paletteName, setPaletteName] = useState("");
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [inverted, setInverted] = useState(false);
+  const [selectMode, setSelectMode] = useState<"rect" | "free">("rect");
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">(initial ? "loading" : "ready");
+  const [oversized, setOversized] = useState<{ width: number; height: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  // A texture larger than the canvas would be cropped on save, so it may not
-  // replace the original: the player keeps the big one and gets a new copy.
-  const [oversized, setOversized] = useState<{ width: number; height: number } | null>(null);
-  // Nothing may be painted or exported until the texture is actually on the
-  // canvas: saving a half-loaded one would overwrite the original with blank.
-  const [status, setStatus] = useState<"loading" | "ready" | "failed">(initial ? "loading" : "ready");
+  const [notice, setNotice] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [tips, setTips] = useState(false);
+  const [name, setName] = useState(sourceName ?? "");
+  const steveDataUrl = getDefaultSteveSkinDataUrl();
 
-  const context = useCallback(() => canvas.current?.getContext("2d", { willReadFrequently: true }) ?? null, []);
+  const parts: Record<PartId, PartFaces> = useMemo(() => partsFor(tex.w, tex.h), [tex.w, tex.h]);
+  const noun = kind === "skin" ? "skin" : "cape";
+  const canReplace = Boolean(sourceName) && status === "ready" && !oversized;
+  const dirty = history.cursor > 0 || dirtyRef.current;
 
-  const remember = useCallback(() => {
-    const ctx = context();
-    const node = canvas.current;
-    if (!ctx || !node) return;
-    past.current.push(ctx.getImageData(0, 0, node.width, node.height));
-    if (past.current.length > MAX_UNDO) past.current.shift();
-    future.current = [];
-    setHistory({ past: past.current.length, future: 0, dirty: true });
-  }, [context]);
+  const layerCtx = useCallback((which: Layer) => {
+    const node = which === "base" ? baseRef.current : overRef.current;
+    return node?.getContext("2d", { willReadFrequently: true }) ?? null;
+  }, []);
+
+  const composite = useCallback(() => {
+    const view = viewRef.current;
+    const ctx = view?.getContext("2d");
+    if (!view || !ctx) return;
+    ctx.clearRect(0, 0, view.width, view.height);
+    ctx.imageSmoothingEnabled = false;
+    if (show.base && baseRef.current) ctx.drawImage(baseRef.current, 0, 0);
+    if (show.overlay && overRef.current) ctx.drawImage(overRef.current, 0, 0);
+  }, [show.base, show.overlay]);
+
+  const flatten = useCallback(() => {
+    const out = document.createElement("canvas");
+    out.width = tex.w;
+    out.height = tex.h;
+    const ctx = out.getContext("2d");
+    if (!ctx) return "";
+    ctx.imageSmoothingEnabled = false;
+    if (baseRef.current) ctx.drawImage(baseRef.current, 0, 0);
+    if (overRef.current) ctx.drawImage(overRef.current, 0, 0);
+    return out.toDataURL("image/png");
+  }, [tex.w, tex.h]);
 
   const refreshPreview = useCallback(() => {
-    const node = canvas.current;
-    const ctx = context();
-    if (!node || !ctx) return;
-    setSwatches([...new Set([...textureSwatches(ctx, node.width, node.height).slice(0, 8), ...SWATCHES])].slice(0, 18));
-    setPreview(node.toDataURL("image/png"));
-  }, [context]);
+    const png = flatten();
+    setPreview(png);
+    const ctx = viewRef.current?.getContext("2d", { willReadFrequently: true });
+    if (ctx) setSwatches([...new Set([...paletteFromTexture(ctx, tex.w, tex.h, 24), ...BASE_SWATCHES])].slice(0, 30));
+  }, [flatten, tex.w, tex.h]);
 
-  // Load the texture once the dialog exists: data URLs never taint the canvas,
-  // so saving back to a PNG stays allowed.
-  useEffect(() => {
-    const node = canvas.current;
-    const ctx = context();
+  const pushSnapshot = useCallback((label: string) => {
+    const base = layerCtx("base");
+    const over = layerCtx("overlay");
+    if (!base || !over) return;
+    const snapshot: Snapshot = {
+      label,
+      base: base.getImageData(0, 0, tex.w, tex.h),
+      overlay: over.getImageData(0, 0, tex.w, tex.h),
+    };
+    const list = historyRef.current.slice(0, cursorRef.current + 1);
+    list.push(snapshot);
+    while (list.length > MAX_HISTORY + 1) list.shift();
+    historyRef.current = list;
+    cursorRef.current = list.length - 1;
+    setHistory({ entries: list.length, cursor: cursorRef.current });
+    dirtyRef.current = true;
+  }, [layerCtx, tex.w, tex.h]);
+
+  const restore = useCallback((index: number) => {
+    const snapshot = historyRef.current[index];
+    const base = layerCtx("base");
+    const over = layerCtx("overlay");
+    if (!snapshot || !base || !over) return;
+    if (snapshot.base.width !== tex.w || snapshot.base.height !== tex.h) {
+      setNotice("That step was painted at another texture size, so it cannot be restored.");
+      return;
+    }
+    base.putImageData(snapshot.base, 0, 0);
+    over.putImageData(snapshot.overlay, 0, 0);
+    cursorRef.current = index;
+    setHistory({ entries: historyRef.current.length, cursor: index });
+    composite();
+    drawDecorations();
+    refreshPreview();
+  }, [composite, layerCtx, refreshPreview, tex.w, tex.h]);
+
+  // --- selection mask -----------------------------------------------------
+
+  const maskCanvas = useCallback(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = tex.w;
+    canvas.height = tex.h;
+    return canvas;
+  }, [tex.w, tex.h]);
+
+  const applySelectionMask = useCallback((mask: Uint8Array | null, inv: boolean) => {
+    selectionRef.current = mask;
+    setHasSelection(Boolean(mask));
+    setInverted(inv);
+    drawDecorations();
+  }, []);
+
+  const selectionAllows = useCallback((index: number) => {
+    const mask = selectionRef.current;
+    if (!mask) return true;
+    const inside = mask[index] === 1;
+    return inverted ? !inside : inside;
+  }, [inverted]);
+
+  const layerAllows = useCallback((index: number) => {
+    if (kind === "cape" || !locked) return true;
+    const bit = maskRef.current?.[index] ?? 0;
+    if (!bit) return true; // dead pixels between faces stay editable
+    return Boolean(bit & (layer === "base" ? 1 : 2));
+  }, [kind, locked, layer]);
+
+  const pixelAllowed = useCallback((x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= tex.w || y >= tex.h) return false;
+    const index = y * tex.w + x;
+    if (!selectionAllows(index)) return false;
+    if (symmetry.scope !== "both" && kind === "skin") {
+      // Sleeves and base use different rectangles; the mask already knows both.
+    }
+    return layerAllows(index);
+  }, [layerAllows, selectionAllows, symmetry.scope, kind, tex.w, tex.h]);
+
+  // --- decorations (grid, guides, part names, shapes) ---------------------
+
+  const drawDecorations = useCallback(() => {
+    const node = decorRef.current;
+    const ctx = node?.getContext("2d");
     if (!node || !ctx) return;
     ctx.clearRect(0, 0, node.width, node.height);
+    const scale = Math.max(1, Math.round(node.width / 64));
+    if (grid) {
+      ctx.strokeStyle = "rgba(127,127,127,0.28)";
+      ctx.lineWidth = 1;
+      const step = Math.max(4, scale);
+      for (let x = step; x < node.width; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, node.height);
+        ctx.stroke();
+      }
+      for (let y = step; y < node.height; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(node.width, y + 0.5);
+        ctx.stroke();
+      }
+    }
+    if (guides && kind === "skin") {
+      ctx.strokeStyle = "rgba(59,130,246,0.55)";
+      ctx.setLineDash([3, 3]);
+      for (const id of PART_ORDER) {
+        for (const rect of [parts[id].base, parts[id].overlay]) {
+          if (rect.w <= 0) continue;
+          ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1);
+        }
+      }
+      ctx.setLineDash([]);
+    }
+    if (names) {
+      ctx.fillStyle = "rgba(59,130,246,0.9)";
+      ctx.font = `${Math.max(5, Math.round(node.width / 24))}px system-ui`;
+      for (const id of PART_ORDER) {
+        const rect = parts[id].base;
+        if (rect.w > 0) ctx.fillText(PART_LABELS[id], rect.x + 1, rect.y + Math.max(7, Math.round(node.height / 24)));
+      }
+    }
+    const selection = selectionRef.current;
+    if (selection) {
+      let minX = node.width, minY = node.height, maxX = -1, maxY = -1;
+      for (let y = 0; y < node.height; y += 1) {
+        for (let x = 0; x < node.width; x += 1) {
+          const inside = selection[y * node.width + x] === 1;
+          if (inverted ? inside : !inside) continue;
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (maxX >= 0) {
+        ctx.strokeStyle = "rgba(250,204,21,0.95)";
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(minX + 0.5, minY + 0.5, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
+        ctx.setLineDash([]);
+      }
+    }
+    const drag = dragRef.current;
+    if (drag.active && ["line", "box", "circle", "select", "fade", "move"].includes(tool)) {
+      ctx.strokeStyle = "rgba(250,204,21,0.95)";
+      ctx.lineWidth = 1;
+      if (tool === "line") {
+        ctx.beginPath();
+        ctx.moveTo(drag.start.x + 0.5, drag.start.y + 0.5);
+        ctx.lineTo(drag.last.x + 0.5, drag.last.y + 0.5);
+        ctx.stroke();
+      } else if (tool === "box") {
+        ctx.strokeRect(Math.min(drag.start.x, drag.last.x) + 0.5, Math.min(drag.start.y, drag.last.y) + 0.5,
+          Math.abs(drag.last.x - drag.start.x) + 1, Math.abs(drag.last.y - drag.start.y) + 1);
+      } else if (tool === "circle") {
+        const rx = Math.abs(drag.last.x - drag.start.x) / 2;
+        const ry = Math.abs(drag.last.y - drag.start.y) / 2;
+        ctx.beginPath();
+        ctx.ellipse(Math.min(drag.start.x, drag.last.x) + rx, Math.min(drag.start.y, drag.last.y) + ry, Math.max(rx, 0.5), Math.max(ry, 0.5), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (tool === "select" && drag.points.length > 1) {
+        ctx.beginPath();
+        ctx.moveTo(drag.start.x + 0.5, drag.start.y + 0.5);
+        for (const point of drag.points) ctx.lineTo(point.x + 0.5, point.y + 0.5);
+        ctx.stroke();
+      }
+    }
+    if (floatRef.current) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.globalAlpha = 0.9;
+      ctx.drawImage(floatRef.current.canvas, floatRef.current.dx, floatRef.current.dy);
+      ctx.globalAlpha = 1;
+    }
+  }, [grid, guides, names, parts, kind, tool, inverted]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const decor = decorRef.current;
+    if (view) {
+      view.width = tex.w;
+      view.height = tex.h;
+    }
+    if (decor) {
+      decor.width = tex.w;
+      decor.height = tex.h;
+    }
+    maskRef.current = kind === "skin" ? layerMask(tex.w, tex.h) : null;
+    composite();
+    drawDecorations();
+  }, [tex.w, tex.h, kind, composite, drawDecorations]);
+
+  // --- loading ------------------------------------------------------------
+
+  const paintImage = useCallback((image: HTMLImageElement, target: Layer = "base") => {
+    const ctx = layerCtx(target);
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, tex.w, tex.h);
+    const tooBig = image.naturalWidth > tex.w || image.naturalHeight > tex.h;
+    setOversized(tooBig ? { width: image.naturalWidth, height: image.naturalHeight } : null);
+    if (tooBig) ctx.drawImage(image, 0, 0, tex.w, tex.h);
+    else ctx.drawImage(image, 0, 0);
+  }, [layerCtx, tex.w, tex.h]);
+
+  useEffect(() => {
+    const base = baseRef.current;
+    const over = overRef.current;
+    if (!base || !over) return;
+    base.width = tex.w;
+    base.height = tex.h;
+    over.width = tex.w;
+    over.height = tex.h;
+  }, [tex.w, tex.h]);
+
+  useEffect(() => {
     if (!initial) {
+      setStatus("ready");
+      dragRef.current.active = false;
+      historyRef.current = [];
+      cursorRef.current = 0;
+      pushSnapshot("Opened blank");
+      setHistory({ entries: 1, cursor: 0 });
+      composite();
       refreshPreview();
       return;
     }
     const image = new Image();
     image.onload = () => {
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, node.width, node.height);
-      const width = image.naturalWidth;
-      const height = image.naturalHeight;
-      const tooBig = width > node.width || height > node.height;
-      setOversized(tooBig ? { width, height } : null);
-      if (tooBig) ctx.drawImage(image, 0, 0, node.width, node.height);
-      // A 64x32 legacy skin lands in the top half exactly as the game reads it,
-      // so it keeps its pixels instead of being stretched.
-      else ctx.drawImage(image, 0, 0);
-      if (kind === "skin" && height === 32) modernizeLegacySkin(ctx);
+      originalRef.current = initial;
+      paintImage(image);
+      if (kind === "skin") {
+        // A legacy 64x32 texture has no second layer and no left limbs of its
+        // own; both are baked in here so the saved square texture reads right.
+        if (image.naturalHeight === 32) {
+          const ctx = layerCtx("base");
+          if (ctx) {
+            ctx.clearRect(0, 0, tex.w, tex.h);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(image, 0, 0);
+            if (image.naturalWidth === 64) {
+              // modernizeLegacySkin works at 64x64; scale first for HD textures.
+              const temp = document.createElement("canvas");
+              temp.width = 64;
+              temp.height = 64;
+              const tctx = temp.getContext("2d");
+              if (tctx) {
+                tctx.imageSmoothingEnabled = false;
+                tctx.drawImage(image, 0, 0);
+                modernizeLegacySkin(tctx);
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(temp, 0, 0, tex.w, tex.h);
+              }
+            }
+          }
+        }
+      }
       setStatus("ready");
+      historyRef.current = [];
+      cursorRef.current = 0;
+      pushSnapshot("Opened");
+      dirtyRef.current = false;
+      composite();
+      drawDecorations();
       refreshPreview();
     };
     image.onerror = () => {
@@ -199,354 +466,1386 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({ kind, initial, sourceNam
       setError("That texture could not be read, so it is left untouched. Saving adds a new blank one instead.");
     };
     image.src = initial;
+    // Loaded once: resizing the texture must not throw the edits away.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial]);
 
   useEffect(() => {
     dialog.current?.showModal();
+    setPalettes(loadPalettes());
+    setDrafts(loadDrafts());
+    if (!tipsSeen()) setTips(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const pixelAt = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const node = canvas.current;
-    if (!node) return null;
-    const rect = node.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    const x = Math.floor((event.clientX - rect.left) / rect.width * node.width);
-    const y = Math.floor((event.clientY - rect.top) / rect.height * node.height);
-    if (x < 0 || y < 0 || x >= node.width || y >= node.height) return null;
-    return { x, y };
-  };
+  useEffect(() => { composite(); }, [composite]);
+  useEffect(() => { drawDecorations(); }, [drawDecorations, hasSelection, inverted]);
 
-  const stamp = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
-    const node = canvas.current;
-    if (!node) return;
-    if (tool === "eraser") {
-      ctx.clearRect(x, y, brush, brush);
-      return;
+  // --- painting primitives -------------------------------------------------
+
+  const target = useCallback(() => layerCtx(layer), [layerCtx, layer]);
+
+  const mirrorPoints = useCallback((x: number, y: number) => {
+    const points = [{ x, y }];
+    if (symmetry.x) points.push({ x: tex.w - 1 - x, y });
+    if (symmetry.y) points.push({ x, y: tex.h - 1 - y });
+    if (symmetry.x && symmetry.y) points.push({ x: tex.w - 1 - x, y: tex.h - 1 - y });
+    return points;
+  }, [symmetry.x, symmetry.y, tex.w, tex.h]);
+
+  const paintDot = useCallback((x: number, y: number, size = brush, erase = false, tint?: string) => {
+    const ctx = target();
+    if (!ctx) return;
+    const [r, g, b] = hexToRgb(tint ?? colour);
+    const alpha = Math.max(0, Math.min(1, opacity / 100));
+    const [primary, ...mirrors] = mirrorPoints(x, y);
+    const points = [primary, ...mirrors.filter((point) => symmetryAllows(point.x, point.y))];
+    for (const point of points) {
+      for (let dy = 0; dy < size; dy += 1) {
+        for (let dx = 0; dx < size; dx += 1) {
+          const px = point.x + dx;
+          const py = point.y + dy;
+          if (!pixelAllowed(px, py)) continue;
+          if (erase) {
+            ctx.save();
+            ctx.globalCompositeOperation = "destination-out";
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = "#000";
+            ctx.fillRect(px, py, 1, 1);
+            ctx.restore();
+          } else {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = `rgb(${r} ${g} ${b})`;
+            ctx.fillRect(px, py, 1, 1);
+            ctx.restore();
+          }
+        }
+      }
     }
-    const [r, g, b] = parseHex(color);
-    ctx.fillStyle = `rgb(${r} ${g} ${b})`;
-    ctx.fillRect(x, y, brush, brush);
-  };
+  }, [brush, colour, mirrorPoints, opacity, pixelAllowed, target]);
 
-  /** Pixels along the line between two points, so a fast drag never skips. */
-  const strokeTo = (ctx: CanvasRenderingContext2D, from: { x: number; y: number }, to: { x: number; y: number }) => {
+  const strokeLine = useCallback((from: { x: number; y: number }, to: { x: number; y: number }, erase = false) => {
     const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), 1);
     for (let step = 0; step <= steps; step += 1) {
-      stamp(ctx, Math.round(from.x + (to.x - from.x) * step / steps), Math.round(from.y + (to.y - from.y) * step / steps));
+      paintDot(Math.round(from.x + (to.x - from.x) * step / steps), Math.round(from.y + (to.y - from.y) * step / steps), brush, erase);
     }
-  };
+  }, [brush, paintDot]);
 
-  const floodFill = (ctx: CanvasRenderingContext2D, start: { x: number; y: number }) => {
-    const node = canvas.current;
-    if (!node) return;
-    const image = ctx.getImageData(0, 0, node.width, node.height);
-    const data = image.data;
-    const width = node.width;
-    const height = node.height;
-    const at = (x: number, y: number) => (y * width + x) * 4;
-    const target = data.slice(at(start.x, start.y), at(start.x, start.y) + 4);
-    const [r, g, b] = parseHex(color);
-    const replacement = [r, g, b, 255];
-    if (target[0] === replacement[0] && target[1] === replacement[1] && target[2] === replacement[2] && target[3] === replacement[3]) return;
+  const floodFill = useCallback((start: { x: number; y: number }) => {
+    const ctx = target();
+    if (!ctx) return;
+    const image = ctx.getImageData(0, 0, tex.w, tex.h);
+    const at = (x: number, y: number) => (y * tex.w + x) * 4;
+    const origin = at(start.x, start.y);
+    const base = [image.data[origin], image.data[origin + 1], image.data[origin + 2], image.data[origin + 3]];
+    const [r, g, b] = hexToRgb(tool === "eraser" ? "#000000" : colour);
+    const alpha = tool === "eraser" ? 0 : Math.round((opacity / 100) * 255);
+    const close = (index: number) => {
+      if (Math.abs(image.data[index] - base[0]) > tolerance) return false;
+      if (Math.abs(image.data[index + 1] - base[1]) > tolerance) return false;
+      if (Math.abs(image.data[index + 2] - base[2]) > tolerance) return false;
+      return Math.abs(image.data[index + 3] - base[3]) <= tolerance;
+    };
     const stack: [number, number][] = [[start.x, start.y]];
-    const seen = new Set<number>();
-    while (stack.length) {
+    const seen = new Uint8Array(tex.w * tex.h);
+    let guard = 0;
+    while (stack.length && guard < 400_000) {
       const [x, y] = stack.pop()!;
-      if (x < 0 || y < 0 || x >= width || y >= height) continue;
-      const index = y * width + x;
-      if (seen.has(index)) continue;
-      seen.add(index);
-      const offset = index * 4;
-      if (data[offset] !== target[0] || data[offset + 1] !== target[1]
-        || data[offset + 2] !== target[2] || data[offset + 3] !== target[3]) continue;
-      data[offset] = replacement[0];
-      data[offset + 1] = replacement[1];
-      data[offset + 2] = replacement[2];
-      data[offset + 3] = replacement[3];
+      guard += 1;
+      if (x < 0 || y < 0 || x >= tex.w || y >= tex.h) continue;
+      const flat = y * tex.w + x;
+      if (seen[flat]) continue;
+      seen[flat] = 1;
+      const index = flat * 4;
+      if (!close(index)) continue;
+      if (!pixelAllowed(x, y)) continue;
+      image.data[index] = r;
+      image.data[index + 1] = g;
+      image.data[index + 2] = b;
+      image.data[index + 3] = Math.max(alpha, tool === "eraser" ? 0 : image.data[index + 3]);
       stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
     }
     ctx.putImageData(image, 0, 0);
-  };
+  }, [colour, opacity, pixelAllowed, target, tex.w, tex.h, tolerance, tool]);
 
-  const pickColour = (ctx: CanvasRenderingContext2D, point: { x: number; y: number }) => {
-    const data = ctx.getImageData(point.x, point.y, 1, 1).data;
-    if (data[3] < 8) return;
-    setColor(hexOf(data));
-    setTool("pencil");
-  };
+  const shadeAt = useCallback((x: number, y: number, lighten: boolean) => {
+    const ctx = target();
+    if (!ctx) return;
+    for (const point of mirrorPoints(x, y)) {
+      for (let dy = 0; dy < brush; dy += 1) {
+        for (let dx = 0; dx < brush; dx += 1) {
+          const px = point.x + dx;
+          const py = point.y + dy;
+          if (!pixelAllowed(px, py)) continue;
+          const pixel = ctx.getImageData(px, py, 1, 1);
+          if (pixel.data[3] === 0) continue;
+          const factor = lighten ? 1.14 : 0.86;
+          pixel.data[0] = Math.min(255, pixel.data[0] * factor);
+          pixel.data[1] = Math.min(255, pixel.data[1] * factor);
+          pixel.data[2] = Math.min(255, pixel.data[2] * factor);
+          ctx.putImageData(pixel, px, py);
+        }
+      }
+    }
+  }, [brush, mirrorPoints, pixelAllowed, target]);
+
+  const noiseAt = useCallback((x: number, y: number) => {
+    const ctx = target();
+    if (!ctx) return;
+    const [r1, g1, b1] = hexToRgb(colour);
+    const [r2, g2, b2] = hexToRgb(colour2);
+    for (const point of mirrorPoints(x, y)) {
+      for (let dy = 0; dy < brush; dy += 1) {
+        for (let dx = 0; dx < brush; dx += 1) {
+          const px = point.x + dx;
+          const py = point.y + dy;
+          if (!pixelAllowed(px, py)) continue;
+          const useSecond = Math.random() > 0.5;
+          ctx.fillStyle = useSecond ? `rgb(${r2} ${g2} ${b2})` : `rgb(${r1} ${g1} ${b1})`;
+          ctx.fillRect(px, py, 1, 1);
+        }
+      }
+    }
+  }, [brush, colour, colour2, mirrorPoints, pixelAllowed, target]);
+
+  const stampAt = useCallback((x: number, y: number) => {
+    const ctx = target();
+    if (!ctx) return;
+    const patch = stampRef.current;
+    if (!patch) {
+      const size = Math.max(2, brush);
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const pctx = canvas.getContext("2d");
+      pctx?.drawImage(ctx.canvas, x, y, size, size, 0, 0, size, size);
+      stampRef.current = canvas;
+      setNotice(`Picked up a ${size}×${size} patch. Click again to stamp it.`);
+      return;
+    }
+    for (const point of mirrorPoints(x, y)) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.globalAlpha = opacity / 100;
+      ctx.drawImage(patch, point.x, point.y);
+      ctx.globalAlpha = 1;
+    }
+  }, [brush, mirrorPoints, opacity, target]);
+
+  const pickAt = useCallback((x: number, y: number, second: boolean) => {
+    const ctx = viewRef.current?.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    const pixel = ctx.getImageData(x, y, 1, 1).data;
+    if (pixel[3] === 0) return;
+    const hex = rgbToHex(pixel[0], pixel[1], pixel[2]);
+    if (second) setColour2(hex);
+    else {
+      setColour(hex);
+      setShades(shadesOf(hex));
+    }
+  }, []);
+
+  // --- shape commits -------------------------------------------------------
+
+  const commitShape = useCallback((toolId: Tool, start: { x: number; y: number }, end: { x: number; y: number }) => {
+    const ctx = target();
+    if (!ctx) return;
+    const [r, g, b] = hexToRgb(colour);
+    ctx.save();
+    ctx.globalAlpha = opacity / 100;
+    ctx.fillStyle = `rgb(${r} ${g} ${b})`;
+    const left = Math.min(start.x, end.x);
+    const top = Math.min(start.y, end.y);
+    const width = Math.abs(end.x - start.x) + 1;
+    const height = Math.abs(end.y - start.y) + 1;
+    if (toolId === "line") {
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      strokeLine(start, end);
+      return;
+    }
+    if (toolId === "box") {
+      for (let x = left; x < left + width; x += 1) {
+        for (const y of [top, top + height - 1]) {
+          if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+        }
+      }
+      for (let y = top; y < top + height; y += 1) {
+        for (const x of [left, left + width - 1]) {
+          if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+        }
+      }
+      ctx.restore();
+      return;
+    }
+    if (toolId === "circle") {
+      const rx = width / 2;
+      const ry = height / 2;
+      const cx = left + rx;
+      const cy = top + ry;
+      for (let y = top; y < top + height; y += 1) {
+        for (let x = left; x < left + width; x += 1) {
+          const nx = (x + 0.5 - cx) / Math.max(rx, 0.5);
+          const ny = (y + 0.5 - cy) / Math.max(ry, 0.5);
+          const distance = Math.sqrt(nx * nx + ny * ny);
+          if (distance > 1 || distance < 0.72) continue;
+          if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+        }
+      }
+      ctx.restore();
+      return;
+    }
+    if (toolId === "fade") {
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      const horizontal = width >= height;
+      if (horizontal) {
+        for (let x = left; x < left + width; x += 1) {
+          const t = 1 - (x - left) / Math.max(1, width - 1);
+          ctx.globalAlpha = (opacity / 100) * t;
+          ctx.fillStyle = `rgb(${r} ${g} ${b})`;
+          for (let y = top; y < top + height; y += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+        }
+      } else {
+        for (let y = top; y < top + height; y += 1) {
+          const t = 1 - (y - top) / Math.max(1, height - 1);
+          ctx.globalAlpha = (opacity / 100) * t;
+          ctx.fillStyle = `rgb(${r} ${g} ${b})`;
+          for (let x = left; x < left + width; x += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+        }
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
+    ctx.restore();
+  }, [colour, opacity, pixelAllowed, strokeLine, target]);
+
+  const mirrorPart = useCallback((at: { x: number; y: number }) => {
+    const ctx = target();
+    if (!ctx) return;
+    const id = kind === "skin" ? partAt(parts, at.x, at.y, layer) ?? partAt(parts, at.x, at.y, layer === "base" ? "overlay" : "base") : null;
+    const rect: Rect = id ? parts[id][layer] : { x: 0, y: 0, w: tex.w, h: tex.h };
+    const image = ctx.getImageData(rect.x, rect.y, rect.w, rect.h);
+    const out = ctx.createImageData(rect.w, rect.h);
+    for (let y = 0; y < rect.h; y += 1) {
+      for (let x = 0; x < rect.w; x += 1) {
+        const from = (y * rect.w + (rect.w - 1 - x)) * 4;
+        const to = (y * rect.w + x) * 4;
+        out.data[to] = image.data[from];
+        out.data[to + 1] = image.data[from + 1];
+        out.data[to + 2] = image.data[from + 2];
+        out.data[to + 3] = image.data[from + 3];
+      }
+    }
+    ctx.putImageData(out, rect.x, rect.y);
+  }, [kind, layer, parts, target, tex.w, tex.h]);
+
+  const flipPart = useCallback((at: { x: number; y: number }) => {
+    const ctx = target();
+    if (!ctx) return;
+    const id = kind === "skin" ? partAt(parts, at.x, at.y, layer) : null;
+    flipRegionVertical(ctx, id ? parts[id][layer] : { x: 0, y: 0, w: tex.w, h: tex.h });
+  }, [kind, layer, parts, target, tex.w, tex.h]);
+
+  const fillSelection = useCallback((erase: boolean) => {
+    const ctx = target();
+    const mask = selectionRef.current;
+    if (!ctx) return;
+    const [r, g, b] = hexToRgb(colour);
+    for (let y = 0; y < tex.h; y += 1) {
+      for (let x = 0; x < tex.w; x += 1) {
+        const index = y * tex.w + x;
+        const inside = mask ? mask[index] === 1 : true;
+        const selected = inverted ? !inside : inside;
+        if (!selected || !layerAllows(index)) continue;
+        if (erase) {
+          ctx.clearRect(x, y, 1, 1);
+        } else {
+          ctx.fillStyle = `rgb(${r} ${g} ${b})`;
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+  }, [colour, inverted, layerAllows, target, tex.w, tex.h]);
+
+  // --- pointer handling ----------------------------------------------------
+
+  const pixelOf = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    const node = viewRef.current;
+    if (!node) return null;
+    const rect = node.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = Math.floor((event.clientX - rect.left) / rect.width * tex.w);
+    const y = Math.floor((event.clientY - rect.top) / rect.height * tex.h);
+    if (x < 0 || y < 0 || x >= tex.w || y >= tex.h) return null;
+    return { x, y };
+  }, [tex.w, tex.h]);
+
+  const beginDrag = useCallback((point: { x: number; y: number }, event: React.PointerEvent<HTMLCanvasElement>) => {
+    dragRef.current = { start: point, last: point, points: [point], active: true };
+    if (tool === "pencil" || tool === "eraser") paintDot(point.x, point.y, brush, tool === "eraser");
+    else if (tool === "shade") shadeAt(point.x, point.y, event.shiftKey);
+    else if (tool === "noise") noiseAt(point.x, point.y);
+    else if (tool === "stamp") stampAt(point.x, point.y);
+    else if (tool === "fill") floodFill(point);
+    else if (tool === "picker") pickAt(point.x, point.y, event.shiftKey || event.button === 2);
+    else if (tool === "mirror") mirrorPart(point);
+    else if (tool === "move") {
+      const ctx = target();
+      const mask = selectionRef.current;
+      if (!ctx) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = tex.w;
+      canvas.height = tex.h;
+      const cctx = canvas.getContext("2d");
+      if (!cctx) return;
+      if (mask) {
+        const image = ctx.getImageData(0, 0, tex.w, tex.h);
+        for (let index = 0; index < mask.length; index += 1) {
+          if (!mask[index]) image.data[index * 4 + 3] = 0;
+        }
+        cctx.putImageData(image, 0, 0);
+        for (let index = 0; index < mask.length; index += 1) {
+          if (mask[index]) ctx.clearRect(index % tex.w, Math.floor(index / tex.w), 1, 1);
+        }
+      } else {
+        cctx.drawImage(ctx.canvas, 0, 0);
+        ctx.clearRect(0, 0, tex.w, tex.h);
+      }
+      floatRef.current = { canvas, dx: 0, dy: 0 };
+    }
+  }, [brush, floodFill, mirrorPart, noiseAt, paintDot, pickAt, shadeAt, stampAt, target, tex.w, tex.h, tool]);
+
+  const moveDrag = useCallback((point: { x: number; y: number }) => {
+    const drag = dragRef.current;
+    if (tool === "pencil" || tool === "eraser") {
+      strokeLine(drag.last, point, tool === "eraser");
+    } else if (tool === "shade") {
+      shadeAt(point.x, point.y, false);
+    } else if (tool === "noise") {
+      noiseAt(point.x, point.y);
+    } else if (tool === "select") {
+      drag.points.push(point);
+    } else if (tool === "move" && floatRef.current) {
+      floatRef.current.dx = point.x - drag.start.x;
+      floatRef.current.dy = point.y - drag.start.y;
+    }
+    drag.last = point;
+    composite();
+    drawDecorations();
+  }, [composite, drawDecorations, noiseAt, shadeAt, strokeLine, tool]);
+
+  const endDrag = useCallback((label: string) => {
+    const drag = dragRef.current;
+    if (!drag.active) return;
+    drag.active = false;
+    const { start, last } = drag;
+    if (["line", "box", "circle", "fade"].includes(tool)) commitShape(tool, start, last);
+    else if (tool === "select") {
+      const mask = new Uint8Array(tex.w * tex.h);
+      if (selectMode === "rect") {
+        const left = Math.min(start.x, last.x), right = Math.max(start.x, last.x);
+        const top = Math.min(start.y, last.y), bottom = Math.max(start.y, last.y);
+        for (let y = top; y <= bottom; y += 1) for (let x = left; x <= right; x += 1) mask[y * tex.w + x] = 1;
+        applySelectionMask(mask, false);
+      } else if (drag.points.length > 2) {
+        const path = new Path2D();
+        path.moveTo(start.x + 0.5, start.y + 0.5);
+        for (const point of drag.points) path.lineTo(point.x + 0.5, point.y + 0.5);
+        path.closePath();
+        const canvas = maskCanvas();
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#fff";
+          ctx.fill(path);
+          const data = ctx.getImageData(0, 0, tex.w, tex.h).data;
+          for (let index = 0; index < mask.length; index += 1) mask[index] = data[index * 4 + 3] > 96 ? 1 : 0;
+          applySelectionMask(mask, false);
+        }
+      }
+      setNotice("Selection made. Fill, clear or move it, or press Escape to drop it.");
+      drawDecorations();
+      return;
+    } else if (tool === "move" && floatRef.current) {
+      const float = floatRef.current;
+      const ctx = target();
+      if (ctx) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.globalAlpha = 1;
+        ctx.drawImage(float.canvas, float.dx, float.dy);
+      }
+      const mask = selectionRef.current;
+      if (mask) {
+        const moved = new Uint8Array(mask.length);
+        for (let y = 0; y < tex.h; y += 1) {
+          for (let x = 0; x < tex.w; x += 1) {
+            if (!mask[y * tex.w + x]) continue;
+            const nx = x + float.dx;
+            const ny = y + float.dy;
+            if (nx < 0 || ny < 0 || nx >= tex.w || ny >= tex.h) continue;
+            moved[ny * tex.w + nx] = 1;
+          }
+        }
+        selectionRef.current = moved;
+      }
+      floatRef.current = null;
+    }
+    pushSnapshot(label);
+    composite();
+    drawDecorations();
+    refreshPreview();
+  }, [applySelectionMask, commitShape, composite, drawDecorations, maskCanvas, pushSnapshot, refreshPreview,
+    selectMode, target, tex.w, tex.h, tool]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const ctx = context();
-    const point = pixelAt(event);
-    if (!ctx || !point || saving || status !== "ready") return;
+    if (status !== "ready" || saving) return;
+    const point = pixelOf(event);
+    if (!point) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (tool === "picker") {
-      pickColour(ctx, point);
-      return;
-    }
-    remember();
-    drawing.current = true;
-    lastPixel.current = point;
-    if (tool === "fill") {
-      floodFill(ctx, point);
-      refreshPreview();
-      return;
-    }
-    stamp(ctx, point.x, point.y);
+    beginDrag(point, event);
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing.current || tool === "fill" || tool === "picker") return;
-    const ctx = context();
-    const point = pixelAt(event);
-    if (!ctx || !point) return;
-    strokeTo(ctx, lastPixel.current ?? point, point);
-    lastPixel.current = point;
+    if (!dragRef.current.active) return;
+    const point = pixelOf(event);
+    if (!point) return;
+    moveDrag(point);
   };
 
-  const endStroke = () => {
-    if (!drawing.current) return;
-    drawing.current = false;
-    lastPixel.current = null;
-    refreshPreview();
+  const onPointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    void event;
+    const label = TOOLS.find((entry) => entry.id === tool)?.name ?? "Edit";
+    if (tool === "picker") {
+      dragRef.current.active = false;
+      return;
+    }
+    endDrag(label);
   };
 
-  const undo = () => {
-    const ctx = context();
-    const node = canvas.current;
-    const previous = past.current.pop();
-    if (!ctx || !node || !previous) return;
-    future.current.push(ctx.getImageData(0, 0, node.width, node.height));
-    ctx.putImageData(previous, 0, 0);
-    setHistory({ past: past.current.length, future: future.current.length, dirty: true });
-    refreshPreview();
-  };
+  // --- files, palettes, sizes ---------------------------------------------
 
-  const redo = () => {
-    const ctx = context();
-    const node = canvas.current;
-    const next = future.current.pop();
-    if (!ctx || !node || !next) return;
-    past.current.push(ctx.getImageData(0, 0, node.width, node.height));
-    ctx.putImageData(next, 0, 0);
-    setHistory({ past: past.current.length, future: future.current.length, dirty: true });
-    refreshPreview();
-  };
+  const loadFile = useCallback(async (file: File) => {
+    if (file.size > 12 * 1024 * 1024) {
+      setError("That file is over 12 MB. Use a smaller texture.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result ?? "");
+      const image = new Image();
+      image.onload = () => {
+        paintImage(image);
+        if (kind === "skin" && image.naturalHeight === 32 && image.naturalWidth === 64) {
+          const ctx = layerCtx("base");
+          if (ctx) {
+            ctx.clearRect(0, 0, tex.w, tex.h);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(image, 0, 0);
+            const temp = document.createElement("canvas");
+            temp.width = 64;
+            temp.height = 64;
+            const tctx = temp.getContext("2d");
+            if (tctx) {
+              tctx.imageSmoothingEnabled = false;
+              tctx.drawImage(image, 0, 0);
+              modernizeLegacySkin(tctx);
+              ctx.drawImage(temp, 0, 0, tex.w, tex.h);
+            }
+          }
+        }
+        setStatus("ready");
+        pushSnapshot("Imported");
+        composite();
+        refreshPreview();
+      };
+      image.onerror = () => setError("That file is not an image the editor can read.");
+      image.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  }, [composite, kind, layerCtx, paintImage, pushSnapshot, refreshPreview, tex.w, tex.h]);
 
-  const close = useCallback(() => dialog.current?.close(), []);
+  const download = useCallback((dataUrl: string, extension: string, label: string) => {
+    const link = document.createElement("a");
+    link.href = dataUrl;
+    link.download = `${(name || label).trim().replace(/[^\w\- ]+/g, "").replace(/\s+/g, "_") || label}.${extension}`;
+    link.click();
+  }, [name]);
 
-  const requestClose = () => {
-    if (history.dirty) setConfirming(true);
-    else close();
-  };
+  const resizeTexture = useCallback((width: number, height: number) => {
+    const base = baseRef.current;
+    const over = overRef.current;
+    if (!base || !over) return;
+    const scale = (source: HTMLCanvasElement) => {
+      const temp = document.createElement("canvas");
+      temp.width = width;
+      temp.height = height;
+      const ctx = temp.getContext("2d");
+      if (ctx) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(source, 0, 0, width, height);
+      }
+      return temp;
+    };
+    const baseScaled = scale(base);
+    const overScaled = scale(over);
+    // Snapshot pixels are addressable only at their own size, so the list starts
+    // again at the new one instead of restoring a texture of the wrong size.
+    historyRef.current = [];
+    cursorRef.current = 0;
+    setTex({ w: width, h: height });
+    requestAnimationFrame(() => {
+      const bctx = baseRef.current?.getContext("2d");
+      const octx = overRef.current?.getContext("2d");
+      if (baseRef.current) {
+        baseRef.current.width = width;
+        baseRef.current.height = height;
+      }
+      if (overRef.current) {
+        overRef.current.width = width;
+        overRef.current.height = height;
+      }
+      bctx?.drawImage(baseScaled, 0, 0);
+      octx?.drawImage(overScaled, 0, 0);
+      historyRef.current = [];
+      cursorRef.current = 0;
+      pushSnapshot(`Resized to ${width}px`);
+      composite();
+      drawDecorations();
+      refreshPreview();
+    });
+  }, [composite, drawDecorations, pushSnapshot, refreshPreview]);
 
-  // P / E / B / I pick a tool, Ctrl+Z steps back, Escape asks before dropping work.
+  const save = useCallback(async (replace: boolean) => {
+    if (saving || status === "loading") return;
+    setSaving(true);
+    setError("");
+    try {
+      const png = flatten();
+      await onSave(png, replace, variant);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }, [flatten, onSave, saving, status, variant]);
+
+  const close = useCallback(() => {
+    if (dirty && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    onClose();
+  }, [dirty, confirming, onClose]);
+
+  // --- keyboard ------------------------------------------------------------
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      const typing = event.target instanceof HTMLElement
-        && event.target.closest("input, textarea, select, [contenteditable='true']");
-      if (typing) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        requestClose();
-        return;
-      }
+      const element = event.target as HTMLElement | null;
+      if (element && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
+        if (cursorRef.current > 0) restore(cursorRef.current - 1);
         return;
       }
-      const match = TOOLS.find(entry => entry.key.toLowerCase() === event.key.toLowerCase());
-      if (match && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === "y"
+        || (event.shiftKey && event.key.toLowerCase() === "z"))) {
         event.preventDefault();
+        if (cursorRef.current < historyRef.current.length - 1) restore(cursorRef.current + 1);
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = event.key;
+      const match = TOOLS.find((entry) => entry.key.toLowerCase() === key.toLowerCase());
+      if (match) {
         setTool(match.id);
+        return;
+      }
+      if (key === "[") setBrush((current) => Math.max(1, current - 1));
+      else if (key === "]") setBrush((current) => Math.min(16, current + 1));
+      else if (key === "+" || key === "=") setZoom((current) => Math.min(24, current + 1));
+      else if (key === "-") setZoom((current) => Math.max(2, current - 1));
+      else if (key.toLowerCase() === "g") setGrid((current) => !current);
+      else if (key.toLowerCase() === "x") {
+        setColour(colour2);
+        setColour2(colour);
+        setShades(shadesOf(colour2));
+      } else if (key.toLowerCase() === "y") {
+        const ctx = target();
+        if (ctx) {
+          flipRegionVertical(ctx, { x: 0, y: 0, w: tex.w, h: tex.h });
+          pushSnapshot("Flipped");
+          composite();
+          refreshPreview();
+        }
+      } else if (key === "Escape" && hasSelection) {
+        applySelectionMask(null, false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [applySelectionMask, colour, colour2, composite, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
 
-  const save = async (replace: boolean) => {
-    const node = canvas.current;
-    if (!node || saving || status === "loading") return;
-    setSaving(true);
+  const undo = () => {
+    if (cursorRef.current > 0) restore(cursorRef.current - 1);
+  };
+  const redo = () => {
+    if (cursorRef.current < historyRef.current.length - 1) restore(cursorRef.current + 1);
+  };
+
+  const chooseColour = (hex: string) => {
+    setColour(hex);
+    setShades(shadesOf(hex));
+  };
+
+  const addPalette = () => {
+    setPalettes(savePalette(paletteName || `${noun} colours`, swatches.slice(0, 32)));
+    setPaletteName("");
+    setNotice("Palette saved.");
+  };
+
+  const importPalette = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const colours = parsePaletteFile(String(reader.result ?? ""));
+      if (!colours.length) {
+        setError("No colours found in that palette file.");
+        return;
+      }
+      setSwatches([...new Set([...colours, ...swatches])].slice(0, 64));
+      setNotice(`${colours.length} colours read from the palette file.`);
+    };
+    reader.readAsText(file);
+  };
+
+  const importPaletteFromImage = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(image, 0, 0);
+        const colours = paletteFromTexture(ctx, canvas.width, canvas.height, 24);
+        setSwatches([...new Set([...colours, ...swatches])].slice(0, 64));
+        setNotice(`${colours.length} colours taken from that picture.`);
+      };
+      image.src = String(reader.result ?? "");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const saveAsDraft = () => {
+    setDrafts(saveDraft({ kind, name: name || undefined, width: tex.w, height: tex.h, dataUrl: flatten() }));
+    setNotice("Draft saved. You can pick it up from Layers & more.");
+  };
+
+  const restoreDraft = (draft: Draft) => {
+    const image = new Image();
+    image.onload = () => {
+      paintImage(image);
+      pushSnapshot(`Restored ${new Date(draft.at).toLocaleTimeString()}`);
+      composite();
+      refreshPreview();
+      setNotice("Draft restored.");
+    };
+    image.src = draft.dataUrl;
+  };
+
+  const clearPartAt = (at: { x: number; y: number } | null) => {
+    const ctx = target();
+    if (!ctx) return;
+    if (!at || kind === "cape") clearEverything(ctx, tex.w, tex.h);
+    else {
+      const id = partAt(parts, at.x, at.y, layer) ?? partAt(parts, at.x, at.y, layer === "base" ? "overlay" : "base");
+      if (id) clearRegion(ctx, parts[id][layer]);
+      else clearEverything(ctx, tex.w, tex.h);
+    }
+    pushSnapshot("Cleared");
+    composite();
+    refreshPreview();
+  };
+
+  const buildCharacter = () => {
+    const base = layerCtx("base");
+    if (!base) return;
+    randomCharacter(base, tex.w, tex.h, swatches);
+    pushSnapshot("Character builder");
+    composite();
+    refreshPreview();
+  };
+
+
+  const partCentre = (id: PartId) => {
+    const rect = parts[id][layer];
+    return { x: rect.x + Math.min(1, rect.w - 1), y: rect.y + Math.min(1, rect.h - 1) };
+  };
+
+  const symmetryAllows = (x: number, y: number) => {
+    if (symmetry.scope === "both" || kind === "cape") return true;
+    const bit = maskRef.current?.[y * tex.w + x] ?? 0;
+    if (!bit) return true;
+    return Boolean(bit & (symmetry.scope === "base" ? 1 : 2));
+  };
+
+  const importByUsername = async (username: string) => {
+    const clean = username.trim();
+    if (!/^[A-Za-z0-9_]{2,16}$/.test(clean)) {
+      setError("Enter a Minecraft name: 2 to 16 letters, numbers or underscores.");
+      return;
+    }
     setError("");
+    setNotice(`Looking up ${clean}…`);
     try {
-      await onSave(node.toDataURL("image/png"), replace);
-    } catch (cause) {
-      setError(String(cause));
-    } finally {
-      setSaving(false);
+      const { fetchPlayerTextures } = await import("../lib/bridge");
+      const textures = await fetchPlayerTextures(clean);
+      const url = kind === "skin" ? textures.skin : textures.cape;
+      if (!url) {
+        setError(kind === "skin" ? `${textures.name} has no skin set.` : `${textures.name} has no cape set.`);
+        return;
+      }
+      const image = new Image();
+      image.onload = () => {
+        paintImage(image);
+        setStatus("ready");
+        pushSnapshot(`Imported ${textures.name}`);
+        composite();
+        refreshPreview();
+        setNotice(`Loaded the ${noun} of ${textures.name}.`);
+      };
+      image.onerror = () => setError("That texture could not be decoded.");
+      image.src = url;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const canReplace = Boolean(sourceName) && status === "ready" && !oversized;
-  const pixelSize = { width: size.width * zoom, height: size.height * zoom };
+  const sizeOptions = kind === "skin"
+    ? SKIN_SIZES.map((value) => [value, value] as [number, number])
+    : CAPE_SIZES;
+
+  const compareStart = () => {
+    const decor = decorRef.current;
+    const ctx = decor?.getContext("2d");
+    if (!decor || !ctx || !originalRef.current) return;
+    ctx.clearRect(0, 0, decor.width, decor.height);
+    const image = new Image();
+    image.onload = () => {
+      if (!decorRef.current) return;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(image, 0, 0, decor.width, decor.height);
+    };
+    image.src = originalRef.current;
+  };
 
   return (
     <dialog
       ref={dialog}
-      aria-label={`${sourceName ? "Edit" : "Create"} ${kind}`}
-      onCancel={event => { event.preventDefault(); requestClose(); }}
-      onClose={onClose}
-      className="m-auto w-[min(96vw,64rem)] rounded-2xl border border-border bg-surface p-0 text-fg backdrop:bg-black/70"
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      className="w-[min(1400px,97vw)] max-w-none rounded-2xl border border-border bg-bg p-0 text-fg backdrop:bg-black/60"
     >
-      <div className="flex max-h-[88vh] flex-col">
-        <header className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3">
-          <h2 className="mr-auto text-sm font-semibold">
-            {sourceName ? `Editing ${sourceName}` : `New ${size.noun}`}
-            <span className="ml-2 font-normal text-muted">{size.width} × {size.height}</span>
-          </h2>
-          <button type="button" onClick={requestClose} aria-label="Close editor"
-            className="rounded-lg border border-border p-1.5 text-muted hover:text-fg">
-            <X className="size-4" />
-          </button>
-        </header>
-
-        <div className="flex min-h-0 flex-1 flex-wrap gap-4 overflow-auto p-5">
-          <div className="flex min-w-0 flex-1 flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {TOOLS.map(({ id, name, key, Icon }) => (
-                <button key={id} type="button" title={`${name} (${key})`} aria-pressed={tool === id}
-                  onClick={() => setTool(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                    tool === id ? "border-accent bg-accent/10 text-fg" : "border-border text-muted hover:text-fg"
-                  }`}>
-                  <Icon className="size-3.5" /> {name}
-                </button>
-              ))}
-              <span className="mx-1 h-5 w-px bg-border" />
-              <button type="button" onClick={undo} disabled={!history.past} aria-label="Undo (Ctrl+Z)"
-                className="rounded-lg border border-border p-1.5 text-muted hover:text-fg disabled:opacity-40">
-                <Undo2 className="size-3.5" />
-              </button>
-              <button type="button" onClick={redo} disabled={!history.future} aria-label="Redo (Ctrl+Shift+Z)"
-                className="rounded-lg border border-border p-1.5 text-muted hover:text-fg disabled:opacity-40">
-                <Redo2 className="size-3.5" />
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <label className="flex items-center gap-2">
-                Colour
-                <input type="color" value={color} aria-label="Colour" onChange={event => setColor(event.target.value)}
-                  className="size-7 cursor-pointer rounded border border-border bg-transparent" />
-              </label>
-              <label className="flex items-center gap-2">
-                Brush
-                <input type="range" min={1} max={6} value={brush} aria-label="Brush size"
-                  onChange={event => setBrush(event.target.valueAsNumber)} />
-                <span className="w-4 tabular-nums text-muted">{brush}</span>
-              </label>
-              <label className="flex items-center gap-2">
-                Zoom
-                <input type="range" min={4} max={16} value={zoom} aria-label="Zoom"
-                  onChange={event => setZoom(event.target.valueAsNumber)} />
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} />
-                Part guides
-              </label>
-            </div>
-
-            <div className="flex flex-wrap gap-1">
-              {swatches.map(swatch => (
-                <button key={swatch} type="button" aria-label={`Use ${swatch}`} onClick={() => { setColor(swatch); setTool("pencil"); }}
-                  style={{ background: swatch }}
-                  className={`size-5 rounded border ${color.toLowerCase() === swatch.toLowerCase() ? "border-fg" : "border-border"}`} />
-              ))}
-            </div>
-
-            <div className="relative self-start overflow-auto rounded-xl border border-border bg-[repeating-conic-gradient(#0003_0_25%,transparent_0_50%)] bg-[length:16px_16px]"
-              style={{ maxWidth: "100%" }}>
-              <div className="relative" style={pixelSize}>
-                <canvas
-                  ref={canvas}
-                  width={size.width}
-                  height={size.height}
-                  tabIndex={0}
-                  aria-label={`${size.noun} texture`}
-                  onPointerDown={onPointerDown}
-                  onPointerMove={onPointerMove}
-                  onPointerUp={endStroke}
-                  onPointerCancel={endStroke}
-                  onPointerLeave={endStroke}
-                  style={{ width: pixelSize.width, height: pixelSize.height, touchAction: "none", display: "block" }}
-                  className="[image-rendering:pixelated] cursor-crosshair"
-                />
-                {guides && (
-                  <svg aria-hidden="true" viewBox={`0 0 ${size.width} ${size.height}`} preserveAspectRatio="none"
-                    className="pointer-events-none absolute inset-0 size-full">
-                    {GUIDES[kind].map((guide, index) => (
-                      <rect key={`${guide.name}-${index}`} x={guide.x} y={guide.y} width={guide.w} height={guide.h}
-                        fill="none" stroke="rgb(var(--tw-accent-rgb) / .55)" strokeWidth={0.25}
-                        vectorEffect="non-scaling-stroke" />
-                    ))}
-                  </svg>
-                )}
-              </div>
-            </div>
+      <div className="flex h-[92vh] flex-col">
+        <header className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+          <div className="mr-2 min-w-0">
+            <p className="truncate text-sm font-semibold">
+              {sourceName ? `Editing ${sourceName}` : `New ${noun}`}
+            </p>
+            <p className="text-[11px] text-muted">
+              {tex.w} × {tex.h} · {kind === "skin" ? (variant === "slim" ? "Alex (slim)" : "Steve (classic)") : "cape"}
+            </p>
           </div>
 
-          <aside className="flex w-44 shrink-0 flex-col items-center gap-2 self-start rounded-xl border border-border bg-bg/40 p-3">
-            <p className="text-[11px] font-medium text-muted">Preview</p>
-            {kind === "skin"
-              ? <SkinHead skinUrl={preview ?? ""} plate />
-              : <div className="relative aspect-[10/16] w-16 overflow-hidden rounded-md bg-elevated">
-                  {preview && <img src={preview} alt="" className="absolute max-w-none [image-rendering:pixelated]"
-                    style={{ width: "640%", height: "200%", left: "-10%", top: "-6.25%" }} />}
-                </div>}
-            <p className="text-center text-[10px] leading-relaxed text-muted">
-              {kind === "skin"
-                ? "The head updates as you paint."
-                : "Cape and elytra areas are outlined on the texture."}
-            </p>
+          <div className="flex items-center gap-1 rounded-lg border border-border p-0.5">
+            <button type="button" onClick={() => setView("2d")}
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "2d" ? "bg-fg text-bg" : ""}`}>2D</button>
+            <button type="button" onClick={() => setView("3d")}
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "3d" ? "bg-fg text-bg" : ""}`}>3D</button>
+          </div>
+
+          <label className="flex items-center gap-1 text-[11px] text-muted">
+            Size
+            <select
+              value={`${tex.w}x${tex.h}`}
+              onChange={(event) => {
+                const [w, h] = event.target.value.split("x").map(Number);
+                resizeTexture(w, h);
+              }}
+              className="rounded-md border border-border bg-bg px-1.5 py-1 text-[11px] text-fg"
+            >
+              {sizeOptions.map(([w, h]) => (
+                <option key={`${w}x${h}`} value={`${w}x${h}`}>{w}×{h}{w === 64 ? " (standard)" : " (HD)"}</option>
+              ))}
+            </select>
+          </label>
+
+          <div className="ml-auto flex items-center gap-1">
+            <button type="button" title="Undo (Ctrl+Z)" disabled={history.cursor === 0} onClick={undo}
+              className="rounded-md border border-border p-1.5 disabled:opacity-40"><Undo2 size={14} /></button>
+            <button type="button" title="Redo (Ctrl+Y)" disabled={history.cursor >= history.entries - 1} onClick={redo}
+              className="rounded-md border border-border p-1.5 disabled:opacity-40"><Redo2 size={14} /></button>
+            <button type="button" title="Clear the part under the cursor"
+              onClick={() => clearPartAt({ x: Math.floor(tex.w / 2), y: Math.floor(tex.h / 2) })}
+              className="rounded-md border border-border px-2 py-1 text-[11px]">Clear part</button>
+            <button type="button" title="Clear the whole texture"
+              onClick={() => clearPartAt(null)}
+              className="rounded-md border border-border px-2 py-1 text-[11px]">Clear all</button>
+            <button type="button" title="Fill transparent pixels with each part's colour"
+              onClick={() => {
+                const ctx = layerCtx("base");
+                if (!ctx) return;
+                repairSkin(ctx, parts);
+                pushSnapshot("Repaired");
+                composite();
+                refreshPreview();
+              }}
+              className="rounded-md border border-border px-2 py-1 text-[11px]"><Wand2 size={12} className="inline" /> Repair</button>
+            <button type="button" title="Hold to see the texture as it was"
+              onPointerDown={compareStart} onPointerUp={() => { composite(); drawDecorations(); }}
+              onPointerLeave={() => { composite(); drawDecorations(); }}
+              className="rounded-md border border-border px-2 py-1 text-[11px]">Compare</button>
+            <button type="button" title="Part names"
+              onClick={() => setNames((current) => !current)}
+              className={`rounded-md border border-border px-2 py-1 text-[11px] ${names ? "bg-fg text-bg" : ""}`}>Names</button>
+            <button type="button" title="Grid"
+              onClick={() => setGrid((current) => !current)}
+              className={`rounded-md border border-border p-1.5 ${grid ? "bg-fg text-bg" : ""}`}><Grid3x3 size={14} /></button>
+            <button type="button" onClick={() => setTips(true)}
+              className="rounded-md border border-border px-2 py-1 text-[11px]">Tips</button>
+            <button type="button" onClick={close} className="rounded-md border border-border p-1.5" title="Close"><X size={14} /></button>
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1">
+          <nav className="flex w-11 flex-col items-center gap-1 border-r border-border py-2">
+            {TOOLS.map(({ id, name, key, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                title={`${name} (${key})`}
+                onClick={() => setTool(id)}
+                className={`grid h-8 w-8 place-items-center rounded-lg ${tool === id ? "bg-fg text-bg" : "hover:bg-panel"}`}
+              >
+                <Icon size={15} />
+              </button>
+            ))}
+          </nav>
+
+          <div className="relative flex min-h-0 flex-1 flex-col bg-[repeating-conic-gradient(#00000012_0%_25%,transparent_0%_50%)] bg-[length:16px_16px]">
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
+              {view === "3d" ? (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="h-[420px] w-[320px]">
+                    <SkinViewer3D
+                      skinUrl={kind === "skin" ? preview : null}
+                      capeUrl={kind === "cape" ? preview : null}
+                      variant={variant}
+                      waveRequest={0}
+                      allowSteveFallback
+                    />
+                  </div>
+                  <p className="max-w-xs text-center text-[11px] text-muted">
+                    The model turns on its own so you can check the seams. Painting happens in 2D.
+                  </p>
+                </div>
+              ) : (
+                <div
+                  className="relative shadow-lg"
+                  style={{ width: tex.w * zoom, height: tex.h * zoom }}
+                >
+                  <canvas
+                    ref={viewRef}
+                    width={tex.w}
+                    height={tex.h}
+                    onPointerDown={onPointerDown}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={onPointerUp}
+                    onPointerCancel={onPointerUp}
+                    onContextMenu={(event) => event.preventDefault()}
+                    className="absolute inset-0 h-full w-full cursor-crosshair touch-none [image-rendering:pixelated]"
+                  />
+                  <canvas
+                    ref={decorRef}
+                    width={tex.w}
+                    height={tex.h}
+                    className="pointer-events-none absolute inset-0 h-full w-full [image-rendering:pixelated]"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-1.5 text-[11px] text-muted">
+              <button type="button" onClick={() => setZoom((z) => Math.max(2, z - 1))} className="rounded border border-border p-1"><ZoomOut size={12} /></button>
+              <span>{zoom}×</span>
+              <button type="button" onClick={() => setZoom((z) => Math.min(24, z + 1))} className="rounded border border-border p-1"><ZoomIn size={12} /></button>
+              <button type="button" onClick={() => setZoom(kind === "skin" ? 8 : 10)} className="rounded border border-border p-1"><Maximize size={12} /></button>
+              <span className="ml-2">Layer: <strong className="text-fg">{layer === "base" ? "base" : "overlay"}</strong>{locked ? " (locked)" : " (free draw)"}</span>
+              {hasSelection && <span className="text-amber-500">Selection active</span>}
+              {notice && <span className="truncate text-fg">{notice}</span>}
+              {error && <span className="truncate text-red-500">{error}</span>}
+              {status === "loading" && <span>Reading the texture…</span>}
+              {status === "failed" && <span className="text-red-500">The original could not be read; saving adds a new texture.</span>}
+            </div>
+
+            {tips && (
+              <div className="absolute bottom-10 left-1/2 w-[min(560px,90%)] -translate-x-1/2 rounded-xl border border-border bg-bg p-4 shadow-xl">
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="text-sm font-semibold">Keys worth knowing</p>
+                  <button type="button" onClick={() => { setTips(false); markTipsSeen(); }} className="rounded border border-border p-1"><X size={12} /></button>
+                </div>
+                <ul className="grid grid-cols-2 gap-1 text-[11px] text-muted">
+                  <li><strong className="text-fg">P E B I</strong> pencil, eraser, fill, picker</li>
+                  <li><strong className="text-fg">L R C</strong> line, box, circle</li>
+                  <li><strong className="text-fg">S M</strong> select, move</li>
+                  <li><strong className="text-fg">H N D</strong> shade, noise, fade</li>
+                  <li><strong className="text-fg">T F</strong> stamp, mirror part</li>
+                  <li><strong className="text-fg">Y</strong> flip the part upside down</li>
+                  <li><strong className="text-fg">[ ]</strong> brush size</li>
+                  <li><strong className="text-fg">+ −</strong> zoom</li>
+                  <li><strong className="text-fg">G</strong> grid</li>
+                  <li><strong className="text-fg">X</strong> swap the two colours</li>
+                  <li><strong className="text-fg">Ctrl+Z / Ctrl+Y</strong> undo, redo</li>
+                  <li><strong className="text-fg">Esc</strong> drop the selection</li>
+                </ul>
+                <p className="mt-2 text-[11px] text-muted">
+                  Shift with the picker sets the second colour; Shift with shade lightens instead of darkening.
+                </p>
+                <button type="button" onClick={() => { setTips(false); markTipsSeen(); }}
+                  className="mt-3 rounded-lg bg-fg px-3 py-1.5 text-xs font-semibold text-bg">Got it</button>
+              </div>
+            )}
+          </div>
+
+          <aside className="flex w-[300px] shrink-0 flex-col border-l border-border">
+            <div className="grid grid-cols-6 gap-0.5 border-b border-border p-1">
+              {PANELS.map(({ id, name, Icon }) => (
+                <button key={id} type="button" title={name} onClick={() => setPanel(id)}
+                  className={`grid place-items-center rounded-md py-1.5 ${panel === id ? "bg-fg text-bg" : "hover:bg-panel"}`}>
+                  <Icon size={13} />
+                </button>
+              ))}
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-xs">
+              {panel === "brush" && (
+                <>
+                  <PanelSection title="Brush">
+                    <Range label="Size" value={brush} min={1} max={16} onChange={setBrush} suffix="px" />
+                    <Range label="Opacity" value={opacity} min={5} max={100} onChange={setOpacity} suffix="%" />
+                    <Range label="Fill tolerance" value={tolerance} min={0} max={128} onChange={setTolerance} />
+                  </PanelSection>
+                  <PanelSection title="Colours">
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-1">
+                        <input type="color" value={colour} onChange={(event) => chooseColour(event.target.value)}
+                          className="h-7 w-9 rounded border border-border bg-transparent" />
+                        <span className="text-[10px] text-muted">main</span>
+                      </label>
+                      <label className="flex items-center gap-1">
+                        <input type="color" value={colour2} onChange={(event) => setColour2(event.target.value)}
+                          className="h-7 w-9 rounded border border-border bg-transparent" />
+                        <span className="text-[10px] text-muted">second</span>
+                      </label>
+                      <button type="button" title="Swap (X)"
+                        onClick={() => { setColour(colour2); setColour2(colour); setShades(shadesOf(colour2)); }}
+                        className="ml-auto rounded border border-border px-2 py-1 text-[10px]">Swap</button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-9 gap-1">
+                      {shades.map((hex) => (
+                        <button key={hex} type="button" onClick={() => chooseColour(hex)} title={hex}
+                          className="h-4 w-4 rounded-sm border border-black/20" style={{ backgroundColor: hex }} />
+                      ))}
+                    </div>
+                    <div className="mt-2 grid grid-cols-9 gap-1">
+                      {swatches.map((hex, index) => (
+                        <button key={`${hex}-${index}`} type="button" onClick={() => chooseColour(hex)} title={hex}
+                          className="h-4 w-4 rounded-sm border border-black/20" style={{ backgroundColor: hex }} />
+                      ))}
+                    </div>
+                  </PanelSection>
+                  <PanelSection title="Files">
+                    <FileButton label="Upload a texture" accept="image/png" onFile={loadFile} />
+                    <button type="button" onClick={() => download(flatten(), "png", noun)}
+                      className="flex w-full items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px]">
+                      <Download size={12} /> Export PNG ({tex.w}×{tex.h})
+                    </button>
+                    <button type="button" onClick={saveAsDraft}
+                      className="flex w-full items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px]">
+                      <Save size={12} /> Keep as a draft
+                    </button>
+                  </PanelSection>
+                </>
+              )}
+
+              {panel === "parts" && (
+                <>
+                  <PanelSection title="Layer">
+                    <div className="flex gap-1">
+                      {(["base", "overlay"] as Layer[]).map((id) => (
+                        <button key={id} type="button" onClick={() => setLayer(id)}
+                          className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${layer === id ? "bg-fg text-bg" : ""}`}>
+                          {id === "base" ? "Base" : "Overlay"}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <Toggle label="Show base" on={show.base} onChange={(value) => setShow((s) => ({ ...s, base: value }))} />
+                      <Toggle label="Show overlay" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
+                    </div>
+                    <Toggle label="Free draw (paint outside the layer)" on={!locked} onChange={(value) => setLocked(!value)} />
+                  </PanelSection>
+                  <PanelSection title="Parts">
+                    <div className="grid grid-cols-2 gap-1">
+                      {PART_ORDER.map((id) => (
+                        <button key={id} type="button"
+                          onClick={() => { setNotice(`Cleared ${PART_LABELS[id].toLowerCase()}`); clearPartAt(partCentre(id)); }}
+                          className="rounded-lg border border-border px-2 py-1 text-[10px]">
+                          Clear {PART_LABELS[id].toLowerCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </PanelSection>
+                  {kind === "skin" && (
+                    <PanelSection title="Model">
+                      <div className="flex gap-1">
+                        {(["classic", "slim"] as SkinVariant[]).map((id) => (
+                          <button key={id} type="button" onClick={() => setVariant(id)}
+                            className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${variant === id ? "bg-fg text-bg" : ""}`}>
+                            {id === "classic" ? "Steve" : "Alex"}
+                          </button>
+                        ))}
+                      </div>
+                    </PanelSection>
+                  )}
+                  <PanelSection title="Templates">
+                    <div className="flex flex-wrap gap-1">
+                      <button type="button" onClick={() => { setNotice("Blank canvas"); clearPartAt(null); }}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]">Blank</button>
+                      <button type="button"
+                        onClick={() => {
+                          const image = new Image();
+                          image.onload = () => {
+                            paintImage(image);
+                            pushSnapshot("Steve template");
+                            composite();
+                            refreshPreview();
+                          };
+                          image.src = steveDataUrl;
+                        }}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]">Steve template</button>
+                      <button type="button" onClick={buildCharacter}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]"><Sparkles size={10} className="inline" /> Character builder</button>
+                    </div>
+                  </PanelSection>
+                </>
+              )}
+
+              {panel === "symmetry" && (
+                <>
+                  <PanelSection title="Mirror">
+                    <Toggle label="Left and right" on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
+                    <Toggle label="Top and bottom" on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
+                    <div className="mt-2 flex gap-1">
+                      {(["base", "sleeves", "both"] as const).map((id) => (
+                        <button key={id} type="button" onClick={() => setSymmetry((s) => ({ ...s, scope: id }))}
+                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${symmetry.scope === id ? "bg-fg text-bg" : ""}`}>
+                          {id}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-[10px] text-muted">Scope decides which layer the mirror copies into.</p>
+                  </PanelSection>
+                  <PanelSection title="Copy a limb">
+                    <div className="grid grid-cols-2 gap-1">
+                      <button type="button" onClick={() => { const ctx = target(); if (ctx) { copyLimb(ctx, parts, "arm", layer); pushSnapshot("Copied arm"); composite(); refreshPreview(); } }}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]">Arm → other arm</button>
+                      <button type="button" onClick={() => { const ctx = target(); if (ctx) { copyLimb(ctx, parts, "leg", layer); pushSnapshot("Copied leg"); composite(); refreshPreview(); } }}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]">Leg → other leg</button>
+                    </div>
+                  </PanelSection>
+                  <PanelSection title="Flip a part">
+                    <div className="grid grid-cols-2 gap-1">
+                      {PART_ORDER.map((id) => (
+                        <button key={id} type="button"
+                          onClick={() => { const ctx = target(); if (ctx) { flipRegionVertical(ctx, parts[id][layer]); pushSnapshot("Flipped"); composite(); refreshPreview(); } }}
+                          className="rounded-lg border border-border px-2 py-1 text-[10px]">
+                          {PART_LABELS[id]}
+                        </button>
+                      ))}
+                    </div>
+                  </PanelSection>
+                </>
+              )}
+
+              {panel === "palette" && (
+                <>
+                  <PanelSection title="This texture">
+                    <button type="button"
+                      onClick={() => { setSwatches([...new Set([...swatches])]); setNotice("Swatches refreshed from the texture."); }}
+                      className="w-full rounded-lg border border-border px-2 py-1.5 text-[11px]">
+                      Palette from this {noun}
+                    </button>
+                  </PanelSection>
+                  <PanelSection title="Saved palettes">
+                    <div className="flex gap-1">
+                      <input value={paletteName} onChange={(event) => setPaletteName(event.target.value)}
+                        placeholder="Palette name"
+                        className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1 text-[11px]" />
+                      <button type="button" onClick={addPalette}
+                        className="rounded-lg border border-border px-2 py-1 text-[11px]">Add</button>
+                    </div>
+                    {palettes.length === 0 && <p className="text-[10px] text-muted">No palettes saved yet.</p>}
+                    {palettes.map((palette) => (
+                      <div key={palette.name} className="flex items-center gap-1">
+                        <button type="button" onClick={() => { setSwatches(palette.colours); setNotice(`${palette.name} loaded.`); }}
+                          className="min-w-0 flex-1 truncate rounded-lg border border-border px-2 py-1 text-left text-[10px]">
+                          {palette.name} · {palette.colours.length}
+                        </button>
+                        <button type="button" title="Delete palette"
+                          onClick={() => setPalettes(removePalette(palette.name))}
+                          className="rounded border border-border p-1"><Trash2 size={10} /></button>
+                      </div>
+                    ))}
+                  </PanelSection>
+                  <PanelSection title="Import">
+                    <FileButton label="Palette from a picture" accept="image/*" onFile={importPaletteFromImage} />
+                    <FileButton label="Import .hex / .gpl" accept=".hex,.gpl,text/plain" onFile={importPalette} />
+                    <div className="grid grid-cols-2 gap-1">
+                      <button type="button"
+                        onClick={() => download(`data:text/plain;charset=utf-8,${encodeURIComponent(paletteToHexFile(swatches))}`, "hex", `${noun}-palette`)}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]">Download .hex</button>
+                      <button type="button"
+                        onClick={() => download(`data:text/plain;charset=utf-8,${encodeURIComponent(paletteToGplFile(noun, swatches))}`, "gpl", `${noun}-palette`)}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]">Download .gpl</button>
+                    </div>
+                  </PanelSection>
+                </>
+              )}
+
+              {panel === "import" && (
+                <>
+                  <PanelSection title="From a player name">
+                    <UsernameImport onImport={importByUsername} />
+                    <p className="text-[10px] text-muted">
+                      Reads the public skin and cape Minecraft publishes for that name. Works offline from your own files too.
+                    </p>
+                  </PanelSection>
+                  <PanelSection title="From your files">
+                    <FileButton label="Upload a texture" accept="image/png" onFile={loadFile} />
+                  </PanelSection>
+                  <PanelSection title="Share">
+                    <button type="button"
+                      onClick={async () => {
+                        try {
+                          const blob = await (await fetch(flatten())).blob();
+                          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+                          setNotice("Texture copied to the clipboard.");
+                        } catch {
+                          setError("This build cannot copy an image to the clipboard; export the PNG instead.");
+                        }
+                      }}
+                      className="w-full rounded-lg border border-border px-2 py-1.5 text-[11px]">
+                      Copy the texture to the clipboard
+                    </button>
+                    <p className="text-[10px] text-muted">
+                      There is no upload host behind a share link, so the texture travels as a file.
+                    </p>
+                  </PanelSection>
+                </>
+              )}
+
+              {panel === "more" && (
+                <>
+                  <PanelSection title="Layers">
+                    {(["base", "overlay"] as Layer[]).map((id) => (
+                      <div key={id} className={`flex items-center gap-1 rounded-lg border px-2 py-1 ${layer === id ? "border-fg" : "border-border"}`}>
+                        <button type="button" onClick={() => setLayer(id)} className="flex-1 text-left text-[11px]">
+                          {id === "base" ? "Base" : "Overlay"}
+                        </button>
+                        <input type="checkbox" checked={id === "base" ? show.base : show.overlay}
+                          onChange={(event) => setShow((s) => ({ ...s, [id]: event.target.checked }))} />
+                      </div>
+                    ))}
+                  </PanelSection>
+                  <PanelSection title="History">
+                    <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                      {historyRef.current.map((entry, index) => (
+                        <button key={`${entry.label}-${index}`} type="button" onClick={() => restore(index)}
+                          className={`block w-full truncate rounded px-2 py-1 text-left text-[10px] ${index === history.cursor ? "bg-fg text-bg" : "hover:bg-panel"}`}>
+                          {index + 1}. {entry.label}
+                        </button>
+                      ))}
+                    </div>
+                  </PanelSection>
+                  <PanelSection title="Drafts">
+                    <button type="button" onClick={saveAsDraft}
+                      className="w-full rounded-lg border border-border px-2 py-1.5 text-[11px]">Keep this as a draft</button>
+                    {drafts.length === 0 && <p className="text-[10px] text-muted">No drafts kept yet.</p>}
+                    {drafts.map((draft) => (
+                      <div key={draft.id} className="flex items-center gap-1">
+                        <button type="button" onClick={() => restoreDraft(draft)}
+                          className="min-w-0 flex-1 truncate rounded-lg border border-border px-2 py-1 text-left text-[10px]">
+                          {draft.kind} · {draft.width}px · {new Date(draft.at).toLocaleString()}
+                        </button>
+                        <button type="button" title="Delete draft" onClick={() => setDrafts(removeDraft(draft.id))}
+                          className="rounded border border-border p-1"><Trash2 size={10} /></button>
+                      </div>
+                    ))}
+                  </PanelSection>
+                  <PanelSection title="Selection">
+                    <div className="mb-1 flex gap-1">
+                      {(["rect", "free"] as const).map((mode) => (
+                        <button key={mode} type="button" onClick={() => setSelectMode(mode)}
+                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${selectMode === mode ? "bg-fg text-bg" : ""}`}>
+                          {mode === "rect" ? "Rectangle" : "Free hand"}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button type="button" disabled={!hasSelection}
+                        onClick={() => { const mask = selectionRef.current; if (!mask) return; const flipped = new Uint8Array(mask.length); for (let i = 0; i < mask.length; i += 1) flipped[i] = mask[i] ? 0 : 1; applySelectionMask(flipped, false); }}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px] disabled:opacity-40">Invert</button>
+                      <button type="button" onClick={() => applySelectionMask(null, false)}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px]">Drop</button>
+                      <button type="button" disabled={!hasSelection}
+                        onClick={() => { fillSelection(false); pushSnapshot("Filled selection"); composite(); refreshPreview(); }}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px] disabled:opacity-40">Fill</button>
+                      <button type="button" disabled={!hasSelection}
+                        onClick={() => { fillSelection(true); pushSnapshot("Cleared selection"); composite(); refreshPreview(); }}
+                        className="rounded-lg border border-border px-2 py-1 text-[10px] disabled:opacity-40">Clear</button>
+                    </div>
+                  </PanelSection>
+                </>
+              )}
+            </div>
+
+            <div className="space-y-1 border-t border-border p-2">
+              <input value={name} onChange={(event) => setName(event.target.value)}
+                placeholder={sourceName ?? `Name for the new ${noun}`}
+                className="w-full rounded-lg border border-border bg-bg px-2 py-1.5 text-[11px]" />
+              {sourceName && status !== "loading" && (
+                <button type="button" disabled={saving} onClick={() => void save(false)}
+                  className={`w-full rounded-lg border border-border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "bg-fg text-bg" : ""}`}>
+                  Save as new
+                </button>
+              )}
+              <button type="button" disabled={saving || status === "loading"} onClick={() => void save(canReplace)}
+                className={`w-full rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "border border-border" : "bg-fg text-bg"}`}>
+                {saving ? "Saving…" : canReplace ? `Replace ${sourceName}` : `Save ${noun}`}
+              </button>
+              {oversized && (
+                <p className="text-[10px] text-amber-500">
+                  This texture is {oversized.width} × {oversized.height}; the editor paints {tex.w} × {tex.h}, so it can only be
+                  saved as a new {noun}.
+                </p>
+              )}
+            </div>
           </aside>
         </div>
 
-        {error && <p role="alert" className="border-t border-border px-5 py-2 text-xs text-red-400">{error}</p>}
-
-        {confirming ? (
-          <footer className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
-            <p className="mr-auto text-xs text-muted">Discard the changes you have not saved?</p>
-            <button type="button" onClick={() => setConfirming(false)}
-              className="rounded-lg border border-border px-3 py-1.5 text-xs">Keep editing</button>
-            <button type="button" onClick={close}
-              className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white">Discard</button>
-          </footer>
-        ) : (
-          <footer className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
-            <p className="mr-auto text-[11px] text-muted">
-              {status === "loading"
-                ? "Reading the texture…"
-                : status === "failed"
-                  ? "The original is untouched. Saving here adds a new blank texture."
-                  : oversized
-                    ? `This texture is ${oversized.width} × ${oversized.height}. The editor paints ${size.width} × ${size.height}, so it can only be saved as a new ${size.noun}.`
-                    : sourceName
-                      ? `Saving asks whether to replace ${sourceName} or keep it.`
-                      : `This becomes a new ${size.noun} in your wardrobe and is equipped on save.`}
-            </p>
-            {sourceName && status !== "loading" && (
-              <button type="button" disabled={saving} onClick={() => void save(false)}
-                className={`rounded-lg border border-border px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                  canReplace && kind === "cape" ? "bg-fg text-bg" : ""
-                }`}>
-                Save as new
-              </button>
-            )}
-            <button type="button" disabled={saving || status === "loading"} onClick={() => void save(canReplace)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
-                canReplace && kind === "cape" ? "border border-border" : "bg-fg text-bg"
-              }`}>
-              {saving ? "Saving…" : canReplace ? `Replace ${sourceName}` : `Save ${size.noun}`}
-            </button>
-          </footer>
+        {confirming && (
+          <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/50">
+            <div className="w-[min(420px,90%)] rounded-xl border border-border bg-bg p-4">
+              <p className="text-sm font-semibold">Discard the changes you have not saved?</p>
+              <div className="mt-3 flex justify-end gap-2">
+                <button type="button" onClick={() => setConfirming(false)}
+                  className="rounded-lg border border-border px-3 py-1.5 text-xs">Keep editing</button>
+                <button type="button" onClick={onClose}
+                  className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white">Discard</button>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </dialog>
+  );
+};
+
+const PanelSection: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <section className="space-y-1.5">
+    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">{title}</p>
+    {children}
+  </section>
+);
+
+const Toggle: React.FC<{ label: string; on: boolean; onChange: (value: boolean) => void }> = ({ label, on, onChange }) => (
+  <label className="flex items-center gap-2 text-[10px]">
+    <input type="checkbox" checked={on} onChange={(event) => onChange(event.target.checked)} />
+    {label}
+  </label>
+);
+
+const Range: React.FC<{
+  label: string; value: number; min: number; max: number; step?: number;
+  onChange: (value: number) => void; suffix?: string;
+}> = ({ label, value, min, max, step = 1, onChange, suffix }) => (
+  <label className="block text-[10px] text-muted">
+    <span className="flex justify-between">
+      <span>{label}</span>
+      <span className="text-fg">{value}{suffix}</span>
+    </span>
+    <input type="range" min={min} max={max} step={step} value={value}
+      onChange={(event) => onChange(Number(event.target.value))}
+      className="w-full" />
+  </label>
+);
+
+const FileButton: React.FC<{ label: string; accept: string; onFile: (file: File) => void }> = ({ label, accept, onFile }) => (
+  <label className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px] hover:bg-panel">
+    <Upload size={12} /> {label}
+    <input type="file" accept={accept} className="hidden"
+      onChange={(event) => {
+        const file = event.target.files?.[0];
+        if (file) onFile(file);
+        event.target.value = "";
+      }} />
+  </label>
+);
+
+const UsernameImport: React.FC<{ onImport: (name: string) => void }> = ({ onImport }) => {
+  const [value, setValue] = useState("");
+  const [history, setHistory] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("twilight.skinLookups.v1");
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const submit = () => {
+    const clean = value.trim();
+    if (!clean) return;
+    onImport(clean);
+    const next = [clean, ...history.filter((entry) => entry.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
+    setHistory(next);
+    try {
+      localStorage.setItem("twilight.skinLookups.v1", JSON.stringify(next));
+    } catch {
+      // Lookup history is a convenience; failing to keep it changes nothing.
+    }
+  };
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-1">
+        <input value={value} onChange={(event) => setValue(event.target.value)}
+          placeholder="Minecraft name"
+          className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1 text-[11px]" />
+        <button type="button" onClick={submit}
+          className="rounded-lg border border-border px-2 py-1 text-[11px]">Get</button>
+      </div>
+      {history.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {history.map((entry) => (
+            <button key={entry} type="button" onClick={() => { setValue(entry); onImport(entry); }}
+              className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted">{entry}</button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 };

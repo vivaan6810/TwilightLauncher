@@ -244,15 +244,15 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     e.target.value = "";
   };
 
-  const handleEditorSave = async (png: string, replace: boolean) => {
+  const handleEditorSave = async (png: string, replace: boolean, chosenVariant: SkinVariant) => {
     const session = editor;
     if (!activeAccount || !session) return;
     const reqId = ++wardrobeReqSeqRef.current;
     const kind = session.kind;
     const name = session.name ?? (kind === "skin" ? "skin" : "cape");
-    // An edited asset keeps the model it was saved with; only a brand new one
-    // follows whichever model the account is using right now.
-    const variant = session.variant ?? skinVariant;
+    // The editor decides the model: it shows Steve and Alex, and an edited asset
+    // opens on the model it was saved with.
+    const variant = chosenVariant ?? session.variant ?? skinVariant;
     try {
       let next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
         activeAccount.id,
@@ -818,6 +818,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           kind={editor.kind === "cape" ? "cape" : "skin"}
           initial={editor.initial}
           sourceName={editor.name}
+          initialVariant={editor.variant ?? skinVariant}
           onSave={handleEditorSave}
           onClose={() => setEditor(null)}
         />

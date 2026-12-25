@@ -304,3 +304,135 @@ pub(crate) async fn select_official_cape_cmd(
     *guard = next.clone();
     Ok(public_snapshot(next))
 }
+
+/// The skin and cape Minecraft publishes for a name, delivered as data URLs.
+#[derive(serde::Serialize)]
+pub(crate) struct PlayerTextures {
+    name: String,
+    uuid: String,
+    skin: Option<String>,
+    cape: Option<String>,
+}
+
+fn data_url(bytes: &[u8]) -> String {
+    format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+/// Fetch the skin and cape of a Minecraft name.
+///
+/// The download runs here rather than in the page: a cross-origin texture drawn
+/// into the editor's canvas would taint it, and every save would then fail.
+#[tauri::command]
+pub(crate) async fn fetch_player_textures(
+    ctx: State<'_, AppContext>,
+    username: String,
+) -> Result<PlayerTextures, errors::CommandError> {
+    let clean = username.trim();
+    if clean.len() < 2 || clean.len() > 16 || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(errors::CommandError::new(
+            "invalid_username",
+            "Enter a Minecraft name: 2 to 16 letters, numbers or underscores.",
+        ));
+    }
+
+    let profile: serde_json::Value = ctx
+        .http
+        .get(format!("https://api.mojang.com/users/profiles/minecraft/{clean}"))
+        .send()
+        .await
+        .map_err(|e| errors::CommandError::new("lookup_failed", format!("Could not reach Mojang: {e}")))?
+        .json()
+        .await
+        .map_err(|_| {
+            errors::CommandError::new(
+                "not_found",
+                format!("Mojang has no player called {clean}. Check the spelling."),
+            )
+        })?;
+
+    let uuid = profile
+        .get("id")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| {
+            errors::CommandError::new(
+                "not_found",
+                format!("Mojang has no player called {clean}. Check the spelling."),
+            )
+        })?
+        .to_string();
+    let display = profile
+        .get("name")
+        .and_then(|value| value.as_str())
+        .unwrap_or(clean)
+        .to_string();
+
+    let session: serde_json::Value = ctx
+        .http
+        .get(format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}"))
+        .send()
+        .await
+        .map_err(|e| {
+            errors::CommandError::new("lookup_failed", format!("Could not reach Mojang: {e}"))
+        })?
+        .json()
+        .await
+        .map_err(|_| {
+            errors::CommandError::new("lookup_failed", "Mojang returned an unexpected profile.")
+        })?;
+
+    let mut skin = None;
+    let mut cape = None;
+    let properties = session
+        .get("properties")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for property in properties {
+        let is_textures = property
+            .get("name")
+            .and_then(|value| value.as_str())
+            .map(|name| name == "textures")
+            .unwrap_or(false);
+        if !is_textures {
+            continue;
+        }
+        let Some(value) = property.get("value").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(value) else {
+            continue;
+        };
+        let Ok(textures) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
+            continue;
+        };
+        let Some(textures) = textures.get("textures") else {
+            continue;
+        };
+        for (key, slot) in [("SKIN", &mut skin), ("CAPE", &mut cape)] {
+            let Some(url) = textures
+                .get(key)
+                .and_then(|entry| entry.get("url"))
+                .and_then(|value| value.as_str())
+            else {
+                continue;
+            };
+            if !url.starts_with("https://textures.minecraft.net/") {
+                continue;
+            }
+            let Ok(response) = ctx.http.get(url).send().await else {
+                continue;
+            };
+            let Ok(bytes) = response.bytes().await else {
+                continue;
+            };
+            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                *slot = Some(data_url(&bytes));
+            }
+        }
+    }
+
+    Ok(PlayerTextures { name: display, uuid, skin, cape })
+}

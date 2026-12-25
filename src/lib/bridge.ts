@@ -338,6 +338,27 @@ export function offlineNameError(input: string, accounts: LauncherStateSnapshot[
     ? "This offline account already exists." : "";
 }
 
+/** A skin or cape read from Minecraft's public profile for a name, as data URLs. */
+export interface PlayerTextures {
+  name: string;
+  uuid: string;
+  skin: string | null;
+  cape: string | null;
+}
+
+/**
+ * Look up the skin and cape published for a Minecraft name.
+ *
+ * The download happens in the launcher process, not the page: a cross-origin
+ * texture drawn into a canvas would taint it, and every save would then fail.
+ */
+export async function fetchPlayerTextures(username: string): Promise<PlayerTextures> {
+  if (!isTauriDesktop()) {
+    throw new LauncherError("desktop_only", "Looking a name up needs the desktop app.");
+  }
+  return invokeCommand<PlayerTextures>("fetch_player_textures", { username });
+}
+
 export const LauncherBridge = {
   revealWorld: (profileId: string, world: string) => invoke<void>("open_world_saves_folder", {profileId, world}),
   mapOpen: (profileId: string, world: string, dimension: string, requestId: string) =>
