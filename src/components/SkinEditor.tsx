@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
-  History, Layers, Maximize, Move, PaintBucket, Palette, Pencil, Pipette, Redo2,
-  RotateCcw, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2, Upload, Users,
-  Wand2, X, ZoomIn, ZoomOut,
+  History, Layers, Maximize, Move, PaintBucket, Palette, PanelRightClose, PanelRightOpen,
+  Pencil, Pipette, Redo2, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2,
+  Upload, Users, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import { notify } from "../lib/notifications";
@@ -15,7 +15,7 @@ import type { SkinVariant } from "../types/launcher";
 import {
   PART_LABELS, PART_ORDER, clearEverything, clearRegion, copyLimb, flipRegionVertical, modernizeLegacySkin,
   hexToRgb, layerMask, paletteFromTexture, paletteToGplFile, paletteToHexFile, parsePaletteFile,
-  partAt, partsFor, randomCharacter, repairSkin, rgbToHex, shadesOf, type EditorKind, type PartId,
+  partAt, partsFor, randomCharacter, rgbToHex, shadesOf, type EditorKind, type PartId,
   type Rect, type PartFaces,
 } from "../lib/skinParts";
 import {
@@ -54,7 +54,6 @@ const TOOLS: ToolSpec[] = [
   { id: "fade", name: "Fade", key: "D", Icon: Blend },
   { id: "stamp", name: "Stamp", key: "T", Icon: Stamp },
   { id: "mirror", name: "Mirror", key: "F", Icon: FlipHorizontal2 },
-  { id: "rotate", name: "Turn the model", key: "O", Icon: RotateCcw },
 ];
 
 /** Tools that need a flat surface to drag across, so they force the texture view. */
@@ -149,6 +148,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [grid, setGrid] = useState(false);
   const [guides, setGuides] = useState(true);
   const [names, setNames] = useState(false);
+  // The right column is a tool, not a given: a painter who only wants the model
+  // and the texture can fold it away.
+  const [railOpen, setRailOpen] = useState(true);
   const [layer, setLayer] = useState<Layer>("base");
   const [hiddenParts, setHiddenParts] = useState<PartId[]>([]);
   const [show, setShow] = useState({ base: true, overlay: true });
@@ -533,6 +535,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (!tipsSeen()) setTips(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A resize lands in an animation frame, after React has committed the new size,
+  // so the callbacks captured when the menu was clicked would still compose at the
+  // old one — which is how a resized skin came out scrambled on the model.
+  const latestPaint = useRef({ composite, drawDecorations, refreshPreview, pushSnapshot });
+  latestPaint.current = { composite, drawDecorations, refreshPreview, pushSnapshot };
 
   useEffect(() => { composite(); }, [composite]);
   useEffect(() => { drawDecorations(); }, [drawDecorations, hasSelection, inverted]);
@@ -1128,12 +1136,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       octx?.drawImage(overScaled, 0, 0);
       historyRef.current = [];
       cursorRef.current = 0;
-      pushSnapshot(`Resized to ${width}px`);
-      composite();
-      drawDecorations();
-      refreshPreview();
+      latestPaint.current.pushSnapshot(`Resized to ${width}px`);
+      latestPaint.current.composite();
+      latestPaint.current.drawDecorations();
+      latestPaint.current.refreshPreview();
     });
-  }, [composite, drawDecorations, pushSnapshot, refreshPreview]);
+  }, []);
 
   const save = useCallback(async (replace: boolean) => {
     if (saving || status === "loading") return false;
@@ -1249,7 +1257,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       if (match) {
         setTool(match.id);
         if (FLAT_TOOLS.includes(match.id)) setView("texture");
-        if (match.id === "rotate") setView("model");
         return;
       }
       if (key === "[") setBrush((current) => Math.max(1, current - 1));
@@ -1441,10 +1448,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       ref={rootRef}
       role="region"
       aria-label={kind === "skin" ? "Skin editor" : "Cape editor"}
-      className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-bg text-fg"
+      className="relative flex h-full min-h-0 w-full flex-col overflow-hidden text-fg"
     >
+      {/* No opaque shell here: the launcher's own background shows behind the
+          header, the tool rail and the panels. Only the drawing surface keeps a
+          background of its own, because paint needs a known colour under it. */}
       <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+        <header className="m-3 mb-0 flex flex-wrap items-center gap-1.5 rounded-2xl border border-border bg-surface/85 px-3 py-2 backdrop-blur-sm">
           <button
             type="button"
             onClick={close}
@@ -1467,9 +1477,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
           <div className="flex items-center gap-1 rounded-lg border border-border p-0.5">
             <button type="button" onClick={() => setView("model")}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "model" ? "bg-fg text-bg" : ""}`}>Model</button>
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${view === "model" ? "bg-accent text-accent-fg" : "text-muted hover:text-fg"}`}>Model</button>
             <button type="button" onClick={() => setView("texture")}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "texture" ? "bg-fg text-bg" : ""}`}>Texture</button>
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${view === "texture" ? "bg-accent text-accent-fg" : "text-muted hover:text-fg"}`}>Texture</button>
           </div>
 
           <label className="flex items-center gap-1 text-[11px] text-muted">
@@ -1488,49 +1498,30 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             </select>
           </label>
 
+          {/* Everything that is not a brush stroke lives in the panels: the header
+              keeps undo, redo, save and the switch for the right-hand column. */}
           <div className="ml-auto flex items-center gap-1">
-            <button type="button" title="Undo (Ctrl+Z)" disabled={history.cursor === 0} onClick={undo}
-              className="rounded-md border border-border p-1.5 disabled:opacity-40"><Undo2 size={14} /></button>
-            <button type="button" title="Redo (Ctrl+Y)" disabled={history.cursor >= history.entries - 1} onClick={redo}
-              className="rounded-md border border-border p-1.5 disabled:opacity-40"><Redo2 size={14} /></button>
-            <button type="button" title="Clear the part under the cursor"
-              onClick={() => clearPartAt({ x: Math.floor(tex.w / 2), y: Math.floor(tex.h / 2) })}
-              className="rounded-md border border-border px-2 py-1 text-[11px]">Clear part</button>
-            <button type="button" title="Clear the whole texture"
-              onClick={() => clearPartAt(null)}
-              className="rounded-md border border-border px-2 py-1 text-[11px]">Clear all</button>
-            <button type="button" title="Fill transparent pixels with each part's colour"
-              onClick={() => {
-                const ctx = layerCtx("base");
-                if (!ctx) return;
-                repairSkin(ctx, parts);
-                pushSnapshot("Repaired");
-                composite();
-                refreshPreview();
-              }}
-              className="rounded-md border border-border px-2 py-1 text-[11px]"><Wand2 size={12} className="inline" /> Repair</button>
-            <button type="button" title="Hold to see the texture as it was"
-              onPointerDown={compareStart} onPointerUp={() => { composite(); drawDecorations(); }}
-              onPointerLeave={() => { composite(); drawDecorations(); }}
-              className="rounded-md border border-border px-2 py-1 text-[11px]">Compare</button>
-            <button type="button" title="Part names"
-              onClick={() => setNames((current) => !current)}
-              className={`rounded-md border border-border px-2 py-1 text-[11px] ${names ? "bg-fg text-bg" : ""}`}>Names</button>
-            <button type="button" title="Grid"
-              onClick={() => setGrid((current) => !current)}
-              className={`rounded-md border border-border p-1.5 ${grid ? "bg-fg text-bg" : ""}`}><Grid3x3 size={14} /></button>
-            <button type="button" onClick={() => setTips(true)}
-              className="rounded-md border border-border px-2 py-1 text-[11px]">Tips</button>
+            <button type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={history.cursor === 0} onClick={undo}
+              className="grid h-8 w-8 place-items-center rounded-xl border border-border bg-surface hover:bg-elevated disabled:opacity-40"><Undo2 size={14} /></button>
+            <button type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={history.cursor >= history.entries - 1} onClick={redo}
+              className="grid h-8 w-8 place-items-center rounded-xl border border-border bg-surface hover:bg-elevated disabled:opacity-40"><Redo2 size={14} /></button>
             <button type="button" onClick={() => void save(canReplace)} disabled={saving || status === "loading"}
               title={canReplace ? `Replace ${sourceName}` : `Save ${noun}`}
-              className="rounded-md bg-fg px-2.5 py-1 text-[11px] font-semibold text-bg disabled:opacity-50">
+              className="ml-1 rounded-xl bg-accent px-3 py-1.5 text-[11px] font-semibold text-accent-fg transition hover:brightness-110 disabled:opacity-50">
               {saving ? "Saving…" : "Save"}
+            </button>
+            <button type="button" onClick={() => setRailOpen((open) => !open)}
+              aria-expanded={railOpen} aria-controls="editor-panels"
+              title={railOpen ? "Hide the panels" : "Show the panels"}
+              className="grid h-8 w-8 place-items-center rounded-xl border border-border bg-surface hover:bg-elevated">
+              {railOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+              <span className="sr-only">{railOpen ? "Hide the panels" : "Show the panels"}</span>
             </button>
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1">
-          <nav className="flex w-11 flex-col items-center gap-1 border-r border-border py-2">
+        <div className="flex min-h-0 flex-1 gap-3 p-3">
+          <nav className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-2xl border border-border bg-surface/85 py-2 backdrop-blur-sm">
             {TOOLS.map(({ id, name, key, Icon }) => (
               <button
                 key={id}
@@ -1539,16 +1530,18 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 onClick={() => {
                   setTool(id);
                   if (FLAT_TOOLS.includes(id)) setView("texture");
-                  if (id === "rotate") setView("model");
                 }}
-                className={`grid h-8 w-8 place-items-center rounded-lg ${tool === id ? "bg-fg text-bg" : "hover:bg-panel"}`}
+                className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition ${tool === id ? "bg-accent text-accent-fg" : "text-muted hover:bg-panel hover:text-fg"}`}
               >
                 <Icon size={15} />
               </button>
             ))}
           </nav>
 
-          <div className="relative flex min-h-0 flex-1 flex-col bg-[repeating-conic-gradient(#00000012_0%_25%,transparent_0%_50%)] bg-[length:16px_16px]">
+          {/* The drawing area keeps its own background: paint needs a known
+              colour underneath, which is the one thing the launcher wallpaper
+              cannot provide. */}
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-bg bg-[repeating-conic-gradient(#00000012_0%_25%,transparent_0%_50%)] bg-[length:16px_16px]">
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
               {view === "model" ? (
                 <div className="relative h-full min-h-[420px] w-full max-w-[520px]">
@@ -1558,17 +1551,15 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     variant={variant}
                     waveRequest={0}
                     allowSteveFallback
-                    mode={tool === "rotate" ? "rotate" : "paint"}
+                    mode="paint"
                     textureSize={tex}
                     onPixel={handleModelPixel}
-                    hideOuterLayer={kind === "skin" && layer === "base"}
+                    paintBaseOnly={kind === "skin" && layer === "base"}
                     hiddenParts={hiddenParts}
                     hitFilter={kind === "skin" ? "skin" : "cape"}
                   />
                   <p className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-[11px] text-muted">
-                    {tool === "rotate"
-                      ? "Drag to turn the model."
-                      : `Painting the ${layer === "base" ? "body layer" : "outer layer"}. Press O to turn the model instead.`}
+                    {`Painting the ${layer === "base" ? "body layer" : "outer layer"} · drag with the right button to turn the model`}
                   </p>
                 </div>
               ) : (
@@ -1635,12 +1626,18 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   Shift with the picker sets the second colour; Shift with shade lightens instead of darkening.
                 </p>
                 <button type="button" onClick={() => { setTips(false); markTipsSeen(); }}
-                  className="mt-3 rounded-lg bg-fg px-3 py-1.5 text-xs font-semibold text-bg">Got it</button>
+                  className="mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg">Got it</button>
               </div>
             )}
           </div>
 
-          <aside className="flex w-[300px] shrink-0 flex-col border-l border-border">
+          <aside
+            id="editor-panels"
+            aria-hidden={!railOpen}
+            className={`flex shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface/85 backdrop-blur-sm transition-[width,opacity] duration-200 ease-out ${
+              railOpen ? "w-[300px] opacity-100" : "pointer-events-none w-0 border-transparent opacity-0"
+            }`}
+          >
             {/* One WebGL canvas at a time: in the model view the big canvas is it. */}
             {view === "texture" && (
               <div className="border-b border-border p-2">
@@ -1653,7 +1650,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     allowSteveFallback
                     compact
                     hiddenParts={hiddenParts}
-                    hideOuterLayer={kind === "skin" && layer === "base"}
+                    paintBaseOnly={kind === "skin" && layer === "base"}
                   />
                 </div>
                 <p className="mt-1 text-center text-[10px] text-muted">
@@ -1664,7 +1661,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             <div className="grid grid-cols-6 gap-0.5 border-b border-border p-1">
               {PANELS.map(({ id, name, Icon }) => (
                 <button key={id} type="button" title={name} onClick={() => setPanel(id)}
-                  className={`grid place-items-center rounded-md py-1.5 ${panel === id ? "bg-fg text-bg" : "hover:bg-panel"}`}>
+                  aria-pressed={panel === id}
+                  className={`grid place-items-center rounded-md py-1.5 transition ${panel === id ? "bg-accent text-accent-fg" : "text-muted hover:bg-panel hover:text-fg"}`}>
                   <Icon size={13} />
                 </button>
               ))}
@@ -1725,7 +1723,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       {(["base", "overlay"] as Layer[]).map((id) => (
                         <button key={id} type="button" onClick={() => setLayer(id)}
                           title={LAYER_HINTS[id]}
-                          className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${layer === id ? "bg-fg text-bg" : ""}`}>
+                          className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${layer === id ? "bg-accent text-accent-fg" : ""}`}>
                           {LAYER_NAMES[id]}
                         </button>
                       ))}
@@ -1736,6 +1734,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       <Toggle label="Show outer" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
                     </div>
                     <Toggle label="Free draw (paint outside the layer)" on={!locked} onChange={(value) => setLocked(!value)} />
+                  </PanelSection>
+                  <PanelSection title="Clear">
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => clearPartAt({ x: Math.floor(tex.w / 2), y: Math.floor(tex.h / 2) })}
+                        className="flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] hover:bg-elevated">
+                        Clear a part
+                      </button>
+                      <button type="button" onClick={() => clearPartAt(null)}
+                        className="flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] hover:bg-elevated">
+                        Clear everything
+                      </button>
+                    </div>
+                    <p className="text-[10px] leading-snug text-muted">
+                      Clearing a part empties the pixels under the middle of the texture; everything clears both layers.
+                    </p>
                   </PanelSection>
                   <PanelSection title="Parts">
                     <PartDiagram hidden={hiddenParts}
@@ -1756,7 +1769,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       <div className="flex gap-1">
                         {(["classic", "slim"] as SkinVariant[]).map((id) => (
                           <button key={id} type="button" onClick={() => setVariant(id)}
-                            className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${variant === id ? "bg-fg text-bg" : ""}`}>
+                            className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${variant === id ? "bg-accent text-accent-fg" : ""}`}>
                             {id === "classic" ? "Steve" : "Alex"}
                           </button>
                         ))}
@@ -1794,7 +1807,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     <div className="mt-2 flex gap-1">
                       {(["base", "sleeves", "both"] as const).map((id) => (
                         <button key={id} type="button" onClick={() => setSymmetry((s) => ({ ...s, scope: id }))}
-                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${symmetry.scope === id ? "bg-fg text-bg" : ""}`}>
+                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${symmetry.scope === id ? "bg-accent text-accent-fg" : ""}`}>
                           {id}
                         </button>
                       ))}
@@ -1902,6 +1915,30 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
               {panel === "more" && (
                 <>
+                  <PanelSection title="View">
+                    <button type="button" title="Hold to see the texture as it was"
+                      onPointerDown={compareStart} onPointerUp={() => { composite(); drawDecorations(); }}
+                      onPointerLeave={() => { composite(); drawDecorations(); }}
+                      className="w-full rounded-lg border border-border px-2 py-1.5 text-[11px] hover:bg-elevated">
+                      Compare (hold)
+                    </button>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => setNames((current) => !current)}
+                        aria-pressed={names}
+                        className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] transition ${names ? "bg-accent text-accent-fg" : ""}`}>
+                        Part names
+                      </button>
+                      <button type="button" onClick={() => setGrid((current) => !current)}
+                        aria-pressed={grid}
+                        className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] transition ${grid ? "bg-accent text-accent-fg" : ""}`}>
+                        Grid
+                      </button>
+                    </div>
+                    <button type="button" onClick={() => setTips(true)}
+                      className="w-full rounded-lg border border-border px-2 py-1.5 text-[11px] hover:bg-elevated">
+                      Show the tips again
+                    </button>
+                  </PanelSection>
                   <PanelSection title="Layers">
                     {(["base", "overlay"] as Layer[]).map((id) => (
                       <div key={id} className={`flex items-center gap-1 rounded-lg border px-2 py-1 ${layer === id ? "border-fg" : "border-border"}`}>
@@ -1918,7 +1955,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     <div className="max-h-40 space-y-0.5 overflow-y-auto">
                       {historyRef.current.map((entry, index) => (
                         <button key={`${entry.label}-${index}`} type="button" onClick={() => restore(index)}
-                          className={`block w-full truncate rounded px-2 py-1 text-left text-[10px] ${index === history.cursor ? "bg-fg text-bg" : "hover:bg-panel"}`}>
+                          className={`block w-full truncate rounded px-2 py-1 text-left text-[10px] ${index === history.cursor ? "bg-accent text-accent-fg" : "hover:bg-panel"}`}>
                           {index + 1}. {entry.label}
                         </button>
                       ))}
@@ -1943,7 +1980,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     <div className="mb-1 flex gap-1">
                       {(["rect", "free"] as const).map((mode) => (
                         <button key={mode} type="button" onClick={() => setSelectMode(mode)}
-                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${selectMode === mode ? "bg-fg text-bg" : ""}`}>
+                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${selectMode === mode ? "bg-accent text-accent-fg" : ""}`}>
                           {mode === "rect" ? "Rectangle" : "Free hand"}
                         </button>
                       ))}
@@ -1972,12 +2009,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 className="w-full rounded-lg border border-border bg-bg px-2 py-1.5 text-[11px]" />
               {sourceName && status !== "loading" && (
                 <button type="button" disabled={saving} onClick={() => void save(false)}
-                  className={`w-full rounded-lg border border-border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "bg-fg text-bg" : ""}`}>
+                  className={`w-full rounded-lg border border-border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "bg-accent text-accent-fg" : ""}`}>
                   Save as new
                 </button>
               )}
               <button type="button" disabled={saving || status === "loading"} onClick={() => void save(canReplace)}
-                className={`w-full rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "border border-border" : "bg-fg text-bg"}`}>
+                className={`w-full rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "border border-border" : "bg-accent text-accent-fg"}`}>
                 {saving ? "Saving…" : canReplace ? `Replace ${sourceName}` : `Save ${noun}`}
               </button>
               {oversized && (

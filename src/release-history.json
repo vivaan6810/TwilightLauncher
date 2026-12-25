@@ -1,6 +1,9 @@
 {
   "1.9.2": {
-    "added": [],
+    "added": [
+      "The panels on the right fold away with one button, so the model and the texture can have the whole window.",
+      "Compare, part names, the grid and the tips moved into the View panel, and clearing a part or everything moved into a Clear panel, so the header is back to undo, redo, save and the panel switch."
+    ],
     "changed": [
       "Searching with Ctrl+K is refused while the skin or cape editor has unsaved edits, and every other way out of the editor asks before it leaves, so artwork can no longer disappear because a shortcut took a different route than the dock.",
       "Painting on the model no longer runs across a seam: a stroke continues only while every hit stays on the same face of the same part, so dragging over a corner paints the pixel under the pointer instead of the texture between two unrelated surfaces.",
@@ -8,7 +11,12 @@
       "Shift means the same thing on the model as in the texture view: with Shade it lightens, with the eyedropper it takes the opposite layer.",
       "A long path or error wraps inside its notification card instead of running past the edge of the window, and the colour picker no longer hangs out of a narrow rail.",
       "A slow save that finishes after the editor was reopened drops only its own navigation hold, so the newer artwork stays protected.",
-      "When saving to another account's wardrobe fails, the sync retry belongs to that account instead of uploading the one on screen."
+      "When saving to another account's wardrobe fails, the sync retry belongs to that account instead of uploading the one on screen.",
+      "The editor now shows the outer layer as well as the body: a hat, a jacket and sleeves stay on the model while you paint, and only the brush is told to reach past them when the body layer is selected.",
+      "The model turns when you drag with the right button, the way the rest of the world does it, and the left button always paints. The Turn tool and its shortcut are gone.",
+      "The editor sits on the launcher background like every other screen; only the drawing surface keeps a background of its own. Buttons, tools and the panel tabs use the accent colour, and the panels and the tool rail have the same rounded surfaces as the rest of the launcher.",
+      "Removing the Repair button: it filled transparent pixels with guessed colours and nobody could predict what it would do.",
+      "Changing the texture size no longer scrambles the player. The resize finishes after the new size is committed, so the model is rebuilt from the resized texture instead of the old one."
     ],
     "removed": []
   },

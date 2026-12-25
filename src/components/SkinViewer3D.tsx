@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { IdleAnimation, SkinViewer } from "skinview3d";
 // The viewer already depends on three, so this is the same copy it uses.
-import { Raycaster, Vector2, type Object3D } from "three";
+import { MOUSE, Raycaster, TOUCH, Vector2, type Object3D } from "three";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import type { SkinVariant } from "../types/launcher";
 import { SkinHead } from "./SkinHead";
@@ -36,8 +36,12 @@ interface Props {
     /** Shift is the tool's alternate action, exactly as it is in the flat view. */
     shift?: boolean,
   ) => void;
-  /** Hides the second layer, so the base under a hat can be painted. */
-  hideOuterLayer?: boolean;
+  /**
+   * While painting the body layer, a drag has to reach the skin *under* a hat or
+   * jacket. The outer meshes stay on screen and are skipped by the raycast
+   * instead of being hidden, so the player never loses their overlays.
+   */
+  paintBaseOnly?: boolean;
   /** Body parts the diagram has switched off; they stop rendering entirely. */
   hiddenParts?: string[];
   /** Only accept hits on the body or on the cape, so a cape edit cannot paint skin pixels. */
@@ -63,7 +67,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   mode = "view",
   textureSize,
   onPixel,
-  hideOuterLayer = false,
+  paintBaseOnly = false,
   hiddenParts,
   hitFilter,
   onDecodeError,
@@ -137,28 +141,35 @@ export const SkinViewer3D: React.FC<Props> = ({
     }
   }, [reducedMotion]);
 
-  // Orbiting and painting both start with a drag on the canvas, so exactly one
-  // of them is live at a time.
+  // Painting owns the left button and turning owns the right one, so a drag never
+  // has to be explained to the canvas: left paints, right orbits.
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
-    // Zoom stays live while painting; only orbiting would fight the brush.
     viewer.controls.enabled = true;
-    viewer.controls.enableRotate = mode !== "paint";
+    viewer.controls.enableRotate = true;
+    if (mode === "paint") {
+      // `undefined` is OrbitControls' "this button does nothing".
+      viewer.controls.mouseButtons = { LEFT: undefined, MIDDLE: undefined, RIGHT: MOUSE.ROTATE };
+      viewer.controls.touches = { ONE: undefined, TWO: TOUCH.DOLLY_ROTATE };
+    } else {
+      viewer.controls.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: undefined };
+      viewer.controls.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
+    }
     if (canvasRef.current) {
       canvasRef.current.style.cursor = mode === "paint" ? "crosshair" : mode === "rotate" ? "grab" : "";
     }
   }, [mode]);
 
-  // Outer-layer meshes are named "outer" by the model; hiding them lets the
-  // pointer reach the base skin underneath, which is what the layer switch means.
+  // The outer meshes are hidden from the *raycast* while the body layer is being
+  // painted, never from the screen: the model keeps its hat, jacket and sleeves.
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
     viewer.playerObject.traverse((object) => {
-      if (object.name === "outer") object.visible = !hideOuterLayer;
+      if (object.name === "outer") object.visible = true;
     });
-  }, [hideOuterLayer, skinUrl, capeUrl]);
+  }, [paintBaseOnly, skinUrl, capeUrl]);
 
   // The diagram's switches hide whole limbs, so they are keyed by part name:
   // skinview3d gives each group the same name the editor uses (head, leftArm…).
@@ -173,7 +184,7 @@ export const SkinViewer3D: React.FC<Props> = ({
         object.visible = !hidden.has(object.name);
       }
     });
-  }, [hiddenParts, hideOuterLayer, skinUrl, capeUrl, variant]);
+  }, [hiddenParts, paintBaseOnly, skinUrl, capeUrl, variant]);
 
   useEffect(() => {
     if (!viewerRef.current) return;
@@ -266,6 +277,12 @@ export const SkinViewer3D: React.FC<Props> = ({
       }
       return null;
     };
+    const inOuterLayer = (object: Object3D): boolean => {
+      for (let node: Object3D | null = object; node; node = node.parent) {
+        if (node.name === "outer") return true;
+      }
+      return false;
+    };
     for (const hit of hits) {
       // Every skin part is mapped into the texture's UV space, so the
       // intersection's UV *is* the pixel that belongs under the pointer.
@@ -274,6 +291,7 @@ export const SkinViewer3D: React.FC<Props> = ({
       let shown = hit.object.visible;
       for (let node: Object3D | null = hit.object.parent; node && shown; node = node.parent) shown = node.visible;
       if (!hit.uv || !shown) continue;
+      if (paintBaseOnly && inOuterLayer(hit.object)) continue;
       if (hitFilter && belongsTo(hit.object) !== hitFilter) continue;
       const x = Math.min(textureSize.w - 1, Math.max(0, Math.floor(hit.uv.x * textureSize.w)));
       const y = Math.min(textureSize.h - 1, Math.max(0, Math.floor((1 - hit.uv.y) * textureSize.h)));
@@ -290,6 +308,8 @@ export const SkinViewer3D: React.FC<Props> = ({
 
   const paintEvent = (phase: "down" | "move" | "up") => (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (mode !== "paint" || !onPixel) return;
+    // The right button belongs to the camera; only the left one paints.
+    if (phase !== "up" && event.button !== 0) return;
     if (phase === "up") {
       if (frame.current) cancelAnimationFrame(frame.current);
       frame.current = 0;
@@ -334,6 +354,8 @@ export const SkinViewer3D: React.FC<Props> = ({
         onPointerMove={paintEvent("move")}
         onPointerUp={paintEvent("up")}
         onPointerCancel={paintEvent("up")}
+        // The right button turns the model, so it must not also raise a menu.
+        onContextMenu={(event) => { if (mode === "paint") event.preventDefault(); }}
       />
     </div>
   );
