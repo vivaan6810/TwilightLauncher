@@ -71,6 +71,8 @@ export function partsFor(width: number, height: number): Record<PartId, PartFace
  * whole sheet sends a chest pixel into the neighbouring arm's rectangle, which is
  * the "it copies to the hand" bug.
  */
+type ArmVariant = "classic" | "slim";
+
 const PART_BOX: Record<PartId, { size: [number, number, number]; offset: { base: [number, number]; overlay: [number, number] } }> = {
   head: { size: [8, 8, 8], offset: { base: [0, 0], overlay: [32, 0] } },
   body: { size: [8, 12, 4], offset: { base: [16, 16], overlay: [16, 32] } },
@@ -83,11 +85,22 @@ const PART_BOX: Record<PartId, { size: [number, number, number]; offset: { base:
 export type PartFace = "px" | "nx" | "py" | "ny" | "pz" | "nz";
 export const FACE_ORDER: PartFace[] = ["px", "nx", "py", "ny", "pz", "nz"];
 
-/** The six faces of a part, in pixels of a texture `width` across. */
-export function faceRects(part: PartId, layer: "base" | "overlay", width: number): Record<PartFace, Rect> {
+/**
+ * The six faces of a part, in pixels of a texture `width` across. A slim (Alex)
+ * arm is three pixels wide, so its faces sit two pixels left of a classic arm's
+ * own — mirroring with the classic width would step into the next face.
+ */
+export function faceRects(
+  part: PartId,
+  layer: "base" | "overlay",
+  width: number,
+  variant: ArmVariant = "classic",
+): Record<PartFace, Rect> {
   const scale = width / 64;
-  const { size, offset } = PART_BOX[part];
-  const [w, h, d] = size;
+  const box = PART_BOX[part];
+  const { offset } = box;
+  const slim = variant === "slim" && (part === "rightArm" || part === "leftArm");
+  const [w, h, d] = slim ? [3, box.size[1], box.size[2]] as [number, number, number] : box.size;
   const [u, v] = offset[layer];
   const raw: Record<PartFace, [number, number, number, number]> = {
     nx: [u, v + d, d, h],
@@ -116,11 +129,16 @@ export function faceAt(
   y: number,
   layer: "base" | "overlay",
   width: number,
+  variant: ArmVariant = "classic",
 ): Rect | null {
-  const part = partAt(parts, x, y, layer) ?? partAt(parts, x, y, layer === "base" ? "overlay" : "base");
+  const other = layer === "base" ? "overlay" : "base";
+  const partHere = partAt(parts, x, y, layer);
+  const part = partHere ?? partAt(parts, x, y, other);
   if (!part) return null;
-  const usedLayer = parts[part][layer].w > 0 ? layer : (layer === "base" ? "overlay" : "base");
-  const rects = faceRects(part, usedLayer, width);
+  // Free draw lets a stroke land on either layer, so the layer that *contains the
+  // point* is the one to mirror inside — not the one the panel has selected.
+  const usedLayer = partHere ? layer : other;
+  const rects = faceRects(part, usedLayer, width, variant);
   for (const face of FACE_ORDER) {
     const rect = rects[face];
     if (rect.w > 0 && rect.h > 0 && x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return rect;
