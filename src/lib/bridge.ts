@@ -17,6 +17,7 @@ import type {
   SkinVariant,
   VersionManifest,
   WardrobeAssetKind,
+  WardrobeCapeAnimation,
 } from "../types/launcher";
 
 export type PackRelease = { id: string; label: string };
@@ -336,6 +337,27 @@ export function offlineNameError(input: string, accounts: LauncherStateSnapshot[
   if (!/^[a-zA-Z0-9_]{3,16}$/.test(name)) return "Use 3–16 letters (A–Z), numbers or underscores.";
   return accounts.some(a => a.account_type === "offline" && a.username.toLowerCase() === name.toLowerCase())
     ? "This offline account already exists." : "";
+}
+
+/** A skin or cape read from Minecraft's public profile for a name, as data URLs. */
+export interface PlayerTextures {
+  name: string;
+  uuid: string;
+  skin: string | null;
+  cape: string | null;
+}
+
+/**
+ * Look up the skin and cape published for a Minecraft name.
+ *
+ * The download happens in the launcher process, not the page: a cross-origin
+ * texture drawn into a canvas would taint it, and every save would then fail.
+ */
+export async function fetchPlayerTextures(username: string): Promise<PlayerTextures> {
+  if (!isTauriDesktop()) {
+    throw new LauncherError("desktop_only", "Looking a name up needs the desktop app.");
+  }
+  return invokeCommand<PlayerTextures>("fetch_player_textures", { username });
 }
 
 export const LauncherBridge = {
@@ -672,7 +694,8 @@ export const LauncherBridge = {
     name: string,
     base64Png: string,
     kind: WardrobeAssetKind,
-    variant: SkinVariant
+    variant: SkinVariant,
+    animation: WardrobeCapeAnimation | null = null
   ): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
       return invokeCommand("import_and_equip_wardrobe_png", {
@@ -681,6 +704,7 @@ export const LauncherBridge = {
         base64Png,
         kind,
         variant,
+        animation: kind === "cape" ? animation : null,
       });
     }
     return withStorageLock(STORAGE_KEY, () => {
@@ -693,6 +717,7 @@ export const LauncherBridge = {
         (byte) => byte.toString(16).padStart(2, "0")
       ).join("");
       if (existingItem && kind === "skin") existingItem.variant = variant;
+      if (existingItem && kind === "cape" && animation) existingItem.cape_animation = animation;
       if (!existingItem) {
         if (kind === "skin") {
           const next = s.wardrobe.filter(item => item.kind === "skin").reduce((latest, item) => {
@@ -709,6 +734,7 @@ export const LauncherBridge = {
           file_name: `${name.toLowerCase().replace(/\s+/g, "_")}.png`,
           added_at: new Date().toISOString(),
           preview_data_url: base64Png,
+          cape_animation: kind === "cape" ? animation : null,
         });
       }
       const acct = s.accounts.find((a) => a.id === accountId);

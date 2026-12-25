@@ -219,6 +219,19 @@ pub enum WardrobeAssetKind {
     Cape,
 }
 
+/// The frames of an animated (GIF) cape.
+///
+/// Minecraft draws a cape from one still texture and has no animated capes of
+/// its own, so `preview_data_url` stays the frame the game shows and the rest
+/// live here for the launcher's own previews.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WardrobeCapeAnimation {
+    pub frame_ms: u32,
+    pub frames: Vec<String>,
+    /// The original file, so it can be saved out again unchanged.
+    pub source: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WardrobeItem {
     pub sha256: String,
@@ -228,6 +241,8 @@ pub struct WardrobeItem {
     pub file_name: String,
     pub added_at: String,
     pub preview_data_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cape_animation: Option<WardrobeCapeAnimation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

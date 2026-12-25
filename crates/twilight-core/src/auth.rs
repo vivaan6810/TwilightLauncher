@@ -167,6 +167,7 @@ pub fn import_png_to_wardrobe(
         file_name,
         added_at: chrono::Utc::now().to_rfc3339(),
         preview_data_url: format!("data:image/png;base64,{b64}"),
+        cape_animation: None,
     })
 }
 

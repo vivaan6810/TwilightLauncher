@@ -1079,6 +1079,7 @@ pub fn run() {
             wardrobe::remove_wardrobe_item,
             wardrobe::rename_wardrobe_skin,
             wardrobe::select_official_cape_cmd,
+            wardrobe::fetch_player_textures,
             search_modrinth_cmd,
             install_modrinth_to_profile_cmd,
             library::modpack_versions,

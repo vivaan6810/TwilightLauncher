@@ -1,4 +1,22 @@
 {
+  "1.8.8": {
+    "added": [
+      "A full paint studio in the wardrobe: pencil, eraser, fill, eyedropper, line, box, circle, rectangle and free-hand select, move, shade, noise, fade, stamp and a mirror tool, all on shared undo and redo.",
+      "Symmetry left-to-right and top-to-bottom, with a scope for the base layer, the sleeves or both, plus copy arm to arm, copy leg to leg and flip any part upside down.",
+      "Base and overlay layers you can hide, isolate and lock, so a hat or a jacket can be painted without guessing which pixels you are touching.",
+      "HD textures: 64, 128 and 256 for skins and 64×32 up to 512×256 for capes.",
+      "Saved palettes, shades of the current colour, a palette read from the texture or from a picture, and .hex or .gpl import and export.",
+      "Drafts, a full history list you can jump back through, part and grid overlays, a 3D check view, a character builder and a repair pass for stray transparent pixels.",
+      "Animated GIF capes: the frames are kept, the wardrobe and the editor play them, and the original file can be saved out again."
+    ],
+    "changed": [
+      "Import a skin or cape straight from a player name, with the names you looked up kept for next time.",
+      "Capes keep their animation when edited, and a GIF dropped on the wardrobe keeps its frames. Minecraft itself draws a cape from one still texture, so the game shows the first frame while the launcher animates the rest.",
+      "Clearing a part, flipping it or copying a limb now works on the layer you are painting instead of the whole texture.",
+      "The editor's 3D view turns the model so seams can be checked; painting stays in 2D."
+    ],
+    "removed": []
+  },
   "1.8.7": {
     "added": [
       "Paint your own skins and capes in the wardrobe: pencil, eraser, fill and eyedropper, a brush from 1 to 6 pixels, undo, zoom and part guides, with the head updating as you paint."

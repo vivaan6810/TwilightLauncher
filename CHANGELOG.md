@@ -2,6 +2,20 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.8
+
+- Rebuild `SkinEditor` as a two-layer pixel studio. Both layers are separate canvases that composite into one view, so hiding the overlay never changes what is saved.
+- Tools: pencil, eraser, fill (with tolerance), eyedropper, line, box, circle, rectangular and free-hand select, move, shade (Shift lightens), noise, fade and stamp, plus a mirror tool that flips the part or the whole texture in place.
+- Symmetry mirrors left-to-right and top-to-bottom, with a base/sleeves/both scope resolved against the per-pixel layer mask, and copy-arm/copy-leg moves the mirrored faces.
+- Selection is a 1-bit mask, so fill, clear, invert and move all work on it; `Move` lifts the masked pixels, drags them and rewrites the mask on drop.
+- Sizes: 64/128/256 skins, 64×32 to 512×256 capes, resampled nearest-neighbour; history resets with a labelled entry rather than silently reverting to the imported file.
+- History is a snapshot list with jump-to-step; drafts and palettes live in `localStorage` (`twilight.skinDrafts.v1`, `twilight.skinPalettes.v1`).
+- Legacy 64×32 skins are modernised through a 64×64 scratch canvas, so HD resizes keep the mirrored limbs.
+- Animated capes: `WardrobeItem.cape_animation` (`frame_ms`, `frames`, `source`) is a serde-defaulted field, so older state files load unchanged; `gifToCapeFrames` decodes with `ImageDecoder`, caps at 48 frames / 6 MB and bakes frames at the cape's texture size. The texture served to the game stays the first frame.
+- New command `fetch_player_textures` resolves a name to data URLs server-side, because a cross-origin texture would taint the editor canvas.
+- Cape thumbnails animate from `cape_animation`; the GIF upload path keeps frames and imports frame 0.
+- Bump to 1.8.8.
+
 ## 1.8.7
 
 - Add `SkinEditor`: a 64 × 64 skin / 64 × 32 cape canvas with pencil, eraser, fill and eyedropper, a 1–6 px brush, 40 steps of undo, UV part guides, texture-derived swatches and a live head preview. `P` / `E` / `B` / `I` pick a tool, `Ctrl+Z` and `Ctrl+Shift+Z` walk history, `Escape` asks before dropping unsaved work.
