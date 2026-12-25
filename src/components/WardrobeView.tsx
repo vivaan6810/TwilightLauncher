@@ -347,12 +347,14 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
 
   const handleRetrySkinSync = async () => {
     if (!activeAccount || retryingSkinSync) return;
-    // Pressing Retry on another account's notice would upload *this* account's
-    // skin, which is not the upload that failed.
-    if (pendingSkinSyncRetry && pendingSkinSyncRetry !== activeAccount.id) return;
+    // A retry belongs to the account that owes an upload: either the one whose
+    // save failed here, or the one the server says still has a pending upload.
+    // Another account's notice must not turn this button into a no-op.
+    if (pendingSkinSyncRetry !== activeAccount.id && !activeAccount.pending_skin_upload) return;
     setRetryingSkinSync(true);
     try {
-      if (await handleEquipSkin(activeAccount.skin_sha256 ?? "", skinVariant)) {
+      if (await handleEquipSkin(activeAccount.skin_sha256 ?? "", skinVariant)
+        && pendingSkinSyncRetry === activeAccount.id) {
         setPendingSkinSyncRetry(null);
       }
     } finally {
