@@ -17,6 +17,9 @@ function assertSmall(result: string): string {
 }
 
 export async function readProfileImage(file: File, maxSide = 1920): Promise<string> {
+  // Decoding is what allocates: a 20 000 x 20 000 PNG is 1.6 GB of RGBA before
+  // any resize happens, so refuse large files before touching the bitmap.
+  if (file.size > 24 << 20) throw new Error("Choose a smaller image.");
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();

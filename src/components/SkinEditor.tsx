@@ -1532,7 +1532,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       else if (key === "]") setBrush((current) => Math.min(16, current + 1));
       else if (view === "texture" && key === "0") fitTexture();
       else if (view === "texture" && (key === "+" || key === "=")) setZoom((current) => Math.min(24, Math.floor(current) + 1));
-      else if (view === "texture" && key === "-") setZoom((current) => current <= 1 ? current : current - 1);
+      else if (view === "texture" && key === "-") setZoom((current) => Math.max(0.1, Math.round((current - 1) * 100) / 100));
       else if (key.toLowerCase() === "g") setGrid((current) => !current);
       else if (key.toLowerCase() === "x") {
         setColour(colour2);
@@ -1596,6 +1596,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   };
 
   const importPaletteFromImage = (file: File) => {
+    if (file.size > 24 << 20) { setStatus("failed"); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const image = new Image();
@@ -1999,7 +2000,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-1.5 text-[11px] text-muted">
               {view === "texture" && <>
-              <button type="button" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z - 1))} className="rounded border border-border p-1"><ZoomOut size={12} /></button>
+              <button type="button" title="Zoom out" disabled={zoom <= 0.1} onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 1) * 100) / 100))} className="rounded border border-border p-1"><ZoomOut size={12} /></button>
               <span>{zoom}×</span>
               <button type="button" title="Zoom in" disabled={zoom >= 24} onClick={() => setZoom((z) => Math.min(24, Math.floor(z) + 1))} className="rounded border border-border p-1"><ZoomIn size={12} /></button>
               <button type="button" title="Fit texture (0)" onClick={fitTexture} className="rounded border border-border p-1"><Maximize size={12} /></button>
