@@ -23,7 +23,7 @@ export type { EditorKind };
 
 type Tool =
   | "pencil" | "eraser" | "fill" | "picker" | "line" | "box" | "circle" | "select"
-  | "move" | "shade" | "noise" | "fade" | "stamp" | "mirror";
+  | "move" | "shade" | "noise" | "fade" | "stamp" | "mirror" | "rotate";
 
 type Layer = "base" | "overlay";
 type Panel = "brush" | "parts" | "import" | "symmetry" | "palette" | "more";
@@ -50,7 +50,11 @@ const TOOLS: ToolSpec[] = [
   { id: "fade", name: "Fade", key: "D", Icon: Blend },
   { id: "stamp", name: "Stamp", key: "T", Icon: Stamp },
   { id: "mirror", name: "Mirror", key: "F", Icon: FlipHorizontal2 },
+  { id: "rotate", name: "Turn the model", key: "O", Icon: RotateCcw },
 ];
+
+/** Tools that need a flat surface to drag across, so they force the texture view. */
+const FLAT_TOOLS: Tool[] = ["line", "box", "circle", "select", "move", "fade"];
 
 const PANELS: { id: Panel; name: string; Icon: typeof Pencil }[] = [
   { id: "brush", name: "Brush & files", Icon: PaintBucket },
@@ -136,7 +140,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [locked, setLocked] = useState(true);
   const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
   const [panel, setPanel] = useState<Panel>("brush");
-  const [view, setView] = useState<"2d" | "3d">("2d");
+  const [view, setView] = useState<"model" | "texture">("model");
   const [variant, setVariant] = useState<SkinVariant>(initialVariant ?? "classic");
   const [history, setHistory] = useState({ entries: 0, cursor: 0 });
   const [preview, setPreview] = useState<string | null>(initial);
@@ -178,6 +182,25 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (show.overlay && overRef.current) ctx.drawImage(overRef.current, 0, 0);
   }, [show.base, show.overlay]);
 
+  /**
+   * Pixels of the finished texture. In the model view the display canvas is
+   * unmounted, so the layers are composited on a scratch canvas instead of
+   * reading a canvas that is not there.
+   */
+  const flattenedContext = useCallback(() => {
+    const view = viewRef.current?.getContext("2d", { willReadFrequently: true });
+    if (view) return view;
+    const temp = document.createElement("canvas");
+    temp.width = tex.w;
+    temp.height = tex.h;
+    const ctx = temp.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
+    if (baseRef.current) ctx.drawImage(baseRef.current, 0, 0);
+    if (overRef.current) ctx.drawImage(overRef.current, 0, 0);
+    return ctx;
+  }, [tex.w, tex.h]);
+
   const flatten = useCallback(() => {
     const out = document.createElement("canvas");
     out.width = tex.w;
@@ -197,10 +220,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   // Reading every pixel costs far more than encoding the texture, so the
   // palette is rebuilt when a texture is opened or replaced, not per stroke.
   const refreshSwatches = useCallback(() => {
-    const ctx = viewRef.current?.getContext("2d", { willReadFrequently: true });
+    const ctx = flattenedContext();
     if (!ctx) return;
     setSwatches([...new Set([...paletteFromTexture(ctx, tex.w, tex.h, 24), ...BASE_SWATCHES])].slice(0, 30));
-  }, [tex.w, tex.h]);
+  }, [flattenedContext, tex.w, tex.h]);
 
   // The 3D card reloads its texture on every new preview, so a drag asks for one
   // at most every 140 ms instead of once per painted pixel.
@@ -652,7 +675,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [brush, mirrorPoints, opacity, target]);
 
   const pickAt = useCallback((x: number, y: number, second: boolean) => {
-    const ctx = viewRef.current?.getContext("2d", { willReadFrequently: true });
+    const ctx = flattenedContext();
     if (!ctx) return;
     const pixel = ctx.getImageData(x, y, 1, 1).data;
     if (pixel[3] === 0) return;
@@ -662,7 +685,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       setColour(hex);
       setShades(shadesOf(hex));
     }
-  }, []);
+  }, [flattenedContext]);
 
   // --- shape commits -------------------------------------------------------
 
@@ -942,6 +965,55 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     endDrag(label);
   };
 
+  // --- painting straight onto the model ------------------------------------
+
+  const modelLast = useRef<{ x: number; y: number } | null>(null);
+
+  /**
+   * A hit on the model arrives as a texture pixel, so the same brush, mask,
+   * symmetry, layer and undo apply as in the flat view. Consecutive hits are
+   * joined unless they are far apart, which happens when the pointer crosses a
+   * face seam and would otherwise smear paint along the texture.
+   */
+  const handleModelPixel = useCallback((x: number, y: number, phase: "down" | "move" | "up") => {
+    if (status !== "ready" || saving) return;
+    const label = TOOLS.find((entry) => entry.id === tool)?.name ?? "Paint";
+    if (phase === "up") {
+      const painted = modelLast.current !== null;
+      modelLast.current = null;
+      if (!painted || tool === "picker" || tool === "rotate") return;
+      pushSnapshot(label);
+      composite();
+      refreshPreview();
+      return;
+    }
+    if (phase === "down") {
+      modelLast.current = { x, y };
+      if (tool === "picker") pickAt(x, y, false);
+      else if (tool === "fill") floodFill({ x, y });
+      else if (tool === "shade") shadeAt(x, y, false);
+      else if (tool === "stamp") stampAt(x, y);
+      else if (tool === "mirror") mirrorPart({ x, y });
+      else if (tool === "pencil" || tool === "eraser") paintDot(x, y, brush, tool === "eraser");
+      composite();
+      schedulePreview();
+      return;
+    }
+    const last = modelLast.current;
+    if (tool === "pencil" || tool === "eraser") {
+      const near = last && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
+      if (last && near) strokeLine(last, { x, y }, tool === "eraser");
+      else paintDot(x, y, brush, tool === "eraser");
+    } else if (tool === "shade") shadeAt(x, y, false);
+    else if (tool === "noise") noiseAt(x, y);
+    else if (tool === "stamp") stampAt(x, y);
+    else return;
+    modelLast.current = { x, y };
+    composite();
+    schedulePreview();
+  }, [brush, composite, floodFill, mirrorPart, noiseAt, paintDot, pickAt, pushSnapshot, refreshPreview,
+    saving, schedulePreview, shadeAt, stampAt, status, strokeLine, tool]);
+
   // --- files, palettes, sizes ---------------------------------------------
 
   const loadFile = useCallback(async (file: File) => {
@@ -1080,6 +1152,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const match = TOOLS.find((entry) => entry.key.toLowerCase() === key.toLowerCase());
       if (match) {
         setTool(match.id);
+        if (FLAT_TOOLS.includes(match.id)) setView("texture");
         return;
       }
       if (key === "[") setBrush((current) => Math.max(1, current - 1));
@@ -1284,10 +1357,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           </div>
 
           <div className="flex items-center gap-1 rounded-lg border border-border p-0.5">
-            <button type="button" onClick={() => setView("2d")}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "2d" ? "bg-fg text-bg" : ""}`}>2D</button>
-            <button type="button" onClick={() => setView("3d")}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "3d" ? "bg-fg text-bg" : ""}`}>3D</button>
+            <button type="button" onClick={() => setView("model")}
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "model" ? "bg-fg text-bg" : ""}`}>Model</button>
+            <button type="button" onClick={() => setView("texture")}
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "texture" ? "bg-fg text-bg" : ""}`}>Texture</button>
           </div>
 
           <label className="flex items-center gap-1 text-[11px] text-muted">
@@ -1350,7 +1423,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 key={id}
                 type="button"
                 title={`${name} (${key})`}
-                onClick={() => setTool(id)}
+                onClick={() => {
+                  setTool(id);
+                  if (FLAT_TOOLS.includes(id)) setView("texture");
+                  if (id === "rotate") setView("model");
+                }}
                 className={`grid h-8 w-8 place-items-center rounded-lg ${tool === id ? "bg-fg text-bg" : "hover:bg-panel"}`}
               >
                 <Icon size={15} />
@@ -1360,19 +1437,24 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
           <div className="relative flex min-h-0 flex-1 flex-col bg-[repeating-conic-gradient(#00000012_0%_25%,transparent_0%_50%)] bg-[length:16px_16px]">
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
-              {view === "3d" ? (
-                <div className="flex flex-col items-center gap-2">
-                  <div className="h-[420px] w-[320px]">
-                    <SkinViewer3D
-                      skinUrl={kind === "skin" ? preview : null}
-                      capeUrl={kind === "cape" ? preview : null}
-                      variant={variant}
-                      waveRequest={0}
-                      allowSteveFallback
-                    />
-                  </div>
-                  <p className="max-w-xs text-center text-[11px] text-muted">
-                    The model turns on its own so you can check the seams. Painting happens in 2D.
+              {view === "model" ? (
+                <div className="relative h-full min-h-[420px] w-full max-w-[520px]">
+                  <SkinViewer3D
+                    skinUrl={kind === "skin" ? preview : null}
+                    capeUrl={kind === "cape" ? preview : null}
+                    variant={variant}
+                    waveRequest={0}
+                    allowSteveFallback
+                    mode={tool === "rotate" ? "rotate" : "paint"}
+                    textureSize={tex}
+                    onPixel={handleModelPixel}
+                    hideOuterLayer={kind === "skin" && layer === "base"}
+                    hitFilter={kind === "skin" ? "skin" : "cape"}
+                  />
+                  <p className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-[11px] text-muted">
+                    {tool === "rotate"
+                      ? "Drag to turn the model."
+                      : `Painting the ${layer === "base" ? "body layer" : "outer layer"}. Press O to turn the model instead.`}
                   </p>
                 </div>
               ) : (
@@ -1427,6 +1509,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <li><strong className="text-fg">H N D</strong> shade, noise, fade</li>
                   <li><strong className="text-fg">T F</strong> stamp, mirror part</li>
                   <li><strong className="text-fg">Y</strong> flip the part upside down</li>
+                  <li><strong className="text-fg">O</strong> turn the model instead of painting</li>
                   <li><strong className="text-fg">[ ]</strong> brush size</li>
                   <li><strong className="text-fg">+ −</strong> zoom</li>
                   <li><strong className="text-fg">G</strong> grid</li>
@@ -1444,8 +1527,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           </div>
 
           <aside className="flex w-[300px] shrink-0 flex-col border-l border-border">
-            {/* One WebGL canvas at a time: the 3D view is this card, enlarged. */}
-            {view === "2d" && (
+            {/* One WebGL canvas at a time: in the model view the big canvas is it. */}
+            {view === "texture" && (
               <div className="border-b border-border p-2">
                 <div className="relative h-[190px] overflow-hidden rounded-xl border border-border bg-elevated">
                   <SkinViewer3D
