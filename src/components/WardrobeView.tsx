@@ -677,7 +677,14 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                             null
                           ));
                         }
-                        if (hasCustomCape) {
+                        // Only a custom cape that is still there needs clearing: the
+                        // official call already cleared it in the same write, and a
+                        // second command sent later would erase a cape picked while
+                        // this one was waiting.
+                        const stillCustom = (next ?? state).accounts
+                          .find((account) => account.id === activeAccount.id)
+                          ?.custom_cape_sha256;
+                        if (stillCustom) {
                           next = await LauncherBridge.equipExistingWardrobeItem(
                             activeAccount.id,
                             "",
