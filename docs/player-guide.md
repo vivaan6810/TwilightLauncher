@@ -1,0 +1,60 @@
+# TwilightLauncher player guide
+
+[Download the latest release](https://github.com/vivaan6810/TwilightLauncher/releases/latest) · [Back to the README](../README.md)
+
+## Linux AppImage
+
+The Slim AppImage needs WebKitGTK 4.1 and GTK 3. If a library is missing, Twilight shows the installation command for your distribution. On Ubuntu, Debian or Fedora, the DEB or RPM package handles these dependencies for you.
+
+In your download folder, make the AppImage executable and run it.
+
+```bash
+chmod +x TwilightLauncher_*_amd64-Slim.AppImage
+./TwilightLauncher_*_amd64-Slim.AppImage
+```
+
+## Windows updates
+
+If Twilight offers **Restart to update**, close Minecraft first. Restart now or close Twilight normally to install without reopening it.
+
+- **Setup installation** — If automatic installation is unavailable, download the latest `*-setup.exe` and run it.
+- **Portable** — Close Twilight, place [TwilightUpdater.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightUpdater.exe) beside the launcher and run the updater.
+- **MSI** — Use the latest `.msi` with Windows Installer.
+
+## Mods and modpacks
+
+For a fresh modpack, use **Profiles → Modrinth**. To add mods to an existing profile, open Modrinth inside that profile. Twilight filters results by game version and loader. The sidebar opens the full catalogue.
+
+Java profiles support vanilla, Fabric, Quilt, NeoForge and Forge. Open **Content** to manage installed mods, resource packs, shaders and data packs.
+
+## Worlds
+
+### World maps
+
+In **Profiles → Worlds**, right-click a Java or Horizon Rust Edition world and choose **Open map**. Keyboard users can focus the world and press **Shift+F10**. Close the game first. Maps read generated Anvil terrain locally and support dimension switching, coordinates and PNG export.
+
+### Importing worlds
+
+Close the world in Minecraft first. In **Saves**, choose **Import world** to keep a backup even before creating a profile. In **Profiles → Worlds**, the same button adds a playable copy to that profile. Duplicate names get a number such as `Island (2)`.
+
+Choose the folder containing `level.dat` or a ZIP containing one world, up to 8 GiB unpacked and 100,000 entries. Imports leave the original in place and do not convert between game versions.
+
+## Horizon Rust Edition
+
+Choose **Sign in with Microsoft** in Twilight's account picker or Accounts settings. The official Horizon helper verifies ownership and supplies the account session for Java and Rust Edition. Sign in through Twilight again if you previously used an individual Rust profile sign-in.
+
+From **Profiles → New Profile → Rust Edition**, open the profile gear to select and prepare a release. **Content** shows installed content and **Add content** opens the catalogue. Native mods require explicit permission. Game output appears under Live Logs.
+
+See the [Horizon requirements](https://github.com/horizon-rust/horizon/tree/main/launcher).
+
+## Profile folders
+
+Twilight names instance folders after their profiles. On first launch after upgrading, it moves existing ID-based folders in place. Duplicate names get suffixes such as `Survival (2)`. Renaming a profile in Twilight moves its folder too. Update any external shortcuts or backup scripts that use the old path. Close Minecraft before upgrading or renaming profiles.
+
+### Recover an unlisted profile
+
+Close older launchers and Minecraft before upgrading. Back up the entire Twilight data folder first. Starting with 1.8.3, Twilight moves a readable `state.json` to `state-v2.json` once. Older builds cannot see this index and still share the game folders. Avoid switching back and forth.
+
+If the original folders still exist, open **Profiles → Unlisted profile folders → Reconnect**. Choose the original game version and loader for each trusted folder. Check loader settings before playing. This creates a new profile entry without moving game files. You may need to sign in again and restore custom settings or modpack links separately.
+
+If Twilight reports an unreadable index, close the launcher and keep a copy of the whole data directory. Restore a known-good index from your private backup before restarting. Index files can contain account credentials. Do not share them.
