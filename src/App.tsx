@@ -14,7 +14,7 @@ import type { ToastStack } from "./components/ToastStack";
 import "./components/ToastStack";
 import { motion } from "framer-motion";
 import { NotificationCenter } from "./components/NotificationCenter";
-import { notifications, notify } from "./lib/notifications";
+import { notifications, notify, type ToastOptions } from "./lib/notifications";
 import { navigationHeld } from "./lib/navigationLock";
 
 /** Every screen the launcher's router can show. */
@@ -180,7 +180,10 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     return () => document.removeEventListener("visibilitychange", sync);
   }, []);
 
-  const showToast = (msg: string) => notify(msg);
+  // Notifications are cards: the caller can name the title and the tone, and the
+  // message becomes the muted second line under it, the way the wardrobe and the
+  // editor notifications were asked to look.
+  const showToast = (msg: string, options: ToastOptions = {}) => notify(msg, undefined, options);
   useEffect(() => {
     if (!toastStack.current || !isTauriDesktop()) return;
     try {

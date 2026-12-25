@@ -12,13 +12,15 @@ import {
 } from "../types/launcher";
 import { RubberSegment } from "./RubberSegment";
 import { SkinHead } from "./SkinHead";
+import type { ToastOptions } from "../lib/notifications";
 import { SkinEditor } from "./SkinEditor";
 import { SkinViewer3D } from "./SkinViewer3D";
 
 interface Props {
   state: LauncherStateSnapshot;
   onStateChange: (next: LauncherStateSnapshot) => void;
-  onToast: (msg: string) => void;
+  /** A card with a bold title, and the message as its muted second line. */
+  onToast: (msg: string, options?: ToastOptions) => void;
   onRefresh: (accountId: string, next: LauncherStateSnapshot) => void;
   onReconnect: () => void;
 }
@@ -134,7 +136,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       .catch(error => {
         if (!current) return;
         callbacks.current.noteError(accountId, error);
-        callbacks.current.onToast(String(error));
+        callbacks.current.onToast(String(error), { tone: "error" });
       })
       .finally(() => { if (current) setLoadingAppearance(false); });
     return () => { current = false; };
@@ -202,7 +204,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   ) => {
     const message = String(err);
     if (account) noteError(account.id, err);
-    onToast(message);
+    onToast(message, { tone: "error" });
     if (markSkinRetry && account?.account_type === "microsoft") {
       setPendingSkinSyncRetry(account.id);
     }
@@ -252,7 +254,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         const equipped = next.accounts.find(account => account.id === activeAccount.id);
         const hash = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
         const name = next.wardrobe.find(item => item.kind === kind && item.sha256 === hash)?.name;
-        onToast(`Added ${name ?? cleanName}`);
+        onToast(
+          `${name ?? cleanName} is in the wardrobe.`,
+          { title: `Added to ${kind === "cape" ? "capes" : "skins"}`, tone: "success" }
+        );
       } catch (err) {
         await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
       }
@@ -315,7 +320,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       // have opened another editor and started painting in the meantime.
       setEditor(current => current === session ? null : current);
       const elsewhere = owner.id !== activeAccount.id ? ` in ${owner.username}'s wardrobe` : "";
-      onToast(`${shouldReplace ? `Replaced ${name}` : `Saved ${name} as a new ${kind}`}${elsewhere}`);
+      onToast(
+        `${name} is in the wardrobe${elsewhere}.`,
+        { title: shouldReplace ? `Replaced ${name}` : `${kind === "cape" ? "Cape" : "Skin"} saved`, tone: "success" }
+      );
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err, kind === "skin", owner);
       throw err;
@@ -406,7 +414,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       const next = await LauncherBridge.removeWardrobeItem(sha256, kind);
       applyIfCurrent(reqId, next);
     } catch (err) {
-      onToast(String(err));
+      onToast(String(err), { tone: "error" });
     }
   };
 
@@ -609,7 +617,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                             try {
                               onStateChange(await LauncherBridge.renameWardrobeSkin(skin.sha256, rename.name));
                               setRename(null);
-                            } catch (error) { onToast(String(error)); }
+                            } catch (error) { onToast(String(error), { tone: "error" }); }
                             finally { setSavingName(false); }
                           }}>
                           <input autoFocus aria-label="Skin name" value={rename.name} maxLength={64} disabled={savingName}
