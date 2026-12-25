@@ -2,6 +2,16 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.7
+
+- Add `SkinEditor`: a 64 × 64 skin / 64 × 32 cape canvas with pencil, eraser, fill and eyedropper, a 1–6 px brush, 40 steps of undo, UV part guides, texture-derived swatches and a live head preview. `P` / `E` / `B` / `I` pick a tool, `Ctrl+Z` and `Ctrl+Shift+Z` walk history, `Escape` asks before dropping unsaved work.
+- Wardrobe gains Create skin, Create cape and a per-asset Edit button. Saving an existing texture offers *Save as new* and *Replace*; capes emphasise the copy.
+- Guard replacement: a save only deletes the old hash when it differs from the new one, restores the edited name, leaves the original in place while another account still wears it, and only closes the editor session that started the save.
+- Modernise a legacy 64 × 32 skin by mirroring the right limbs into the left ones, since a square texture gets no mirroring from the game.
+- Refuse painting and replacing until the texture has loaded, and refuse replacement of a texture larger than the canvas.
+- Re-measure the dropdown when options arrive while it is open; clamp the cape preview against Preflight's `max-width: 100%`.
+- Bump to 1.8.7.
+
 ## 1.8.6
 
 - Replace every native `<select>` with the portalled listbox in `src/components/Select.tsx`: `data-value` options, height capped to the room on the side it opens towards, scroll-to-current on open, Tab wrapped inside a modal dialog and no change event for a value that is already set.

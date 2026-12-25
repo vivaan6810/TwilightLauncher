@@ -131,6 +131,9 @@ export function Statistics({ profiles }: { profiles: Profile[] }) {
   return <section className="space-y-5">
     <h1 className="launcher-heading text-3xl">Statistics</h1>
     {error && <p role="alert" className="text-sm text-red-300">Could not load play history: {error}</p>}
+    {pending
+      ? <p role="status" className="rounded-2xl bg-surface p-5 text-sm text-muted">Loading play history…</p>
+      : <>
     <div className="rounded-2xl bg-surface p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-semibold">This week</h2>
@@ -223,5 +226,6 @@ export function Statistics({ profiles }: { profiles: Profile[] }) {
         </div>
       </div>
     </div>
+    </>}
   </section>;
 }

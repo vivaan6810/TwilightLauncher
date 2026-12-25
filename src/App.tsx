@@ -1,4 +1,5 @@
 import { inkOrigin, revealTheme } from "./lib/ink";
+import { randomId } from "./lib/randomId";
 import manifest from "../package.json";
 import { Changelog } from "./components/Changelog";
 import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
@@ -276,7 +277,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
 
     const report = async (title: string, detail: string) => {
       notify(title + " · " + profile.name, logs);
-      const failure: LaunchFailure = { id: crypto.randomUUID(), title, profile: profile.name, profileId: profile.id, detail };
+      const failure: LaunchFailure = { id: randomId(), title, profile: profile.name, profileId: profile.id, detail };
       try {
         failure.logId = await invoke<string>("save_failure_log", {
           content: [new Date().toISOString(), profile.name, ...tail, detail].join("\n")

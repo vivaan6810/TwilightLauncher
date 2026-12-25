@@ -1,4 +1,17 @@
 {
+  "1.8.7": {
+    "added": [
+      "Paint your own skins and capes in the wardrobe: pencil, eraser, fill and eyedropper, a brush from 1 to 6 pixels, undo, zoom and part guides, with the head updating as you paint."
+    ],
+    "changed": [
+      "Create skin and Create cape start a new texture, and every skin and cape card has an Edit button.",
+      "Saving asks whether to replace the texture you opened or keep it as a new copy. A cape edit keeps the original unless you choose otherwise.",
+      "An edited skin keeps its own name and arm model, and stays put for other accounts still wearing it.",
+      "A legacy 64 × 32 skin gains its mirrored left arm and leg when you open it, so it still looks whole after saving.",
+      "Statistics waits for your play history instead of showing an empty week first, and a long dropdown no longer opens as tall as the window."
+    ],
+    "removed": []
+  },
   "1.8.6": {
     "added": [
       "Dropdowns answer the arrow keys, Home and End, type-ahead and Tab, and a long list opens scrolled to the choice already set."

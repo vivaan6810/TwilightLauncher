@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop } from "../lib/bridge";
+import { randomId } from "../lib/randomId";
 import type { LauncherStateSnapshot } from "../types/launcher";
 
 export function MicrosoftSignIn({ onAccount, label = "Microsoft" }: {
@@ -24,7 +25,7 @@ export function MicrosoftSignIn({ onAccount, label = "Microsoft" }: {
       return;
     }
     if (attempt.current) return;
-    const id = crypto.randomUUID();
+    const id = randomId();
     attempt.current = id;
     setError("");
     setBusy(true);
