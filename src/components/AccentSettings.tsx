@@ -35,7 +35,7 @@ export function AccentSettings({ color, onSave }: {
   return (
     <section className="space-y-2">
       <h3 className="px-1 text-xs font-mono uppercase tracking-wider text-muted">Accent colour</h3>
-      <div className="rounded-2xl bg-surface p-5">
+      <div className="settings-card p-5">
         <button type="button" aria-expanded={open} className="inline-flex items-center gap-2 rounded-xl bg-elevated px-3 py-2 text-xs"
           onClick={() => {
             setHsl(hslFromHex(color ?? DEFAULT_ACCENT));

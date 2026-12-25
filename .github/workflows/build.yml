@@ -62,7 +62,17 @@ jobs:
           cache: npm
 
       - name: Validate the release changelog
-        run: node .github/release-notes.mjs
+        shell: bash
+        run: |
+          log=$(mktemp)
+          if node .github/release-notes.mjs > "$log" 2>&1; then
+            cat "$log"
+          else
+            reason=$(grep -m1 -o 'Error: .*' "$log" || tail -c 400 "$log")
+            echo "::error title=release notes failed::$reason"
+            cat "$log"
+            exit 1
+          fi
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
