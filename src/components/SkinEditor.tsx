@@ -100,6 +100,7 @@ const BASE_SWATCHES = [
 ];
 
 interface Snapshot {
+  oversized: { width: number; height: number } | null;
   label: string;
   variant: SkinVariant;
   draftName?: { before: string; after: string };
@@ -252,7 +253,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [selectMode, setSelectMode] = useState<"rect" | "free">("rect");
   const [status, setStatus] = useState<"loading" | "ready" | "failed">(initial ? "loading" : "ready");
   const [protectSource, setProtectSource] = useState(false);
-  const [oversized, setOversized] = useState<{ width: number; height: number } | null>(null);
+  // An import and its snapshot run in the same callback, before React renders.
+  const importSize = useRef<Snapshot["oversized"]>(null);
+  const oversized = historyRef.current[history.cursor]?.oversized;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -362,7 +365,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const over = layerCtx("overlay");
     if (!base || !over) return;
     const snapshot: Snapshot = {
-      label, variant: model, ...changes,
+      label, variant: model, oversized: importSize.current, ...changes,
       base: base.getImageData(0, 0, base.canvas.width, base.canvas.height),
       overlay: over.getImageData(0, 0, over.canvas.width, over.canvas.height),
     };
@@ -376,7 +379,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
         return true;
       };
-      if (!changes.draftName && previous.variant === model && samePixels(previous.base, snapshot.base) && samePixels(previous.overlay, snapshot.overlay)) return;
+      if (!changes.draftName && previous.variant === model
+          && previous.oversized?.width === snapshot.oversized?.width
+          && previous.oversized?.height === snapshot.oversized?.height
+          && samePixels(previous.base, snapshot.base) && samePixels(previous.overlay, snapshot.overlay)) return;
     }
     const list = historyRef.current.slice(0, cursorRef.current + 1);
     list.push(snapshot);
@@ -424,6 +430,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         setHasSelection(!!mask);
       }
     }
+    importSize.current = snapshot.oversized;
     setVariant(snapshot.variant);
     base.putImageData(snapshot.base, 0, 0);
     over.putImageData(snapshot.overlay, 0, 0);
@@ -441,7 +448,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [tex.w, tex.h]);
 
   const applySelectionMask = useCallback((mask: Uint8Array | null) => {
-    selectionRef.current = mask?.some(Boolean) ? mask : null;
+    // Only Drop removes the constraint. An all-zero mask selects no pixels.
+    selectionRef.current = mask;
     setHasSelection(!!selectionRef.current);
   }, []);
 
@@ -599,7 +607,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, size.w, size.h);
     const tooBig = image.naturalWidth > size.w || image.naturalHeight > size.h;
-    setOversized(tooBig ? { width: image.naturalWidth, height: image.naturalHeight } : null);
+    importSize.current = tooBig ? { width: image.naturalWidth, height: image.naturalHeight } : null;
     overlay.clearRect(0, 0, size.w, size.h);
     const legacy = kind === "skin" && imageAspect > 1.5;
     ctx.drawImage(image, 0, 0, size.w, legacy ? size.h / 2 : size.h);

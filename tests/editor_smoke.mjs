@@ -412,6 +412,54 @@ try {
     const state = await window.readWardrobe();
     return state.wardrobe.length === 2 && state.wardrobe.some(item=>item.name==="Sunset skin");
   }));
+  await click("Edit Sunset skin");
+  await click("Texture");
+  await click("Select (S)");
+  await click("Select all");
+  await click("Invert");
+  await click("Pencil (P)");
+  const before = await sheet.evaluate(c => c.toDataURL());
+  await dot(9,9);
+  check("empty selection blocks brush", await sheet.evaluate(c=>c.toDataURL()) === before);
+  await click("Layers & more");
+  await click("Drop");
+  await click("Pencil (P)");
+  await dot(10,9);
+  check("dropping selection enables painting", await sheet.evaluate(c=>c.toDataURL()) !== before);
+  const large = await page.evaluate(()=>{
+    const c=document.createElement("canvas");
+    c.width=c.height=512;
+    return c.toDataURL().split(",")[1];
+  });
+  await page.locator('input[accept*="image/png"]').first().setInputFiles({
+    name:"large.png", mimeType:"image/png", buffer:Buffer.from(large,"base64")
+  });
+  await page.getByText(/This texture is 512/).waitFor();
+  const replace = button("Replace Sunset skin");
+  check("downscaled import prevents replacement",await replace.count()===0);
+  await click("Undo");
+  check("undo import restores replacement",await replace.count()===1);
+  await click("Redo");
+  check("redo import prevents replacement",await replace.count()===0);
+  // The same transparent pixels at a supported size still change save eligibility.
+  const small = await page.evaluate(()=>{
+    const c=document.createElement("canvas");
+    c.width=c.height=64;
+    return c.toDataURL().split(",")[1];
+  });
+  await page.locator('input[accept*="image/png"]').first().setInputFiles({
+    name:"small.png", mimeType:"image/png", buffer:Buffer.from(small,"base64")
+  });
+  await replace.waitFor();
+  await click("Undo");
+  check("undo identical pixels restores downscale protection",await replace.count()===0);
+  await click("Undo");
+  await click("Save as new");
+  await button("Create skin").waitFor();
+  check("fresh copy keeps unchanged requested name",await page.evaluate(async ()=>{
+    const skins=(await window.readWardrobe()).wardrobe.filter(item=>item.kind==="skin");
+    return skins.length===2 && skins.every(item=>item.name==="Sunset skin");
+  }));
   await open("cape",0,0);
   await page.evaluate(() => {Storage.prototype.setItem = () => {throw new Error("quota");};});
   await click("Layers & more");

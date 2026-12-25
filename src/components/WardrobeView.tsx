@@ -302,8 +302,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       // The backend numbers new skins and reuses matching hashes. Never
       // rename an unrelated existing skin when a texture is deduplicated.
       const fresh = !allSkins.some(item => item.sha256 === saved);
-      if (kind === "skin" && saved && requested && (fresh || (shouldReplace && saved === session.sha256))
-          && (shouldReplace || requested !== session.name)) {
+      if (kind === "skin" && saved && requested && (fresh || (shouldReplace && saved === session.sha256))) {
         try {
           next = await remote(owner.id, LauncherBridge.renameWardrobeSkin(saved, requested));
         } catch {
