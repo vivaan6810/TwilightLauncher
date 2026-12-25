@@ -1,6 +1,6 @@
 name: Diagnose the release publish step
 
-# Temporary: compares gh release create with and without --target.
+# Temporary: does a workflow-level `contents: read` cap a job that asks for write?
 on:
   push:
     branches: [arena/b3bda5ad-twilightlauncher]
@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  probe:
-    name: Probe release create flags
+  capped:
+    name: Job asks for write under a read workflow
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -24,15 +24,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
-          say() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | tail -c 400)"; }
-          git push -q origin "$GITHUB_SHA:refs/tags/probe-a" 2>&1
-          git push -q origin "$GITHUB_SHA:refs/tags/probe-b" 2>&1
-
-          out=$(gh release create probe-a --verify-tag --draft --title p --notes p 2>&1)
-          say "no target" "exit $? out=$out"
-
-          out=$(gh release create probe-b --verify-tag --target "$GITHUB_SHA" --draft --title p --notes p 2>&1)
-          say "with target" "exit $? out=$out"
-
-          gh release delete probe-a --yes --cleanup-tag >/dev/null 2>&1
-          gh release delete probe-b --yes --cleanup-tag >/dev/null 2>&1
+          say() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | tail -c 300)"; }
+          out=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions.push' 2>&1)
+          say "push flag" "$out"
+          out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" -f tag_name=v1.8.8 -f name=capped -F draft=true 2>&1)
+          say "create release" "$out"
