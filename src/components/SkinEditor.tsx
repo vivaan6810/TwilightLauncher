@@ -79,7 +79,7 @@ const TOOL_HINTS: Partial<Record<Tool, string>> = {
 };
 
 const PANELS: { id: Panel; name: string; Icon: typeof Pencil }[] = [
-  { id: "brush", name: "Brush & files", Icon: PaintBucket },
+  { id: "brush", name: "Tool settings & files", Icon: PaintBucket },
   { id: "parts", name: "Body parts", Icon: Layers },
   { id: "symmetry", name: "Symmetry", Icon: FlipHorizontal2 },
   { id: "palette", name: "Palette", Icon: Palette },
@@ -195,6 +195,15 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   );
   const [panel, setPanel] = useState<Panel>("brush");
   const [view, setView] = useState<"model" | "texture">("model");
+
+  // Picking a tool opens that tool's settings, in the very panel the brush
+  // settings come from. Without this the rail looks like it has no options:
+  // the panel only followed the tool if it happened to be open already.
+  const chooseTool = useCallback((id: Tool) => {
+    setTool(id);
+    if (FLAT_TOOLS.includes(id)) setView("texture");
+    setPanel("brush");
+  }, []);
   const [variant, setVariant] = useState<SkinVariant>(initialVariant ?? "classic");
   const [history, setHistory] = useState({ entries: 0, cursor: 0 });
   const [preview, setPreview] = useState<string | null>(initial);
@@ -1336,8 +1345,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const key = event.key;
       const match = TOOLS.find((entry) => entry.key.toLowerCase() === key.toLowerCase());
       if (match) {
-        setTool(match.id);
-        if (FLAT_TOOLS.includes(match.id)) setView("texture");
+        chooseTool(match.id);
         return;
       }
       if (key === "[") setBrush((current) => Math.max(1, current - 1));
@@ -1657,10 +1665,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 key={id}
                 type="button"
                 title={`${name} (${key})`}
-                onClick={() => {
-                  setTool(id);
-                  if (FLAT_TOOLS.includes(id)) setView("texture");
-                }}
+                onClick={() => chooseTool(id)}
                 className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition ${tool === id ? "bg-accent text-accent-fg" : "text-muted hover:bg-panel hover:text-fg"}`}
               >
                 <Icon size={15} />
