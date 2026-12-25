@@ -1,6 +1,6 @@
 name: Diagnose the release publish step
 
-# Temporary: reports which write calls the Actions token may make.
+# Temporary: compares gh release create with and without --target.
 on:
   push:
     branches: [arena/b3bda5ad-twilightlauncher]
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   probe:
-    name: Probe token powers
+    name: Probe release create flags
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -24,17 +24,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
-          say() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | tail -c 500)"; }
+          say() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | tail -c 400)"; }
+          git push -q origin "$GITHUB_SHA:refs/tags/probe-a" 2>&1
+          git push -q origin "$GITHUB_SHA:refs/tags/probe-b" 2>&1
 
-          out=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions' 2>&1)
-          say "repo permissions" "$out"
+          out=$(gh release create probe-a --verify-tag --draft --title p --notes p 2>&1)
+          say "no target" "exit $? out=$out"
 
-          out=$(gh api "repos/${GITHUB_REPOSITORY}/actions/permissions/workflow" 2>&1)
-          say "workflow default" "$out"
+          out=$(gh release create probe-b --verify-tag --target "$GITHUB_SHA" --draft --title p --notes p 2>&1)
+          say "with target" "exit $? out=$out"
 
-          out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/probe-refx" -f sha="$GITHUB_SHA" 2>&1)
-          say "create tag via api" "$out"
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/probe-refx" >/dev/null 2>&1
-
-          out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" -f tag_name=v1.8.8 -f name=probe -F draft=true 2>&1)
-          say "create release via api" "$out"
+          gh release delete probe-a --yes --cleanup-tag >/dev/null 2>&1
+          gh release delete probe-b --yes --cleanup-tag >/dev/null 2>&1
