@@ -226,6 +226,11 @@ Recorded so the negative result is auditable:
 
 ### B-6 — Six tools do nothing in Model view, with no message (P3, UX)
 
+**Status: refuted (not a bug).** `SkinEditor.tsx:237` `chooseTool` already calls `setView("texture")`
+for every `FLAT_TOOLS` entry, so picking line/box/circle/fade/select/move in Model view switches to the
+Texture view where they work. The rail is not inert; the finding was wrong and was reverted before it
+could ship a regression.
+
 * **Files:** `src/components/SkinEditor.tsx` — the tool rail (`TOOLS.map`, line 1914, ungated by
   `view`) versus `handleModelPixel` (lines ~1280–1315), whose `down` phase only implements
   `picker`, `fill`, `shade`, `stamp`, `noise`, `mirror`, `pencil`, `eraser`; every other tool reaches
@@ -428,6 +433,9 @@ command in its "evidence" line. The codebase came out of it unusually clean; wha
 
 ### D-5 — `archive()` is defined twice, with two different rules (P3, latent inconsistency)
 
+**Status: documented in `ee3c6a4`** — both predicates carry the invariant; no signature change without a
+compiler.
+
 * **Files:** `crates/twilight-core/src/modrinth/content.rs:134` (method: `plain(name) &&
   name ends with self.extension`, where `extension` comes from the folder) and
   `crates/twilight-core/src/modrinth/content/transaction.rs:43` (free function: `plain(name) &&
@@ -474,6 +482,9 @@ These are not code defects, but they are what a reviewer checks first, and both 
   test is proven to need a desktop session; name that test in a comment.
 
 ### E-2 — No linter exists in the project or in CI (P2, this is the "vibe-coded" tell)
+
+**Status: fixed in `ee3c6a4`** — `npm run lint` (eslint + react-hooks + @typescript-eslint, bug-level
+rules only) passes at 0 errors / 29 warnings and now runs in CI before the build.
 
 * **Evidence:** `package.json` `scripts` = `dev`, `build`, `preview`, `tauri` — no `lint`. There is no
   `eslint`, `prettier`, `clippy` or `rustfmt` step in `.github/workflows/build.yml` (grep for
