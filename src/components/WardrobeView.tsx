@@ -5,6 +5,7 @@ import { invokeCommand, isTauriDesktop, LauncherBridge, LauncherError, RECONNECT
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import {
   PANEL_TRANSITION,
+  type Account,
   type LauncherStateSnapshot,
   type SkinVariant,
   type WardrobeAssetKind,
@@ -49,7 +50,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const [savingName, setSavingName] = useState(false);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [renderLeftContent, setRenderLeftContent] = useState(true);
-  const [pendingSkinSyncRetry, setPendingSkinSyncRetry] = useState(false);
+  /** The account that still owes a skin upload; null when nothing is pending. */
+  const [pendingSkinSyncRetry, setPendingSkinSyncRetry] = useState<string | null>(null);
   const [retryingSkinSync, setRetryingSkinSync] = useState(false);
   const leftPanelRef = useRef<HTMLDivElement | null>(null);
   const collapseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -81,7 +83,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   };
 
   useEffect(() => {
-    setPendingSkinSyncRetry(false);
+    setPendingSkinSyncRetry(null);
   }, [activeAccount?.id]);
 
   const [loadingAppearance, setLoadingAppearance] = useState(false);
@@ -170,7 +172,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       onStateChange(next);
       if (activeAccount) setReconnectFor(id => id === activeAccount.id ? null : id);
       if (equippedSkin && activeAccount) {
-        setPendingSkinSyncRetry(false);
+        setPendingSkinSyncRetry(null);
         setWave({ accountId: activeAccount.id, request: reqId });
       }
     }
@@ -179,13 +181,15 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const refreshLatestStateAfterSyncError = async (
     reqId: number,
     err: unknown,
-    markSkinRetry = false
+    markSkinRetry = false,
+    /** Whose upload failed: the retry has to belong to that account. */
+    account: Account | undefined = activeAccount
   ) => {
     const message = String(err);
-    if (activeAccount) noteError(activeAccount.id, err);
+    if (account) noteError(account.id, err);
     onToast(message);
-    if (markSkinRetry && isMicrosoft) {
-      setPendingSkinSyncRetry(true);
+    if (markSkinRetry && account?.account_type === "microsoft") {
+      setPendingSkinSyncRetry(account.id);
     }
     try {
       const latest = await LauncherBridge.getState();
@@ -296,7 +300,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       const elsewhere = owner.id !== activeAccount.id ? ` in ${owner.username}'s wardrobe` : "";
       onToast(`${replace ? `Replaced ${name}` : `Saved a new ${kind}`}${elsewhere}`);
     } catch (err) {
-      await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
+      await refreshLatestStateAfterSyncError(reqId, err, kind === "skin", owner);
       throw err;
     }
   };
@@ -318,8 +322,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     }
   };
 
-  const handleEquipSkin = async (sha256: string, variant: SkinVariant) => {
-    if (!activeAccount) return;
+  const handleEquipSkin = async (sha256: string, variant: SkinVariant): Promise<boolean> => {
+    if (!activeAccount) return false;
     const reqId = ++wardrobeReqSeqRef.current;
     try {
       const next = await remote(activeAccount.id, LauncherBridge.equipExistingWardrobeItem(
@@ -329,8 +333,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         variant
       ));
       applyIfCurrent(reqId, next, true);
+      return true;
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err, true);
+      return false;
     }
   };
 
@@ -341,9 +347,14 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
 
   const handleRetrySkinSync = async () => {
     if (!activeAccount || retryingSkinSync) return;
+    // Pressing Retry on another account's notice would upload *this* account's
+    // skin, which is not the upload that failed.
+    if (pendingSkinSyncRetry && pendingSkinSyncRetry !== activeAccount.id) return;
     setRetryingSkinSync(true);
     try {
-      await handleEquipSkin(activeAccount.skin_sha256 ?? "", skinVariant);
+      if (await handleEquipSkin(activeAccount.skin_sha256 ?? "", skinVariant)) {
+        setPendingSkinSyncRetry(null);
+      }
     } finally {
       setRetryingSkinSync(false);
     }
@@ -806,7 +817,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
               Reconnect account
             </button>
           )}
-          {isMicrosoft && (pendingSkinSyncRetry || activeAccount?.pending_skin_upload) && (
+          {isMicrosoft && (pendingSkinSyncRetry === activeAccount?.id || activeAccount?.pending_skin_upload) && (
             <button
               type="button"
               disabled={retryingSkinSync || !activeAccount}
