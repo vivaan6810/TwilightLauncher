@@ -1,4 +1,39 @@
 {
+  "1.9.3": {
+    "added": [
+      "The cape editor shows the cape on its own, with no player underneath it, so the whole workspace belongs to the texture you are painting.",
+      "Cape and Elytra are a switch in the bottom bar next to the zoom: one 64 × 32 sheet holds both, and the elytra wings are painted from the same workspace instead of a separate entry.",
+      "The elytra can be looked at folded, the way it rests on your back, or spread out as it is while gliding, with a Folded / Gliding button next to the switch."
+    ],
+    "changed": [
+      "Saving a cape never overwrites the one you opened: it lands in the wardrobe as the next Cape — Cape 1, Cape 2 — so trying a change never costs the original.",
+      "Microsoft accounts can paint, add and wear custom capes too, not just offline ones; a custom cape sits beside the official ones and can be taken off again like any other.",
+      "The small preview beside the texture view is cape-only as well, so what you see there is the texture you are painting rather than a player wearing it.",
+      "A custom cape now shows up in the game itself, on a Microsoft account as well as an offline one, and the account keeps the skin and official cape it already had."
+    ],
+    "removed": []
+  },
+  "1.9.2": {
+    "added": [
+      "The panels on the right fold away with one button, so the model and the texture can have the whole window.",
+      "Compare, part names, the grid and the tips moved into the View panel, and clearing a part or everything moved into a Clear panel, so the header is back to undo, redo, save and the panel switch."
+    ],
+    "changed": [
+      "Searching with Ctrl+K is refused while the skin or cape editor has unsaved edits, and every other way out of the editor asks before it leaves, so artwork can no longer disappear because a shortcut took a different route than the dock.",
+      "Painting on the model no longer runs across a seam: a stroke continues only while every hit stays on the same face of the same part, so dragging over a corner paints the pixel under the pointer instead of the texture between two unrelated surfaces.",
+      "A save from the editor always lands in the wardrobe the edit was opened in, even if the account picker was used while painting, and the notification names that account when it is not the one on screen.",
+      "Shift means the same thing on the model as in the texture view: with Shade it lightens, with the eyedropper it takes the opposite layer.",
+      "A long path or error wraps inside its notification card instead of running past the edge of the window, and the colour picker no longer hangs out of a narrow rail.",
+      "A slow save that finishes after the editor was reopened drops only its own navigation hold, so the newer artwork stays protected.",
+      "When saving to another account's wardrobe fails, the sync retry belongs to that account instead of uploading the one on screen.",
+      "The editor now shows the outer layer as well as the body: a hat, a jacket and sleeves stay on the model while you paint, and only the brush is told to reach past them when the body layer is selected.",
+      "The model turns when you drag with the right button, the way the rest of the world does it, and the left button always paints. The Turn tool and its shortcut are gone.",
+      "The editor sits on the launcher background like every other screen; only the drawing surface keeps a background of its own. Buttons, tools and the panel tabs use the accent colour, and the panels and the tool rail have the same rounded surfaces as the rest of the launcher.",
+      "Removing the Repair button: it filled transparent pixels with guessed colours and nobody could predict what it would do.",
+      "Changing the texture size no longer scrambles the player. The resize finishes after the new size is committed, so the model is rebuilt from the resized texture instead of the old one."
+    ],
+    "removed": []
+  },
   "1.9.1": {
     "added": [
       "A settings kit: every settings screen is now built from the same card, group label and row, so profile settings and the launcher settings finally share one rhythm instead of each inventing its own padding.",

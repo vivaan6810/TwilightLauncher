@@ -10,6 +10,8 @@ export type ToastOptions = {
   progress?: number;
   /** Keeps the toast on screen until it is closed. */
   sticky?: boolean;
+  /** Picks the icon and the accent of the card: info, success, error, warning. */
+  tone?: Tone;
 };
 export type ToastPatch = Partial<ToastOptions & { text: string }>;
 /** Returns false once the card is gone, so the registry can drop the handle. */
@@ -47,9 +49,8 @@ function save(history: Notice[]) {
   } catch { /* The current session still has its history. */ }
   listeners.forEach(fn => fn());
 }
-export function notify(text: string, action?: Action, options: {
-  id?: string; persistent?: boolean; quiet?: boolean; tone?: Tone;
-  title?: string; detail?: string; progress?: number; sticky?: boolean;
+export function notify(text: string, action?: Action, options: ToastOptions & {
+  id?: string; persistent?: boolean; quiet?: boolean;
 } = {}) {
   const id = options.id ?? uniqueId();
   const entry = { id, text, action, time: Date.now(), unread: true, persistent: options.persistent };

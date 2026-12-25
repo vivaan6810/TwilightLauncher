@@ -279,13 +279,20 @@
     conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
 }
 
+/* Notifications live in the top-right corner, just under the title bar, as a
+   short stack of small cards: the newest on top, older ones pushed down, and the
+   whole column scrolling once there are more than fit. */
 .launcher-toasts {
   position: fixed;
-  bottom: 1rem;
-  left: 1rem;
-  width: min(23rem, calc(100vw - 2rem));
+  top: calc(2.75rem + .5rem);
+  right: .75rem;
+  width: min(18rem, calc(100vw - 1.5rem));
+  max-height: calc(100vh - 4.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   display: grid;
-  gap: .5rem;
+  gap: .4rem;
   z-index: 110;
   pointer-events: none;
 }
@@ -294,33 +301,33 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
-  gap: .75rem;
-  padding: .8rem .9rem;
+  gap: .55rem;
+  padding: .55rem .6rem;
   border: 1px solid var(--tw-border);
-  border-radius: .9rem;
+  border-radius: .75rem;
   background: var(--tw-elevated);
   color: var(--tw-fg);
-  box-shadow: 0 10px 30px rgb(0 0 0 / .28);
-  font-size: .8125rem;
+  box-shadow: 0 8px 22px rgb(0 0 0 / .26);
+  font-size: .78rem;
   overflow-wrap: anywhere;
   pointer-events: auto;
 }
 .toast-icon {
   display: grid;
   place-items: center;
-  width: 1.6rem;
-  height: 1.6rem;
-  border-radius: .55rem;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: .45rem;
   background: color-mix(in srgb, var(--tw-accent) 16%, transparent);
   color: var(--tw-accent);
 }
-.toast-icon svg { width: 1rem; height: 1rem; }
+.toast-icon svg { width: .85rem; height: .85rem; }
 .launcher-toast[data-tone=success] .toast-icon { background: color-mix(in srgb, #63ab83 18%, transparent); color: #7fc29b; }
 .launcher-toast[data-tone=warning] .toast-icon { background: color-mix(in srgb, #dfa14a 18%, transparent); color: #e5b273; }
 .launcher-toast[data-tone=error] .toast-icon { background: color-mix(in srgb, #dc6868 18%, transparent); color: #e88b8b; }
 .toast-body { display: grid; gap: .15rem; min-width: 0; }
-.toast-title { font-size: .8125rem; font-weight: 600; line-height: 1.3; }
-.toast-detail { font-size: .75rem; color: var(--tw-muted); line-height: 1.35; }
+.toast-title { font-size: .78rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.toast-detail { font-size: .72rem; color: var(--tw-muted); line-height: 1.3; overflow-wrap: anywhere; }
 .toast-track {
   margin-top: .4rem;
   height: 3px;
@@ -345,6 +352,23 @@
 }
 .launcher-toast button:hover { color: var(--tw-fg); background: color-mix(in srgb, var(--tw-fg) 8%, transparent); }
 .launcher-toast button svg { width: .85rem; height: .85rem; }
+/* The close button only shows itself while the pointer is over that card (or
+   when something inside it has focus), so the cards stay quiet in the corner but
+   can always be dismissed. */
+.launcher-toast button.toast-close {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.launcher-toast:hover button.toast-close,
+.launcher-toast:focus-within button.toast-close {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* A touch screen has no hover to reveal it with. */
+@media (hover: none) {
+  .launcher-toast button.toast-close { opacity: 1; pointer-events: auto; }
+}
 .launcher-toast button.toast-action {
   padding: .3rem .55rem;
   font-size: .7rem;

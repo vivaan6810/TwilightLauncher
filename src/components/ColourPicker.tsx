@@ -129,7 +129,7 @@ export const ColourPicker: React.FC<Props> = ({ colour, onChange, swatches, labe
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-[224px] rounded-xl border border-border bg-bg p-2 shadow-2xl">
+        <div className="absolute right-0 top-full z-50 mt-1 max-h-[70vh] w-[min(224px,calc(100vw-2rem))] overflow-auto rounded-xl border border-border bg-bg p-2 shadow-2xl">
           <div className="mb-2 flex gap-1">
             {(["wheel", "swatches"] as const).map((id) => (
               <button key={id} type="button" onClick={() => setMode(id)}

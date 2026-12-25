@@ -300,6 +300,11 @@ pub(crate) async fn select_official_cape_cmd(
         cape.state = if cape_id.as_deref() == Some(cape.id.as_str()) { "ACTIVE" } else { "INACTIVE" }.into();
     }
     acct.official_cape_id = cape_id;
+    // Choosing an official cape takes a custom one off in the same write, so the
+    // two can never disagree about what the account is wearing. The Mojang call
+    // above has already succeeded by now: a switch that fails leaves the custom
+    // cape exactly where it was instead of silently removing it.
+    acct.custom_cape_sha256 = None;
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| format!("Cape updated on Minecraft. Could not save the local selection: {e}"))?;
     *guard = next.clone();
     Ok(public_snapshot(next))

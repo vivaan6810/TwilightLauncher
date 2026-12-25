@@ -8,13 +8,19 @@ import { Weather } from "./components/Weather";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AccountPicker } from "./components/AccountPicker";
-import React, { Suspense, useEffect, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { ToastStack } from "./components/ToastStack";
 // Register the custom element; ToastStack above is only referenced as a type.
 import "./components/ToastStack";
 import { motion } from "framer-motion";
 import { NotificationCenter } from "./components/NotificationCenter";
-import { notifications, notify } from "./lib/notifications";
+import { notifications, notify, type ToastOptions } from "./lib/notifications";
+import { navigationHeld } from "./lib/navigationLock";
+
+/** Every screen the launcher's router can show. */
+type Screen =
+  | "home" | "profiles" | "profile" | "modpacks" | "modrinth"
+  | "accounts" | "settings" | "saves" | "statistics" | "map";
 import { Command } from "lucide-react";
 import { RepoIcon, type RepoIconName } from "./components/RepoIcon";
 import { accentRgb, readableAccentText } from "./lib/accent";
@@ -50,13 +56,21 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const [mcVersions, setMcVersions] = useState<MinecraftVersionEntry[]>([]);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [loadingVersions, setLoadingVersions] = useState(false);
-  const [screen, setScreen] = useState<
-    "home" | "profiles" | "profile" | "modpacks" | "modrinth" | "accounts" | "settings" | "saves" | "statistics" | "map"
-  >("home");
+  const [screen, setScreenState] = useState<Screen>("home");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [mapTarget, setMapTarget] = useState<{ profileId: string; world: string } | null>(null);
   const returnWorld = useRef<string | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState("overview");
+  // A screen with unsaved work raises the latch and the router refuses to move,
+  // so the dock, the palette, a shortcut or any future button cannot go around
+  // that screen's own guard and silently drop the work.
+  const setScreen = useCallback((next: Screen) => {
+    if (navigationHeld()) {
+      notify("Save or discard your changes before leaving the editor.", undefined, { tone: "info" });
+      return;
+    }
+    setScreenState(next);
+  }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const toastStack = useRef<ToastStack>(null);
@@ -126,6 +140,12 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       // portal can draw, so a palette opened now is invisible while it still eats
       // Escape and the arrow keys. A confirmation dialog keeps the shortcut.
       if (document.querySelector("dialog[open]")) return;
+      // The palette can navigate straight through the router, so it must not even
+      // open on top of edits that have no answer yet.
+      if (navigationHeld()) {
+        notify("Save or discard your changes before searching.", undefined, { tone: "info" });
+        return;
+      }
       e.preventDefault();
       setPaletteOpen((v) => !v);
     };
@@ -160,7 +180,10 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     return () => document.removeEventListener("visibilitychange", sync);
   }, []);
 
-  const showToast = (msg: string) => notify(msg);
+  // Notifications are cards: the caller can name the title and the tone, and the
+  // message becomes the muted second line under it, the way the wardrobe and the
+  // editor notifications were asked to look.
+  const showToast = (msg: string, options: ToastOptions = {}) => notify(msg, undefined, options);
   useEffect(() => {
     if (!toastStack.current || !isTauriDesktop()) return;
     try {

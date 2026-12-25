@@ -149,7 +149,9 @@ export class ToastStack extends HTMLElement {
 
     card.append(icon, body, actions);
     row.append(card);
-    this.append(row);
+    // Newest on top. The column is height-limited and scrolls, so a card appended
+    // at the end could sit below the fold while its timer ran down unseen.
+    this.prepend(row);
     this.cards.set(row, { body, fill, detail, title });
 
     const lifetime = options.sticky ? 0 : tone === "error" || action ? 8000 : 4500;
@@ -162,21 +164,23 @@ export class ToastStack extends HTMLElement {
       if (closed || !this.cleanups.has(row)) return;
       closed = true;
       const positions = this.positions();
-      // Anchor the closing card to the stack's bottom edge, which is the edge
-      // that does not move when the row leaves the flow.
-      const drop = this.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+      // Anchor the closing card to the stack's top edge, which is the edge that
+      // does not move when the row leaves the flow.
+      // An absolutely positioned child scrolls with the content, so the offset has
+      // to be measured against the content, not the visible box.
+      const drop = row.getBoundingClientRect().top - this.getBoundingClientRect().top + this.scrollTop;
       const current = getComputedStyle(card);
       const from = { opacity: current.opacity, transform: current.transform };
       cleanup();
       this.cleanups.delete(row);
       this.cards.delete(row);
       for (const animation of row.getAnimations({ subtree: true })) animation.cancel();
-      row.style.cssText = `position:absolute;bottom:${drop}px;left:0;right:0;pointer-events:none`;
+      row.style.cssText = `position:absolute;top:${drop}px;left:0;right:0;pointer-events:none`;
       row.inert = true;
       this.glide(positions);
       if (this.motionPreference.matches) row.remove();
       else {
-        const exit = card.animate([from, { opacity: 0, transform: "translateY(8px) scale(.98)" }],
+        const exit = card.animate([from, { opacity: 0, transform: "translateY(-8px) scale(.98)" }],
           { duration: 150, easing: "ease-in", fill: "forwards" });
         exit.finished.then(() => row.remove(), () => row.remove());
       }
@@ -209,8 +213,16 @@ export class ToastStack extends HTMLElement {
     card.addEventListener("focusin", pause);
     card.addEventListener("focusout", resume);
     this.glide(previous);
+    // The new card is at the top of the column, so showing it means showing the
+    // top. A column scrolled down would otherwise hide it — the card's clock starts
+    // either way, and a message nobody can see must not be able to expire.
+    if (this.scrollTop > 0) {
+      this.scrollTo({ top: 0, behavior: this.motionPreference.matches ? "auto" : "smooth" });
+    }
+    // A card taller than the column still needs its own top edge in sight.
+    row.scrollIntoView({ block: "nearest", behavior: this.motionPreference.matches ? "auto" : "smooth" });
     if (!this.motionPreference.matches) {
-      card.animate([{ opacity: 0, transform: "translateY(14px) scale(.98)" }, { opacity: 1, transform: "none" }],
+      card.animate([{ opacity: 0, transform: "translateY(-10px) scale(.98)" }, { opacity: 1, transform: "none" }],
         { duration: 260, easing: "cubic-bezier(.2,.75,.25,1)" });
     }
     resume();

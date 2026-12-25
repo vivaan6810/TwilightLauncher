@@ -10,7 +10,10 @@ use crate::models::{Account, AccountType, LauncherSettings, Profile};
 use crate::modrinth::sync_global_datapacks_to_worlds;
 use crate::mojang::prepare_shared_vanilla_engine;
 use crate::paths::LauncherPaths;
-use crate::yggdrasil_local::{ensure_authlib_injector_jar, spawn_local_yggdrasil_skin_server};
+use crate::yggdrasil_local::{
+    ensure_authlib_injector_jar, fetch_remote_textures, spawn_local_yggdrasil_skin_server,
+    RemoteTextures,
+};
 
 pub async fn launch_destination<F, L>(
     client: &reqwest::Client,
@@ -158,12 +161,61 @@ where
             let injector_jar = ensure_authlib_injector_jar(client, paths).await?;
             // Offline texture overrides are served by TwilightLauncher's local Yggdrasil
             // endpoint so the selected wardrobe cape is the profile texture used by the client.
-            let ygg_url = spawn_local_yggdrasil_skin_server(paths.clone(), account.clone()).await?;
+            let ygg_url = spawn_local_yggdrasil_skin_server(
+                paths.clone(),
+                account.clone(),
+                RemoteTextures::default(),
+                client.clone(),
+            )
+            .await?;
             jvm_args.push(format!(
                 "-javaagent:{}={}",
                 injector_jar.display(),
                 ygg_url
             ));
+        }
+    } else if account.custom_cape_sha256.is_some() {
+        // A cape is not part of a Microsoft account's own profile, so the only way
+        // it appears in-game is the same local endpoint an offline account uses.
+        // The account's real skin and official cape are carried across, so nothing
+        // about the account changes but the cape. Every step here is best effort:
+        // a failure leaves the launch exactly as it would have been.
+        on_progress(
+            "Adding your custom cape to the game's profile...".to_string(),
+            0.90,
+        );
+        let remote =
+            fetch_remote_textures(client, &account.uuid, account.access_token.as_deref())
+                .await
+                .unwrap_or_default();
+        if remote.skin.is_some() {
+            let injected = match ensure_authlib_injector_jar(client, paths).await {
+                Ok(injector_jar) => spawn_local_yggdrasil_skin_server(
+                    paths.clone(),
+                    account.clone(),
+                    remote,
+                    client.clone(),
+                )
+                .await
+                .ok()
+                .map(|ygg_url| {
+                    format!("-javaagent:{}={}", injector_jar.display(), ygg_url)
+                }),
+                Err(_) => None,
+            };
+            match injected {
+                Some(arg) => jvm_args.push(arg),
+                None => on_progress(
+                    "The custom cape could not be added this launch; the account's own cape is used."
+                        .to_string(),
+                    0.91,
+                ),
+            }
+        } else {
+            on_progress(
+                "The custom cape was skipped: this account's skin could not be read.".to_string(),
+                0.91,
+            );
         }
     }
 
