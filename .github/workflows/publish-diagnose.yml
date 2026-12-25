@@ -58,3 +58,10 @@ jobs:
 
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id'
           report "release api exit" "exit $?"
+
+          # Can this token actually write? Two probes, both reversible.
+          push_out=$(git push origin "$GITHUB_SHA:refs/tags/probe-tag-push" 2>&1)
+          report "tag push exit" "exit $? out=$push_out"
+
+          create_out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs"             -f ref="refs/tags/probe-tag-api" -f sha="$GITHUB_SHA" 2>&1)
+          report "ref create exit" "exit $? out=$create_out"
