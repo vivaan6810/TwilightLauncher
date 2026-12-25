@@ -1,15 +1,18 @@
 {
-  "1.9.0": {
+  "1.9.1": {
     "added": [
       "A settings kit: every settings screen is now built from the same card, group label and row, so profile settings and the launcher settings finally share one rhythm instead of each inventing its own padding.",
-      "Profile settings is grouped into Artwork, General, Performance and Danger zone, with the artwork picker and the memory slider reading as part of the page rather than bolted on."
+      "Profile settings is grouped into Artwork, General, Performance and Danger zone, with the artwork picker and the memory slider reading as part of the page rather than bolted on.",
+      "The launcher now knows its own version when it looks for updates, so it can no longer be told it is older than it is."
     ],
     "changed": [
       "Roomier rows, a single hairline between rows instead of a border on every box, and 8/12/16/20/24 spacing everywhere.",
-      "Motion is slower to look at and faster to feel: cards fade and rise 6px on entry, tab panels do the same at 240ms, and every pressable control answers with a 3% press."
+      "Motion is slower to look at and faster to feel: cards fade and rise 6px on entry, tab panels do the same at 240ms, and every pressable control answers with a 3% press.",
+      "Publishing checks that Cargo.toml, Cargo.lock, package.json and the desktop config all name the same version, so a release cannot go out with one of them left behind again."
     ],
     "removed": [
-      "The doubled line at the top of profile settings, where two cards sat against each other with no gap."
+      "The doubled line at the top of profile settings, where two cards sat against each other with no gap.",
+      "The loop where a freshly updated launcher kept offering the very release it had just installed."
     ]
   },
   "1.8.9": {

@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "twilight-launcher"
-version = "1.8.8"
+version = "1.9.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",

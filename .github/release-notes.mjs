@@ -1,13 +1,22 @@
 import { readFileSync } from "node:fs";
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+const text = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const history = read("../src/release-history.json");
 const { version } = read("../src-tauri/tauri.conf.json");
 const manifest = read("../package.json");
+// The crate version is what the updater used to compare releases against, so a
+// forgotten bump made a launcher offer its own release as an update for ever.
+const workspace = /^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/m.exec(text("../Cargo.toml"))?.[1]
+  ?? /^version\s*=\s*"([^"]+)"/m.exec(text("../Cargo.toml"))?.[1];
+const lock = /name = "twilight-launcher"\nversion = "([^"]+)"/.exec(text("../Cargo.lock"))?.[1];
 const categories = [["added", "Added"], ["changed", "Changed"], ["removed", "Removed"]];
 
 if (manifest.version !== version) {
   throw new Error("The frontend and desktop release versions differ.");
+}
+if (workspace !== version || lock !== version) {
+  throw new Error(`Cargo.toml (${workspace}) and Cargo.lock (${lock}) must both say ${version}.`);
 }
 const [, , patch] = version.split(".").map(Number);
 if (patch > 9) {

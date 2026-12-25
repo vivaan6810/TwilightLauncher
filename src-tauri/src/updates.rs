@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 use tauri::{
     utils::{config::BundleType, platform::bundle_type},
-    State,
+    Manager, State,
 };
 
 const LATEST: &str = "https://api.github.com/repos/vivaan6810/TwilightLauncher/releases/latest";
@@ -309,7 +309,7 @@ struct Found {
     changelog: String,
 }
 
-async fn latest(http: &Client) -> Result<Option<Found>, String> {
+async fn latest(http: &Client, running: &Version) -> Result<Option<Found>, String> {
     let Some(package) = installed() else {
         return Ok(None);
     };
@@ -325,8 +325,9 @@ async fn latest(http: &Client) -> Result<Option<Found>, String> {
         .await
         .map_err(err)?;
     let version = Version::parse(release.tag_name.trim_start_matches('v')).map_err(err)?;
-    if version <= Version::parse(env!("CARGO_PKG_VERSION")).map_err(err)? || !version.pre.is_empty()
-    {
+    // Compare against the version the bundle reports, not the crate version: a Cargo
+    // version left behind by a release bump offered its own release as an update forever.
+    if version <= *running || !version.pre.is_empty() {
         return Ok(None);
     }
     let kind = package;
@@ -365,11 +366,12 @@ pub struct AvailableUpdate {
 }
 
 #[tauri::command]
-pub async fn check_update(ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
+pub async fn check_update(app: tauri::AppHandle, ctx: State<'_, AppContext>) -> Result<Option<AvailableUpdate>, String> {
     if installed().is_some_and(replaces_itself) && replacement_pending(&replacement_lock(&ctx.paths.root)) {
         return Ok(Some(AvailableUpdate { automatic: false, signed: false, manual_only: false, native: true, package: String::new(), version: String::new(), previous_failure: false, pending: true, size: 0, changelog: String::new() }));
     }
-    Ok(latest(&ctx.http).await?.map(|found| {
+    let running = app.package_info().version.clone();
+    Ok(latest(&ctx.http, &running).await?.map(|found| {
         let version = found.version.to_string();
         let dir = ctx.paths.root.join("updates").join(&version);
         let native = replaces_itself(found.package);
@@ -521,13 +523,13 @@ pub async fn install_update(
         .updating
         .try_lock()
         .map_err(|_| "An update is already running.")?;
-    let found = latest(&ctx.http).await?.ok_or("Update unavailable.")?;
+    let running = app.package_info().version.clone();
+    let found = latest(&ctx.http, &running).await?.ok_or("Update unavailable.")?;
     if found.version.to_string() != version {
         return Err("The release changed. Check for updates again.".into());
     }
     let kind = found.package;
     if kind == Package::Nsis {
-        use tauri::Manager;
         // `check_update` decided on an unrestricted connection. A metered connection
         // that appeared since then must not start the download by itself; the player
         // can still start it from the prompt.
