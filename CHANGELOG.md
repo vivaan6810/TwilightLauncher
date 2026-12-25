@@ -11,9 +11,8 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 - Sizes: 64/128/256 skins, 64×32 to 512×256 capes, resampled nearest-neighbour; history resets with a labelled entry rather than silently reverting to the imported file.
 - History is a snapshot list with jump-to-step; drafts and palettes live in `localStorage` (`twilight.skinDrafts.v1`, `twilight.skinPalettes.v1`).
 - Legacy 64×32 skins are modernised through a 64×64 scratch canvas, so HD resizes keep the mirrored limbs.
-- Animated capes: `WardrobeItem.cape_animation` (`frame_ms`, `frames`, `source`) is a serde-defaulted field, so older state files load unchanged; `gifToCapeFrames` decodes with `ImageDecoder`, caps at 48 frames / 6 MB and bakes frames at the cape's texture size. The texture served to the game stays the first frame.
+- Capes are PNG only. Minecraft renders a cape from one still texture and the offline account's cape is served as a single PNG by the local Yggdrasil server, so there is no place for an animated cape to run; the wardrobe and the editor refuse GIFs rather than keeping frames that can never play.
 - New command `fetch_player_textures` resolves a name to data URLs server-side, because a cross-origin texture would taint the editor canvas.
-- Cape thumbnails animate from `cape_animation`; the GIF upload path keeps frames and imports frame 0.
 - Bump to 1.8.8.
 
 ## 1.8.7

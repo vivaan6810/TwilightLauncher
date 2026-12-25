@@ -8,12 +8,10 @@ import {
   type LauncherStateSnapshot,
   type SkinVariant,
   type WardrobeAssetKind,
-  type WardrobeCapeAnimation,
 } from "../types/launcher";
 import { RubberSegment } from "./RubberSegment";
 import { SkinHead } from "./SkinHead";
 import { SkinEditor } from "./SkinEditor";
-import { gifToCapeFrames, isGifDataUrl } from "../lib/gifCape";
 import { SkinViewer3D } from "./SkinViewer3D";
 
 interface Props {
@@ -24,26 +22,13 @@ interface Props {
   onReconnect: () => void;
 }
 
-const CapeThumbnail: React.FC<{ src: string; alt: string; frames?: string[]; frameMs?: number }> = ({
-  src, alt, frames, frameMs = 100,
-}) => {
+const CapeThumbnail: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
   const [textureAtlas, setTextureAtlas] = useState(false);
-  const [frame, setFrame] = useState(0);
-  const animated = Boolean(frames && frames.length > 1);
-  useEffect(() => {
-    if (!animated) return;
-    setFrame(0);
-    const timer = window.setInterval(() => {
-      setFrame(current => (current + 1) % (frames as string[]).length);
-    }, Math.max(20, frameMs));
-    return () => window.clearInterval(timer);
-  }, [animated, frames, frameMs]);
-  const shown = animated ? (frames as string[])[frame] ?? src : src;
   return (
     <div className="relative aspect-[10/16] w-14 shrink-0 overflow-hidden rounded-md bg-elevated">
       <img
-        key={shown}
-        src={shown}
+        key={src}
+        src={src}
         alt={alt}
         onLoad={event => {
           const image = event.currentTarget;
@@ -82,8 +67,6 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     sha256?: string;
     /** The model the edited asset was saved with, so a save keeps it. */
     variant?: SkinVariant;
-    /** Frames of an animated cape already in the wardrobe. */
-    animation?: WardrobeCapeAnimation | null;
   } | null>(null);
 
   const activeAccount =
@@ -240,21 +223,13 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       const reqId = ++wardrobeReqSeqRef.current;
       try {
         const b64 = String(reader.result || "");
-        const cleanName = file.name.replace(/\.(png|gif)$/i, "");
-        // A GIF cape keeps its frames for the launcher's previews; the texture
-        // handed to the game is its first frame, which is all Minecraft draws.
-        let animation: WardrobeCapeAnimation | null = null;
-        if (kind === "cape" && isGifDataUrl(b64)) {
-          animation = await gifToCapeFrames(b64, 64, 32);
-          if (!animation) onToast("That GIF could not be split into frames; using its first frame only.");
-        }
+        const cleanName = file.name.replace(/\.png$/i, "");
         const next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
           activeAccount.id,
           cleanName,
-          animation ? animation.frames[0] : b64,
+          b64,
           kind,
-          skinVariant,
-          animation
+          skinVariant
         ));
         applyIfCurrent(reqId, next, kind === "skin");
         const equipped = next.accounts.find(account => account.id === activeAccount.id);
@@ -269,12 +244,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     e.target.value = "";
   };
 
-  const handleEditorSave = async (
-    png: string,
-    replace: boolean,
-    animation: WardrobeCapeAnimation | null,
-    chosenVariant: SkinVariant
-  ) => {
+  const handleEditorSave = async (png: string, replace: boolean, chosenVariant: SkinVariant) => {
     const session = editor;
     if (!activeAccount || !session) return;
     const reqId = ++wardrobeReqSeqRef.current;
@@ -289,8 +259,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         name,
         png,
         kind,
-        variant,
-        animation
+        variant
       ));
       // Wardrobe entries are addressed by their content hash, so an unchanged
       // texture lands on the same entry — deleting "the old one" would delete
@@ -459,7 +428,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         <input
           ref={capeInputRef}
           type="file"
-          accept="image/png,image/gif"
+          accept="image/png"
           className="hidden"
           onChange={(e) => handleUploadPng(e, "cape")}
         />
@@ -759,21 +728,14 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                             aria-label={`Edit ${cape.name}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setEditor({
-                                kind: "cape",
-                                initial: cape.preview_data_url,
-                                name: cape.name,
-                                sha256: cape.sha256,
-                                animation: cape.cape_animation ?? null,
-                              });
+                              setEditor({ kind: "cape", initial: cape.preview_data_url, name: cape.name, sha256: cape.sha256 });
                             }}
                             className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
                           >
                             <Pencil className="w-3 h-3" />
                           </button>
 
-                          <CapeThumbnail src={cape.preview_data_url} alt={cape.name}
-                            frames={cape.cape_animation?.frames} frameMs={cape.cape_animation?.frame_ms} />
+                          <CapeThumbnail src={cape.preview_data_url} alt={cape.name} />
                           <span className="text-[11px] font-medium truncate w-full text-center">
                             {cape.name}
                           </span>
@@ -857,7 +819,6 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           initial={editor.initial}
           sourceName={editor.name}
           initialVariant={editor.variant ?? skinVariant}
-          initialAnimation={editor.animation ?? null}
           onSave={handleEditorSave}
           onClose={() => setEditor(null)}
         />

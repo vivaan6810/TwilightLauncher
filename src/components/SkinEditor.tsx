@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
-  History, ImagePlay, Layers, Maximize, Move, PaintBucket, Palette, Pencil, Pipette, Redo2,
+  History, Layers, Maximize, Move, PaintBucket, Palette, Pencil, Pipette, Redo2,
   RotateCcw, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2, Upload, Users,
   Wand2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
@@ -15,9 +15,6 @@ import {
   partAt, partsFor, randomCharacter, repairSkin, rgbToHex, shadesOf, type EditorKind, type PartId,
   type Rect, type PartFaces,
 } from "../lib/skinParts";
-import {
-  animationBytes, gifToCapeFrames, isGifDataUrl, type CapeAnimation,
-} from "../lib/gifCape";
 import {
   loadDrafts, loadPalettes, markTipsSeen, removeDraft, removePalette, saveDraft, savePalette,
   tipsSeen, type Draft, type SavedPalette,
@@ -97,14 +94,12 @@ export interface SkinEditorProps {
   sourceName?: string;
   /** The model the edited asset was saved with. */
   initialVariant?: SkinVariant;
-  /** Frames of an animated cape, when the asset already has them. */
-  initialAnimation?: CapeAnimation | null;
-  onSave: (png: string, replace: boolean, animation: CapeAnimation | null, variant: SkinVariant) => Promise<void>;
+  onSave: (png: string, replace: boolean, variant: SkinVariant) => Promise<void>;
   onClose: () => void;
 }
 
 export const SkinEditor: React.FC<SkinEditorProps> = ({
-  kind, initial, sourceName, initialVariant, initialAnimation, onSave, onClose,
+  kind, initial, sourceName, initialVariant, onSave, onClose,
 }) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const viewRef = useRef<HTMLCanvasElement>(null);
@@ -120,7 +115,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const floatRef = useRef<{ canvas: HTMLCanvasElement; dx: number; dy: number } | null>(null);
   const originalRef = useRef<string | null>(null);
   const dirtyRef = useRef(false);
-  const animRef = useRef<CapeAnimation | null>(initialAnimation ?? null);
 
   if (!baseRef.current && typeof document !== "undefined") {
     baseRef.current = document.createElement("canvas");
@@ -155,8 +149,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [hasSelection, setHasSelection] = useState(false);
   const [inverted, setInverted] = useState(false);
   const [selectMode, setSelectMode] = useState<"rect" | "free">("rect");
-  const [animation, setAnimation] = useState<CapeAnimation | null>(initialAnimation ?? null);
-  const [frame, setFrame] = useState(0);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">(initial ? "loading" : "ready");
   const [oversized, setOversized] = useState<{ width: number; height: number } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -488,16 +480,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   useEffect(() => { composite(); }, [composite]);
   useEffect(() => { drawDecorations(); }, [drawDecorations, hasSelection, inverted]);
-
-  useEffect(() => {
-    if (!animation || animation.frames.length < 2) return;
-    const timer = window.setInterval(() => {
-      setFrame((current) => (current + 1) % animation.frames.length);
-    }, animation.frame_ms);
-    return () => window.clearInterval(timer);
-  }, [animation]);
-
-  const animatedSrc = animation && animation.frames.length > 1 ? animation.frames[frame] : preview;
 
   // --- painting primitives -------------------------------------------------
 
@@ -950,34 +932,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = String(reader.result ?? "");
-      if (kind === "cape" && isGifDataUrl(dataUrl)) {
-        const decoded = await gifToCapeFrames(dataUrl, tex.w, tex.h);
-        if (decoded) {
-          if (animationBytes(decoded) > 8_000_000) {
-            setError("That animation is too large to keep. Try a shorter GIF or fewer colours.");
-            return;
-          }
-          setAnimation(decoded);
-          animRef.current = decoded;
-          const image = new Image();
-          image.onload = () => {
-            const ctx = layerCtx("base");
-            if (!ctx) return;
-            ctx.clearRect(0, 0, tex.w, tex.h);
-            ctx.imageSmoothingEnabled = false;
-            ctx.drawImage(image, 0, 0, tex.w, tex.h);
-            setStatus("ready");
-            setOversized(null);
-            pushSnapshot("Imported GIF");
-            composite();
-            refreshPreview();
-            setNotice(`${decoded.frames.length} frames kept. The game draws the first one; the launcher plays them all.`);
-          };
-          image.src = decoded.frames[0];
-          return;
-        }
-        setNotice("This build cannot read that GIF's frames, so only its first frame is used.");
-      }
       const image = new Image();
       image.onload = () => {
         paintImage(image);
@@ -998,10 +952,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               ctx.drawImage(temp, 0, 0, tex.w, tex.h);
             }
           }
-        }
-        if (kind === "cape") {
-          setAnimation(null);
-          animRef.current = null;
         }
         setStatus("ready");
         pushSnapshot("Imported");
@@ -1071,13 +1021,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     setError("");
     try {
       const png = flatten();
-      await onSave(png, replace, kind === "cape" ? animation : null, variant);
+      await onSave(png, replace, variant);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
-  }, [animation, flatten, kind, onSave, saving, status, variant]);
+  }, [flatten, onSave, saving, status, variant]);
 
   const close = useCallback(() => {
     if (dirty && !confirming) {
@@ -1228,7 +1178,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     refreshPreview();
   };
 
-  const texturedPreview = animatedSrc ?? preview;
 
   const partCentre = (id: PartId) => {
     const rect = parts[id][layer];
@@ -1309,7 +1258,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             </p>
             <p className="text-[11px] text-muted">
               {tex.w} × {tex.h} · {kind === "skin" ? (variant === "slim" ? "Alex (slim)" : "Steve (classic)") : "cape"}
-              {animation ? ` · ${animation.frames.length} frames` : ""}
             </p>
           </div>
 
@@ -1394,8 +1342,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 <div className="flex flex-col items-center gap-2">
                   <div className="h-[420px] w-[320px]">
                     <SkinViewer3D
-                      skinUrl={kind === "skin" ? texturedPreview : null}
-                      capeUrl={kind === "cape" ? texturedPreview : null}
+                      skinUrl={kind === "skin" ? preview : null}
+                      capeUrl={kind === "cape" ? preview : null}
                       variant={variant}
                       waveRequest={0}
                       allowSteveFallback
@@ -1521,17 +1469,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     </div>
                   </PanelSection>
                   <PanelSection title="Files">
-                    <FileButton label="Upload a texture" accept="image/png,image/gif" onFile={loadFile} />
+                    <FileButton label="Upload a texture" accept="image/png" onFile={loadFile} />
                     <button type="button" onClick={() => download(flatten(), "png", noun)}
                       className="flex w-full items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px]">
                       <Download size={12} /> Export PNG ({tex.w}×{tex.h})
                     </button>
-                    {kind === "cape" && animation && (
-                      <button type="button" onClick={() => download(animation.source, "gif", `${noun}-animation`)}
-                        className="flex w-full items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px]">
-                        <ImagePlay size={12} /> Save the GIF ({animation.frames.length} frames)
-                      </button>
-                    )}
                     <button type="button" onClick={saveAsDraft}
                       className="flex w-full items-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-[11px]">
                       <Save size={12} /> Keep as a draft
@@ -1694,12 +1636,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     </p>
                   </PanelSection>
                   <PanelSection title="From your files">
-                    <FileButton label="Upload a texture" accept="image/png,image/gif" onFile={loadFile} />
-                    {kind === "cape" && (
-                      <p className="text-[10px] text-muted">
-                        A GIF keeps its frames: the launcher plays them, Minecraft draws the first one.
-                      </p>
-                    )}
+                    <FileButton label="Upload a texture" accept="image/png" onFile={loadFile} />
                   </PanelSection>
                   <PanelSection title="Share">
                     <button type="button"
@@ -1760,30 +1697,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       </div>
                     ))}
                   </PanelSection>
-                  {kind === "cape" && (
-                    <PanelSection title="Moving GIF cape">
-                      {animation ? (
-                        <>
-                          <p className="text-[10px] text-muted">
-                            {animation.frames.length} frames, {animation.frame_ms} ms each
-                            {" · "}{Math.round(animationBytes(animation) / 1024)} KB
-                          </p>
-                          <div className="flex gap-1">
-                            <button type="button" onClick={() => download(animation.source, "gif", `${noun}-animation`)}
-                              className="flex-1 rounded-lg border border-border px-2 py-1 text-[10px]">Save the GIF</button>
-                            <button type="button"
-                              onClick={() => { setAnimation(null); animRef.current = null; setNotice("Animation removed; the texture stays as it looks now."); }}
-                              className="flex-1 rounded-lg border border-border px-2 py-1 text-[10px]">Remove</button>
-                          </div>
-                        </>
-                      ) : (
-                        <p className="text-[10px] text-muted">
-                          Import a GIF above to keep its frames. Minecraft draws a cape from one texture, so the game shows
-                          the first frame; the launcher animates the rest.
-                        </p>
-                      )}
-                    </PanelSection>
-                  )}
                   <PanelSection title="Selection">
                     <div className="mb-1 flex gap-1">
                       {(["rect", "free"] as const).map((mode) => (

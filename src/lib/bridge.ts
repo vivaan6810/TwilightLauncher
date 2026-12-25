@@ -17,7 +17,6 @@ import type {
   SkinVariant,
   VersionManifest,
   WardrobeAssetKind,
-  WardrobeCapeAnimation,
 } from "../types/launcher";
 
 export type PackRelease = { id: string; label: string };
@@ -694,8 +693,7 @@ export const LauncherBridge = {
     name: string,
     base64Png: string,
     kind: WardrobeAssetKind,
-    variant: SkinVariant,
-    animation: WardrobeCapeAnimation | null = null
+    variant: SkinVariant
   ): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) {
       return invokeCommand("import_and_equip_wardrobe_png", {
@@ -704,7 +702,6 @@ export const LauncherBridge = {
         base64Png,
         kind,
         variant,
-        animation: kind === "cape" ? animation : null,
       });
     }
     return withStorageLock(STORAGE_KEY, () => {
@@ -717,7 +714,6 @@ export const LauncherBridge = {
         (byte) => byte.toString(16).padStart(2, "0")
       ).join("");
       if (existingItem && kind === "skin") existingItem.variant = variant;
-      if (existingItem && kind === "cape" && animation) existingItem.cape_animation = animation;
       if (!existingItem) {
         if (kind === "skin") {
           const next = s.wardrobe.filter(item => item.kind === "skin").reduce((latest, item) => {
@@ -734,7 +730,6 @@ export const LauncherBridge = {
           file_name: `${name.toLowerCase().replace(/\s+/g, "_")}.png`,
           added_at: new Date().toISOString(),
           preview_data_url: base64Png,
-          cape_animation: kind === "cape" ? animation : null,
         });
       }
       const acct = s.accounts.find((a) => a.id === accountId);

@@ -6,14 +6,13 @@
       "Base and overlay layers you can hide, isolate and lock, so a hat or a jacket can be painted without guessing which pixels you are touching.",
       "HD textures: 64, 128 and 256 for skins and 64×32 up to 512×256 for capes.",
       "Saved palettes, shades of the current colour, a palette read from the texture or from a picture, and .hex or .gpl import and export.",
-      "Drafts, a full history list you can jump back through, part and grid overlays, a 3D check view, a character builder and a repair pass for stray transparent pixels.",
-      "Animated GIF capes: the frames are kept, the wardrobe and the editor play them, and the original file can be saved out again."
+      "Drafts, a full history list you can jump back through, part and grid overlays, a 3D check view, a character builder and a repair pass for stray transparent pixels."
     ],
     "changed": [
       "Import a skin or cape straight from a player name, with the names you looked up kept for next time.",
-      "Capes keep their animation when edited, and a GIF dropped on the wardrobe keeps its frames. Minecraft itself draws a cape from one still texture, so the game shows the first frame while the launcher animates the rest.",
       "Clearing a part, flipping it or copying a limb now works on the layer you are painting instead of the whole texture.",
-      "The editor's 3D view turns the model so seams can be checked; painting stays in 2D."
+      "The editor's 3D view turns the model so seams can be checked; painting stays in 2D.",
+      "Capes stay PNG: Minecraft draws a cape from one still texture, so a GIF is not accepted anywhere in the wardrobe."
     ],
     "removed": []
   },
@@ -132,12 +131,16 @@
     "removed": []
   },
   "1.7.5": {
-    "added": ["TwilightUpdater.exe is available on GitHub for manual Windows updates."],
+    "added": [
+      "TwilightUpdater.exe is available on GitHub for manual Windows updates."
+    ],
     "changed": [
       "Starting with this version, portable and NSIS copies download the native updater automatically. Twilight restarts after replacement and restores the previous executable if the new launcher fails to start.",
       "When automatic updating fails, Twilight offers a manual updater download instead of opening Setup. MSI installations still use Windows Installer."
     ],
-    "removed": ["The PowerShell update script and automatic Windows Setup fallback."]
+    "removed": [
+      "The PowerShell update script and automatic Windows Setup fallback."
+    ]
   },
   "1.7.4": {
     "added": [],

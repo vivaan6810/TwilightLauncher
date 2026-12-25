@@ -77,13 +77,6 @@ export interface Profile {
   settings_source?: string | null;
 }
 
-/** Frames of an animated cape; Minecraft itself draws the first one. */
-export interface WardrobeCapeAnimation {
-  frame_ms: number;
-  frames: string[];
-  source: string;
-}
-
 export interface WardrobeItem {
   sha256: string;
   name: string;
@@ -92,7 +85,6 @@ export interface WardrobeItem {
   file_name: string;
   added_at: string;
   preview_data_url: string;
-  cape_animation?: WardrobeCapeAnimation | null;
 }
 
 export interface OfficialMojangCape {

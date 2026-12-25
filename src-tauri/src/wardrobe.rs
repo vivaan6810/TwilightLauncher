@@ -2,9 +2,7 @@
 //! and official cape selection.
 use base64::Engine;
 use tauri::State;
-use twilight_core::models::{
-    AccountType, LauncherStateSnapshot, SkinVariant, WardrobeAssetKind, WardrobeCapeAnimation, WardrobeItem,
-};
+use twilight_core::models::{AccountType, LauncherStateSnapshot, SkinVariant, WardrobeAssetKind, WardrobeItem};
 
 use crate::{errors, microsoft, public_snapshot, AppContext};
 
@@ -16,7 +14,6 @@ pub(crate) async fn import_and_equip_wardrobe_png(
     base64_png: String,
     kind: WardrobeAssetKind,
     variant: SkinVariant,
-    animation: Option<WardrobeCapeAnimation>,
 ) -> Result<LauncherStateSnapshot, errors::CommandError> {
     let _serial = ctx.skin_sync_lock.lock().await;
     let clean_b64 = base64_png
@@ -38,8 +35,6 @@ pub(crate) async fn import_and_equip_wardrobe_png(
             variant,
         )
         .map_err(|e| e.to_string())?;
-        // Only a cape carries frames, and only when the importer had a GIF.
-        item.cape_animation = if kind == WardrobeAssetKind::Cape { animation.clone() } else { None };
 
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let mut staged = guard.clone();
@@ -50,9 +45,6 @@ pub(crate) async fn import_and_equip_wardrobe_png(
         {
             if kind == WardrobeAssetKind::Skin {
                 existing.variant = variant;
-            }
-            if kind == WardrobeAssetKind::Cape {
-                existing.cape_animation = animation;
             }
         } else {
             if kind == WardrobeAssetKind::Skin {
@@ -160,7 +152,6 @@ pub(crate) async fn equip_existing_wardrobe_item(
     sha256: String,
     kind: WardrobeAssetKind,
     variant: SkinVariant,
-    animation: Option<WardrobeCapeAnimation>,
 ) -> Result<LauncherStateSnapshot, errors::CommandError> {
     let _serial = ctx.skin_sync_lock.lock().await;
     if !sha256.is_empty() && !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
