@@ -841,8 +841,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   /**
    * The elytra view wears the cape on empty wings (`capeOnWings` in the viewer), so
-   * the eyedropper has to read the pixel the eye sees. When both wing faces of the
-   * sheet are empty, a pick on a wing samples the cape artwork stamped there.
+   * a pick *from that model* has to read the pixel the eye sees. The texture view
+   * is left alone: there those wing pixels are simply blank, and filling the pick
+   * with artwork that is not shown would change the colour for no reason.
    */
   const wingCapePixel = useCallback((ctx: CanvasRenderingContext2D, x: number, y: number) => {
     if (kind !== "cape") return null;
@@ -868,7 +869,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const ctx = flattenedContext();
     if (!ctx) return;
     let pixel = ctx.getImageData(x, y, 1, 1).data;
-    if (pixel[3] === 0) pixel = wingCapePixel(ctx, x, y) ?? pixel;
+    const wearingCape = view === "model" && kind === "cape" && capeMode === "elytra";
+    if (pixel[3] === 0 && wearingCape) pixel = wingCapePixel(ctx, x, y) ?? pixel;
     if (pixel[3] === 0) return;
     const hex = rgbToHex(pixel[0], pixel[1], pixel[2]);
     if (second) setColour2(hex);
@@ -876,7 +878,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       setColour(hex);
       setShades(shadesOf(hex));
     }
-  }, [flattenedContext, wingCapePixel]);
+  }, [capeMode, flattenedContext, kind, view, wingCapePixel]);
 
   // --- shape commits -------------------------------------------------------
 

@@ -17,6 +17,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
   - **Legacy 64×32 skins import again.** `paintImage` accepts 2:1 for a skin (the legacy layout, which the caller converts) as well as 1:1, and only a cape is required to be 2:1.
   - **A refused file no longer touches history.** `paintImage` returns a boolean; the open path, Upload, Restore draft, Import by username and the Steve template all bail out before `pushSnapshot`, and Import reports the refusal instead of claiming the texture loaded.
   - **The eyedropper reads what the wings show.** With the cape-on-empty-wings display active, a pick on a wing samples the cape pixel stamped there (`wingCapePixel`) instead of returning early on a transparent one.
+  - The cape-on-wings eyedropper fallback is gated on `view === "model" && capeMode === "elytra"`: in the texture view those wing pixels really are blank, so picking one no longer selects artwork that is not drawn there.
 - Bump to 1.9.5.
 
 ## 1.9.4
