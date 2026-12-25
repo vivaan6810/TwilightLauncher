@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
-const text = path => readFileSync(new URL(path, import.meta.url), "utf8");
+// A Windows checkout can hand the file back with CRLF, so normalize before matching.
+const text = path => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n?/g, "\n");
 const history = read("../src/release-history.json");
 const { version } = read("../src-tauri/tauri.conf.json");
 const manifest = read("../package.json");
@@ -9,14 +10,14 @@ const manifest = read("../package.json");
 // forgotten bump made a launcher offer its own release as an update for ever.
 const workspace = /^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/m.exec(text("../Cargo.toml"))?.[1]
   ?? /^version\s*=\s*"([^"]+)"/m.exec(text("../Cargo.toml"))?.[1];
-const lock = /name = "twilight-launcher"\nversion = "([^"]+)"/.exec(text("../Cargo.lock"))?.[1];
+const lock = /name = "twilight-launcher"\s+version = "([^"]+)"/.exec(text("../Cargo.lock"))?.[1];
 const categories = [["added", "Added"], ["changed", "Changed"], ["removed", "Removed"]];
 
-if (manifest.version !== version) {
-  throw new Error("The frontend and desktop release versions differ.");
-}
-if (workspace !== version || lock !== version) {
-  throw new Error(`Cargo.toml (${workspace}) and Cargo.lock (${lock}) must both say ${version}.`);
+if (manifest.version !== version || workspace !== version || lock !== version) {
+  throw new Error(
+    `Every version must agree: package.json ${manifest.version}, tauri.conf.json ${version}, `
+    + `Cargo.toml ${workspace}, Cargo.lock ${lock}.`,
+  );
 }
 const [, , patch] = version.split(".").map(Number);
 if (patch > 9) {
