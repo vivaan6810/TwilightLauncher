@@ -1,4 +1,11 @@
 {
+  "1.9.2": {
+    "added": [],
+    "changed": [
+      "Searching with Ctrl+K is refused while the skin or cape editor has unsaved edits, and every other way out of the editor asks before it leaves, so artwork can no longer disappear because a shortcut took a different route than the dock."
+    ],
+    "removed": []
+  },
   "1.9.1": {
     "added": [
       "A settings kit: every settings screen is now built from the same card, group label and row, so profile settings and the launcher settings finally share one rhythm instead of each inventing its own padding.",

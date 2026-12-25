@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.2
+
+- Greptile P1: after the editor stopped being a `<dialog>`, Ctrl+K could open the command palette on top of unsaved paint and a palette command navigated straight through `setScreen`, dropping the edits; the editor's own guard only watched dock clicks and skipped inputs. Navigation now has one latch — `src/lib/navigationLock.ts` — raised by the editor while it is dirty, checked by a guarded `setScreen` in `App.tsx` that every route uses (dock, Home, palette commands, shortcuts), and by the palette's own Ctrl+K handler so it cannot even open. `leaveTo()` clears the latch before replaying the click it held back, so Discard and Save still land where the user pointed.
+- Bump to 1.9.2.
+
 ## 1.9.1
 
 - **Root cause of the update loop:** `latest()` compared the release tag against `env!("CARGO_PKG_VERSION")`, the version in the workspace `Cargo.toml`, while the launcher's visible version comes from `tauri.conf.json`. The 1.8.9 round bumped the two JSON files but not `Cargo.toml`, so every installed 1.8.9 binary believed it was 1.8.8: `check_update` kept reporting v1.8.9 as newer, the prompt asked to install the release the player was already running, the NSIS installer ran, and after the restart the same offer came back. From the outside that reads as the updater failing, over and over.
@@ -15,7 +20,6 @@ User-facing release notes are generated from `src/release-history.json`. This fi
 - Motion: `--dur-1…3` (120/180/240ms) with the existing `--ease-out`; `.enter-rise` fades a card in with a 6px rise and staggers stacked cards 35ms apart; `.launcher-tab-content` finally has a definition, so switching tabs animates instead of snapping; `.pressable` gives controls a 3% press. All of it is switched off under `prefers-reduced-motion`.
 - Review fix (Greptile): `ProfileArtwork` wrapped a `display:none` file input in a `<label>`, so the banner picker was unreachable by keyboard — the label cannot take focus and the input is out of the tab order. It is a `<button>` that clicks a ref to the hidden input now, and `SkinEditor`'s `FileButton` had the identical label-versus-hidden-input shape and got the same treatment.
 - The memory slider is labelled by the row it sits in again (`htmlFor` on `SettingsRow` instead of a bare `aria-label`), so its accessible name is the full "Memory allocation · 4 GB" the UI smoke test asks for.
-- Greptile P1: after the editor stopped being a `<dialog>`, Ctrl+K could open the command palette on top of unsaved paint and a palette command navigated straight through `setScreen`, dropping the edits; the editor's own guard only watched dock clicks and skipped inputs. Navigation now has one latch — `src/lib/navigationLock.ts` — raised by the editor while it is dirty, checked by a guarded `setScreen` in `App.tsx` that every route uses (dock, Home, palette commands, shortcuts), and by the palette's own Ctrl+K handler so it cannot even open. `leaveTo()` clears the latch before replaying the click it held back, so Discard and Save still land where the user pointed.
 - Bump to 1.9.1.
 
 ## 1.8.9
