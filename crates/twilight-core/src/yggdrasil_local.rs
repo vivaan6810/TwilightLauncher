@@ -337,14 +337,23 @@ pub async fn spawn_local_yggdrasil_skin_server(
                     // The client's URL carries our routing prefix; the host it
                     // belongs to does not. `/sessionserver/session/minecraft/join`
                     // is `/session/minecraft/join` at sessionserver.mojang.com.
-                    let (upstream, forwarded) = if let Some(rest) = path.strip_prefix("/sessionserver") {
-                        ("https://sessionserver.mojang.com", rest.to_string())
-                    } else if let Some(rest) = path.strip_prefix("/authserver") {
-                        ("https://authserver.mojang.com", rest.to_string())
-                    } else {
+                    //
+                    // The prefix is stripped only when it is followed by a slash,
+                    // and what is put back is a path, never an authority: with
+                    // `strip_prefix("/sessionserver")` alone, a request for
+                    // `/sessionserver@attacker.example/x` would have been forwarded
+                    // as `https://sessionserver.mojang.com@attacker.example/x`, which
+                    // is a different host entirely.
+                    let (upstream, forwarded) = if let Some(rest) = path.strip_prefix("/sessionserver/") {
+                        ("https://sessionserver.mojang.com", format!("/{rest}"))
+                    } else if let Some(rest) = path.strip_prefix("/authserver/") {
+                        ("https://authserver.mojang.com", format!("/{rest}"))
+                    } else if path.starts_with('/') {
                         ("https://api.minecraftservices.com", path.clone())
+                    } else {
+                        let _ = write_not_found(&mut stream).await;
+                        return;
                     };
-                    let forwarded = if forwarded.is_empty() { "/".to_string() } else { forwarded };
                     let method = reqwest::Method::from_bytes(method.as_bytes())
                         .unwrap_or(reqwest::Method::POST);
                     let mut request = client_ref.request(method, format!("{upstream}{forwarded}"));

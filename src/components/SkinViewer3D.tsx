@@ -301,7 +301,10 @@ export const SkinViewer3D: React.FC<Props> = ({
       const direction = normal
         ? `${Math.round(normal.x)},${Math.round(normal.y)},${Math.round(normal.z)}`
         : "none";
-      return { x, y, surface: `${hit.object.name || hit.object.uuid}:${direction}` };
+      // Meshes are named after the group they were added to, and every outer box
+      // is called "outer": the name alone would join two different parts that
+      // happen to face the same way. The instance id tells them apart.
+      return { x, y, surface: `${hit.object.uuid}:${direction}` };
     }
     return null;
   };
