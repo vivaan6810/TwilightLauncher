@@ -14,6 +14,13 @@ User-facing release notes are generated from `src/release-history.json`. This fi
   - **Mirror was remade**: two `AxisSwitch` rows ("Left and right" / "Folds along the spine", "Top and bottom" / "Folds at the waist") on the accent colour, over a Body / Sleeves / Both scope that greys out when neither axis is on, with a line saying what the mirror is doing.
   - **The name lookup was silent**: every outcome went to the workspace footer, far from the button. `importByUsername` now reports through `lookup` state rendered inside the Import panel (busy spinner text, success, or the failure reason), and Get is disabled while it runs or when the field is empty.
   - A cape's bottom bar no longer claims "Layer: Body (locked)"; capes have one sheet and no layers.
+- Greptile, round one on #95:
+  - P1: `side: 1` is three.js's **BackSide**, not FrontSide, so elytra mode drew and picked the inward faces of each wing. It imports and uses `FrontSide`.
+  - P1: `backPiece()` copied only the wing's geometry, not the offset and the mirrored scale, so both checkerboards and outlines stayed on the shoulder while the artwork hung below it — and because `unpick()` walks the whole stage, those misplaced guides took paint hits. Each wing now builds `pivot → piece(artwork + guides, mirrored)`, and `unpick()` skips any hit that is not a `Mesh` or is named `backing`.
+  - P2: the mirror hints promised body folds ("spine", "waist") while `mirrorPoints()` reflects across the middle of the whole sheet; they now say "across the sheet's vertical middle" / "across its horizontal middle".
+  - P2: the middle scope was labelled "Sleeves" but `symmetryAllows` checks the outer-layer bit, which covers the hat, jacket and trousers too — it is labelled "Outer layer".
+  - P2: "Every stroke is drawn twice" was wrong with both axes on; the line now distinguishes one axis (two landings) from two (four).
+  - P2: the disabled scope relied on `pointer-events-none`, so Tab still reached the buttons and Enter still changed the scope; they are `disabled={!mirrorOn}` now.
 - Bump to 1.9.4.
 
 ## 1.9.3

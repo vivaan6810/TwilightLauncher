@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AmbientLight, BoxGeometry, BufferAttribute, CanvasTexture, Color, DirectionalLight,
-  DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh,
-  MeshBasicMaterial, MeshLambertMaterial, NearestFilter, PerspectiveCamera,
+  DoubleSide, EdgesGeometry, FrontSide, Group, LineBasicMaterial, LineSegments,
+  Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, PerspectiveCamera,
   Raycaster, RepeatWrapping, SRGBColorSpace, Scene, Texture, TextureLoader,
   Vector2, WebGLRenderer,
 } from "three";
@@ -258,7 +258,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       // The cape is one sheet, and its lining is the far face, so both sides draw.
       // A wing is a solid box: drawing its inside as well made the two wings (and
       // their own back faces) overlap into a pile of transparent planks.
-      side: mode === "cape" ? DoubleSide : 1,
+      side: mode === "cape" ? DoubleSide : FrontSide,
     });
     materialRef.current = material;
     const stage = new Group();
@@ -273,7 +273,10 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       stage.add(backPiece(geometry, sheet), mesh);
     } else {
       const angle = (POSE[pose] * Math.PI) / 180;
-      const wing = () => {
+      // The artwork, its checkerboard and its outline all live in one group, so a
+      // wing that is offset from the shoulder and mirrored keeps its guides on top
+      // of itself. The outer group is the shoulder joint.
+      const wing = (mirror: boolean) => {
         const geometry = new BoxGeometry(10 / 16, 20 / 16, 2 / 16);
         applyBoxUv(geometry, WING_RECTS, { w: 64, h: 32 });
         const mesh = new Mesh(geometry, material);
@@ -282,16 +285,16 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
         // and -20/16 to 0 in y, so the group's origin is the shoulder joint and a
         // rotation opens the wing the way the game does.
         mesh.position.set(-10 / 32, -10 / 16, 0);
-        return mesh;
+        const piece = new Group();
+        piece.add(backPiece(geometry, sheet), mesh);
+        if (mirror) piece.scale.x = -1;
+        const pivot = new Group();
+        pivot.add(piece);
+        return pivot;
       };
-      const left = new Group();
-      const leftWing = wing();
-      left.add(backPiece(leftWing.geometry as BoxGeometry, sheet), leftWing);
+      const left = wing(false);
       left.rotation.z = angle;
-      const right = new Group();
-      const mirrored = wing();
-      mirrored.scale.x = -1;
-      right.add(backPiece(mirrored.geometry as BoxGeometry, sheet), mirrored);
+      const right = wing(true);
       right.rotation.z = -angle;
       stage.add(left, right);
       stage.position.y = -0.1;
@@ -351,6 +354,9 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
     raycaster.setFromCamera(point, camera);
     for (const hit of raycaster.intersectObject(stage, true)) {
       if (!hit.uv) continue;
+      // The checkerboard backing and the outline are guides: a click has to land
+      // on the artwork itself.
+      if (!(hit.object instanceof Mesh) || hit.object.name === "backing") continue;
       const x = Math.min(textureSize.w - 1, Math.max(0, Math.floor(hit.uv.x * textureSize.w)));
       const y = Math.min(textureSize.h - 1, Math.max(0, Math.floor((1 - hit.uv.y) * textureSize.h)));
       const normal = hit.face?.normal;

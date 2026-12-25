@@ -1941,19 +1941,25 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 <>
                   <PanelSection title="Mirror">
                     <div className="space-y-1">
-                      <AxisSwitch label="Left and right" hint="Folds along the spine"
+                      {/* The reflection is across the middle of the whole sheet, not
+                          across the middle of a body part, and the hint has to say
+                          what the brush actually does. */}
+                      <AxisSwitch label="Left and right" hint="Across the sheet's vertical middle"
                         on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
-                      <AxisSwitch label="Top and bottom" hint="Folds at the waist"
+                      <AxisSwitch label="Top and bottom" hint="Across its horizontal middle"
                         on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
                     </div>
                     {kind === "skin" && (
                       <div className={`mt-2 transition-opacity ${mirrorOn ? "" : "pointer-events-none opacity-40"}`}>
                         <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted">Copies into</p>
                         <div className="flex gap-1">
-                          {([["base", "Body"], ["sleeves", "Sleeves"], ["both", "Both"]] as const).map(([id, label]) => (
+                          {([["base", "Body"], ["sleeves", "Outer layer"], ["both", "Both"]] as const).map(([id, label]) => (
                             <button key={id} type="button" onClick={() => setSymmetry((s) => ({ ...s, scope: id }))}
                               aria-pressed={symmetry.scope === id}
-                              className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] font-semibold transition ${
+                              // `pointer-events-none` alone leaves the buttons in the tab
+                              // order, where Enter still changes a state nobody can see.
+                              disabled={!mirrorOn}
+                              className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] font-semibold transition disabled:cursor-not-allowed ${
                                 symmetry.scope === id ? "border-transparent bg-accent text-accent-fg" : "text-muted hover:text-fg"
                               }`}>
                               {label}
@@ -1964,9 +1970,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       </div>
                     )}
                     <p className="mt-1 text-[10px] leading-snug text-muted">
-                      {mirrorOn
-                        ? "Every stroke is drawn twice, reflected across the axis."
-                        : "Off: strokes land only where you paint."}
+                      {symmetry.x && symmetry.y
+                        ? "Each point lands four times: itself and its reflection on both axes."
+                        : mirrorOn
+                          ? "Each point lands twice: itself and its reflection across the middle."
+                          : "Off: strokes land only where you paint."}
                     </p>
                   </PanelSection>
                   <PanelSection title="Copy a limb">
