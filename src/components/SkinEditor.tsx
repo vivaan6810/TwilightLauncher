@@ -65,7 +65,7 @@ const TOOL_HINTS: Partial<Record<Tool, string>> = {
   pencil: "Click or drag to paint with the main colour.",
   eraser: "Paints transparency back into the layer.",
   fill: "Floods the area that matches the pixel you click, within the tolerance.",
-  picker: "Takes the colour under the pointer. Shift takes the other layer's.",
+  picker: "Takes the colour under the pointer. Hold Shift to set the second colour.",
   line: "Drag from one point to the other; the thickness is the brush size.",
   box: "Drag a rectangle. Fill the shape, or leave it hollow.",
   circle: "Drag an ellipse. Fill the shape, or leave it hollow.",
@@ -841,14 +841,19 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         ctx.restore();
         return;
       }
-      for (let x = left; x < left + width; x += 1) {
-        for (const y of [top, top + height - 1]) {
-          if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+      // `brush` is the border width: rings are inset one pixel at a time, and a
+      // ring never runs past the middle of the rectangle.
+      const maxRing = Math.floor((Math.min(width, height) - 1) / 2);
+      for (let ring = 0; ring < Math.min(brush, maxRing + 1); ring += 1) {
+        for (let x = left + ring; x < left + width - ring; x += 1) {
+          for (const y of [top + ring, top + height - 1 - ring]) {
+            if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+          }
         }
-      }
-      for (let y = top; y < top + height; y += 1) {
-        for (const x of [left, left + width - 1]) {
-          if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+        for (let y = top + ring; y < top + height - ring; y += 1) {
+          for (const x of [left + ring, left + width - 1 - ring]) {
+            if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+          }
         }
       }
       ctx.restore();
@@ -865,7 +870,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           const ny = (y + 0.5 - cy) / Math.max(ry, 0.5);
           const distance = Math.sqrt(nx * nx + ny * ny);
           if (distance > 1) continue;
-          if (!filled && distance < 0.72) continue;
+          // Thickness is in pixels, so convert it to the ellipse's normalised
+          // radius: one pixel is `1 / max(rx, ry)` of it.
+          const ring = brush / Math.max(rx, ry, 0.5);
+          if (!filled && distance < Math.max(0, 1 - ring)) continue;
           if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
       }
@@ -897,7 +905,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     ctx.restore();
-  }, [colour, fadeBy, filled, opacity, pixelAllowed, strokeLine, target]);
+  }, [brush, colour, fadeBy, filled, opacity, pixelAllowed, strokeLine, target]);
 
   const mirrorPart = useCallback((at: { x: number; y: number }) => {
     const ctx = target();
@@ -1895,10 +1903,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     {["pencil", "eraser", "stamp", "shade", "noise", "mirror", "select", "move"].includes(tool) && (
                       <Range label="Size" value={brush} min={1} max={16} onChange={setBrush} suffix="px" />
                     )}
-                    {["line", "box", "circle", "fade"].includes(tool) && (
+                    {["line", "box", "circle"].includes(tool) && (
                       <Range label="Thickness" value={brush} min={1} max={8} onChange={setBrush} suffix="px" />
                     )}
-                    {["pencil", "eraser", "line", "box", "circle", "stamp", "fill"].includes(tool) && (
+                    {["pencil", "eraser", "line", "box", "circle", "stamp", "fill", "fade"].includes(tool) && (
                       <Range label="Opacity" value={opacity} min={5} max={100} onChange={setOpacity} suffix="%" />
                     )}
                     {tool === "fill" && (
