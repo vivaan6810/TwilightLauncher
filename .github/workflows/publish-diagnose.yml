@@ -64,4 +64,9 @@ jobs:
           report "tag push exit" "exit $? out=$push_out"
 
           create_out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs"             -f ref="refs/tags/probe-tag-api" -f sha="$GITHUB_SHA" 2>&1)
-          report "ref create exit" "exit $? out=$create_out"
+          # Exactly what the publisher does, on a throwaway tag, then undone.
+          create_out=$(gh release create probe-tag-push --verify-tag --target "$GITHUB_SHA" --draft --title probe --notes-file /tmp/notes.md 2>&1)
+          report "release create exit" "exit $? out=$create_out"
+
+          drop_out=$(gh release delete probe-tag-push --yes --cleanup-tag 2>&1)
+          report "release delete exit" "exit $? out=$drop_out"
