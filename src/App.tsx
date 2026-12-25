@@ -73,7 +73,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
-  const toastStack = useRef<ToastStack>(null);
+  const toastStack = useRef<ToastStack | null>(null);
   const [launchSequence, setLaunchSequence] = useState(0);
   const [profileLogs, setProfileLogs] = useState<Record<string, string[]>>({});
   const [failures, setFailures] = useState<LaunchFailure[]>([]);
@@ -720,7 +720,17 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         }
       />
 
-      {React.createElement("twilight-toasts", { ref: toastStack, className: "launcher-toasts" })}
+      {/* `twilight-toasts` is a custom element, and React writes `className` on
+          one of those as a literal className attribute — no `.launcher-toasts`
+          rule can match that, so the stack fell back to static layout and sat
+          full width at the bottom of the window. The class is put on the node
+          itself, which no React version can rename. */}
+      {React.createElement("twilight-toasts", {
+        ref: (node: ToastStack | null) => {
+          toastStack.current = node;
+          node?.classList.add("launcher-toasts");
+        },
+      })}
     </div>
   );
 };

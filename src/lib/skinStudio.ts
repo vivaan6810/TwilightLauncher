@@ -14,6 +14,8 @@ export interface Draft {
   width: number;
   height: number;
   dataUrl: string;
+  overlay?: string;
+  variant?: "slim" | "classic";
   at: number;
 }
 
@@ -40,8 +42,9 @@ function read<T>(key: string, fallback: T): T {
 function write(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // A full quota must not break the editor: the draft simply is not kept.
+    return false;
   }
 }
 
@@ -50,19 +53,17 @@ export function loadDrafts(): Draft[] {
   return Array.isArray(drafts) ? drafts.filter((d) => typeof d?.dataUrl === "string") : [];
 }
 
-export function saveDraft(draft: Omit<Draft, "id" | "at">): Draft[] {
+export function saveDraft(draft: Omit<Draft, "id" | "at">): Draft[] | null {
   const next: Draft[] = [
     { ...draft, id: Math.random().toString(36).slice(2), at: Date.now() },
     ...loadDrafts(),
   ].slice(0, MAX_DRAFTS);
-  write(DRAFTS_KEY, next);
-  return next;
+  return write(DRAFTS_KEY, next) ? next : null;
 }
 
 export function removeDraft(id: string): Draft[] {
   const next = loadDrafts().filter((draft) => draft.id !== id);
-  write(DRAFTS_KEY, next);
-  return next;
+  return write(DRAFTS_KEY, next) ? next : loadDrafts();
 }
 
 export function loadPalettes(): SavedPalette[] {
@@ -72,18 +73,16 @@ export function loadPalettes(): SavedPalette[] {
     : [];
 }
 
-export function savePalette(name: string, colours: string[]): SavedPalette[] {
+export function savePalette(name: string, colours: string[]): SavedPalette[] | null {
   const clean = name.trim().slice(0, 32) || "Palette";
   const rest = loadPalettes().filter((palette) => palette.name !== clean);
   const next = [{ name: clean, colours: colours.slice(0, 256) }, ...rest].slice(0, 12);
-  write(PALETTES_KEY, next);
-  return next;
+  return write(PALETTES_KEY, next) ? next : null;
 }
 
 export function removePalette(name: string): SavedPalette[] {
   const next = loadPalettes().filter((palette) => palette.name !== name);
-  write(PALETTES_KEY, next);
-  return next;
+  return write(PALETTES_KEY, next) ? next : loadPalettes();
 }
 
 export function tipsSeen(): boolean {

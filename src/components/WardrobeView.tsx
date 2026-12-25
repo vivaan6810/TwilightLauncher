@@ -266,21 +266,22 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     e.target.value = "";
   };
 
-  const handleEditorSave = async (png: string, replace: boolean, chosenVariant: SkinVariant) => {
+  const handleEditorSave = async (png: string, replace: boolean, chosenVariant: SkinVariant, requested: string) => {
     const session = editor;
-    if (!activeAccount || !session) return;
+    if (!activeAccount || !session) throw new Error("Select a Minecraft account before saving.");
     // The account picker stays usable while the editor is open, so a save has to
     // land in the wardrobe the edit started in rather than on whoever happens to
     // be active by the time Save is pressed.
-    const owner = (session.accountId && state.accounts.find(a => a.id === session.accountId)) || activeAccount;
+    const owner = session.accountId ? state.accounts.find(a => a.id === session.accountId) : activeAccount;
+    if (!owner) throw new Error("The original account is unavailable. Export the PNG to keep your edits.");
     const reqId = ++wardrobeReqSeqRef.current;
     const kind = session.kind;
     // A cape is never overwritten. Saving the one you opened lands beside it as
     // "Cape 2", the way a copy would, so an afternoon of tweaking never costs
     // the cape you started from.
     const name = kind === "cape"
-      ? nextCapeName(savedCapes.map((cape) => cape.name), session.name ?? "")
-      : session.name ?? "skin";
+      ? nextCapeName(savedCapes.map((cape) => cape.name), requested)
+      : requested || session.name || "skin";
     const shouldReplace = kind === "cape" ? false : replace;
     // The editor decides the model: it shows Steve and Alex, and an edited asset
     // opens on the model it was saved with.
@@ -298,15 +299,17 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       // what was just saved. Only drop a hash that actually differs.
       const equipped = next.accounts.find(account => account.id === owner.id);
       const saved = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
-      if (shouldReplace && session.sha256 && saved && saved !== session.sha256) {
-        // An import names a new skin after the count, so restore the old name.
-        if (kind === "skin" && session.name) {
-          try {
-            next = await remote(owner.id, LauncherBridge.renameWardrobeSkin(saved, session.name));
-          } catch {
-            // The copy keeps the generated name; it is still equipped.
-          }
+      // The backend numbers new skins and reuses matching hashes. Never
+      // rename an unrelated existing skin when a texture is deduplicated.
+      const fresh = !allSkins.some(item => item.sha256 === saved);
+      if (kind === "skin" && saved && requested && (fresh || (shouldReplace && saved === session.sha256))) {
+        try {
+          next = await remote(owner.id, LauncherBridge.renameWardrobeSkin(saved, requested));
+        } catch {
+          onToast("Skin saved, but the name could not be changed.", { tone: "info" });
         }
+      }
+      if (shouldReplace && session.sha256 && saved && saved !== session.sha256) {
         // Another account may still be wearing the texture being replaced, and
         // removing it would blank that account's skin without a word.
         const stillWorn = next.accounts.some(account => account.id !== owner.id
@@ -319,9 +322,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       // A slow save must only close the session that started it: the player can
       // have opened another editor and started painting in the meantime.
       setEditor(current => current === session ? null : current);
+      const savedName = next.wardrobe.find(item => item.sha256 === saved && item.kind === kind)?.name ?? name;
       const elsewhere = owner.id !== activeAccount.id ? ` in ${owner.username}'s wardrobe` : "";
       onToast(
-        `${name} is in the wardrobe${elsewhere}.`,
+        `${savedName} is in the wardrobe${elsewhere}.`,
         { title: shouldReplace ? `Replaced ${name}` : `${kind === "cape" ? "Cape" : "Skin"} saved`, tone: "success" }
       );
     } catch (err) {

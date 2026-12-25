@@ -2,6 +2,13 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.6
+
+- **Elytra alignment.** Move each wing and its guides together relative to the shoulder, mirror the centre offset, and open the tips outward. The preview accounts for the width of the spread wings.
+
+- **Notifications were never where they said they were.** `App.tsx` built the toast host as `React.createElement("twilight-toasts", { className: "launcher-toasts" })`. `twilight-toasts` is a custom element, and React writes `className` on one of those as a literal `className` attribute — verified with this repo's own React 18.3.1, `renderToStaticMarkup` gives `<twilight-toasts className="launcher-toasts">`, while `class` comes out as `class="…"`. No `.launcher-toasts` selector can match an attribute named `className`, so the stack kept its default static layout and, being the last child of the root, sat full width along the bottom of the window. The CSS in `src/index.css` was correct all along and did ship; it simply never applied. The class is now set on the node itself from the ref callback (`node?.classList.add("launcher-toasts")`), which no React version can rename, and `toastStack` is typed `ToastStack | null` so the callback can assign it.
+- Bump to 1.9.6.
+
 ## 1.9.5
 
 - **The elytra wings drew a squashed face instead of wings.** A cape sheet is 2:1 (64×32 / 128×64 / …), and `paintImage` stretched *any* oversized or differently shaped file into it — so a 64×64 player skin opened in the cape editor became a 64×32 sheet with the head squeezed into a wide face, exactly the pixels the wing boxes then showed. `paintImage` now checks the aspect ratio and refuses a file of the wrong shape with the reason in the status line ("That file is 64×64 — a player skin. A cape sheet is 64×32 (2:1).") instead of silently stretching it; a correctly shaped HD sheet is still scaled down as before.
