@@ -1,4 +1,11 @@
 {
+  "1.9.6": {
+    "added": [],
+    "changed": [
+      "Notifications sit where they belong: small cards in the top-right corner under the title bar, newest on top, instead of a full-width strip along the bottom of the window. The class the layout hangs on was never reaching the element."
+    ],
+    "removed": []
+  },
   "1.9.5": {
     "added": [
       "An elytra with no wing artwork of its own now wears the cape, the way the game shows your cape's design on the wings; the first wing pixel you paint takes over.",
