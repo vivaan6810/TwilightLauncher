@@ -194,7 +194,24 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     { busy: false, message: "", failed: false },
   );
   const [panel, setPanel] = useState<Panel>("brush");
+  // A hover (or focus) tip for the rail buttons: the icons alone do not say what
+  // a tool is, and the browser's own tooltip takes a second and cannot carry the
+  // shortcut plus the one-line description.
+  const [tip, setTip] = useState<{ label: string; hint?: string; side: "left" | "right"; x: number; y: number } | null>(null);
   const [view, setView] = useState<"model" | "texture">("model");
+
+  const showTip = (label: string, hint: string | undefined, side: "left" | "right") =>
+    (event: React.MouseEvent<HTMLElement> | React.FocusEvent<HTMLElement>) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      setTip({
+        label,
+        hint,
+        side,
+        x: side === "right" ? rect.right + 8 : rect.left - 8,
+        y: rect.top + rect.height / 2,
+      });
+    };
+  const hideTip = () => setTip(null);
 
   // Picking a tool opens that tool's settings, in the very panel the brush
   // settings come from. Without this the rail looks like it has no options:
@@ -1664,7 +1681,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               <button
                 key={id}
                 type="button"
-                title={`${name} (${key})`}
+                aria-label={`${name} (${key})`}
+                aria-describedby={tip?.label === `${name} (${key})` ? "editor-tip" : undefined}
+                onMouseEnter={showTip(`${name} (${key})`, TOOL_HINTS[id], "right")}
+                onMouseLeave={hideTip}
+                onFocus={showTip(`${name} (${key})`, TOOL_HINTS[id], "right")}
+                onBlur={hideTip}
                 onClick={() => chooseTool(id)}
                 className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition ${tool === id ? "bg-accent text-accent-fg" : "text-muted hover:bg-panel hover:text-fg"}`}
               >
@@ -1851,7 +1873,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             )}
             <div className="grid grid-cols-6 gap-0.5 border-b border-border p-1">
               {PANELS.map(({ id, name, Icon }) => (
-                <button key={id} type="button" title={name} onClick={() => setPanel(id)}
+                <button key={id} type="button" aria-label={name} onClick={() => setPanel(id)}
+                  onMouseEnter={showTip(name, undefined, "left")}
+                  onMouseLeave={hideTip}
+                  onFocus={showTip(name, undefined, "left")}
+                  onBlur={hideTip}
                   aria-pressed={panel === id}
                   className={`grid place-items-center rounded-md py-1.5 transition ${panel === id ? "bg-accent text-accent-fg" : "text-muted hover:bg-panel hover:text-fg"}`}>
                   <Icon size={13} />
@@ -2307,6 +2333,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           </div>
         )}
       </div>
+      {tip && (
+        <div
+          id="editor-tip"
+          role="tooltip"
+          style={{
+            left: tip.x,
+            top: tip.y,
+            transform: `translateY(-50%)${tip.side === "left" ? " translateX(-100%)" : ""}`,
+          }}
+          className="pointer-events-none fixed z-50 max-w-56 rounded-lg border border-border bg-elevated px-2 py-1 text-[11px] text-fg shadow-xl"
+        >
+          <span className="font-semibold">{tip.label}</span>
+          {tip.hint && <span className="mt-0.5 block text-[10px] leading-snug text-muted">{tip.hint}</span>}
+        </div>
+      )}
     </div>
   );
 };
