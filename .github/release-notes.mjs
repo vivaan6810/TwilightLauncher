@@ -9,6 +9,11 @@ const categories = [["added", "Added"], ["changed", "Changed"], ["removed", "Rem
 if (manifest.version !== version) {
   throw new Error("The frontend and desktop release versions differ.");
 }
+const [, , patch] = version.split(".").map(Number);
+if (patch > 9) {
+  // Patches stay single digit: the tenth change after a minor bump is a minor bump.
+  throw new Error(`v${version} has a two-digit patch. Bump the minor instead, e.g. 1.9.0.`);
+}
 if (Object.keys(history)[0] !== version) {
   throw new Error(`Add v${version} first in src/release-history.json before publishing.`);
 }

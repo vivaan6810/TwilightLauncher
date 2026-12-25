@@ -2,6 +2,25 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.9
+
+- The editor edits the skin on the model. `SkinViewer3D` grew a `paint` mode: pointer events are raycast against the player, the hit is turned into a UV and then into a texture pixel (with a vertical flip, since three.js counts up from the bottom), and every tool that works on one pixel — pencil, eraser, fill, shade, noise, stamp, eyedropper, symmetry — runs through the same handler as the flat canvas.
+- A `rotate` tool turns the model with the orbit controls instead of painting, so the back of the head and the cape are reachable. Line, box, circle, select, move and fade need a rectangle, so they switch back to the texture view rather than pretending to work in 3D.
+- Drags are coalesced to one hit per frame and joined only while consecutive hits stay within 24 px, which keeps a stroke from smearing across a UV seam.
+- The Body layer hides the outer meshes while it is selected, so the pointer reaches the skin underneath; painting either layer still writes to the right canvas.
+- The colour picker gains a wheel: a hue ring plus a saturation/brightness square, with the hue kept in state so it survives a trip through grey. It sits behind a Wheel/Swatches switch inside the existing picker rather than replacing the palette.
+- `PartDiagram` is a front-view player of clickable blocks; hiding a part sets `visible` on the matching skinview3d group (`head`, `leftArm`, …), which the editor and the model both honour.
+- Layer wording follows the game: Body and Outer layer, with the real geometry in the hint — 0.5 px above the body, 1 px above the head, transparency allowed, and a body layer that Java draws opaque so a transparent pixel there is black.
+- Toasts are cards now: icon square, bold title, muted detail, optional progress bar, dismiss button, stacked bottom-left, still pausing on hover and gliding when one closes. `notify()` takes `title`, `detail`, `progress` and `sticky`, and `updateToast(id, …)` moves a bar that is already on screen.
+- `SkinEditor` is a page, not a `<dialog>`: `role="region"`, `h-full`, its own header with a back arrow, the asset line (name · size · model) and a primary Save button. The wardrobe swaps the editor in for its own content, so its WebGL canvas unmounts and only one 3D context is ever alive.
+- Leaving is guarded. `close()` opens the prompt whenever the history cursor has moved or the texture was touched, and the prompt now offers Keep editing, Discard and Save and go back; the last one runs the same save path as the header button and only navigates when the save resolved.
+- `save()` returns a boolean so the prompt can tell a failed save (error stays on screen) from a good one.
+- Escape backs out of the editor when there is no selection to clear, and clears the selection first when there is.
+- Dock clicks are captured in the capture phase while the editor is dirty: the click is stopped, the pending button is remembered, and it is replayed once after Discard or a successful save, which keeps a stray navigation from silently dropping the work.
+- Publish again: `64573d4` added a workflow-level `permissions: contents: read` cap, and every publish since has stopped at the release call — 1.8.7 was the last release to appear. The cap is gone, each job now declares what it needs (read for the builds and the signing check, write for the publisher), and the publisher traps errors so a failure names the command that broke instead of leaving a bare exit code.
+- Review fixes: the texture repaints when its canvases mount, Noise acts on a single click on the model, `O` switches to the model it turns, a second Escape (or Back) cancels the discard prompt instead of discarding, the dock guard replays the button rather than the dock, the palette is held back while there are unsaved edits, the wheel keeps its hue through grey, a patched toast can show its new detail line and shed `sticky`, and the toast registry drops handles for cards that are gone.
+- Bump to 1.8.9.
+
 ## 1.8.8
 
 - Rebuild `SkinEditor` as a two-layer pixel studio. Both layers are separate canvases that composite into one view, so hiding the overlay never changes what is saved.

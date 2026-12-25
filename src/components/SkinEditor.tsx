@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
+  ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
   History, Layers, Maximize, Move, PaintBucket, Palette, Pencil, Pipette, Redo2,
   RotateCcw, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2, Upload, Users,
   Wand2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
-import { SkinHead } from "./SkinHead";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
+import { notify } from "../lib/notifications";
 import { SkinViewer3D } from "./SkinViewer3D";
+import { ColourPicker } from "./ColourPicker";
+import { PartDiagram } from "./PartDiagram";
 import type { SkinVariant } from "../types/launcher";
 import {
   PART_LABELS, PART_ORDER, clearEverything, clearRegion, copyLimb, flipRegionVertical, modernizeLegacySkin,
@@ -24,7 +26,7 @@ export type { EditorKind };
 
 type Tool =
   | "pencil" | "eraser" | "fill" | "picker" | "line" | "box" | "circle" | "select"
-  | "move" | "shade" | "noise" | "fade" | "stamp" | "mirror";
+  | "move" | "shade" | "noise" | "fade" | "stamp" | "mirror" | "rotate";
 
 type Layer = "base" | "overlay";
 type Panel = "brush" | "parts" | "import" | "symmetry" | "palette" | "more";
@@ -51,7 +53,11 @@ const TOOLS: ToolSpec[] = [
   { id: "fade", name: "Fade", key: "D", Icon: Blend },
   { id: "stamp", name: "Stamp", key: "T", Icon: Stamp },
   { id: "mirror", name: "Mirror", key: "F", Icon: FlipHorizontal2 },
+  { id: "rotate", name: "Turn the model", key: "O", Icon: RotateCcw },
 ];
+
+/** Tools that need a flat surface to drag across, so they force the texture view. */
+const FLAT_TOOLS: Tool[] = ["line", "box", "circle", "select", "move", "fade"];
 
 const PANELS: { id: Panel; name: string; Icon: typeof Pencil }[] = [
   { id: "brush", name: "Brush & files", Icon: PaintBucket },
@@ -98,10 +104,20 @@ export interface SkinEditorProps {
   onClose: () => void;
 }
 
+/** The game calls the two skin layers the body layer and the outer layer. */
+export const LAYER_NAMES: Record<Layer, string> = { base: "Body", overlay: "Outer layer" };
+export const LAYER_HINTS: Record<Layer, string> = {
+  base: "The skin itself. Java draws it opaque, so a transparent pixel here turns black.",
+  overlay: "A shell 0.5 px above the body (1 px over the head). Transparency works here.",
+};
+
 export const SkinEditor: React.FC<SkinEditorProps> = ({
   kind, initial, sourceName, initialVariant, onSave, onClose,
 }) => {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // A click on another section would unmount the editor mid-stroke, so those
+  // clicks wait in here until the discard/save prompt has had its say.
+  const leaving = useRef<{ bypass: boolean; pending: HTMLElement | null }>({ bypass: false, pending: null });
   const viewRef = useRef<HTMLCanvasElement>(null);
   const decorRef = useRef<HTMLCanvasElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
@@ -133,11 +149,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [guides, setGuides] = useState(true);
   const [names, setNames] = useState(false);
   const [layer, setLayer] = useState<Layer>("base");
+  const [hiddenParts, setHiddenParts] = useState<PartId[]>([]);
   const [show, setShow] = useState({ base: true, overlay: true });
   const [locked, setLocked] = useState(true);
   const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
   const [panel, setPanel] = useState<Panel>("brush");
-  const [view, setView] = useState<"2d" | "3d">("2d");
+  const [view, setView] = useState<"model" | "texture">("model");
   const [variant, setVariant] = useState<SkinVariant>(initialVariant ?? "classic");
   const [history, setHistory] = useState({ entries: 0, cursor: 0 });
   const [preview, setPreview] = useState<string | null>(initial);
@@ -179,6 +196,25 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (show.overlay && overRef.current) ctx.drawImage(overRef.current, 0, 0);
   }, [show.base, show.overlay]);
 
+  /**
+   * Pixels of the finished texture. In the model view the display canvas is
+   * unmounted, so the layers are composited on a scratch canvas instead of
+   * reading a canvas that is not there.
+   */
+  const flattenedContext = useCallback(() => {
+    const view = viewRef.current?.getContext("2d", { willReadFrequently: true });
+    if (view) return view;
+    const temp = document.createElement("canvas");
+    temp.width = tex.w;
+    temp.height = tex.h;
+    const ctx = temp.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
+    if (baseRef.current) ctx.drawImage(baseRef.current, 0, 0);
+    if (overRef.current) ctx.drawImage(overRef.current, 0, 0);
+    return ctx;
+  }, [tex.w, tex.h]);
+
   const flatten = useCallback(() => {
     const out = document.createElement("canvas");
     out.width = tex.w;
@@ -192,11 +228,30 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [tex.w, tex.h]);
 
   const refreshPreview = useCallback(() => {
-    const png = flatten();
-    setPreview(png);
-    const ctx = viewRef.current?.getContext("2d", { willReadFrequently: true });
-    if (ctx) setSwatches([...new Set([...paletteFromTexture(ctx, tex.w, tex.h, 24), ...BASE_SWATCHES])].slice(0, 30));
-  }, [flatten, tex.w, tex.h]);
+    setPreview(flatten());
+  }, [flatten]);
+
+  // Reading every pixel costs far more than encoding the texture, so the
+  // palette is rebuilt when a texture is opened or replaced, not per stroke.
+  const refreshSwatches = useCallback(() => {
+    const ctx = flattenedContext();
+    if (!ctx) return;
+    setSwatches([...new Set([...paletteFromTexture(ctx, tex.w, tex.h, 24), ...BASE_SWATCHES])].slice(0, 30));
+  }, [flattenedContext, tex.w, tex.h]);
+
+  // The 3D card reloads its texture on every new preview, so a drag asks for one
+  // at most every 140 ms instead of once per painted pixel.
+  const previewTimer = useRef<number | undefined>(undefined);
+  const schedulePreview = useCallback(() => {
+    if (previewTimer.current !== undefined) return;
+    previewTimer.current = window.setTimeout(() => {
+      previewTimer.current = undefined;
+      refreshPreview();
+    }, 140);
+  }, [refreshPreview]);
+  useEffect(() => () => {
+    if (previewTimer.current !== undefined) window.clearTimeout(previewTimer.current);
+  }, []);
 
   const pushSnapshot = useCallback((label: string) => {
     const base = layerCtx("base");
@@ -460,6 +515,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       composite();
       drawDecorations();
       refreshPreview();
+      refreshSwatches();
     };
     image.onerror = () => {
       setStatus("failed");
@@ -471,7 +527,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [initial]);
 
   useEffect(() => {
-    dialog.current?.showModal();
     setPalettes(loadPalettes());
     setDrafts(loadDrafts());
     if (!tipsSeen()) setTips(true);
@@ -480,6 +535,14 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   useEffect(() => { composite(); }, [composite]);
   useEffect(() => { drawDecorations(); }, [drawDecorations, hasSelection, inverted]);
+
+  // The texture canvases only exist in Texture view, so the first paint after
+  // they mount has to come from somewhere: opening the view repaints both.
+  useEffect(() => {
+    if (view !== "texture") return;
+    composite();
+    drawDecorations();
+  }, [view, composite, drawDecorations]);
 
   // --- painting primitives -------------------------------------------------
 
@@ -633,7 +696,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [brush, mirrorPoints, opacity, target]);
 
   const pickAt = useCallback((x: number, y: number, second: boolean) => {
-    const ctx = viewRef.current?.getContext("2d", { willReadFrequently: true });
+    const ctx = flattenedContext();
     if (!ctx) return;
     const pixel = ctx.getImageData(x, y, 1, 1).data;
     if (pixel[3] === 0) return;
@@ -643,7 +706,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       setColour(hex);
       setShades(shadesOf(hex));
     }
-  }, []);
+  }, [flattenedContext]);
 
   // --- shape commits -------------------------------------------------------
 
@@ -833,7 +896,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     drag.last = point;
     composite();
     drawDecorations();
-  }, [composite, drawDecorations, noiseAt, shadeAt, strokeLine, tool]);
+    schedulePreview();
+  }, [composite, drawDecorations, noiseAt, schedulePreview, shadeAt, strokeLine, tool]);
 
   const endDrag = useCallback((label: string) => {
     const drag = dragRef.current;
@@ -922,6 +986,56 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     endDrag(label);
   };
 
+  // --- painting straight onto the model ------------------------------------
+
+  const modelLast = useRef<{ x: number; y: number } | null>(null);
+
+  /**
+   * A hit on the model arrives as a texture pixel, so the same brush, mask,
+   * symmetry, layer and undo apply as in the flat view. Consecutive hits are
+   * joined unless they are far apart, which happens when the pointer crosses a
+   * face seam and would otherwise smear paint along the texture.
+   */
+  const handleModelPixel = useCallback((x: number, y: number, phase: "down" | "move" | "up") => {
+    if (status !== "ready" || saving) return;
+    const label = TOOLS.find((entry) => entry.id === tool)?.name ?? "Paint";
+    if (phase === "up") {
+      const painted = modelLast.current !== null;
+      modelLast.current = null;
+      if (!painted || tool === "picker" || tool === "rotate") return;
+      pushSnapshot(label);
+      composite();
+      refreshPreview();
+      return;
+    }
+    if (phase === "down") {
+      modelLast.current = { x, y };
+      if (tool === "picker") pickAt(x, y, false);
+      else if (tool === "fill") floodFill({ x, y });
+      else if (tool === "shade") shadeAt(x, y, false);
+      else if (tool === "stamp") stampAt(x, y);
+      else if (tool === "noise") noiseAt(x, y);
+      else if (tool === "mirror") mirrorPart({ x, y });
+      else if (tool === "pencil" || tool === "eraser") paintDot(x, y, brush, tool === "eraser");
+      composite();
+      schedulePreview();
+      return;
+    }
+    const last = modelLast.current;
+    if (tool === "pencil" || tool === "eraser") {
+      const near = last && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
+      if (last && near) strokeLine(last, { x, y }, tool === "eraser");
+      else paintDot(x, y, brush, tool === "eraser");
+    } else if (tool === "shade") shadeAt(x, y, false);
+    else if (tool === "noise") noiseAt(x, y);
+    else if (tool === "stamp") stampAt(x, y);
+    else return;
+    modelLast.current = { x, y };
+    composite();
+    schedulePreview();
+  }, [brush, composite, floodFill, mirrorPart, noiseAt, paintDot, pickAt, pushSnapshot, refreshPreview,
+    saving, schedulePreview, shadeAt, stampAt, status, strokeLine, tool]);
+
   // --- files, palettes, sizes ---------------------------------------------
 
   const loadFile = useCallback(async (file: File) => {
@@ -957,12 +1071,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         pushSnapshot("Imported");
         composite();
         refreshPreview();
+        refreshSwatches();
       };
       image.onerror = () => setError("That file is not an image the editor can read.");
       image.src = dataUrl;
     };
     reader.readAsDataURL(file);
-  }, [composite, kind, layerCtx, paintImage, pushSnapshot, refreshPreview, tex.w, tex.h]);
+  }, [composite, kind, layerCtx, paintImage, pushSnapshot, refreshPreview, refreshSwatches, tex.w, tex.h]);
 
   const download = useCallback((dataUrl: string, extension: string, label: string) => {
     const link = document.createElement("a");
@@ -1016,26 +1131,69 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [composite, drawDecorations, pushSnapshot, refreshPreview]);
 
   const save = useCallback(async (replace: boolean) => {
-    if (saving || status === "loading") return;
+    if (saving || status === "loading") return false;
     setSaving(true);
     setError("");
     try {
       const png = flatten();
       await onSave(png, replace, variant);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setSaving(false);
     }
   }, [flatten, onSave, saving, status, variant]);
 
   const close = useCallback(() => {
-    if (dirty && !confirming) {
+    // Backing out of an open prompt is the same answer as "keep editing"; only
+    // the prompt's own buttons may discard.
+    if (confirming) {
+      setConfirming(false);
+      return;
+    }
+    if (dirty) {
       setConfirming(true);
       return;
     }
     onClose();
   }, [dirty, confirming, onClose]);
+
+  /** Replay the navigation click that the prompt held back, once, on the way out. */
+  const leaveTo = useCallback(() => {
+    const pending = leaving.current.pending;
+    leaving.current.pending = null;
+    if (!pending) return;
+    leaving.current.bypass = true;
+    pending.click();
+    requestAnimationFrame(() => { leaving.current.bypass = false; });
+  }, []);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const intercept = (event: MouseEvent) => {
+      if (leaving.current.bypass) return;
+      const target = event.target as HTMLElement | null;
+      if (!target || rootRef.current?.contains(target)) return;
+      if (target.closest("[data-palette-trigger]")) {
+        // The palette navigates straight through setScreen, so it cannot be
+        // allowed to open on top of edits that have no answer yet.
+        event.preventDefault();
+        event.stopPropagation();
+        notify("Save or discard your changes before searching.", undefined, { tone: "info" });
+        return;
+      }
+      const button = target.closest<HTMLElement>(".launcher-dock button");
+      if (!button) return;
+      event.preventDefault();
+      event.stopPropagation();
+      leaving.current.pending = button;
+      setConfirming(true);
+    };
+    document.addEventListener("click", intercept, true);
+    return () => document.removeEventListener("click", intercept, true);
+  }, [dirty]);
 
   // --- keyboard ------------------------------------------------------------
 
@@ -1043,6 +1201,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const onKey = (event: KeyboardEvent) => {
       const element = event.target as HTMLElement | null;
       if (element && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && dirty) {
+        event.preventDefault();
+        event.stopPropagation();
+        notify("Save or discard your changes before searching.", undefined, { tone: "info" });
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         if (cursorRef.current > 0) restore(cursorRef.current - 1);
@@ -1059,6 +1223,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const match = TOOLS.find((entry) => entry.key.toLowerCase() === key.toLowerCase());
       if (match) {
         setTool(match.id);
+        if (FLAT_TOOLS.includes(match.id)) setView("texture");
+        if (match.id === "rotate") setView("model");
         return;
       }
       if (key === "[") setBrush((current) => Math.max(1, current - 1));
@@ -1078,13 +1244,14 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           composite();
           refreshPreview();
         }
-      } else if (key === "Escape" && hasSelection) {
-        applySelectionMask(null, false);
+      } else if (key === "Escape") {
+        if (hasSelection) applySelectionMask(null, false);
+        else close();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [applySelectionMask, colour, colour2, composite, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [applySelectionMask, close, colour, colour2, composite, dirty, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
 
   const undo = () => {
     if (cursorRef.current > 0) restore(cursorRef.current - 1);
@@ -1176,6 +1343,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     pushSnapshot("Character builder");
     composite();
     refreshPreview();
+    refreshSwatches();
   };
 
 
@@ -1242,30 +1410,41 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   };
 
   return (
-    <dialog
-      ref={dialog}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      className="w-[min(1400px,97vw)] max-w-none rounded-2xl border border-border bg-bg p-0 text-fg backdrop:bg-black/60"
+    // A screen of its own, the way the other sections of the launcher open, rather
+    // than a dialog floating over the wardrobe.
+    <div
+      ref={rootRef}
+      role="region"
+      aria-label={kind === "skin" ? "Skin editor" : "Cape editor"}
+      className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-bg text-fg"
     >
-      <div className="flex h-[92vh] flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+          <button
+            type="button"
+            onClick={close}
+            title="Back (Esc)"
+            aria-label={dirty ? "Back — unsaved changes" : "Back"}
+            className="mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-border bg-surface hover:bg-elevated"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
           <div className="mr-2 min-w-0">
-            <p className="truncate text-sm font-semibold">
-              {sourceName ? `Editing ${sourceName}` : `New ${noun}`}
+            <p className="launcher-heading truncate text-base">
+              {kind === "skin" ? "Skin editor" : "Cape editor"}
             </p>
-            <p className="text-[11px] text-muted">
+            <p className="truncate text-[11px] text-muted">
+              {sourceName ? `Editing ${sourceName} · ` : `New ${noun} · `}
               {tex.w} × {tex.h} · {kind === "skin" ? (variant === "slim" ? "Alex (slim)" : "Steve (classic)") : "cape"}
+              {dirty ? " · unsaved" : ""}
             </p>
           </div>
 
           <div className="flex items-center gap-1 rounded-lg border border-border p-0.5">
-            <button type="button" onClick={() => setView("2d")}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "2d" ? "bg-fg text-bg" : ""}`}>2D</button>
-            <button type="button" onClick={() => setView("3d")}
-              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "3d" ? "bg-fg text-bg" : ""}`}>3D</button>
+            <button type="button" onClick={() => setView("model")}
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "model" ? "bg-fg text-bg" : ""}`}>Model</button>
+            <button type="button" onClick={() => setView("texture")}
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold ${view === "texture" ? "bg-fg text-bg" : ""}`}>Texture</button>
           </div>
 
           <label className="flex items-center gap-1 text-[11px] text-muted">
@@ -1317,7 +1496,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               className={`rounded-md border border-border p-1.5 ${grid ? "bg-fg text-bg" : ""}`}><Grid3x3 size={14} /></button>
             <button type="button" onClick={() => setTips(true)}
               className="rounded-md border border-border px-2 py-1 text-[11px]">Tips</button>
-            <button type="button" onClick={close} className="rounded-md border border-border p-1.5" title="Close"><X size={14} /></button>
+            <button type="button" onClick={() => void save(canReplace)} disabled={saving || status === "loading"}
+              title={canReplace ? `Replace ${sourceName}` : `Save ${noun}`}
+              className="rounded-md bg-fg px-2.5 py-1 text-[11px] font-semibold text-bg disabled:opacity-50">
+              {saving ? "Saving…" : "Save"}
+            </button>
           </div>
         </header>
 
@@ -1328,7 +1511,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 key={id}
                 type="button"
                 title={`${name} (${key})`}
-                onClick={() => setTool(id)}
+                onClick={() => {
+                  setTool(id);
+                  if (FLAT_TOOLS.includes(id)) setView("texture");
+                  if (id === "rotate") setView("model");
+                }}
                 className={`grid h-8 w-8 place-items-center rounded-lg ${tool === id ? "bg-fg text-bg" : "hover:bg-panel"}`}
               >
                 <Icon size={15} />
@@ -1338,19 +1525,25 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
           <div className="relative flex min-h-0 flex-1 flex-col bg-[repeating-conic-gradient(#00000012_0%_25%,transparent_0%_50%)] bg-[length:16px_16px]">
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
-              {view === "3d" ? (
-                <div className="flex flex-col items-center gap-2">
-                  <div className="h-[420px] w-[320px]">
-                    <SkinViewer3D
-                      skinUrl={kind === "skin" ? preview : null}
-                      capeUrl={kind === "cape" ? preview : null}
-                      variant={variant}
-                      waveRequest={0}
-                      allowSteveFallback
-                    />
-                  </div>
-                  <p className="max-w-xs text-center text-[11px] text-muted">
-                    The model turns on its own so you can check the seams. Painting happens in 2D.
+              {view === "model" ? (
+                <div className="relative h-full min-h-[420px] w-full max-w-[520px]">
+                  <SkinViewer3D
+                    skinUrl={kind === "skin" ? preview : null}
+                    capeUrl={kind === "cape" ? preview : null}
+                    variant={variant}
+                    waveRequest={0}
+                    allowSteveFallback
+                    mode={tool === "rotate" ? "rotate" : "paint"}
+                    textureSize={tex}
+                    onPixel={handleModelPixel}
+                    hideOuterLayer={kind === "skin" && layer === "base"}
+                    hiddenParts={hiddenParts}
+                    hitFilter={kind === "skin" ? "skin" : "cape"}
+                  />
+                  <p className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-[11px] text-muted">
+                    {tool === "rotate"
+                      ? "Drag to turn the model."
+                      : `Painting the ${layer === "base" ? "body layer" : "outer layer"}. Press O to turn the model instead.`}
                   </p>
                 </div>
               ) : (
@@ -1384,7 +1577,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               <span>{zoom}×</span>
               <button type="button" onClick={() => setZoom((z) => Math.min(24, z + 1))} className="rounded border border-border p-1"><ZoomIn size={12} /></button>
               <button type="button" onClick={() => setZoom(kind === "skin" ? 8 : 10)} className="rounded border border-border p-1"><Maximize size={12} /></button>
-              <span className="ml-2">Layer: <strong className="text-fg">{layer === "base" ? "base" : "overlay"}</strong>{locked ? " (locked)" : " (free draw)"}</span>
+              <span className="ml-2">Layer: <strong className="text-fg">{LAYER_NAMES[layer]}</strong>{locked ? " (locked)" : " (free draw)"}</span>
               {hasSelection && <span className="text-amber-500">Selection active</span>}
               {notice && <span className="truncate text-fg">{notice}</span>}
               {error && <span className="truncate text-red-500">{error}</span>}
@@ -1405,6 +1598,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <li><strong className="text-fg">H N D</strong> shade, noise, fade</li>
                   <li><strong className="text-fg">T F</strong> stamp, mirror part</li>
                   <li><strong className="text-fg">Y</strong> flip the part upside down</li>
+                  <li><strong className="text-fg">O</strong> turn the model instead of painting</li>
                   <li><strong className="text-fg">[ ]</strong> brush size</li>
                   <li><strong className="text-fg">+ −</strong> zoom</li>
                   <li><strong className="text-fg">G</strong> grid</li>
@@ -1422,6 +1616,26 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           </div>
 
           <aside className="flex w-[300px] shrink-0 flex-col border-l border-border">
+            {/* One WebGL canvas at a time: in the model view the big canvas is it. */}
+            {view === "texture" && (
+              <div className="border-b border-border p-2">
+                <div className="relative h-[190px] overflow-hidden rounded-xl border border-border bg-elevated">
+                  <SkinViewer3D
+                    skinUrl={kind === "skin" ? preview : null}
+                    capeUrl={kind === "cape" ? preview : null}
+                    variant={variant}
+                    waveRequest={0}
+                    allowSteveFallback
+                    compact
+                    hiddenParts={hiddenParts}
+                    hideOuterLayer={kind === "skin" && layer === "base"}
+                  />
+                </div>
+                <p className="mt-1 text-center text-[10px] text-muted">
+                  {kind === "skin" ? "The player updates as you paint." : "The cape, on a player, as you paint."}
+                </p>
+              </div>
+            )}
             <div className="grid grid-cols-6 gap-0.5 border-b border-border p-1">
               {PANELS.map(({ id, name, Icon }) => (
                 <button key={id} type="button" title={name} onClick={() => setPanel(id)}
@@ -1441,11 +1655,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   </PanelSection>
                   <PanelSection title="Colours">
                     <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1">
-                        <input type="color" value={colour} onChange={(event) => chooseColour(event.target.value)}
-                          className="h-7 w-9 rounded border border-border bg-transparent" />
-                        <span className="text-[10px] text-muted">main</span>
-                      </label>
+                      <ColourPicker colour={colour} onChange={chooseColour}
+                        swatches={[...shades, ...swatches]} label="main" />
                       <label className="flex items-center gap-1">
                         <input type="color" value={colour2} onChange={(event) => setColour2(event.target.value)}
                           className="h-7 w-9 rounded border border-border bg-transparent" />
@@ -1488,18 +1699,23 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     <div className="flex gap-1">
                       {(["base", "overlay"] as Layer[]).map((id) => (
                         <button key={id} type="button" onClick={() => setLayer(id)}
+                          title={LAYER_HINTS[id]}
                           className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${layer === id ? "bg-fg text-bg" : ""}`}>
-                          {id === "base" ? "Base" : "Overlay"}
+                          {LAYER_NAMES[id]}
                         </button>
                       ))}
                     </div>
+                    <p className="mt-1 text-[10px] leading-snug text-muted">{LAYER_HINTS[layer]}</p>
                     <div className="mt-2 flex items-center gap-2">
-                      <Toggle label="Show base" on={show.base} onChange={(value) => setShow((s) => ({ ...s, base: value }))} />
-                      <Toggle label="Show overlay" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
+                      <Toggle label="Show body" on={show.base} onChange={(value) => setShow((s) => ({ ...s, base: value }))} />
+                      <Toggle label="Show outer" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
                     </div>
                     <Toggle label="Free draw (paint outside the layer)" on={!locked} onChange={(value) => setLocked(!value)} />
                   </PanelSection>
                   <PanelSection title="Parts">
+                    <PartDiagram hidden={hiddenParts}
+                      onToggle={(id) => setHiddenParts((list) => list.includes(id) ? list.filter((other) => other !== id) : [...list, id])}
+                      onShowAll={() => setHiddenParts([])} />
                     <div className="grid grid-cols-2 gap-1">
                       {PART_ORDER.map((id) => (
                         <button key={id} type="button"
@@ -1586,7 +1802,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 <>
                   <PanelSection title="This texture">
                     <button type="button"
-                      onClick={() => { setSwatches([...new Set([...swatches])]); setNotice("Swatches refreshed from the texture."); }}
+                      onClick={() => { refreshSwatches(); setNotice("Swatches refreshed from the texture."); }}
                       className="w-full rounded-lg border border-border px-2 py-1.5 text-[11px]">
                       Palette from this {noun}
                     </button>
@@ -1664,8 +1880,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <PanelSection title="Layers">
                     {(["base", "overlay"] as Layer[]).map((id) => (
                       <div key={id} className={`flex items-center gap-1 rounded-lg border px-2 py-1 ${layer === id ? "border-fg" : "border-border"}`}>
-                        <button type="button" onClick={() => setLayer(id)} className="flex-1 text-left text-[11px]">
-                          {id === "base" ? "Base" : "Overlay"}
+                        <button type="button" onClick={() => setLayer(id)} className="flex-1 text-left text-[11px]"
+                          title={LAYER_HINTS[id]}>
+                          {LAYER_NAMES[id]}
                         </button>
                         <input type="checkbox" checked={id === "base" ? show.base : show.overlay}
                           onChange={(event) => setShow((s) => ({ ...s, [id]: event.target.checked }))} />
@@ -1749,20 +1966,33 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         </div>
 
         {confirming && (
-          <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/50">
-            <div className="w-[min(420px,90%)] rounded-xl border border-border bg-bg p-4">
-              <p className="text-sm font-semibold">Discard the changes you have not saved?</p>
-              <div className="mt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setConfirming(false)}
+          <div className="absolute inset-0 z-50 grid place-items-center bg-black/50">
+            <div role="alertdialog" aria-modal="true" aria-labelledby="editor-leave-title"
+              className="w-[min(440px,92%)] rounded-xl border border-border bg-bg p-4">
+              <p id="editor-leave-title" className="text-sm font-semibold">You have unsaved changes</p>
+              <p className="mt-1 text-xs text-muted">
+                Save before going back, or leave the {noun} as it was.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => { leaving.current.pending = null; setConfirming(false); }}
                   className="rounded-lg border border-border px-3 py-1.5 text-xs">Keep editing</button>
-                <button type="button" onClick={onClose}
-                  className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white">Discard</button>
+                <button type="button" onClick={() => { onClose(); leaveTo(); }}
+                  className="rounded-lg border border-red-700/60 px-3 py-1.5 text-xs font-semibold text-red-400">Discard</button>
+                <button type="button" disabled={saving || status === "loading"}
+                  onClick={async () => {
+                    // A failed save keeps the editor open with the error showing.
+                    setConfirming(false);
+                    if (await save(canReplace)) leaveTo();
+                  }}
+                  className="rounded-lg bg-fg px-3 py-1.5 text-xs font-semibold text-bg disabled:opacity-50">
+                  {saving ? "Saving…" : "Save and go back"}
+                </button>
               </div>
             </div>
           </div>
         )}
       </div>
-    </dialog>
+    </div>
   );
 };
 

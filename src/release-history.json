@@ -1,4 +1,20 @@
 {
+  "1.8.9": {
+    "added": [
+      "The skin and cape editor opens as a full screen of its own instead of a dialog floating over the wardrobe, with a back arrow, the asset name, its size and model, and a Save button in the header.",
+      "Paint straight onto the player: the big model in the editor is the skin, and every click lands on the pixel under the cursor. A Model/Texture switch swaps between the two.",
+      "A Turn-the-model tool (O) orbits the player like the wardrobe does, so the back of a cape is as easy to reach as the face.",
+      "A colour wheel inside the colour picker, with a hue ring, saturation and brightness square and a hex box, next to the palette swatches it already had.",
+      "A front-view part diagram in the Parts panel: click the head, an arm, a leg or the body to hide it on the model, then reset when you are done."
+    ],
+    "changed": [
+      "The two skin layers now use the game's own names: Body and Outer layer, with a line explaining that the outer layer floats just above the skin and is the one that takes transparency.",
+      "Notifications are cards: an icon, a bold title, a muted second line and a progress bar when there is something to wait for.",
+      "Going back with unsaved edits asks first: keep editing, discard, or save and go back. Escape backs out the same way.",
+      "Clicking another section in the dock while the editor has unsaved work is held back until the same prompt has had its say, so a stray click cannot throw a painting away."
+    ],
+    "removed": []
+  },
   "1.8.8": {
     "added": [
       "A full paint studio in the wardrobe: pencil, eraser, fill, eyedropper, line, box, circle, rectangle and free-hand select, move, shade, noise, fade, stamp and a mirror tool, all on shared undo and redo.",

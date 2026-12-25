@@ -2,6 +2,19 @@ let serial = 0;
 const uniqueId = () => Date.now() + "-" + ++serial;
 export type Action = { label: string; run: () => unknown };
 export type Tone = "info" | "success" | "error" | "warning";
+/** Extra lines a toast can show: a bold title, a muted detail, a progress bar. */
+export type ToastOptions = {
+  title?: string;
+  detail?: string;
+  /** 0-100 draws the bar; leave it out for a plain card. */
+  progress?: number;
+  /** Keeps the toast on screen until it is closed. */
+  sticky?: boolean;
+};
+export type ToastPatch = Partial<ToastOptions & { text: string }>;
+/** Returns false once the card is gone, so the registry can drop the handle. */
+type ToastHandle = ((patch: ToastPatch) => boolean) | undefined;
+type ToastFn = (text: string, action: Action | undefined, tone: Tone | undefined, options?: ToastOptions) => ToastHandle;
 type Notice = { id: string; text: string; time: number; unread: boolean; action?: Action; persistent?: boolean };
 type Activity = { text: string; detail?: string; percent?: number; action?: Action };
 const key = "twilight.alerts.v1";
@@ -15,11 +28,13 @@ function restore(): Notice[] {
 }
 let snapshot = { history: restore(), tasks: new Map<string, Activity>() };
 const listeners = new Set<() => void>();
-const toasts = new Set<(text: string, action?: Action, tone?: Tone) => void>();
+const toasts = new Set<ToastFn>();
+/** Open toasts that can still be patched, e.g. a download that keeps moving. */
+const live = new Map<string, ToastHandle>();
 export const notifications = {
   read: () => snapshot,
   subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
-  onToast(fn: (text: string, action?: Action, tone?: Tone) => void) { toasts.add(fn); return () => { toasts.delete(fn); }; },
+  onToast(fn: ToastFn) { toasts.add(fn); return () => { toasts.delete(fn); }; },
   dismiss(id?: string) { save(id ? snapshot.history.filter(n => n.id !== id) : []); },
   markRead() { if (snapshot.history.some(n => n.unread)) save(snapshot.history.map(n => ({ ...n, unread: false }))); },
 };
@@ -32,11 +47,34 @@ function save(history: Notice[]) {
   } catch { /* The current session still has its history. */ }
   listeners.forEach(fn => fn());
 }
-export function notify(text: string, action?: Action, options: { id?: string; persistent?: boolean; quiet?: boolean; tone?: Tone } = {}) {
+export function notify(text: string, action?: Action, options: {
+  id?: string; persistent?: boolean; quiet?: boolean; tone?: Tone;
+  title?: string; detail?: string; progress?: number; sticky?: boolean;
+} = {}) {
   const id = options.id ?? uniqueId();
   const entry = { id, text, action, time: Date.now(), unread: true, persistent: options.persistent };
   save([entry, ...snapshot.history.filter(n => n.id !== id)].slice(0, 100));
-  if (!options.quiet) toasts.forEach(fn => fn(text, action, options.tone));
+  if (options.quiet) return;
+  const shown = { title: options.title, detail: options.detail, progress: options.progress, sticky: options.sticky };
+  toasts.forEach(fn => {
+    const handle = fn(text, action, options.tone, shown);
+    if (options.id && handle) live.set(options.id, handle);
+  });
+}
+
+/**
+ * Move a toast that is already on screen: a download bar, or a detail line that
+ * changes while the card stays put. A no-op once the card is gone.
+ */
+export function updateToast(id: string, patch: ToastPatch) {
+  const handle = live.get(id);
+  if (!handle) return;
+  if (!handle(patch)) live.delete(id);
+}
+
+// A torn-down stack leaves no card behind, so nothing should keep referencing one.
+if (typeof window !== "undefined") {
+  window.addEventListener("twilight-toasts-gone", () => live.clear());
 }
 export async function runAction(action: Action) {
   try { await action.run(); }

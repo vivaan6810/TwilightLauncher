@@ -171,7 +171,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         {label: "What's new", run: () => setNotesOpen(true)}, {tone: "success"});
     } catch { /* Storage may be unavailable. */ }
   }, [!!state, starting, skippedAccounts, idleWhilePlaying, state?.accounts.length]);
-  useEffect(() => notifications.onToast((text, action, tone) => toastStack.current?.push(text, action, tone)), []);
+  useEffect(() => notifications.onToast((text, action, tone, options) => toastStack.current?.push(text, action, tone, options)), []);
   useEffect(() => {
     if (!isTauriDesktop()) return;
     const collect = () => invoke<string[]>("take_launcher_notices")

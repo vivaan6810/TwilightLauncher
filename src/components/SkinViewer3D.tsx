@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { IdleAnimation, SkinViewer } from "skinview3d";
+// The viewer already depends on three, so this is the same copy it uses.
+import { Raycaster, Vector2, type Object3D } from "three";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import type { SkinVariant } from "../types/launcher";
 import { SkinHead } from "./SkinHead";
@@ -11,6 +13,23 @@ interface Props {
   variant: SkinVariant;
   waveRequest: number;
   allowSteveFallback?: boolean;
+  /** Fits a sidebar or a corner card: keeps the model legible at ~200px. */
+  compact?: boolean;
+  /**
+   * `paint` stops the orbit so a drag reaches the texture, `rotate` leaves the
+   * orbit alone, `view` (the default) is a passive preview.
+   */
+  mode?: "view" | "paint" | "rotate";
+  /** Texture the model is mapped onto, so a hit can be turned into a pixel. */
+  textureSize?: { w: number; h: number };
+  /** Texture pixel under the pointer, with the phase of the gesture. */
+  onPixel?: (x: number, y: number, phase: "down" | "move" | "up") => void;
+  /** Hides the second layer, so the base under a hat can be painted. */
+  hideOuterLayer?: boolean;
+  /** Body parts the diagram has switched off; they stop rendering entirely. */
+  hiddenParts?: string[];
+  /** Only accept hits on the body or on the cape, so a cape edit cannot paint skin pixels. */
+  hitFilter?: "skin" | "cape";
   onDecodeError?: (msg: string) => void;
 }
 
@@ -28,6 +47,13 @@ export const SkinViewer3D: React.FC<Props> = ({
   variant,
   waveRequest,
   allowSteveFallback = true,
+  compact = false,
+  mode = "view",
+  textureSize,
+  onPixel,
+  hideOuterLayer = false,
+  hiddenParts,
+  hitFilter,
   onDecodeError,
 }) => {
   const [unavailable, setUnavailable] = useState(false);
@@ -39,6 +65,8 @@ export const SkinViewer3D: React.FC<Props> = ({
   const skinGenRef = useRef(0);
   const capeGenRef = useRef(0);
   const lastWave = useRef(0);
+  const raycaster = useRef(new Raycaster());
+  const frame = useRef(0);
   const onDecodeErrorRef = useRef(onDecodeError);
 
   useEffect(() => {
@@ -50,8 +78,8 @@ export const SkinViewer3D: React.FC<Props> = ({
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
 
-    const initW = Math.max(240, container.clientWidth || 420);
-    const initH = Math.max(300, container.clientHeight || 520);
+    const initW = Math.max(compact ? 160 : 240, container.clientWidth || 420);
+    const initH = Math.max(compact ? 150 : 300, container.clientHeight || 520);
 
     let viewer: SkinViewer;
     try {
@@ -62,7 +90,7 @@ export const SkinViewer3D: React.FC<Props> = ({
     }
     mountedRef.current = true;
     viewer.fov = 50;
-    viewer.zoom = 0.86;
+    viewer.zoom = compact ? 1.05 : 0.86;
     viewer.controls.enableRotate = true;
     viewer.controls.enableZoom = true;
     viewer.controls.enablePan = false;
@@ -73,8 +101,8 @@ export const SkinViewer3D: React.FC<Props> = ({
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry || !viewerRef.current) return;
-      const w = Math.max(180, Math.floor(entry.contentRect.width));
-      const h = Math.max(220, Math.floor(entry.contentRect.height));
+      const w = Math.max(compact ? 140 : 180, Math.floor(entry.contentRect.width));
+      const h = Math.max(compact ? 130 : 220, Math.floor(entry.contentRect.height));
       viewerRef.current.setSize(w, h);
     });
     observer.observe(container);
@@ -87,7 +115,8 @@ export const SkinViewer3D: React.FC<Props> = ({
       viewer.dispose();
       viewerRef.current = null;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compact]);
 
   useEffect(() => {
     if (viewerRef.current) {
@@ -95,6 +124,44 @@ export const SkinViewer3D: React.FC<Props> = ({
       viewerRef.current.playerObject.rotation.y = 0.45;
     }
   }, [reducedMotion]);
+
+  // Orbiting and painting both start with a drag on the canvas, so exactly one
+  // of them is live at a time.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    // Zoom stays live while painting; only orbiting would fight the brush.
+    viewer.controls.enabled = true;
+    viewer.controls.enableRotate = mode !== "paint";
+    if (canvasRef.current) {
+      canvasRef.current.style.cursor = mode === "paint" ? "crosshair" : mode === "rotate" ? "grab" : "";
+    }
+  }, [mode]);
+
+  // Outer-layer meshes are named "outer" by the model; hiding them lets the
+  // pointer reach the base skin underneath, which is what the layer switch means.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    viewer.playerObject.traverse((object) => {
+      if (object.name === "outer") object.visible = !hideOuterLayer;
+    });
+  }, [hideOuterLayer, skinUrl, capeUrl]);
+
+  // The diagram's switches hide whole limbs, so they are keyed by part name:
+  // skinview3d gives each group the same name the editor uses (head, leftArm…).
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const hidden = new Set(hiddenParts ?? []);
+    viewer.playerObject.traverse((object) => {
+      if (object.name === "head" || object.name === "body"
+        || object.name === "rightArm" || object.name === "leftArm"
+        || object.name === "rightLeg" || object.name === "leftLeg") {
+        object.visible = !hidden.has(object.name);
+      }
+    });
+  }, [hiddenParts, hideOuterLayer, skinUrl, capeUrl, variant]);
 
   useEffect(() => {
     if (!viewerRef.current) return;
@@ -167,6 +234,67 @@ export const SkinViewer3D: React.FC<Props> = ({
       });
   }, [capeUrl]);
 
+  const unpick = (event: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } | null => {
+    const viewer = viewerRef.current;
+    const canvas = canvasRef.current;
+    if (!viewer || !canvas || !textureSize) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const point = new Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    raycaster.current.setFromCamera(point, viewer.camera);
+    const hits = raycaster.current.intersectObject(viewer.playerObject, true);
+    const belongsTo = (object: Object3D): string | null => {
+      let node: Object3D | null = object;
+      while (node) {
+        if (node.name === "skin" || node.name === "cape") return node.name;
+        node = node.parent;
+      }
+      return null;
+    };
+    for (const hit of hits) {
+      // Every skin part is mapped into the texture's UV space, so the
+      // intersection's UV *is* the pixel that belongs under the pointer.
+      // three.js still reports hidden meshes, so a part switched off in the
+      // diagram (or an outer layer that is hidden) must be skipped here too.
+      let shown = hit.object.visible;
+      for (let node: Object3D | null = hit.object.parent; node && shown; node = node.parent) shown = node.visible;
+      if (!hit.uv || !shown) continue;
+      if (hitFilter && belongsTo(hit.object) !== hitFilter) continue;
+      const x = Math.min(textureSize.w - 1, Math.max(0, Math.floor(hit.uv.x * textureSize.w)));
+      const y = Math.min(textureSize.h - 1, Math.max(0, Math.floor((1 - hit.uv.y) * textureSize.h)));
+      return { x, y };
+    }
+    return null;
+  };
+
+  const paintEvent = (phase: "down" | "move" | "up") => (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (mode !== "paint" || !onPixel) return;
+    if (phase === "up") {
+      if (frame.current) cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      onPixel(0, 0, "up");
+      return;
+    }
+    const hit = unpick(event);
+    if (!hit) return;
+    if (phase === "down") {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      onPixel(hit.x, hit.y, "down");
+      return;
+    }
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    // Re-picking per frame is enough for a smooth stroke and keeps the pointer
+    // handler from queueing work faster than the compositor.
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+    });
+    onPixel(hit.x, hit.y, "move");
+  };
+
   if (unavailable) {
     return (
       <div className="grid h-full place-content-center justify-items-center gap-2 text-xs text-muted">
@@ -181,7 +309,14 @@ export const SkinViewer3D: React.FC<Props> = ({
       ref={containerRef}
       className="relative w-full h-full flex items-center justify-center overflow-hidden select-none cursor-grab active:cursor-grabbing"
     >
-      <canvas ref={canvasRef} className="block outline-none" />
+      <canvas
+        ref={canvasRef}
+        className="block outline-none touch-none"
+        onPointerDown={paintEvent("down")}
+        onPointerMove={paintEvent("move")}
+        onPointerUp={paintEvent("up")}
+        onPointerCancel={paintEvent("up")}
+      />
     </div>
   );
 };

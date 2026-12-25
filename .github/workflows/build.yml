@@ -26,9 +26,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-permissions:
-  contents: read
-
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -39,6 +36,8 @@ env:
 jobs:
   build-desktop:
     name: Build (${{ matrix.label }})
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
@@ -249,8 +248,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPAIR_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.repair_release }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
           shopt -s nullglob
+          # A bare exit code is all a failing step shows when its log cannot be
+          # fetched, so name the command that broke.
+          trap 'echo "::error title=Publish stopped::line $LINENO: ${BASH_COMMAND}"' ERR
           VERSION="$(jq -r '.version' src-tauri/tauri.conf.json)"
           TAG="v${VERSION}"
           notes="$RUNNER_TEMP/twilight-release-notes.md"
@@ -331,6 +333,8 @@ jobs:
 
   signing-check:
     name: Check update signing keys
+    permissions:
+      contents: read
     if: github.event_name == 'workflow_dispatch' && inputs.verify_signing
     runs-on: ubuntu-22.04
     steps:
