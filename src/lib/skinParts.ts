@@ -64,6 +64,89 @@ export function partsFor(width: number, height: number): Record<PartId, PartFace
   return out;
 }
 
+/**
+ * The vanilla box unwrap of each part: size (w, h, d) in skin pixels and the
+ * texOffs of its two layers. A face is what a pen stroke actually belongs to, so
+ * a mirror has to reflect *inside* one face — reflecting across the middle of the
+ * whole sheet sends a chest pixel into the neighbouring arm's rectangle, which is
+ * the "it copies to the hand" bug.
+ */
+type ArmVariant = "classic" | "slim";
+
+const PART_BOX: Record<PartId, { size: [number, number, number]; offset: { base: [number, number]; overlay: [number, number] } }> = {
+  head: { size: [8, 8, 8], offset: { base: [0, 0], overlay: [32, 0] } },
+  body: { size: [8, 12, 4], offset: { base: [16, 16], overlay: [16, 32] } },
+  rightArm: { size: [4, 12, 4], offset: { base: [40, 16], overlay: [40, 32] } },
+  leftArm: { size: [4, 12, 4], offset: { base: [32, 48], overlay: [48, 48] } },
+  rightLeg: { size: [4, 12, 4], offset: { base: [0, 16], overlay: [0, 32] } },
+  leftLeg: { size: [4, 12, 4], offset: { base: [16, 48], overlay: [0, 48] } },
+};
+
+export type PartFace = "px" | "nx" | "py" | "ny" | "pz" | "nz";
+export const FACE_ORDER: PartFace[] = ["px", "nx", "py", "ny", "pz", "nz"];
+
+/**
+ * The six faces of a part, in pixels of a texture `width` across. A slim (Alex)
+ * arm is three pixels wide, so its faces sit two pixels left of a classic arm's
+ * own — mirroring with the classic width would step into the next face.
+ */
+export function faceRects(
+  part: PartId,
+  layer: "base" | "overlay",
+  width: number,
+  variant: ArmVariant = "classic",
+): Record<PartFace, Rect> {
+  const scale = width / 64;
+  const box = PART_BOX[part];
+  const { offset } = box;
+  const slim = variant === "slim" && (part === "rightArm" || part === "leftArm");
+  const [w, h, d] = slim ? [3, box.size[1], box.size[2]] as [number, number, number] : box.size;
+  const [u, v] = offset[layer];
+  const raw: Record<PartFace, [number, number, number, number]> = {
+    nx: [u, v + d, d, h],
+    nz: [u + d, v + d, w, h],
+    px: [u + d + w, v + d, d, h],
+    pz: [u + d + w + d, v + d, w, h],
+    py: [u + d, v, w, d],
+    ny: [u + d + w, v, w, d],
+  };
+  const out = {} as Record<PartFace, Rect>;
+  for (const face of FACE_ORDER) {
+    const [x, y, rw, rh] = raw[face];
+    out[face] = { x: x * scale, y: y * scale, w: rw * scale, h: rh * scale };
+  }
+  return out;
+}
+
+/**
+ * The face under a pixel: the part at (x, y), then the one of its six faces that
+ * holds the point. Falls back to the part's own rectangle for the padding pixels
+ * between faces, so a mirror still lands on the same part.
+ */
+export function faceAt(
+  parts: Record<PartId, PartFaces>,
+  x: number,
+  y: number,
+  layer: "base" | "overlay",
+  width: number,
+  variant: ArmVariant = "classic",
+): Rect | null {
+  const other = layer === "base" ? "overlay" : "base";
+  const partHere = partAt(parts, x, y, layer);
+  const part = partHere ?? partAt(parts, x, y, other);
+  if (!part) return null;
+  // Free draw lets a stroke land on either layer, so the layer that *contains the
+  // point* is the one to mirror inside — not the one the panel has selected.
+  const usedLayer = partHere ? layer : other;
+  const rects = faceRects(part, usedLayer, width, variant);
+  for (const face of FACE_ORDER) {
+    const rect = rects[face];
+    if (rect.w > 0 && rect.h > 0 && x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return rect;
+  }
+  const fallback = parts[part][usedLayer];
+  return fallback.w > 0 && fallback.h > 0 ? fallback : null;
+}
+
 export function partAt(parts: Record<PartId, PartFaces>, x: number, y: number, layer: "base" | "overlay"): PartId | null {
   for (const id of PART_ORDER) {
     const rect = parts[id][layer];

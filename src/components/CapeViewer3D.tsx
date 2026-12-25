@@ -103,7 +103,9 @@ function backPiece(geometry: BoxGeometry, size: { w: number; h: number }) {
   grid.repeat.set(size.w / 2, size.h / 2);
   const backing = new Mesh(
     geometry.clone(),
-    new MeshBasicMaterial({ map: grid, side: DoubleSide, depthWrite: false }),
+    // Translucent: the grid has to show the shape of an empty sheet without
+    // drowning the artwork painted on the faces in front of it.
+    new MeshBasicMaterial({ map: grid, side: DoubleSide, depthWrite: false, transparent: true, opacity: 0.55 }),
   );
   backing.name = "backing";
   // A hair inside the cape, so the artwork always wins where the two overlap.
@@ -116,6 +118,42 @@ function backPiece(geometry: BoxGeometry, size: { w: number; h: number }) {
   const group = new Group();
   group.add(backing, outline);
   return group;
+}
+
+/**
+ * In the game an elytra worn with a cape shows the cape's own design on the wings,
+ * so an elytra sheet whose wing faces are still empty looks blank here while the
+ * player expects their cape. This stamps the cape's 10×16 artwork onto the two wing
+ * faces of a *copy* of the sheet, for display only: the geometry keeps the wing
+ * UVs, so painting still writes wing pixels, and the moment any exist they win.
+ */
+function capeOnWings(image: HTMLImageElement | HTMLCanvasElement, w: number, h: number) {
+  const scale = w / 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(image, 0, 0, w, h);
+  const isEmpty = (rect: Rect) => {
+    const data = ctx.getImageData(rect[0] * scale, rect[1] * scale, rect[2] * scale, rect[3] * scale).data;
+    for (let index = 3; index < data.length; index += 4) if (data[index] > 8) return false;
+    return true;
+  };
+  // Both wing faces are checked: the wings share one design, so one painted half
+  // is enough to mean "these are the player's own wings".
+  if (!isEmpty([24, 2, 10, 20]) || !isEmpty([36, 2, 10, 20])) return null;
+  const cape = ctx.getImageData(1 * scale, 1 * scale, 10 * scale, 16 * scale);
+  if (!cape.data.some((value, index) => index % 4 === 3 && value > 8)) return null;
+  const face = document.createElement("canvas");
+  face.width = 10 * scale;
+  face.height = 16 * scale;
+  face.getContext("2d")?.putImageData(cape, 0, 0);
+  for (const x of [24, 36]) {
+    ctx.drawImage(face, 0, 0, face.width, face.height, x * scale, 2 * scale, 10 * scale, 20 * scale);
+  }
+  return canvas;
 }
 
 /** Frees a stage's geometry, materials and the texture each material maps. */
@@ -150,6 +188,22 @@ export interface CapeViewerProps {
 
 const CAPE_RECTS = boxRects(0, 0, 10, 16, 1);
 const WING_RECTS = boxRects(22, 0, 10, 20, 2);
+
+/**
+ * The rects above are written for a 64×32 sheet. An HD cape (128×64, 256×128,
+ * 512×256) keeps the same 2:1 layout, so its rects scale by the same factor —
+ * without this the wings sampled the top-left quarter of the sheet and drew
+ * whatever happened to sit there instead of the elytra artwork.
+ */
+function scaleRects(rects: Record<Face, Rect>, scale: number): Record<Face, Rect> {
+  if (scale === 1) return rects;
+  const out = {} as Record<Face, Rect>;
+  for (const face of FACE_ORDER) {
+    const [x, y, w, h] = rects[face];
+    out[face] = [x * scale, y * scale, w * scale, h * scale];
+  }
+  return out;
+}
 /** Rest pose and the gliding pose, straight from the game's own elytra model. */
 const POSE = { folded: 15, gliding: 20 } as const;
 
@@ -266,7 +320,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
 
     if (mode === "cape") {
       const geometry = new BoxGeometry(10 / 16, 16 / 16, 1 / 16);
-      applyBoxUv(geometry, CAPE_RECTS, { w: 64, h: 32 });
+      applyBoxUv(geometry, scaleRects(CAPE_RECTS, sheet.w / 64), sheet);
       const mesh = new Mesh(geometry, material);
       mesh.name = "cape";
       mesh.position.y = 0;
@@ -278,7 +332,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       // of itself. The outer group is the shoulder joint.
       const wing = (mirror: boolean) => {
         const geometry = new BoxGeometry(10 / 16, 20 / 16, 2 / 16);
-        applyBoxUv(geometry, WING_RECTS, { w: 64, h: 32 });
+        applyBoxUv(geometry, scaleRects(WING_RECTS, sheet.w / 64), sheet);
         const mesh = new Mesh(geometry, material);
         mesh.name = "elytra";
         // Vanilla hangs the wing off the shoulder: the box spans -10/16 to 0 in x
@@ -290,6 +344,11 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
         if (mirror) piece.scale.x = -1;
         const pivot = new Group();
         pivot.add(piece);
+        // The shoulder joint is the cape's top edge, so switching Cape → Elytra
+        // keeps the model where it was instead of dropping it half a unit: the
+        // cape box is centred on the origin (top edge +8/16), and the wing hangs
+        // its full 20/16 from the same line.
+        pivot.position.y = 8 / 16;
         return pivot;
       };
       const left = wing(false);
@@ -297,7 +356,6 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       const right = wing(true);
       right.rotation.z = -angle;
       stage.add(left, right);
-      stage.position.y = -0.1;
     }
 
     scene.add(stage);
@@ -328,8 +386,26 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       // Without this the sheet is read as linear and written back out as sRGB, so
       // every colour is lifted and flattened — a red cape came out pale pink.
       texture.colorSpace = SRGBColorSpace;
+      // An elytra with no wing artwork of its own wears the cape, as it does in
+      // the game. Painting is unaffected: this is a display copy of the sheet.
+      const sheet = textureSize ?? { w: 64, h: 32 };
+      const image = texture.image as HTMLImageElement | HTMLCanvasElement | undefined;
+      const dressed = mode === "elytra" && image && image.width && image.height
+        ? capeOnWings(image, sheet.w, sheet.h)
+        : null;
+      const map = dressed
+        ? (() => {
+            const copy = new CanvasTexture(dressed);
+            copy.magFilter = NearestFilter;
+            copy.minFilter = NearestFilter;
+            copy.generateMipmaps = false;
+            copy.colorSpace = SRGBColorSpace;
+            return copy;
+          })()
+        : texture;
+      if (dressed) texture.dispose();
       const previous = material.map;
-      material.map = texture;
+      material.map = map;
       material.color.set(0xffffff);
       material.needsUpdate = true;
       previous?.dispose();

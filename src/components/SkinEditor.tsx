@@ -16,7 +16,7 @@ import type { SkinVariant } from "../types/launcher";
 import {
   PART_LABELS, PART_ORDER, clearEverything, clearRegion, copyLimb, flipRegionVertical, modernizeLegacySkin,
   hexToRgb, layerMask, paletteFromTexture, paletteToGplFile, paletteToHexFile, parsePaletteFile,
-  partAt, partsFor, randomCharacter, rgbToHex, shadesOf, type EditorKind, type PartId,
+  faceAt, partAt, partsFor, randomCharacter, rgbToHex, shadesOf, type EditorKind, type PartId,
   type Rect, type PartFaces,
 } from "../lib/skinParts";
 import {
@@ -527,14 +527,33 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   const paintImage = useCallback((image: HTMLImageElement, target: Layer = "base") => {
     const ctx = layerCtx(target);
-    if (!ctx) return;
+    if (!ctx) return false;
+    // A sheet has a fixed shape: square for a skin, 2:1 for a cape. A legacy
+    // 64×32 skin is 2:1 as well and is accepted — the caller converts it to a
+    // square sheet — but a file of any other shape used to be stretched into the
+    // sheet (a 64×64 skin became a squashed face on the cape sheet), so it is
+    // refused with the reason and the canvas is left untouched.
+    const sheetAspect = tex.w / tex.h;
+    const imageAspect = image.naturalWidth / image.naturalHeight;
+    const allowed = kind === "skin" ? [1, 2] : [2];
+    if (!allowed.some((ratio) => Math.abs(imageAspect - ratio) <= 0.01 * ratio)) {
+      setError(kind === "cape" && Math.abs(imageAspect - 1) < 0.01
+        ? `That file is ${image.naturalWidth}×${image.naturalHeight} — a player skin. A cape sheet is ${tex.w}×${tex.h} (2:1).`
+        : `That file is ${image.naturalWidth}×${image.naturalHeight}; a ${kind} sheet is ${kind === "skin" ? "square" : `${tex.w}×${tex.h}`}.`);
+      return false;
+    }
+    setError("");
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, tex.w, tex.h);
     const tooBig = image.naturalWidth > tex.w || image.naturalHeight > tex.h;
     setOversized(tooBig ? { width: image.naturalWidth, height: image.naturalHeight } : null);
-    if (tooBig) ctx.drawImage(image, 0, 0, tex.w, tex.h);
-    else ctx.drawImage(image, 0, 0);
-  }, [layerCtx, tex.w, tex.h]);
+    if (tooBig || image.naturalHeight !== tex.h || image.naturalWidth !== tex.w) {
+      ctx.drawImage(image, 0, 0, tex.w, tex.h);
+    } else {
+      ctx.drawImage(image, 0, 0);
+    }
+    return true;
+  }, [kind, layerCtx, tex.w, tex.h]);
 
   useEffect(() => {
     const base = baseRef.current;
@@ -561,7 +580,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const image = new Image();
     image.onload = () => {
       originalRef.current = initial;
-      paintImage(image);
+      if (!paintImage(image)) {
+        setStatus("failed");
+        return;
+      }
       if (kind === "skin") {
         // A legacy 64x32 texture has no second layer and no left limbs of its
         // own; both are baked in here so the saved square texture reads right.
@@ -652,20 +674,38 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (!visible) setLayer((current) => (current === id ? otherLayer(id) : current));
   }, []);
 
-  const mirrorPoints = useCallback((x: number, y: number) => {
+  /**
+   * Mirror a pixel *inside the face it belongs to*: the chest's front face mirrors
+   * left ↔ right onto itself. Reflecting across the middle of the whole sheet —
+   * which this used to do — sent a chest pixel into the arm rectangle next door,
+   * so a stroke on the left of the chest appeared on the wrong limb entirely.
+   * Capes have no parts to mirror, so they are left alone.
+   */
+  const mirrorPoints = useCallback((x: number, y: number, size = 1) => {
     const points = [{ x, y }];
-    if (symmetry.x) points.push({ x: tex.w - 1 - x, y });
-    if (symmetry.y) points.push({ x, y: tex.h - 1 - y });
-    if (symmetry.x && symmetry.y) points.push({ x: tex.w - 1 - x, y: tex.h - 1 - y });
+    if (kind !== "skin" || !(symmetry.x || symmetry.y)) return points;
+    const face = faceAt(parts, x, y, layer, tex.w, variant);
+    if (!face || !face.w || !face.h) return points;
+    // The whole brush block is reflected, not just the pixel it starts from:
+    // paintDot extends right and down from the point it is given, so mirroring
+    // the corner alone pushed a two-pixel brush one column into the next face.
+    const block = Math.max(1, Math.min(size, face.w, face.h));
+    const mx = face.x + face.w - block - (x - face.x);
+    const my = face.y + face.h - block - (y - face.y);
+    const fitsX = mx >= face.x && mx + block <= face.x + face.w;
+    const fitsY = my >= face.y && my + block <= face.y + face.h;
+    if (symmetry.x && fitsX) points.push({ x: mx, y });
+    if (symmetry.y && fitsY) points.push({ x, y: my });
+    if (symmetry.x && symmetry.y && fitsX && fitsY) points.push({ x: mx, y: my });
     return points;
-  }, [symmetry.x, symmetry.y, tex.w, tex.h]);
+  }, [kind, layer, parts, symmetry.x, symmetry.y, tex.w, tex.h, variant]);
 
   const paintDot = useCallback((x: number, y: number, size = brush, erase = false, tint?: string) => {
     const ctx = target();
     if (!ctx) return;
     const [r, g, b] = hexToRgb(tint ?? colour);
     const alpha = Math.max(0, Math.min(1, opacity / 100));
-    const [primary, ...mirrors] = mirrorPoints(x, y);
+    const [primary, ...mirrors] = mirrorPoints(x, y, size);
     const points = [primary, ...mirrors.filter((point) => symmetryAllows(point.x, point.y))];
     for (const point of points) {
       for (let dy = 0; dy < size; dy += 1) {
@@ -739,7 +779,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const shadeAt = useCallback((x: number, y: number, lighten: boolean) => {
     const ctx = target();
     if (!ctx) return;
-    for (const point of mirrorPoints(x, y)) {
+    for (const point of mirrorPoints(x, y, brush)) {
       for (let dy = 0; dy < brush; dy += 1) {
         for (let dx = 0; dx < brush; dx += 1) {
           const px = point.x + dx;
@@ -762,7 +802,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (!ctx) return;
     const [r1, g1, b1] = hexToRgb(colour);
     const [r2, g2, b2] = hexToRgb(colour2);
-    for (const point of mirrorPoints(x, y)) {
+    for (const point of mirrorPoints(x, y, brush)) {
       for (let dy = 0; dy < brush; dy += 1) {
         for (let dx = 0; dx < brush; dx += 1) {
           const px = point.x + dx;
@@ -791,7 +831,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       setNotice(`Picked up a ${size}×${size} patch. Click again to stamp it.`);
       return;
     }
-    for (const point of mirrorPoints(x, y)) {
+    for (const point of mirrorPoints(x, y, patch.width)) {
       ctx.imageSmoothingEnabled = false;
       ctx.globalAlpha = opacity / 100;
       ctx.drawImage(patch, point.x, point.y);
@@ -799,10 +839,38 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     }
   }, [brush, mirrorPoints, opacity, target]);
 
+  /**
+   * The elytra view wears the cape on empty wings (`capeOnWings` in the viewer), so
+   * a pick *from that model* has to read the pixel the eye sees. The texture view
+   * is left alone: there those wing pixels are simply blank, and filling the pick
+   * with artwork that is not shown would change the colour for no reason.
+   */
+  const wingCapePixel = useCallback((ctx: CanvasRenderingContext2D, x: number, y: number) => {
+    if (kind !== "cape") return null;
+    const scale = tex.w / 64;
+    const faces: [number, number][] = [[24, 2], [36, 2]];
+    const face = faces.find(([fx, fy]) => x >= fx * scale && x < (fx + 10) * scale
+      && y >= fy * scale && y < (fy + 20) * scale);
+    if (!face) return null;
+    const empty = faces.every(([fx, fy]) => {
+      const data = ctx.getImageData(fx * scale, fy * scale, 10 * scale, 20 * scale).data;
+      for (let index = 3; index < data.length; index += 4) if (data[index] > 8) return false;
+      return true;
+    });
+    if (!empty) return null;
+    const u = (x - face[0] * scale) / (10 * scale);
+    const v = (y - face[1] * scale) / (20 * scale);
+    const cx = Math.min(tex.w - 1, Math.floor((1 + u * 10) * scale));
+    const cy = Math.min(tex.h - 1, Math.floor((1 + v * 16) * scale));
+    return ctx.getImageData(cx, cy, 1, 1).data;
+  }, [kind, tex.w, tex.h]);
+
   const pickAt = useCallback((x: number, y: number, second: boolean) => {
     const ctx = flattenedContext();
     if (!ctx) return;
-    const pixel = ctx.getImageData(x, y, 1, 1).data;
+    let pixel = ctx.getImageData(x, y, 1, 1).data;
+    const wearingCape = view === "model" && kind === "cape" && capeMode === "elytra";
+    if (pixel[3] === 0 && wearingCape) pixel = wingCapePixel(ctx, x, y) ?? pixel;
     if (pixel[3] === 0) return;
     const hex = rgbToHex(pixel[0], pixel[1], pixel[2]);
     if (second) setColour2(hex);
@@ -810,7 +878,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       setColour(hex);
       setShades(shadesOf(hex));
     }
-  }, [flattenedContext]);
+  }, [capeMode, flattenedContext, kind, view, wingCapePixel]);
 
   // --- shape commits -------------------------------------------------------
 
@@ -1181,7 +1249,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const dataUrl = String(reader.result ?? "");
       const image = new Image();
       image.onload = () => {
-        paintImage(image);
+        // A refused file leaves the canvas alone, so it must not add history
+        // either: an "Imported" snapshot would cut off redo for no change.
+        if (!paintImage(image)) return;
         if (kind === "skin" && image.naturalHeight === 32 && image.naturalWidth === 64) {
           const ctx = layerCtx("base");
           if (ctx) {
@@ -1464,7 +1534,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const restoreDraft = (draft: Draft) => {
     const image = new Image();
     image.onload = () => {
-      paintImage(image);
+      if (!paintImage(image)) return;
       pushSnapshot(`Restored ${new Date(draft.at).toLocaleTimeString()}`);
       composite();
       refreshPreview();
@@ -1531,7 +1601,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       }
       const image = new Image();
       image.onload = () => {
-        paintImage(image);
+        if (!paintImage(image)) {
+          setLookup({ busy: false, message: `That ${noun} is not a ${kind} sheet.`, failed: true });
+          return;
+        }
         setStatus("ready");
         pushSnapshot(`Imported ${textures.name}`);
         composite();
@@ -2046,7 +2119,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                         onClick={() => {
                           const image = new Image();
                           image.onload = () => {
-                            paintImage(image);
+                            if (!paintImage(image)) return;
                             pushSnapshot("Steve template");
                             composite();
                             refreshPreview();
@@ -2065,13 +2138,18 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                 <>
                   <PanelSection title="Mirror">
                     <div className="space-y-1">
-                      {/* The reflection is across the middle of the whole sheet, not
-                          across the middle of a body part, and the hint has to say
-                          what the brush actually does. */}
-                      <AxisSwitch label="Left and right" hint="Across the sheet's vertical middle"
+                      {/* Two mirrors, both through the middle of the face being
+                          painted: left ↔ right, and top ↔ bottom, of that one
+                          surface. Nothing crosses into a neighbouring part. */}
+                      <AxisSwitch label="Left and right" hint="Through the middle of the face you paint"
                         on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
-                      <AxisSwitch label="Top and bottom" hint="Across its horizontal middle"
+                      <AxisSwitch label="Top and bottom" hint="Through its horizontal middle"
                         on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
+
+                      <p className="text-[10px] leading-snug text-muted">
+                        Both mirrors stay on the face under the pen: a stroke on the left of the chest
+                        lands on its right, never on the arm.
+                      </p>
                     </div>
                     {kind === "skin" && (
                       <div className={`mt-2 transition-opacity ${mirrorOn ? "" : "pointer-events-none opacity-40"}`}>

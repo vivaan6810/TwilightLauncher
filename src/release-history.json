@@ -1,4 +1,16 @@
 {
+  "1.9.5": {
+    "added": [
+      "An elytra with no wing artwork of its own now wears the cape, the way the game shows your cape's design on the wings; the first wing pixel you paint takes over.",
+      "HD capes (128×64, 256×128, 512×256) show their own wing artwork instead of whatever sat in the top-left quarter of the sheet."
+    ],
+    "changed": [
+      "Mirror works inside the face you are painting: a stroke on the left of the chest lands on its right, never on the arm, and the top-and-bottom mirror stays on that same surface.",
+      "The elytra hangs from the same shoulder line as the cape, so switching Cape to Elytra no longer drops the model half a unit.",
+      "The checkerboard behind an empty cape or wing is translucent, so painted artwork stays readable instead of sitting under a grey grid."
+    ],
+    "removed": []
+  },
   "1.9.4": {
     "added": [
       "The cape editor shows the sheet you are painting: a checkerboard backing and an outline, so a new cape is something you can see and start on instead of a blank window.",
