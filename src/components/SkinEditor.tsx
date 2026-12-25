@@ -60,8 +60,26 @@ const TOOLS: ToolSpec[] = [
 /** Tools that need a flat surface to drag across, so they force the texture view. */
 const FLAT_TOOLS: Tool[] = ["line", "box", "circle", "select", "move", "fade"];
 
+/** One line per tool, shown under its own settings so nothing is a mystery. */
+const TOOL_HINTS: Partial<Record<Tool, string>> = {
+  pencil: "Click or drag to paint with the main colour.",
+  eraser: "Paints transparency back into the layer.",
+  fill: "Floods the area that matches the pixel you click, within the tolerance.",
+  picker: "Takes the colour under the pointer. Hold Shift to set the second colour.",
+  line: "Drag from one point to the other; the thickness is the brush size.",
+  box: "Drag a rectangle. Fill the shape, or leave it hollow.",
+  circle: "Drag an ellipse. Fill the shape, or leave it hollow.",
+  select: "Drag a free-hand outline, then use Fill or Clear on the selection.",
+  move: "Drag the selected pixels to another place on the sheet.",
+  shade: "Darkens what you brush. Hold Shift to lighten instead.",
+  noise: "Scatters both colours in the brush, mixed by the slider below.",
+  fade: "Drag across an area to fade it out towards the far edge.",
+  stamp: "Click once to lift a patch, then click to stamp it.",
+  mirror: "Mirrors the part under the pointer, left to right.",
+};
+
 const PANELS: { id: Panel; name: string; Icon: typeof Pencil }[] = [
-  { id: "brush", name: "Brush & files", Icon: PaintBucket },
+  { id: "brush", name: "Tool settings & files", Icon: PaintBucket },
   { id: "parts", name: "Body parts", Icon: Layers },
   { id: "symmetry", name: "Symmetry", Icon: FlipHorizontal2 },
   { id: "palette", name: "Palette", Icon: Palette },
@@ -140,6 +158,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   const [tex, setTex] = useState({ w: kind === "skin" ? 64 : 64, h: kind === "skin" ? 64 : 32 });
   const [tool, setTool] = useState<Tool>("pencil");
+  // Per-tool settings: a brush size shared by everything that paints, plus what
+  // each tool needs of its own.
+  const [shadeBy, setShadeBy] = useState(14);
+  const [noiseMix, setNoiseMix] = useState(50);
+  const [fadeBy, setFadeBy] = useState(60);
+  const [filled, setFilled] = useState(false);
   const [colour, setColour] = useState("#c0392b");
   const [colour2, setColour2] = useState("#111114");
   const [brush, setBrush] = useState(1);
@@ -163,8 +187,40 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [show, setShow] = useState({ base: true, overlay: true });
   const [locked, setLocked] = useState(true);
   const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
+  const mirrorOn = symmetry.x || symmetry.y;
+  // The lookup reports inside the Import panel, where the button is, instead of
+  // only in the workspace footer.
+  const [lookup, setLookup] = useState<{ busy: boolean; message: string; failed: boolean }>(
+    { busy: false, message: "", failed: false },
+  );
   const [panel, setPanel] = useState<Panel>("brush");
+  // A hover (or focus) tip for the rail buttons: the icons alone do not say what
+  // a tool is, and the browser's own tooltip takes a second and cannot carry the
+  // shortcut plus the one-line description.
+  const [tip, setTip] = useState<{ label: string; hint?: string; side: "left" | "right"; x: number; y: number } | null>(null);
   const [view, setView] = useState<"model" | "texture">("model");
+
+  const showTip = (label: string, hint: string | undefined, side: "left" | "right") =>
+    (event: React.MouseEvent<HTMLElement> | React.FocusEvent<HTMLElement>) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      setTip({
+        label,
+        hint,
+        side,
+        x: side === "right" ? rect.right + 8 : rect.left - 8,
+        y: rect.top + rect.height / 2,
+      });
+    };
+  const hideTip = () => setTip(null);
+
+  // Picking a tool opens that tool's settings, in the very panel the brush
+  // settings come from. Without this the rail looks like it has no options:
+  // the panel only followed the tool if it happened to be open already.
+  const chooseTool = useCallback((id: Tool) => {
+    setTool(id);
+    if (FLAT_TOOLS.includes(id)) setView("texture");
+    setPanel("brush");
+  }, []);
   const [variant, setVariant] = useState<SkinVariant>(initialVariant ?? "classic");
   const [history, setHistory] = useState({ entries: 0, cursor: 0 });
   const [preview, setPreview] = useState<string | null>(initial);
@@ -579,6 +635,23 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   const target = useCallback(() => layerCtx(layer), [layerCtx, layer]);
 
+  // Painting into a hidden layer looked exactly like a dead pen: the stroke landed
+  // in the canvas nobody was showing. So choosing a layer reveals it, and hiding
+  // the layer that is being painted on hands the pen to the other one.
+  const otherLayer = (id: Layer): Layer => (id === "base" ? "overlay" : "base");
+  const chooseLayer = useCallback((id: Layer) => {
+    setLayer(id);
+    setShow((current) => (current[id] ? current : { ...current, [id]: true }));
+  }, []);
+  const toggleLayerVisible = useCallback((id: Layer, visible: boolean) => {
+    setShow((current) => {
+      const next = { ...current, [id]: visible };
+      if (!visible) next[otherLayer(id)] = true;
+      return next;
+    });
+    if (!visible) setLayer((current) => (current === id ? otherLayer(id) : current));
+  }, []);
+
   const mirrorPoints = useCallback((x: number, y: number) => {
     const points = [{ x, y }];
     if (symmetry.x) points.push({ x: tex.w - 1 - x, y });
@@ -674,7 +747,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           if (!pixelAllowed(px, py)) continue;
           const pixel = ctx.getImageData(px, py, 1, 1);
           if (pixel.data[3] === 0) continue;
-          const factor = lighten ? 1.14 : 0.86;
+          const factor = lighten ? 1 + shadeBy / 100 : 1 - shadeBy / 100;
           pixel.data[0] = Math.min(255, pixel.data[0] * factor);
           pixel.data[1] = Math.min(255, pixel.data[1] * factor);
           pixel.data[2] = Math.min(255, pixel.data[2] * factor);
@@ -682,7 +755,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         }
       }
     }
-  }, [brush, mirrorPoints, pixelAllowed, target]);
+  }, [brush, mirrorPoints, pixelAllowed, shadeBy, target]);
 
   const noiseAt = useCallback((x: number, y: number) => {
     const ctx = target();
@@ -695,13 +768,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           const px = point.x + dx;
           const py = point.y + dy;
           if (!pixelAllowed(px, py)) continue;
-          const useSecond = Math.random() > 0.5;
+          const useSecond = Math.random() * 100 < noiseMix;
           ctx.fillStyle = useSecond ? `rgb(${r2} ${g2} ${b2})` : `rgb(${r1} ${g1} ${b1})`;
           ctx.fillRect(px, py, 1, 1);
         }
       }
     }
-  }, [brush, colour, colour2, mirrorPoints, pixelAllowed, target]);
+  }, [brush, colour, colour2, mirrorPoints, noiseMix, pixelAllowed, target]);
 
   const stampAt = useCallback((x: number, y: number) => {
     const ctx = target();
@@ -759,14 +832,28 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     if (toolId === "box") {
-      for (let x = left; x < left + width; x += 1) {
-        for (const y of [top, top + height - 1]) {
-          if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+      if (filled) {
+        for (let y = top; y < top + height; y += 1) {
+          for (let x = left; x < left + width; x += 1) {
+            if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+          }
         }
+        ctx.restore();
+        return;
       }
-      for (let y = top; y < top + height; y += 1) {
-        for (const x of [left, left + width - 1]) {
-          if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+      // `brush` is the border width: rings are inset one pixel at a time, and a
+      // ring never runs past the middle of the rectangle.
+      const maxRing = Math.floor((Math.min(width, height) - 1) / 2);
+      for (let ring = 0; ring < Math.min(brush, maxRing + 1); ring += 1) {
+        for (let x = left + ring; x < left + width - ring; x += 1) {
+          for (const y of [top + ring, top + height - 1 - ring]) {
+            if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+          }
+        }
+        for (let y = top + ring; y < top + height - ring; y += 1) {
+          for (const x of [left + ring, left + width - 1 - ring]) {
+            if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+          }
         }
       }
       ctx.restore();
@@ -777,12 +864,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const ry = height / 2;
       const cx = left + rx;
       const cy = top + ry;
+      // The border is a second ellipse `brush` pixels inside the first, so the
+      // width is measured on each axis separately: shrinking both radii by one
+      // ratio would erase the middle of a wide or tall ellipse's flat edges.
+      const innerRx = rx - brush;
+      const innerRy = ry - brush;
       for (let y = top; y < top + height; y += 1) {
         for (let x = left; x < left + width; x += 1) {
           const nx = (x + 0.5 - cx) / Math.max(rx, 0.5);
           const ny = (y + 0.5 - cy) / Math.max(ry, 0.5);
-          const distance = Math.sqrt(nx * nx + ny * ny);
-          if (distance > 1 || distance < 0.72) continue;
+          if (nx * nx + ny * ny > 1) continue;
+          if (!filled && innerRx > 0 && innerRy > 0) {
+            const ix = (x + 0.5 - cx) / innerRx;
+            const iy = (y + 0.5 - cy) / innerRy;
+            if (ix * ix + iy * iy <= 1) continue;
+          }
           if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
       }
@@ -792,18 +888,20 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (toolId === "fade") {
       ctx.globalAlpha = 1;
       ctx.restore();
+      // `fadeBy` is how much of the far edge disappears; 0 would be a flat block.
+      const floor = 1 - fadeBy / 100;
       const horizontal = width >= height;
       if (horizontal) {
         for (let x = left; x < left + width; x += 1) {
           const t = 1 - (x - left) / Math.max(1, width - 1);
-          ctx.globalAlpha = (opacity / 100) * t;
+          ctx.globalAlpha = (opacity / 100) * (floor + (1 - floor) * t);
           ctx.fillStyle = `rgb(${r} ${g} ${b})`;
           for (let y = top; y < top + height; y += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
       } else {
         for (let y = top; y < top + height; y += 1) {
           const t = 1 - (y - top) / Math.max(1, height - 1);
-          ctx.globalAlpha = (opacity / 100) * t;
+          ctx.globalAlpha = (opacity / 100) * (floor + (1 - floor) * t);
           ctx.fillStyle = `rgb(${r} ${g} ${b})`;
           for (let x = left; x < left + width; x += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
@@ -812,7 +910,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     ctx.restore();
-  }, [colour, opacity, pixelAllowed, strokeLine, target]);
+  }, [brush, colour, fadeBy, filled, opacity, pixelAllowed, strokeLine, target]);
 
   const mirrorPart = useCallback((at: { x: number; y: number }) => {
     const ctx = target();
@@ -1277,8 +1375,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const key = event.key;
       const match = TOOLS.find((entry) => entry.key.toLowerCase() === key.toLowerCase());
       if (match) {
-        setTool(match.id);
-        if (FLAT_TOOLS.includes(match.id)) setView("texture");
+        chooseTool(match.id);
         return;
       }
       if (key === "[") setBrush((current) => Math.max(1, current - 1));
@@ -1416,17 +1513,20 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const importByUsername = async (username: string) => {
     const clean = username.trim();
     if (!/^[A-Za-z0-9_]{2,16}$/.test(clean)) {
-      setError("Enter a Minecraft name: 2 to 16 letters, numbers or underscores.");
+      setLookup({ busy: false, message: "2 to 16 letters, numbers or underscores.", failed: true });
       return;
     }
-    setError("");
-    setNotice(`Looking up ${clean}…`);
+    setLookup({ busy: true, message: `Looking up ${clean}…`, failed: false });
     try {
       const { fetchPlayerTextures } = await import("../lib/bridge");
       const textures = await fetchPlayerTextures(clean);
       const url = kind === "skin" ? textures.skin : textures.cape;
       if (!url) {
-        setError(kind === "skin" ? `${textures.name} has no skin set.` : `${textures.name} has no cape set.`);
+        setLookup({
+          busy: false,
+          message: kind === "skin" ? `${textures.name} has no skin set.` : `${textures.name} has no cape set.`,
+          failed: true,
+        });
         return;
       }
       const image = new Image();
@@ -1436,13 +1536,59 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         pushSnapshot(`Imported ${textures.name}`);
         composite();
         refreshPreview();
-        setNotice(`Loaded the ${noun} of ${textures.name}.`);
+        setLookup({ busy: false, message: `Loaded the ${noun} of ${textures.name}.`, failed: false });
       };
-      image.onerror = () => setError("That texture could not be decoded.");
+      image.onerror = () => setLookup({ busy: false, message: "That texture could not be decoded.", failed: true });
       image.src = url;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setLookup({
+        busy: false,
+        message: err instanceof Error ? err.message : String(err),
+        failed: true,
+      });
     }
+  };
+
+  /**
+   * The wing is a different part of the sheet from the cape, so opening Elytra on
+   * a finished cape shows blank wings and no sign of the artwork. This copies the
+   * cape's outside face onto both wing faces, centred, as a starting point.
+   */
+  const copyCapeOntoWings = () => {
+    const ctx = target();
+    if (!ctx) return;
+    const scaleX = tex.w / 64;
+    const scaleY = tex.h / 32;
+    const sized = (x: number, y: number, w: number, h: number) => ({
+      x: Math.round(x * scaleX),
+      y: Math.round(y * scaleY),
+      w: Math.round(w * scaleX),
+      h: Math.round(h * scaleY),
+    });
+    const source = sized(1, 1, 10, 16);
+    const art = ctx.getImageData(source.x, source.y, Math.max(1, source.w), Math.max(1, source.h));
+    const painted = art.data.some((value, index) => index % 4 === 3 && value > 0);
+    if (!painted) {
+      setNotice("Paint something on the cape first — there is nothing to copy yet.");
+      return;
+    }
+    const stamp = document.createElement("canvas");
+    stamp.width = art.width;
+    stamp.height = art.height;
+    stamp.getContext("2d")?.putImageData(art, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    // 24,2 is the wing's outer face and 36,2 the inner one; the cape is 16 tall
+    // against the wing's 20, so it sits centred.
+    [24, 36].forEach((x) => {
+      const face = sized(x, 2, 10, 20);
+      const inset = Math.max(0, Math.round((face.h - source.h) / 2));
+      ctx.drawImage(stamp, 0, 0, stamp.width, stamp.height,
+        face.x, face.y + inset, face.w, source.h);
+    });
+    pushSnapshot("Copied the cape onto the wings");
+    composite();
+    refreshPreview();
+    setNotice("Copied the cape onto both wings.");
   };
 
   const sizeOptions = kind === "skin"
@@ -1548,11 +1694,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               <button
                 key={id}
                 type="button"
-                title={`${name} (${key})`}
-                onClick={() => {
-                  setTool(id);
-                  if (FLAT_TOOLS.includes(id)) setView("texture");
-                }}
+                aria-label={`${name} (${key})`}
+                aria-describedby={tip?.label === `${name} (${key})` ? "editor-tip" : undefined}
+                onMouseEnter={showTip(`${name} (${key})`, TOOL_HINTS[id], "right")}
+                onMouseLeave={hideTip}
+                onFocus={showTip(`${name} (${key})`, TOOL_HINTS[id], "right")}
+                onBlur={hideTip}
+                onClick={() => chooseTool(id)}
                 className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition ${tool === id ? "bg-accent text-accent-fg" : "text-muted hover:bg-panel hover:text-fg"}`}
               >
                 <Icon size={15} />
@@ -1589,6 +1737,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     textureSize={tex}
                     onPixel={handleModelPixel}
                     paintBaseOnly={kind === "skin" && layer === "base"}
+                    showBase={show.base}
+                    showOuter={show.overlay}
                     hiddenParts={hiddenParts}
                     hitFilter={kind === "skin" ? "skin" : "cape"}
                   />
@@ -1644,15 +1794,26 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     ))}
                   </span>
                   {capeMode === "elytra" && (
-                    <button type="button" onClick={() => setWingPose((current) => current === "folded" ? "gliding" : "folded")}
-                      aria-pressed={wingPose === "gliding"}
-                      className="rounded-lg border border-border px-2 py-1 text-[11px]">
-                      {wingPose === "folded" ? "Folded" : "Gliding"}
-                    </button>
+                    <>
+                      <button type="button" onClick={() => setWingPose((current) => current === "folded" ? "gliding" : "folded")}
+                        aria-pressed={wingPose === "gliding"}
+                        className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                        {wingPose === "folded" ? "Folded" : "Gliding"}
+                      </button>
+                      <button type="button" onClick={copyCapeOntoWings}
+                        title="Copy the cape's own artwork onto both wing faces"
+                        className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                        Copy cape here
+                      </button>
+                    </>
                   )}
                 </>
               )}
-              <span className="ml-2">Layer: <strong className="text-fg">{LAYER_NAMES[layer]}</strong>{locked ? " (locked)" : " (free draw)"}</span>
+              {/* A cape has one sheet and no layers, so the layer readout only
+                  makes sense for a skin. */}
+              {kind === "skin" && (
+                <span className="ml-2">Layer: <strong className="text-fg">{LAYER_NAMES[layer]}</strong>{locked ? " (locked)" : " (free draw)"}</span>
+              )}
               {hasSelection && <span className="text-amber-500">Selection active</span>}
               {notice && <span className="truncate text-fg">{notice}</span>}
               {error && <span className="truncate text-red-500">{error}</span>}
@@ -1713,6 +1874,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     compact
                     hiddenParts={hiddenParts}
                     paintBaseOnly={kind === "skin" && layer === "base"}
+                    showBase={show.base}
+                    showOuter={show.overlay}
                   />
                   )}
                 </div>
@@ -1723,7 +1886,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             )}
             <div className="grid grid-cols-6 gap-0.5 border-b border-border p-1">
               {PANELS.map(({ id, name, Icon }) => (
-                <button key={id} type="button" title={name} onClick={() => setPanel(id)}
+                <button key={id} type="button" aria-label={name} onClick={() => setPanel(id)}
+                  onMouseEnter={showTip(name, undefined, "left")}
+                  onMouseLeave={hideTip}
+                  onFocus={showTip(name, undefined, "left")}
+                  onBlur={hideTip}
                   aria-pressed={panel === id}
                   className={`grid place-items-center rounded-md py-1.5 transition ${panel === id ? "bg-accent text-accent-fg" : "text-muted hover:bg-panel hover:text-fg"}`}>
                   <Icon size={13} />
@@ -1734,11 +1901,37 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-xs">
               {panel === "brush" && (
                 <>
-                  <PanelSection title="Brush">
-                    <Range label="Size" value={brush} min={1} max={16} onChange={setBrush} suffix="px" />
-                    <Range label="Opacity" value={opacity} min={5} max={100} onChange={setOpacity} suffix="%" />
-                    <Range label="Fill tolerance" value={tolerance} min={0} max={128} onChange={setTolerance} />
+                  {/* The settings belong to the tool that is selected, not to a
+                      generic "brush": an eraser has no colour, a rectangle has a
+                      fill switch, and the shade tool has a strength. */}
+                  <PanelSection title={TOOLS.find((entry) => entry.id === tool)?.name ?? "Tool"}>
+                    {["pencil", "eraser", "stamp", "shade", "noise", "mirror", "select", "move"].includes(tool) && (
+                      <Range label="Size" value={brush} min={1} max={16} onChange={setBrush} suffix="px" />
+                    )}
+                    {["line", "box", "circle"].includes(tool) && (
+                      <Range label="Thickness" value={brush} min={1} max={8} onChange={setBrush} suffix="px" />
+                    )}
+                    {["pencil", "eraser", "line", "box", "circle", "stamp", "fill", "fade"].includes(tool) && (
+                      <Range label="Opacity" value={opacity} min={5} max={100} onChange={setOpacity} suffix="%" />
+                    )}
+                    {tool === "fill" && (
+                      <Range label="Tolerance" value={tolerance} min={0} max={128} onChange={setTolerance} />
+                    )}
+                    {(tool === "box" || tool === "circle") && (
+                      <Toggle label="Fill the shape" on={filled} onChange={setFilled} />
+                    )}
+                    {tool === "shade" && (
+                      <Range label="Strength" value={shadeBy} min={5} max={50} onChange={setShadeBy} suffix="%" />
+                    )}
+                    {tool === "noise" && (
+                      <Range label="Second colour" value={noiseMix} min={0} max={100} onChange={setNoiseMix} suffix="%" />
+                    )}
+                    {tool === "fade" && (
+                      <Range label="Fade to" value={fadeBy} min={0} max={100} onChange={setFadeBy} suffix="%" />
+                    )}
+                    <p className="text-[10px] leading-snug text-muted">{TOOL_HINTS[tool]}</p>
                   </PanelSection>
+                  {["pencil", "fill", "line", "box", "circle", "noise", "fade"].includes(tool) && (
                   <PanelSection title="Colours">
                     <div className="flex items-center gap-2">
                       <ColourPicker colour={colour} onChange={chooseColour}
@@ -1765,6 +1958,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       ))}
                     </div>
                   </PanelSection>
+                  )}
                   <PanelSection title="Files">
                     <FileButton label="Upload a texture" accept="image/png" onFile={loadFile} />
                     <button type="button" onClick={() => download(flatten(), "png", noun)}
@@ -1784,7 +1978,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <PanelSection title="Layer">
                     <div className="flex gap-1">
                       {(["base", "overlay"] as Layer[]).map((id) => (
-                        <button key={id} type="button" onClick={() => setLayer(id)}
+                        <button key={id} type="button" onClick={() => chooseLayer(id)}
                           title={LAYER_HINTS[id]}
                           className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${layer === id ? "bg-accent text-accent-fg" : ""}`}>
                           {LAYER_NAMES[id]}
@@ -1793,10 +1987,15 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     </div>
                     <p className="mt-1 text-[10px] leading-snug text-muted">{LAYER_HINTS[layer]}</p>
                     <div className="mt-2 flex items-center gap-2">
-                      <Toggle label="Show body" on={show.base} onChange={(value) => setShow((s) => ({ ...s, base: value }))} />
-                      <Toggle label="Show outer" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
+                      <Toggle label="Show body" on={show.base} onChange={(value) => toggleLayerVisible("base", value)} />
+                      <Toggle label="Show outer" on={show.overlay} onChange={(value) => toggleLayerVisible("overlay", value)} />
                     </div>
                     <Toggle label="Free draw (paint outside the layer)" on={!locked} onChange={(value) => setLocked(!value)} />
+                    <p className="text-[10px] leading-snug text-muted">
+                      {locked
+                        ? `Locked: only ${LAYER_NAMES[layer]} pixels take paint.`
+                        : "Free draw: paint lands on both layers, wherever you click."}
+                    </p>
                   </PanelSection>
                   <PanelSection title="Clear">
                     <div className="flex gap-1">
@@ -1865,17 +2064,42 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               {panel === "symmetry" && (
                 <>
                   <PanelSection title="Mirror">
-                    <Toggle label="Left and right" on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
-                    <Toggle label="Top and bottom" on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
-                    <div className="mt-2 flex gap-1">
-                      {(["base", "sleeves", "both"] as const).map((id) => (
-                        <button key={id} type="button" onClick={() => setSymmetry((s) => ({ ...s, scope: id }))}
-                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${symmetry.scope === id ? "bg-accent text-accent-fg" : ""}`}>
-                          {id}
-                        </button>
-                      ))}
+                    <div className="space-y-1">
+                      {/* The reflection is across the middle of the whole sheet, not
+                          across the middle of a body part, and the hint has to say
+                          what the brush actually does. */}
+                      <AxisSwitch label="Left and right" hint="Across the sheet's vertical middle"
+                        on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
+                      <AxisSwitch label="Top and bottom" hint="Across its horizontal middle"
+                        on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
                     </div>
-                    <p className="mt-1 text-[10px] text-muted">Scope decides which layer the mirror copies into.</p>
+                    {kind === "skin" && (
+                      <div className={`mt-2 transition-opacity ${mirrorOn ? "" : "pointer-events-none opacity-40"}`}>
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted">Copies into</p>
+                        <div className="flex gap-1">
+                          {([["base", "Body"], ["sleeves", "Outer layer"], ["both", "Both"]] as const).map(([id, label]) => (
+                            <button key={id} type="button" onClick={() => setSymmetry((s) => ({ ...s, scope: id }))}
+                              aria-pressed={symmetry.scope === id}
+                              // `pointer-events-none` alone leaves the buttons in the tab
+                              // order, where Enter still changes a state nobody can see.
+                              disabled={!mirrorOn}
+                              className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] font-semibold transition disabled:cursor-not-allowed ${
+                                symmetry.scope === id ? "border-transparent bg-accent text-accent-fg" : "text-muted hover:text-fg"
+                              }`}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-1 text-[10px] leading-snug text-muted">Where the mirrored copy of a stroke lands.</p>
+                      </div>
+                    )}
+                    <p className="mt-1 text-[10px] leading-snug text-muted">
+                      {symmetry.x && symmetry.y
+                        ? "Each point lands four times: itself and its reflection on both axes."
+                        : mirrorOn
+                          ? "Each point lands twice: itself and its reflection across the middle."
+                          : "Off: strokes land only where you paint."}
+                    </p>
                   </PanelSection>
                   <PanelSection title="Copy a limb">
                     <div className="grid grid-cols-2 gap-1">
@@ -1947,7 +2171,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               {panel === "import" && (
                 <>
                   <PanelSection title="From a player name">
-                    <UsernameImport onImport={importByUsername} />
+                    <UsernameImport onImport={importByUsername} state={lookup} />
                     <p className="text-[10px] text-muted">
                       Reads the public skin and cape Minecraft publishes for that name. Works offline from your own files too.
                     </p>
@@ -2005,12 +2229,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <PanelSection title="Layers">
                     {(["base", "overlay"] as Layer[]).map((id) => (
                       <div key={id} className={`flex items-center gap-1 rounded-lg border px-2 py-1 ${layer === id ? "border-fg" : "border-border"}`}>
-                        <button type="button" onClick={() => setLayer(id)} className="flex-1 text-left text-[11px]"
+                        <button type="button" onClick={() => chooseLayer(id)} className="flex-1 text-left text-[11px]"
                           title={LAYER_HINTS[id]}>
                           {LAYER_NAMES[id]}
                         </button>
                         <input type="checkbox" checked={id === "base" ? show.base : show.overlay}
-                          onChange={(event) => setShow((s) => ({ ...s, [id]: event.target.checked }))} />
+                          onChange={(event) => toggleLayerVisible(id, event.target.checked)} />
                       </div>
                     ))}
                   </PanelSection>
@@ -2122,6 +2346,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           </div>
         )}
       </div>
+      {tip && (
+        <div
+          id="editor-tip"
+          role="tooltip"
+          style={{
+            left: tip.x,
+            top: tip.y,
+            transform: `translateY(-50%)${tip.side === "left" ? " translateX(-100%)" : ""}`,
+          }}
+          className="pointer-events-none fixed z-50 max-w-56 rounded-lg border border-border bg-elevated px-2 py-1 text-[11px] text-fg shadow-xl"
+        >
+          <span className="font-semibold">{tip.label}</span>
+          {tip.hint && <span className="mt-0.5 block text-[10px] leading-snug text-muted">{tip.hint}</span>}
+        </div>
+      )}
     </div>
   );
 };
@@ -2131,6 +2370,23 @@ const PanelSection: React.FC<{ title: string; children: React.ReactNode }> = ({ 
     <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">{title}</p>
     {children}
   </section>
+);
+
+/** A named switch with a line about what it does, on the launcher's accent. */
+const AxisSwitch: React.FC<{
+  label: string; hint: string; on: boolean; onChange: (value: boolean) => void;
+}> = ({ label, hint, on, onChange }) => (
+  <button type="button" onClick={() => onChange(!on)} aria-pressed={on}
+    className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-surface px-2 py-1.5 text-left transition hover:bg-elevated">
+    <span className="min-w-0">
+      <span className="block text-[11px] font-semibold text-fg">{label}</span>
+      <span className="block text-[10px] text-muted">{hint}</span>
+    </span>
+    <span aria-hidden="true"
+      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${on ? "bg-accent" : "border border-border bg-elevated"}`}>
+      <span className={`absolute top-0.5 h-3 w-3 rounded-full transition-[left] ${on ? "left-3.5 bg-accent-fg" : "left-0.5 bg-muted"}`} />
+    </span>
+  </button>
 );
 
 const Toggle: React.FC<{ label: string; on: boolean; onChange: (value: boolean) => void }> = ({ label, on, onChange }) => (
@@ -2171,7 +2427,10 @@ const FileButton: React.FC<{ label: string; accept: string; onFile: (file: File)
   </>;
 };
 
-const UsernameImport: React.FC<{ onImport: (name: string) => void }> = ({ onImport }) => {
+const UsernameImport: React.FC<{
+  onImport: (name: string) => void;
+  state: { busy: boolean; message: string; failed: boolean };
+}> = ({ onImport, state }) => {
   const [value, setValue] = useState("");
   const [history, setHistory] = useState<string[]>(() => {
     try {
@@ -2199,9 +2458,17 @@ const UsernameImport: React.FC<{ onImport: (name: string) => void }> = ({ onImpo
         <input value={value} onChange={(event) => setValue(event.target.value)}
           placeholder="Minecraft name"
           className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1 text-[11px]" />
-        <button type="button" onClick={submit}
-          className="rounded-lg border border-border px-2 py-1 text-[11px]">Get</button>
+        <button type="button" onClick={submit} disabled={state.busy || !value.trim()}
+          className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg disabled:opacity-50">
+          {state.busy ? "Getting…" : "Get"}
+        </button>
       </div>
+      {(state.busy || state.message) && (
+        <p role="status" aria-live="polite"
+          className={`text-[10px] leading-snug ${state.failed ? "text-red-400" : "text-muted"}`}>
+          {state.message}
+        </p>
+      )}
       {history.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {history.map((entry) => (

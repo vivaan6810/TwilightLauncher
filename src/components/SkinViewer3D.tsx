@@ -42,6 +42,9 @@ interface Props {
    * instead of being hidden, so the player never loses their overlays.
    */
   paintBaseOnly?: boolean;
+  /** Which skin layers to draw. skinview3d names them "inner" and "outer". */
+  showBase?: boolean;
+  showOuter?: boolean;
   /** Body parts the diagram has switched off; they stop rendering entirely. */
   hiddenParts?: string[];
   /** Only accept hits on the body or on the cape, so a cape edit cannot paint skin pixels. */
@@ -68,6 +71,8 @@ export const SkinViewer3D: React.FC<Props> = ({
   textureSize,
   onPixel,
   paintBaseOnly = false,
+  showBase = true,
+  showOuter = true,
   hiddenParts,
   hitFilter,
   onDecodeError,
@@ -167,9 +172,10 @@ export const SkinViewer3D: React.FC<Props> = ({
     const viewer = viewerRef.current;
     if (!viewer) return;
     viewer.playerObject.traverse((object) => {
-      if (object.name === "outer") object.visible = true;
+      if (object.name === "outer") object.visible = showOuter;
+      if (object.name === "inner") object.visible = showBase;
     });
-  }, [paintBaseOnly, skinUrl, capeUrl]);
+  }, [paintBaseOnly, showBase, showOuter, skinUrl, capeUrl]);
 
   // The diagram's switches hide whole limbs, so they are keyed by part name:
   // skinview3d gives each group the same name the editor uses (head, leftArm…).
@@ -184,7 +190,7 @@ export const SkinViewer3D: React.FC<Props> = ({
         object.visible = !hidden.has(object.name);
       }
     });
-  }, [hiddenParts, paintBaseOnly, skinUrl, capeUrl, variant]);
+  }, [hiddenParts, paintBaseOnly, showBase, showOuter, skinUrl, capeUrl, variant]);
 
   useEffect(() => {
     if (!viewerRef.current) return;
