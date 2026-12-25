@@ -528,13 +528,27 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const paintImage = useCallback((image: HTMLImageElement, target: Layer = "base") => {
     const ctx = layerCtx(target);
     if (!ctx) return;
+    // A sheet has a fixed shape: 1:1 for a skin, 2:1 for a cape. A file of a
+    // different shape — a 64×64 skin dropped on the cape sheet — used to be
+    // stretched into the sheet, which turned the wings into a wide, squashed face.
+    // It is refused with the reason now, and the canvas is left untouched.
+    const sheetAspect = tex.w / tex.h;
+    const imageAspect = image.naturalWidth / image.naturalHeight;
+    if (Math.abs(imageAspect - sheetAspect) > 0.01) {
+      const square = Math.abs(imageAspect - 1) < 0.01;
+      setError(kind === "cape" && square
+        ? `That file is ${image.naturalWidth}×${image.naturalHeight} — a player skin. A cape sheet is ${tex.w}×${tex.h} (2:1).`
+        : `That file is ${image.naturalWidth}×${image.naturalHeight}; a ${kind} sheet is ${tex.w}×${tex.h}.`);
+      return;
+    }
+    setError("");
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, tex.w, tex.h);
     const tooBig = image.naturalWidth > tex.w || image.naturalHeight > tex.h;
     setOversized(tooBig ? { width: image.naturalWidth, height: image.naturalHeight } : null);
     if (tooBig) ctx.drawImage(image, 0, 0, tex.w, tex.h);
     else ctx.drawImage(image, 0, 0);
-  }, [layerCtx, tex.w, tex.h]);
+  }, [kind, layerCtx, tex.w, tex.h]);
 
   useEffect(() => {
     const base = baseRef.current;

@@ -103,7 +103,9 @@ function backPiece(geometry: BoxGeometry, size: { w: number; h: number }) {
   grid.repeat.set(size.w / 2, size.h / 2);
   const backing = new Mesh(
     geometry.clone(),
-    new MeshBasicMaterial({ map: grid, side: DoubleSide, depthWrite: false }),
+    // Translucent: the grid has to show the shape of an empty sheet without
+    // drowning the artwork painted on the faces in front of it.
+    new MeshBasicMaterial({ map: grid, side: DoubleSide, depthWrite: false, transparent: true, opacity: 0.55 }),
   );
   backing.name = "backing";
   // A hair inside the cape, so the artwork always wins where the two overlap.
@@ -150,6 +152,22 @@ export interface CapeViewerProps {
 
 const CAPE_RECTS = boxRects(0, 0, 10, 16, 1);
 const WING_RECTS = boxRects(22, 0, 10, 20, 2);
+
+/**
+ * The rects above are written for a 64×32 sheet. An HD cape (128×64, 256×128,
+ * 512×256) keeps the same 2:1 layout, so its rects scale by the same factor —
+ * without this the wings sampled the top-left quarter of the sheet and drew
+ * whatever happened to sit there instead of the elytra artwork.
+ */
+function scaleRects(rects: Record<Face, Rect>, scale: number): Record<Face, Rect> {
+  if (scale === 1) return rects;
+  const out = {} as Record<Face, Rect>;
+  for (const face of FACE_ORDER) {
+    const [x, y, w, h] = rects[face];
+    out[face] = [x * scale, y * scale, w * scale, h * scale];
+  }
+  return out;
+}
 /** Rest pose and the gliding pose, straight from the game's own elytra model. */
 const POSE = { folded: 15, gliding: 20 } as const;
 
@@ -266,7 +284,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
 
     if (mode === "cape") {
       const geometry = new BoxGeometry(10 / 16, 16 / 16, 1 / 16);
-      applyBoxUv(geometry, CAPE_RECTS, { w: 64, h: 32 });
+      applyBoxUv(geometry, scaleRects(CAPE_RECTS, sheet.w / 64), sheet);
       const mesh = new Mesh(geometry, material);
       mesh.name = "cape";
       mesh.position.y = 0;
@@ -278,7 +296,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       // of itself. The outer group is the shoulder joint.
       const wing = (mirror: boolean) => {
         const geometry = new BoxGeometry(10 / 16, 20 / 16, 2 / 16);
-        applyBoxUv(geometry, WING_RECTS, { w: 64, h: 32 });
+        applyBoxUv(geometry, scaleRects(WING_RECTS, sheet.w / 64), sheet);
         const mesh = new Mesh(geometry, material);
         mesh.name = "elytra";
         // Vanilla hangs the wing off the shoulder: the box spans -10/16 to 0 in x
