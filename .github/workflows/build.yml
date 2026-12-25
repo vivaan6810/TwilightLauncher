@@ -3,6 +3,13 @@ name: Build & Release TwilightLauncher
 on:
   push:
     branches: [main]
+    # A documentation-only merge carries nothing to compile or publish, so it
+    # does not start a build. Pull requests still run the full matrix, because a
+    # change that looks like docs can be wrong in a way only a build catches.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE"
   pull_request:
     branches: [main]
   workflow_dispatch:
