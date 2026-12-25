@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauriDesktop } from "../lib/bridge";
 import {
   ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2,
   History, Layers, Maximize, Move, PaintBucket, Palette, PanelRightClose, PanelRightOpen,
@@ -1594,6 +1596,28 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     reader.onerror = () => setError("Could not read this palette.");
     reader.readAsText(file);
   };
+
+  // B-1: closing or reloading used to discard unsaved pixels with no warning.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!dirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let unlisten: (() => void) | undefined;
+    let active = true;
+    void getCurrentWindow().onCloseRequested((event) => {
+      if (!dirty) return;
+      if (!window.confirm("Close the editor and lose your unsaved changes?")) event.preventDefault();
+    }).then((stop) => { if (active) unlisten = stop; else stop(); }).catch(() => {});
+    return () => { active = false; unlisten?.(); };
+  }, [dirty]);
 
   const importPaletteFromImage = (file: File) => {
     if (file.size > 24 << 20) { setStatus("failed"); return; }

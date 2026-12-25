@@ -141,6 +141,27 @@ pub fn import_png_to_wardrobe(
         png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         "Provided file is not a valid PNG image"
     );
+    anyhow::ensure!(png_bytes.len() <= 1 << 20, "Skin files must be 1 MB or smaller");
+    anyhow::ensure!(
+        png_bytes.len() >= 24 && &png_bytes[12..16] == &b"IHDR"[..],
+        "Provided file is not a valid PNG image"
+    );
+    let width = u32::from_be_bytes(png_bytes[16..20].try_into()?);
+    let height = u32::from_be_bytes(png_bytes[20..24].try_into()?);
+    // Vanilla only accepts these shapes. Anything else was accepted, stored and
+    // equipped, then rejected by the skin server or served broken by the proxy.
+    let expected = match kind {
+        WardrobeAssetKind::Skin => matches!((width, height), (64, 64) | (64, 32) | (128, 128) | (256, 256)),
+        WardrobeAssetKind::Cape => matches!((width, height), (64, 32) | (128, 64) | (256, 128) | (512, 256)),
+    };
+    anyhow::ensure!(
+        expected,
+        "That image is {width}x{height}. Use a {} PNG.",
+        match kind {
+            WardrobeAssetKind::Skin => "64x64, 64x32, 128x128 or 256x256",
+            WardrobeAssetKind::Cape => "64x32, 128x64, 256x128 or 512x256",
+        }
+    );
 
     let mut hasher = Sha256::new();
     hasher.update(png_bytes);

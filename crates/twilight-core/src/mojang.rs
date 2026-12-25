@@ -85,11 +85,16 @@ pub struct LibraryEntry {
     pub name: String,
     pub downloads: Option<LibraryDownloads>,
     pub rules: Option<Vec<OsRule>>,
+    /// `{"windows": "natives-windows", "linux": "natives-linux"}` (1.13 - 1.18).
+    /// Ignored by serde before, which is why those versions launched without natives.
+    pub natives: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibraryDownloads {
     pub artifact: Option<DownloadArtifact>,
+    /// `{"natives-linux": {...}}` — where pre-1.19 native jars are listed.
+    pub classifiers: Option<HashMap<String, DownloadArtifact>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,6 +436,49 @@ where
         }
     }
 
+    // 2b. Native libraries. 1.13 - 1.18 declare them as `natives` + `downloads.
+    // classifiers` instead of ordinary libraries, so they were never downloaded and
+    // the game died on the first LWJGL call. LWJGL 3 loads natives from the
+    // classpath; LWJGL 2 needs them extracted and handed over as a library path.
+    let native_os = current_mojang_os_name();
+    let native_arch = if current_mojang_arch_name() == "x86" { "32" } else { "64" };
+    let natives_dir = paths.shared_dir().join("natives").join(mc_version);
+    let mut native_jars: Vec<PathBuf> = Vec::new();
+    for lib in &detail.libraries {
+        if !library_allowed_on_host(&lib.rules) {
+            continue;
+        }
+        let Some(natives) = &lib.natives else { continue };
+        let Some(classifier) = natives.get(native_os) else { continue };
+        let classifier = classifier.replace("${arch}", native_arch);
+        let Some(artifact) = lib
+            .downloads
+            .as_ref()
+            .and_then(|downloads| downloads.classifiers.as_ref())
+            .and_then(|classifiers| classifiers.get(&classifier))
+        else {
+            continue;
+        };
+        let rel_path = artifact
+            .path
+            .clone()
+            .unwrap_or_else(|| maven_coord_to_path(&lib.name));
+        anyhow::ensure!(
+            is_safe_relative_path(&rel_path),
+            "Native entry has an unsafe path: {}",
+            lib.name
+        );
+        let dest = paths.shared_vanilla_libraries_dir().join(&rel_path);
+        classpath_jars.push(dest.clone());
+        native_jars.push(dest.clone());
+        tasks.push(DownloadTask {
+            url: artifact.url.clone(),
+            destination: dest,
+            expected_sha1: Some(artifact.sha1.clone()),
+            label: lib.name.clone(),
+        });
+    }
+
     classpath_jars.push(client_jar);
 
     // 3. Shared Asset Index + Objects
@@ -473,6 +521,33 @@ where
     }
 
     download_verified_batch(client, tasks, concurrency, &mut on_progress).await?;
+
+    // Extract the native libraries for LWJGL 2 (<= 1.12.2), which cannot load them
+    // from the classpath. Failures here must not block a modern launch.
+    if !native_jars.is_empty() {
+        let dir = natives_dir.clone();
+        let jars = native_jars.clone();
+        let _ = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            std::fs::create_dir_all(&dir)?;
+            for jar in jars {
+                let Ok(file) = std::fs::File::open(&jar) else { continue };
+                let Ok(mut archive) = zip::ZipArchive::new(file) else { continue };
+                for index in 0..archive.len() {
+                    let Ok(mut entry) = archive.by_index(index) else { continue };
+                    let Some(path) = entry.enclosed_name() else { continue };
+                    let Some(leaf) = path.file_name().and_then(|name| name.to_str()) else { continue };
+                    if !(leaf.ends_with(".so") || leaf.ends_with(".dll") || leaf.ends_with(".dylib")) {
+                        continue;
+                    }
+                    let mut out = std::fs::File::create(dir.join(leaf))?;
+                    std::io::copy(&mut entry, &mut out)?;
+                }
+            }
+            Ok(())
+        })
+        .await;
+    }
+
     Ok((detail, classpath_jars))
 }
 
