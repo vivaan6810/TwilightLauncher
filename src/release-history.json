@@ -1,4 +1,14 @@
 {
+  "1.8.10": {
+    "added": [
+      "The skin and cape editor opens as a full screen of its own instead of a dialog floating over the wardrobe, with a back arrow, the asset name, its size and model, and a Save button in the header."
+    ],
+    "changed": [
+      "Going back with unsaved edits asks first: keep editing, discard, or save and go back. Escape backs out the same way.",
+      "Clicking another section in the dock while the editor has unsaved work is held back until the same prompt has had its say, so a stray click cannot throw a painting away."
+    ],
+    "removed": []
+  },
   "1.8.9": {
     "added": [
       "Paint straight onto the player: the big model in the editor is the skin, and every click lands on the pixel under the cursor. A Model/Texture switch swaps between the two.",

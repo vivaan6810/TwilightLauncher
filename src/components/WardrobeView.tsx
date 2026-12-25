@@ -415,6 +415,22 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const steveSelected =
     (!isMicrosoft && !activeAccount?.skin_sha256) || activeSkinUrl === steveDataUrl;
 
+  // The editor is a screen of its own rather than a dialog over the wardrobe.
+  // Returning early unmounts the wardrobe's 3D player, so only one WebGL
+  // context is ever alive.
+  if (editor) {
+    return (
+      <SkinEditor
+        kind={editor.kind === "cape" ? "cape" : "skin"}
+        initial={editor.initial}
+        sourceName={editor.name}
+        initialVariant={editor.variant ?? skinVariant}
+        onSave={handleEditorSave}
+        onClose={() => setEditor(null)}
+      />
+    );
+  }
+
   return (
     <div className="wardrobe-frame relative flex overflow-hidden">
       <input
@@ -813,16 +829,6 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         />}
       </div>
 
-      {editor && (
-        <SkinEditor
-          kind={editor.kind === "cape" ? "cape" : "skin"}
-          initial={editor.initial}
-          sourceName={editor.name}
-          initialVariant={editor.variant ?? skinVariant}
-          onSave={handleEditorSave}
-          onClose={() => setEditor(null)}
-        />
-      )}
     </div>
   );
 };

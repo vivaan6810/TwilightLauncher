@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
+  ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid3x3,
   History, Layers, Maximize, Move, PaintBucket, Palette, Pencil, Pipette, Redo2,
   RotateCcw, Save, Scissors, Slash, Sparkles, Square, Stamp, Trash2, Undo2, Upload, Users,
   Wand2, X, ZoomIn, ZoomOut,
@@ -113,7 +113,10 @@ export const LAYER_HINTS: Record<Layer, string> = {
 export const SkinEditor: React.FC<SkinEditorProps> = ({
   kind, initial, sourceName, initialVariant, onSave, onClose,
 }) => {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // A click on another section would unmount the editor mid-stroke, so those
+  // clicks wait in here until the discard/save prompt has had its say.
+  const leaving = useRef<{ bypass: boolean; pending: HTMLElement | null }>({ bypass: false, pending: null });
   const viewRef = useRef<HTMLCanvasElement>(null);
   const decorRef = useRef<HTMLCanvasElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
@@ -523,7 +526,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [initial]);
 
   useEffect(() => {
-    dialog.current?.showModal();
     setPalettes(loadPalettes());
     setDrafts(loadDrafts());
     if (!tipsSeen()) setTips(true);
@@ -1119,14 +1121,16 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [composite, drawDecorations, pushSnapshot, refreshPreview]);
 
   const save = useCallback(async (replace: boolean) => {
-    if (saving || status === "loading") return;
+    if (saving || status === "loading") return false;
     setSaving(true);
     setError("");
     try {
       const png = flatten();
       await onSave(png, replace, variant);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -1139,6 +1143,32 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     }
     onClose();
   }, [dirty, confirming, onClose]);
+
+  /** Replay the navigation click that the prompt held back, once, on the way out. */
+  const leaveTo = useCallback(() => {
+    const pending = leaving.current.pending;
+    leaving.current.pending = null;
+    if (!pending) return;
+    leaving.current.bypass = true;
+    pending.click();
+    requestAnimationFrame(() => { leaving.current.bypass = false; });
+  }, []);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const intercept = (event: MouseEvent) => {
+      if (leaving.current.bypass) return;
+      const target = event.target as HTMLElement | null;
+      const dock = target?.closest<HTMLElement>(".launcher-dock");
+      if (!dock || rootRef.current?.contains(dock)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      leaving.current.pending = dock;
+      setConfirming(true);
+    };
+    document.addEventListener("click", intercept, true);
+    return () => document.removeEventListener("click", intercept, true);
+  }, [dirty]);
 
   // --- keyboard ------------------------------------------------------------
 
@@ -1182,13 +1212,14 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           composite();
           refreshPreview();
         }
-      } else if (key === "Escape" && hasSelection) {
-        applySelectionMask(null, false);
+      } else if (key === "Escape") {
+        if (hasSelection) applySelectionMask(null, false);
+        else close();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [applySelectionMask, colour, colour2, composite, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
+  }, [applySelectionMask, close, colour, colour2, composite, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
 
   const undo = () => {
     if (cursorRef.current > 0) restore(cursorRef.current - 1);
@@ -1347,22 +1378,33 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   };
 
   return (
-    <dialog
-      ref={dialog}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      className="w-[min(1400px,97vw)] max-w-none rounded-2xl border border-border bg-bg p-0 text-fg backdrop:bg-black/60"
+    // A screen of its own, the way the other sections of the launcher open, rather
+    // than a dialog floating over the wardrobe.
+    <div
+      ref={rootRef}
+      role="region"
+      aria-label={kind === "skin" ? "Skin editor" : "Cape editor"}
+      className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-bg text-fg"
     >
-      <div className="flex h-[92vh] flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+          <button
+            type="button"
+            onClick={close}
+            title="Back (Esc)"
+            aria-label={dirty ? "Back — unsaved changes" : "Back"}
+            className="mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-border bg-surface hover:bg-elevated"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
           <div className="mr-2 min-w-0">
-            <p className="truncate text-sm font-semibold">
-              {sourceName ? `Editing ${sourceName}` : `New ${noun}`}
+            <p className="launcher-heading truncate text-base">
+              {kind === "skin" ? "Skin editor" : "Cape editor"}
             </p>
-            <p className="text-[11px] text-muted">
+            <p className="truncate text-[11px] text-muted">
+              {sourceName ? `Editing ${sourceName} · ` : `New ${noun} · `}
               {tex.w} × {tex.h} · {kind === "skin" ? (variant === "slim" ? "Alex (slim)" : "Steve (classic)") : "cape"}
+              {dirty ? " · unsaved" : ""}
             </p>
           </div>
 
@@ -1422,7 +1464,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               className={`rounded-md border border-border p-1.5 ${grid ? "bg-fg text-bg" : ""}`}><Grid3x3 size={14} /></button>
             <button type="button" onClick={() => setTips(true)}
               className="rounded-md border border-border px-2 py-1 text-[11px]">Tips</button>
-            <button type="button" onClick={close} className="rounded-md border border-border p-1.5" title="Close"><X size={14} /></button>
+            <button type="button" onClick={() => void save(canReplace)} disabled={saving || status === "loading"}
+              title={canReplace ? `Replace ${sourceName}` : `Save ${noun}`}
+              className="rounded-md bg-fg px-2.5 py-1 text-[11px] font-semibold text-bg disabled:opacity-50">
+              {saving ? "Saving…" : "Save"}
+            </button>
           </div>
         </header>
 
@@ -1888,20 +1934,33 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         </div>
 
         {confirming && (
-          <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/50">
-            <div className="w-[min(420px,90%)] rounded-xl border border-border bg-bg p-4">
-              <p className="text-sm font-semibold">Discard the changes you have not saved?</p>
-              <div className="mt-3 flex justify-end gap-2">
-                <button type="button" onClick={() => setConfirming(false)}
+          <div className="absolute inset-0 z-50 grid place-items-center bg-black/50">
+            <div role="alertdialog" aria-modal="true" aria-labelledby="editor-leave-title"
+              className="w-[min(440px,92%)] rounded-xl border border-border bg-bg p-4">
+              <p id="editor-leave-title" className="text-sm font-semibold">You have unsaved changes</p>
+              <p className="mt-1 text-xs text-muted">
+                Save before going back, or leave the {noun} as it was.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => { leaving.current.pending = null; setConfirming(false); }}
                   className="rounded-lg border border-border px-3 py-1.5 text-xs">Keep editing</button>
-                <button type="button" onClick={onClose}
-                  className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white">Discard</button>
+                <button type="button" onClick={() => { onClose(); leaveTo(); }}
+                  className="rounded-lg border border-red-700/60 px-3 py-1.5 text-xs font-semibold text-red-400">Discard</button>
+                <button type="button" disabled={saving || status === "loading"}
+                  onClick={async () => {
+                    // A failed save keeps the editor open with the error showing.
+                    setConfirming(false);
+                    if (await save(canReplace)) leaveTo();
+                  }}
+                  className="rounded-lg bg-fg px-3 py-1.5 text-xs font-semibold text-bg disabled:opacity-50">
+                  {saving ? "Saving…" : "Save and go back"}
+                </button>
               </div>
             </div>
           </div>
         )}
       </div>
-    </dialog>
+    </div>
   );
 };
 
