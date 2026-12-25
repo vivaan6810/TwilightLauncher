@@ -21,6 +21,7 @@ User-facing release notes are generated from `src/release-history.json`. This fi
   - P2: the middle scope was labelled "Sleeves" but `symmetryAllows` checks the outer-layer bit, which covers the hat, jacket and trousers too — it is labelled "Outer layer".
   - P2: "Every stroke is drawn twice" was wrong with both axes on; the line now distinguishes one axis (two landings) from two (four).
   - P2: the disabled scope relied on `pointer-events-none`, so Tab still reached the buttons and Enter still changed the scope; they are `disabled={!mirrorOn}` now.
+- "The outer layer takes no paint": strokes were landing in `overRef`, but that canvas is only composited when `show.overlay` is on — with "Show outer" (or the Layers panel's eye) off, the pen looked dead in the texture view while the model kept drawing the layer through `flatten()`. The paint layer is now always visible: `chooseLayer` reveals the layer it selects, and `toggleLayerVisible` hands the pen to the other layer when the one being painted is hidden, so "paint goes nowhere visible" cannot happen.
 - Bump to 1.9.4.
 
 ## 1.9.3

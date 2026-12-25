@@ -585,6 +585,23 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   const target = useCallback(() => layerCtx(layer), [layerCtx, layer]);
 
+  // Painting into a hidden layer looked exactly like a dead pen: the stroke landed
+  // in the canvas nobody was showing. So choosing a layer reveals it, and hiding
+  // the layer that is being painted on hands the pen to the other one.
+  const otherLayer = (id: Layer): Layer => (id === "base" ? "overlay" : "base");
+  const chooseLayer = useCallback((id: Layer) => {
+    setLayer(id);
+    setShow((current) => (current[id] ? current : { ...current, [id]: true }));
+  }, []);
+  const toggleLayerVisible = useCallback((id: Layer, visible: boolean) => {
+    setShow((current) => {
+      const next = { ...current, [id]: visible };
+      if (!visible) next[otherLayer(id)] = true;
+      return next;
+    });
+    if (!visible) setLayer((current) => (current === id ? otherLayer(id) : current));
+  }, []);
+
   const mirrorPoints = useCallback((x: number, y: number) => {
     const points = [{ x, y }];
     if (symmetry.x) points.push({ x: tex.w - 1 - x, y });
@@ -1854,7 +1871,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <PanelSection title="Layer">
                     <div className="flex gap-1">
                       {(["base", "overlay"] as Layer[]).map((id) => (
-                        <button key={id} type="button" onClick={() => setLayer(id)}
+                        <button key={id} type="button" onClick={() => chooseLayer(id)}
                           title={LAYER_HINTS[id]}
                           className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${layer === id ? "bg-accent text-accent-fg" : ""}`}>
                           {LAYER_NAMES[id]}
@@ -1863,8 +1880,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     </div>
                     <p className="mt-1 text-[10px] leading-snug text-muted">{LAYER_HINTS[layer]}</p>
                     <div className="mt-2 flex items-center gap-2">
-                      <Toggle label="Show body" on={show.base} onChange={(value) => setShow((s) => ({ ...s, base: value }))} />
-                      <Toggle label="Show outer" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
+                      <Toggle label="Show body" on={show.base} onChange={(value) => toggleLayerVisible("base", value)} />
+                      <Toggle label="Show outer" on={show.overlay} onChange={(value) => toggleLayerVisible("overlay", value)} />
                     </div>
                     <Toggle label="Free draw (paint outside the layer)" on={!locked} onChange={(value) => setLocked(!value)} />
                     <p className="text-[10px] leading-snug text-muted">
@@ -2105,12 +2122,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <PanelSection title="Layers">
                     {(["base", "overlay"] as Layer[]).map((id) => (
                       <div key={id} className={`flex items-center gap-1 rounded-lg border px-2 py-1 ${layer === id ? "border-fg" : "border-border"}`}>
-                        <button type="button" onClick={() => setLayer(id)} className="flex-1 text-left text-[11px]"
+                        <button type="button" onClick={() => chooseLayer(id)} className="flex-1 text-left text-[11px]"
                           title={LAYER_HINTS[id]}>
                           {LAYER_NAMES[id]}
                         </button>
                         <input type="checkbox" checked={id === "base" ? show.base : show.overlay}
-                          onChange={(event) => setShow((s) => ({ ...s, [id]: event.target.checked }))} />
+                          onChange={(event) => toggleLayerVisible(id, event.target.checked)} />
                       </div>
                     ))}
                   </PanelSection>
