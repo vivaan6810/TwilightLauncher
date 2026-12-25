@@ -2,6 +2,18 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.8.9
+
+- The editor edits the skin on the model. `SkinViewer3D` grew a `paint` mode: pointer events are raycast against the player, the hit is turned into a UV and then into a texture pixel (with a vertical flip, since three.js counts up from the bottom), and every tool that works on one pixel — pencil, eraser, fill, shade, noise, stamp, eyedropper, symmetry — runs through the same handler as the flat canvas.
+- A `rotate` tool turns the model with the orbit controls instead of painting, so the back of the head and the cape are reachable. Line, box, circle, select, move and fade need a rectangle, so they switch back to the texture view rather than pretending to work in 3D.
+- Drags are coalesced to one hit per frame and joined only while consecutive hits stay within 24 px, which keeps a stroke from smearing across a UV seam.
+- The Body layer hides the outer meshes while it is selected, so the pointer reaches the skin underneath; painting either layer still writes to the right canvas.
+- The colour picker gains a wheel: a hue ring plus a saturation/brightness square, with the hue kept in state so it survives a trip through grey. It sits behind a Wheel/Swatches switch inside the existing picker rather than replacing the palette.
+- `PartDiagram` is a front-view player of clickable blocks; hiding a part sets `visible` on the matching skinview3d group (`head`, `leftArm`, …), which the editor and the model both honour.
+- Layer wording follows the game: Body and Outer layer, with the real geometry in the hint — 0.5 px above the body, 1 px above the head, transparency allowed, and a body layer that Java draws opaque so a transparent pixel there is black.
+- Toasts are cards now: icon square, bold title, muted detail, optional progress bar, dismiss button, stacked bottom-left, still pausing on hover and gliding when one closes. `notify()` takes `title`, `detail`, `progress` and `sticky`, and `updateToast(id, …)` moves a bar that is already on screen.
+- Bump to 1.8.9.
+
 ## 1.8.8
 
 - Rebuild `SkinEditor` as a two-layer pixel studio. Both layers are separate canvases that composite into one view, so hiding the overlay never changes what is saved.

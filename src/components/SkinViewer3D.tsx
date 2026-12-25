@@ -26,6 +26,8 @@ interface Props {
   onPixel?: (x: number, y: number, phase: "down" | "move" | "up") => void;
   /** Hides the second layer, so the base under a hat can be painted. */
   hideOuterLayer?: boolean;
+  /** Body parts the diagram has switched off; they stop rendering entirely. */
+  hiddenParts?: string[];
   /** Only accept hits on the body or on the cape, so a cape edit cannot paint skin pixels. */
   hitFilter?: "skin" | "cape";
   onDecodeError?: (msg: string) => void;
@@ -50,6 +52,7 @@ export const SkinViewer3D: React.FC<Props> = ({
   textureSize,
   onPixel,
   hideOuterLayer = false,
+  hiddenParts,
   hitFilter,
   onDecodeError,
 }) => {
@@ -145,6 +148,21 @@ export const SkinViewer3D: React.FC<Props> = ({
     });
   }, [hideOuterLayer, skinUrl, capeUrl]);
 
+  // The diagram's switches hide whole limbs, so they are keyed by part name:
+  // skinview3d gives each group the same name the editor uses (head, leftArm…).
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const hidden = new Set(hiddenParts ?? []);
+    viewer.playerObject.traverse((object) => {
+      if (object.name === "head" || object.name === "body"
+        || object.name === "rightArm" || object.name === "leftArm"
+        || object.name === "rightLeg" || object.name === "leftLeg") {
+        object.visible = !hidden.has(object.name);
+      }
+    });
+  }, [hiddenParts, hideOuterLayer, skinUrl, capeUrl, variant]);
+
   useEffect(() => {
     if (!viewerRef.current) return;
     const gen = ++skinGenRef.current;
@@ -239,7 +257,11 @@ export const SkinViewer3D: React.FC<Props> = ({
     for (const hit of hits) {
       // Every skin part is mapped into the texture's UV space, so the
       // intersection's UV *is* the pixel that belongs under the pointer.
-      if (!hit.uv || !hit.object.visible) continue;
+      // three.js still reports hidden meshes, so a part switched off in the
+      // diagram (or an outer layer that is hidden) must be skipped here too.
+      let shown = hit.object.visible;
+      for (let node: Object3D | null = hit.object.parent; node && shown; node = node.parent) shown = node.visible;
+      if (!hit.uv || !shown) continue;
       if (hitFilter && belongsTo(hit.object) !== hitFilter) continue;
       const x = Math.min(textureSize.w - 1, Math.max(0, Math.floor(hit.uv.x * textureSize.w)));
       const y = Math.min(textureSize.h - 1, Math.max(0, Math.floor((1 - hit.uv.y) * textureSize.h)));

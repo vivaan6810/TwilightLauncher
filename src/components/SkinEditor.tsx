@@ -7,6 +7,8 @@ import {
 } from "lucide-react";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import { SkinViewer3D } from "./SkinViewer3D";
+import { ColourPicker } from "./ColourPicker";
+import { PartDiagram } from "./PartDiagram";
 import type { SkinVariant } from "../types/launcher";
 import {
   PART_LABELS, PART_ORDER, clearEverything, clearRegion, copyLimb, flipRegionVertical, modernizeLegacySkin,
@@ -101,6 +103,13 @@ export interface SkinEditorProps {
   onClose: () => void;
 }
 
+/** The game calls the two skin layers the body layer and the outer layer. */
+export const LAYER_NAMES: Record<Layer, string> = { base: "Body", overlay: "Outer layer" };
+export const LAYER_HINTS: Record<Layer, string> = {
+  base: "The skin itself. Java draws it opaque, so a transparent pixel here turns black.",
+  overlay: "A shell 0.5 px above the body (1 px over the head). Transparency works here.",
+};
+
 export const SkinEditor: React.FC<SkinEditorProps> = ({
   kind, initial, sourceName, initialVariant, onSave, onClose,
 }) => {
@@ -136,6 +145,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [guides, setGuides] = useState(true);
   const [names, setNames] = useState(false);
   const [layer, setLayer] = useState<Layer>("base");
+  const [hiddenParts, setHiddenParts] = useState<PartId[]>([]);
   const [show, setShow] = useState({ base: true, overlay: true });
   const [locked, setLocked] = useState(true);
   const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
@@ -1449,6 +1459,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     textureSize={tex}
                     onPixel={handleModelPixel}
                     hideOuterLayer={kind === "skin" && layer === "base"}
+                    hiddenParts={hiddenParts}
                     hitFilter={kind === "skin" ? "skin" : "cape"}
                   />
                   <p className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-[11px] text-muted">
@@ -1488,7 +1499,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               <span>{zoom}×</span>
               <button type="button" onClick={() => setZoom((z) => Math.min(24, z + 1))} className="rounded border border-border p-1"><ZoomIn size={12} /></button>
               <button type="button" onClick={() => setZoom(kind === "skin" ? 8 : 10)} className="rounded border border-border p-1"><Maximize size={12} /></button>
-              <span className="ml-2">Layer: <strong className="text-fg">{layer === "base" ? "base" : "overlay"}</strong>{locked ? " (locked)" : " (free draw)"}</span>
+              <span className="ml-2">Layer: <strong className="text-fg">{LAYER_NAMES[layer]}</strong>{locked ? " (locked)" : " (free draw)"}</span>
               {hasSelection && <span className="text-amber-500">Selection active</span>}
               {notice && <span className="truncate text-fg">{notice}</span>}
               {error && <span className="truncate text-red-500">{error}</span>}
@@ -1538,6 +1549,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     waveRequest={0}
                     allowSteveFallback
                     compact
+                    hiddenParts={hiddenParts}
+                    hideOuterLayer={kind === "skin" && layer === "base"}
                   />
                 </div>
                 <p className="mt-1 text-center text-[10px] text-muted">
@@ -1564,11 +1577,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   </PanelSection>
                   <PanelSection title="Colours">
                     <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1">
-                        <input type="color" value={colour} onChange={(event) => chooseColour(event.target.value)}
-                          className="h-7 w-9 rounded border border-border bg-transparent" />
-                        <span className="text-[10px] text-muted">main</span>
-                      </label>
+                      <ColourPicker colour={colour} onChange={chooseColour}
+                        swatches={[...shades, ...swatches]} label="main" />
                       <label className="flex items-center gap-1">
                         <input type="color" value={colour2} onChange={(event) => setColour2(event.target.value)}
                           className="h-7 w-9 rounded border border-border bg-transparent" />
@@ -1611,18 +1621,23 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     <div className="flex gap-1">
                       {(["base", "overlay"] as Layer[]).map((id) => (
                         <button key={id} type="button" onClick={() => setLayer(id)}
+                          title={LAYER_HINTS[id]}
                           className={`flex-1 rounded-lg border border-border px-2 py-1.5 text-[11px] ${layer === id ? "bg-fg text-bg" : ""}`}>
-                          {id === "base" ? "Base" : "Overlay"}
+                          {LAYER_NAMES[id]}
                         </button>
                       ))}
                     </div>
+                    <p className="mt-1 text-[10px] leading-snug text-muted">{LAYER_HINTS[layer]}</p>
                     <div className="mt-2 flex items-center gap-2">
-                      <Toggle label="Show base" on={show.base} onChange={(value) => setShow((s) => ({ ...s, base: value }))} />
-                      <Toggle label="Show overlay" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
+                      <Toggle label="Show body" on={show.base} onChange={(value) => setShow((s) => ({ ...s, base: value }))} />
+                      <Toggle label="Show outer" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
                     </div>
                     <Toggle label="Free draw (paint outside the layer)" on={!locked} onChange={(value) => setLocked(!value)} />
                   </PanelSection>
                   <PanelSection title="Parts">
+                    <PartDiagram hidden={hiddenParts}
+                      onToggle={(id) => setHiddenParts((list) => list.includes(id) ? list.filter((other) => other !== id) : [...list, id])}
+                      onShowAll={() => setHiddenParts([])} />
                     <div className="grid grid-cols-2 gap-1">
                       {PART_ORDER.map((id) => (
                         <button key={id} type="button"
@@ -1787,8 +1802,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <PanelSection title="Layers">
                     {(["base", "overlay"] as Layer[]).map((id) => (
                       <div key={id} className={`flex items-center gap-1 rounded-lg border px-2 py-1 ${layer === id ? "border-fg" : "border-border"}`}>
-                        <button type="button" onClick={() => setLayer(id)} className="flex-1 text-left text-[11px]">
-                          {id === "base" ? "Base" : "Overlay"}
+                        <button type="button" onClick={() => setLayer(id)} className="flex-1 text-left text-[11px]"
+                          title={LAYER_HINTS[id]}>
+                          {LAYER_NAMES[id]}
                         </button>
                         <input type="checkbox" checked={id === "base" ? show.base : show.overlay}
                           onChange={(event) => setShow((s) => ({ ...s, [id]: event.target.checked }))} />
