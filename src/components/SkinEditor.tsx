@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import { notify } from "../lib/notifications";
+import { clearNavigationHolds, holdNavigation } from "../lib/navigationLock";
 import { SkinViewer3D } from "./SkinViewer3D";
 import { ColourPicker } from "./ColourPicker";
 import { PartDiagram } from "./PartDiagram";
@@ -1164,11 +1165,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const leaveTo = useCallback(() => {
     const pending = leaving.current.pending;
     leaving.current.pending = null;
+    // The work has been answered for, so the router may move again before the
+    // click that was held back is replayed.
+    clearNavigationHolds();
     if (!pending) return;
     leaving.current.bypass = true;
     pending.click();
     requestAnimationFrame(() => { leaving.current.bypass = false; });
   }, []);
+
+  // The screen router refuses to move while this hold is up, which is what stops
+  // the command palette or any other route out from dropping unsaved edits.
+  useEffect(() => {
+    if (!dirty) return;
+    return holdNavigation();
+  }, [dirty]);
 
   useEffect(() => {
     if (!dirty) return;
