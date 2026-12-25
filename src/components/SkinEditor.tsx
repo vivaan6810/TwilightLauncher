@@ -9,6 +9,7 @@ import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import { notify } from "../lib/notifications";
 import { holdNavigation } from "../lib/navigationLock";
 import { SkinViewer3D } from "./SkinViewer3D";
+import { CapeViewer3D } from "./CapeViewer3D";
 import { ColourPicker } from "./ColourPicker";
 import { PartDiagram } from "./PartDiagram";
 import type { SkinVariant } from "../types/launcher";
@@ -151,6 +152,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   // The right column is a tool, not a given: a painter who only wants the model
   // and the texture can fold it away.
   const [railOpen, setRailOpen] = useState(true);
+  // A cape and its elytra share one 64×32 sheet, so this only chooses what the
+  // workspace shows and paints — never a second texture.
+  const [capeMode, setCapeMode] = useState<"cape" | "elytra">("cape");
+  const [wingPose, setWingPose] = useState<"folded" | "gliding">("folded");
   const [layer, setLayer] = useState<Layer>("base");
   const [hiddenParts, setHiddenParts] = useState<PartId[]>([]);
   const [show, setShow] = useState({ base: true, overlay: true });
@@ -181,7 +186,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   const parts: Record<PartId, PartFaces> = useMemo(() => partsFor(tex.w, tex.h), [tex.w, tex.h]);
   const noun = kind === "skin" ? "skin" : "cape";
-  const canReplace = Boolean(sourceName) && status === "ready" && !oversized;
+  // A cape is never replaced: saving one always adds the next numbered cape, so
+  // the editor only ever offers "replace" for a skin.
+  const canReplace = kind === "skin" && Boolean(sourceName) && status === "ready" && !oversized;
   const dirty = history.cursor > 0 || dirtyRef.current;
 
   const layerCtx = useCallback((which: Layer) => {
@@ -1545,9 +1552,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6">
               {view === "model" ? (
                 <div className="relative h-full min-h-[420px] w-full max-w-[520px]">
+                  {kind === "cape" ? (
+                    <CapeViewer3D
+                      textureUrl={preview}
+                      mode={capeMode}
+                      pose={wingPose}
+                      textureSize={tex}
+                      onPixel={handleModelPixel}
+                      hint={capeMode === "cape"
+                        ? "Drag to turn · left paints · right turns"
+                        : "Both wings share these pixels, so they always mirror"}
+                    />
+                  ) : (
                   <SkinViewer3D
-                    skinUrl={kind === "skin" ? preview : null}
-                    capeUrl={kind === "cape" ? preview : null}
+                    skinUrl={preview}
+                    capeUrl={null}
                     variant={variant}
                     waveRequest={0}
                     allowSteveFallback
@@ -1558,9 +1577,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     hiddenParts={hiddenParts}
                     hitFilter={kind === "skin" ? "skin" : "cape"}
                   />
-                  <p className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-[11px] text-muted">
-                    {`Painting the ${layer === "base" ? "body layer" : "outer layer"} · drag with the right button to turn the model`}
-                  </p>
+                  )}
+                  {kind === "skin" && (
+                    <p className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-[11px] text-muted">
+                      {`Painting the ${layer === "base" ? "body layer" : "outer layer"} · drag with the right button to turn the model`}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div
@@ -1593,6 +1615,28 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               <span>{zoom}×</span>
               <button type="button" onClick={() => setZoom((z) => Math.min(24, z + 1))} className="rounded border border-border p-1"><ZoomIn size={12} /></button>
               <button type="button" onClick={() => setZoom(kind === "skin" ? 8 : 10)} className="rounded border border-border p-1"><Maximize size={12} /></button>
+              {kind === "cape" && (
+                <>
+                  <span className="ml-2 flex items-center gap-0.5 rounded-lg border border-border p-0.5">
+                    {(["cape", "elytra"] as const).map((id) => (
+                      <button key={id} type="button" onClick={() => setCapeMode(id)}
+                        aria-pressed={capeMode === id}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize transition ${
+                          capeMode === id ? "bg-accent text-accent-fg" : "text-muted hover:text-fg"
+                        }`}>
+                        {id}
+                      </button>
+                    ))}
+                  </span>
+                  {capeMode === "elytra" && (
+                    <button type="button" onClick={() => setWingPose((current) => current === "folded" ? "gliding" : "folded")}
+                      aria-pressed={wingPose === "gliding"}
+                      className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                      {wingPose === "folded" ? "Folded" : "Gliding"}
+                    </button>
+                  )}
+                </>
+              )}
               <span className="ml-2">Layer: <strong className="text-fg">{LAYER_NAMES[layer]}</strong>{locked ? " (locked)" : " (free draw)"}</span>
               {hasSelection && <span className="text-amber-500">Selection active</span>}
               {notice && <span className="truncate text-fg">{notice}</span>}
@@ -1614,7 +1658,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   <li><strong className="text-fg">H N D</strong> shade, noise, fade</li>
                   <li><strong className="text-fg">T F</strong> stamp, mirror part</li>
                   <li><strong className="text-fg">Y</strong> flip the part upside down</li>
-                  <li><strong className="text-fg">O</strong> turn the model instead of painting</li>
                   <li><strong className="text-fg">[ ]</strong> brush size</li>
                   <li><strong className="text-fg">+ −</strong> zoom</li>
                   <li><strong className="text-fg">G</strong> grid</li>
@@ -1642,9 +1685,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             {view === "texture" && (
               <div className="border-b border-border p-2">
                 <div className="relative h-[190px] overflow-hidden rounded-xl border border-border bg-elevated">
+                  {kind === "cape" ? (
+                    <CapeViewer3D textureUrl={preview} mode={capeMode} pose={wingPose} />
+                  ) : (
                   <SkinViewer3D
-                    skinUrl={kind === "skin" ? preview : null}
-                    capeUrl={kind === "cape" ? preview : null}
+                    skinUrl={preview}
+                    capeUrl={null}
                     variant={variant}
                     waveRequest={0}
                     allowSteveFallback
@@ -1652,9 +1698,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     hiddenParts={hiddenParts}
                     paintBaseOnly={kind === "skin" && layer === "base"}
                   />
+                  )}
                 </div>
                 <p className="mt-1 text-center text-[10px] text-muted">
-                  {kind === "skin" ? "The player updates as you paint." : "The cape, on a player, as you paint."}
+                  {kind === "skin" ? "The player updates as you paint." : "The cape updates as you paint."}
                 </p>
               </div>
             )}
@@ -2007,16 +2054,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               <input value={name} onChange={(event) => setName(event.target.value)}
                 placeholder={sourceName ?? `Name for the new ${noun}`}
                 className="w-full rounded-lg border border-border bg-bg px-2 py-1.5 text-[11px]" />
-              {sourceName && status !== "loading" && (
+              {sourceName && status !== "loading" && kind === "skin" && (
                 <button type="button" disabled={saving} onClick={() => void save(false)}
-                  className={`w-full rounded-lg border border-border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "bg-accent text-accent-fg" : ""}`}>
+                  className="w-full rounded-lg border border-border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50">
                   Save as new
                 </button>
               )}
               <button type="button" disabled={saving || status === "loading"} onClick={() => void save(canReplace)}
-                className={`w-full rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${canReplace && kind === "cape" ? "border border-border" : "bg-accent text-accent-fg"}`}>
-                {saving ? "Saving…" : canReplace ? `Replace ${sourceName}` : `Save ${noun}`}
+                className="w-full rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg disabled:opacity-50">
+                {saving ? "Saving…" : canReplace ? `Replace ${sourceName}` : kind === "cape" ? "Save as a new cape" : `Save ${noun}`}
               </button>
+              {kind === "cape" && (
+                <p className="text-[10px] text-muted">
+                  A cape is never overwritten — this lands in the wardrobe as the next Cape.
+                </p>
+              )}
               {oversized && (
                 <p className="text-[10px] text-amber-500">
                   This texture is {oversized.width} × {oversized.height}; the editor paints {tex.w} × {tex.h}, so it can only be

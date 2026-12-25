@@ -2,6 +2,14 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.3
+
+- Round 27, cape workspace: the cape is now previewed on its own. `CapeViewer3D` builds the cape as its real 10×16×1 box and the elytra as the 10×20×2 wing from `texOffs (22,0)`, unwrapped with the game's own box layout (`boxRects`), so a raycast hit reports the texture pixel under the pointer and the drawing surface and the preview cannot disagree about where a pixel lives.
+- Cape and elytra are one sheet, so they are one editor screen: `capeMode` decides which half the workspace paints, and the switch sits in the workspace bottom bar beside the zoom, plus a Folded / Gliding button for the wings (rest 15°/−15°, gliding 20°/−90°, mirrored on the far wing exactly as the vanilla model does it).
+- A cape save is always a new cape. `canReplace` is false for capes, the editor says "Save as a new cape", and `handleEditorSave` forces `shouldReplace = false` so the opened cape is never renamed or removed. Names come from `nextCapeName`, which keeps a typed name that is free and otherwise appends the next free number ("Cape 1", "Cape 2").
+- Custom capes are no longer an offline-only feature: the `isMicrosoft` guards are gone from the cape upload input, the Create cape / Add buttons, the saved-cape grid, the None card's selected state, `handleEquipCape` and `activeCapeUrl`. Official capes still show for Microsoft accounts and a custom cape is preferred when it is the one equipped.
+- Removed the stale "O turns the model" tip.
+
 ## 1.9.2
 
 - Greptile P1: after the editor stopped being a `<dialog>`, Ctrl+K could open the command palette on top of unsaved paint and a palette command navigated straight through `setScreen`, dropping the edits; the editor's own guard only watched dock clicks and skipped inputs. Navigation now has one latch — `src/lib/navigationLock.ts` — raised by the editor while it is dirty, checked by a guarded `setScreen` in `App.tsx` that every route uses (dock, Home, palette commands, shortcuts), and by the palette's own Ctrl+K handler so it cannot even open. `leaveTo()` clears the latch before replaying the click it held back, so Discard and Save still land where the user pointed.

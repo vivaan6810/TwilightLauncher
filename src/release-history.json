@@ -1,4 +1,17 @@
 {
+  "1.9.3": {
+    "added": [
+      "The cape editor shows the cape on its own, with no player underneath it, so the whole workspace belongs to the texture you are painting.",
+      "Cape and Elytra are a switch in the bottom bar next to the zoom: one 64 × 32 sheet holds both, and the elytra wings are painted from the same workspace instead of a separate entry.",
+      "The elytra can be looked at folded, the way it rests on your back, or spread out as it is while gliding, with a Folded / Gliding button next to the switch."
+    ],
+    "changed": [
+      "Saving a cape never overwrites the one you opened: it lands in the wardrobe as the next Cape — Cape 1, Cape 2 — so trying a change never costs the original.",
+      "Microsoft accounts can paint, add and wear custom capes too, not just offline ones; a custom cape sits beside the official ones and can be taken off again like any other.",
+      "The small preview beside the texture view is cape-only as well, so what you see there is the texture you are painting rather than a player wearing it."
+    ],
+    "removed": []
+  },
   "1.9.2": {
     "added": [
       "The panels on the right fold away with one button, so the model and the texture can have the whole window.",

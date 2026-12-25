@@ -45,6 +45,21 @@ const CapeThumbnail: React.FC<{ src: string; alt: string }> = ({ src, alt }) => 
   );
 };
 
+/**
+ * The name a freshly saved cape gets. An untouched name becomes "Cape 1", then
+ * "Cape 2"; a typed name is kept unless something already answers to it, in
+ * which case the next free number is used rather than overwriting the old cape.
+ */
+const nextCapeName = (taken: string[], requested: string): string => {
+  const used = new Set(taken.map((name) => name.trim().toLowerCase()));
+  const wanted = requested.trim();
+  const base = wanted.replace(/\s+\d+$/, "").trim() || "Cape";
+  if (wanted && wanted.toLowerCase() !== "cape" && !used.has(wanted.toLowerCase())) return wanted;
+  let index = 1;
+  while (used.has(`${base} ${index}`.toLowerCase())) index += 1;
+  return `${base} ${index}`;
+};
+
 export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, onRefresh, onReconnect }) => {
   const [rename, setRename] = useState<{ sha256: string; name: string } | null>(null);
   const [savingName, setSavingName] = useState(false);
@@ -151,7 +166,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
 
   const activeCapeUrl = useMemo(() => {
     if (!activeAccount) return null;
-    if (!isMicrosoft && activeAccount.custom_cape_sha256) {
+    if (activeAccount.custom_cape_sha256) {
       return (
         savedCapes.find((c) => c.sha256 === activeAccount.custom_cape_sha256)
           ?.preview_data_url ?? null
@@ -220,10 +235,6 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   ) => {
     const file = e.target.files?.[0];
     if (!file || !activeAccount) return;
-    if (kind === "cape" && isMicrosoft) {
-      e.target.value = "";
-      return;
-    }
     const reader = new FileReader();
     reader.onload = async () => {
       const reqId = ++wardrobeReqSeqRef.current;
@@ -259,7 +270,13 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     const owner = (session.accountId && state.accounts.find(a => a.id === session.accountId)) || activeAccount;
     const reqId = ++wardrobeReqSeqRef.current;
     const kind = session.kind;
-    const name = session.name ?? (kind === "skin" ? "skin" : "cape");
+    // A cape is never overwritten. Saving the one you opened lands beside it as
+    // "Cape 2", the way a copy would, so an afternoon of tweaking never costs
+    // the cape you started from.
+    const name = kind === "cape"
+      ? nextCapeName(savedCapes.map((cape) => cape.name), session.name ?? "")
+      : session.name ?? "skin";
+    const shouldReplace = kind === "cape" ? false : replace;
     // The editor decides the model: it shows Steve and Alex, and an edited asset
     // opens on the model it was saved with.
     const variant = chosenVariant ?? session.variant ?? skinVariant;
@@ -276,7 +293,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       // what was just saved. Only drop a hash that actually differs.
       const equipped = next.accounts.find(account => account.id === owner.id);
       const saved = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
-      if (replace && session.sha256 && saved && saved !== session.sha256) {
+      if (shouldReplace && session.sha256 && saved && saved !== session.sha256) {
         // An import names a new skin after the count, so restore the old name.
         if (kind === "skin" && session.name) {
           try {
@@ -298,7 +315,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       // have opened another editor and started painting in the meantime.
       setEditor(current => current === session ? null : current);
       const elsewhere = owner.id !== activeAccount.id ? ` in ${owner.username}'s wardrobe` : "";
-      onToast(`${replace ? `Replaced ${name}` : `Saved a new ${kind}`}${elsewhere}`);
+      onToast(`${shouldReplace ? `Replaced ${name}` : `Saved ${name} as a new ${kind}`}${elsewhere}`);
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err, kind === "skin", owner);
       throw err;
@@ -363,7 +380,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   };
 
   const handleEquipCape = async (sha256: string) => {
-    if (!activeAccount || isMicrosoft) return;
+    if (!activeAccount) return;
     const reqId = ++wardrobeReqSeqRef.current;
     try {
       const next = await LauncherBridge.equipExistingWardrobeItem(
@@ -460,15 +477,13 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         className="hidden"
         onChange={(e) => handleUploadPng(e, "skin")}
       />
-      {!isMicrosoft && (
-        <input
-          ref={capeInputRef}
-          type="file"
-          accept="image/png"
-          className="hidden"
-          onChange={(e) => handleUploadPng(e, "cape")}
-        />
-      )}
+      <input
+        ref={capeInputRef}
+        type="file"
+        accept="image/png"
+        className="hidden"
+        onChange={(e) => handleUploadPng(e, "cape")}
+      />
 
       {/* LEFT 50% (Collapsible): Vertical 50/50 Split -> Top Skins / Bottom Capes */}
       <motion.div
@@ -618,8 +633,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
               <div className="h-11 shrink-0 px-4 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold tracking-tight">Capes</span>
 
-                {!isMicrosoft && (
-                  <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setEditor({ kind: "cape", initial: null, accountId: activeAccount?.id })}
@@ -635,7 +649,6 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                       <Plus className="w-3.5 h-3.5" /> Add
                     </button>
                   </div>
-                )}
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto p-3">
@@ -677,7 +690,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                       }
                     }}
                     className={`p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 min-h-[158px] ${
-                      (isMicrosoft || !activeAccount?.custom_cape_sha256) &&
+                      !activeAccount?.custom_cape_sha256 &&
                       !activeAccount?.official_cape_id
                         ? "border-fg bg-elevated"
                         : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40"
@@ -726,9 +739,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                       );
                     })}
 
-                  {/* Saved Custom Capes (Offline accounts only) */}
-                  {!isMicrosoft &&
-                    savedCapes.map((cape) => {
+                  {/* Saved Custom Capes */}
+                  {savedCapes.map((cape) => {
                       const selected =
                         activeAccount?.custom_cape_sha256 === cape.sha256;
                       return (
