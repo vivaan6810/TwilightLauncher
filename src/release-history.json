@@ -3,7 +3,8 @@
     "added": [
       "The cape editor shows the sheet you are painting: a checkerboard backing and an outline, so a new cape is something you can see and start on instead of a blank window.",
       "Elytra mode has Copy cape here, which puts the cape's own artwork on both wings, and the wings now hang from the shoulder and draw as one solid piece.",
-      "Looking a player up in Import says what happened right under the field — looking up, loaded, or the reason it failed — instead of leaving the button looking dead."
+      "Looking a player up in Import says what happened right under the field — looking up, loaded, or the reason it failed — instead of leaving the button looking dead.",
+      "Every tool has its own settings now: size, thickness, opacity, fill tolerance, Fill the shape for rectangles and ellipses, shade strength, noise mix and fade depth, each with a line saying what the tool does."
     ],
     "changed": [
       "Colours in the cape view are the colours in the file: the sheet is read as sRGB under a flat light, so a red cape no longer comes out pale pink.",

@@ -60,6 +60,24 @@ const TOOLS: ToolSpec[] = [
 /** Tools that need a flat surface to drag across, so they force the texture view. */
 const FLAT_TOOLS: Tool[] = ["line", "box", "circle", "select", "move", "fade"];
 
+/** One line per tool, shown under its own settings so nothing is a mystery. */
+const TOOL_HINTS: Partial<Record<Tool, string>> = {
+  pencil: "Click or drag to paint with the main colour.",
+  eraser: "Paints transparency back into the layer.",
+  fill: "Floods the area that matches the pixel you click, within the tolerance.",
+  picker: "Takes the colour under the pointer. Shift takes the other layer's.",
+  line: "Drag from one point to the other; the thickness is the brush size.",
+  box: "Drag a rectangle. Fill the shape, or leave it hollow.",
+  circle: "Drag an ellipse. Fill the shape, or leave it hollow.",
+  select: "Drag a free-hand outline, then use Fill or Clear on the selection.",
+  move: "Drag the selected pixels to another place on the sheet.",
+  shade: "Darkens what you brush. Hold Shift to lighten instead.",
+  noise: "Scatters both colours in the brush, mixed by the slider below.",
+  fade: "Drag across an area to fade it out towards the far edge.",
+  stamp: "Click once to lift a patch, then click to stamp it.",
+  mirror: "Mirrors the part under the pointer, left to right.",
+};
+
 const PANELS: { id: Panel; name: string; Icon: typeof Pencil }[] = [
   { id: "brush", name: "Brush & files", Icon: PaintBucket },
   { id: "parts", name: "Body parts", Icon: Layers },
@@ -140,6 +158,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   const [tex, setTex] = useState({ w: kind === "skin" ? 64 : 64, h: kind === "skin" ? 64 : 32 });
   const [tool, setTool] = useState<Tool>("pencil");
+  // Per-tool settings: a brush size shared by everything that paints, plus what
+  // each tool needs of its own.
+  const [shadeBy, setShadeBy] = useState(14);
+  const [noiseMix, setNoiseMix] = useState(50);
+  const [fadeBy, setFadeBy] = useState(60);
+  const [filled, setFilled] = useState(false);
   const [colour, setColour] = useState("#c0392b");
   const [colour2, setColour2] = useState("#111114");
   const [brush, setBrush] = useState(1);
@@ -697,7 +721,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           if (!pixelAllowed(px, py)) continue;
           const pixel = ctx.getImageData(px, py, 1, 1);
           if (pixel.data[3] === 0) continue;
-          const factor = lighten ? 1.14 : 0.86;
+          const factor = lighten ? 1 + shadeBy / 100 : 1 - shadeBy / 100;
           pixel.data[0] = Math.min(255, pixel.data[0] * factor);
           pixel.data[1] = Math.min(255, pixel.data[1] * factor);
           pixel.data[2] = Math.min(255, pixel.data[2] * factor);
@@ -705,7 +729,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         }
       }
     }
-  }, [brush, mirrorPoints, pixelAllowed, target]);
+  }, [brush, mirrorPoints, pixelAllowed, shadeBy, target]);
 
   const noiseAt = useCallback((x: number, y: number) => {
     const ctx = target();
@@ -718,13 +742,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           const px = point.x + dx;
           const py = point.y + dy;
           if (!pixelAllowed(px, py)) continue;
-          const useSecond = Math.random() > 0.5;
+          const useSecond = Math.random() * 100 < noiseMix;
           ctx.fillStyle = useSecond ? `rgb(${r2} ${g2} ${b2})` : `rgb(${r1} ${g1} ${b1})`;
           ctx.fillRect(px, py, 1, 1);
         }
       }
     }
-  }, [brush, colour, colour2, mirrorPoints, pixelAllowed, target]);
+  }, [brush, colour, colour2, mirrorPoints, noiseMix, pixelAllowed, target]);
 
   const stampAt = useCallback((x: number, y: number) => {
     const ctx = target();
@@ -782,6 +806,15 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     if (toolId === "box") {
+      if (filled) {
+        for (let y = top; y < top + height; y += 1) {
+          for (let x = left; x < left + width; x += 1) {
+            if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+          }
+        }
+        ctx.restore();
+        return;
+      }
       for (let x = left; x < left + width; x += 1) {
         for (const y of [top, top + height - 1]) {
           if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
@@ -805,7 +838,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           const nx = (x + 0.5 - cx) / Math.max(rx, 0.5);
           const ny = (y + 0.5 - cy) / Math.max(ry, 0.5);
           const distance = Math.sqrt(nx * nx + ny * ny);
-          if (distance > 1 || distance < 0.72) continue;
+          if (distance > 1) continue;
+          if (!filled && distance < 0.72) continue;
           if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
       }
@@ -815,18 +849,20 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (toolId === "fade") {
       ctx.globalAlpha = 1;
       ctx.restore();
+      // `fadeBy` is how much of the far edge disappears; 0 would be a flat block.
+      const floor = 1 - fadeBy / 100;
       const horizontal = width >= height;
       if (horizontal) {
         for (let x = left; x < left + width; x += 1) {
           const t = 1 - (x - left) / Math.max(1, width - 1);
-          ctx.globalAlpha = (opacity / 100) * t;
+          ctx.globalAlpha = (opacity / 100) * (floor + (1 - floor) * t);
           ctx.fillStyle = `rgb(${r} ${g} ${b})`;
           for (let y = top; y < top + height; y += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
       } else {
         for (let y = top; y < top + height; y += 1) {
           const t = 1 - (y - top) / Math.max(1, height - 1);
-          ctx.globalAlpha = (opacity / 100) * t;
+          ctx.globalAlpha = (opacity / 100) * (floor + (1 - floor) * t);
           ctx.fillStyle = `rgb(${r} ${g} ${b})`;
           for (let x = left; x < left + width; x += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
         }
@@ -835,7 +871,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     ctx.restore();
-  }, [colour, opacity, pixelAllowed, strokeLine, target]);
+  }, [colour, fadeBy, filled, opacity, pixelAllowed, strokeLine, target]);
 
   const mirrorPart = useCallback((at: { x: number; y: number }) => {
     const ctx = target();
@@ -1821,11 +1857,37 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-xs">
               {panel === "brush" && (
                 <>
-                  <PanelSection title="Brush">
-                    <Range label="Size" value={brush} min={1} max={16} onChange={setBrush} suffix="px" />
-                    <Range label="Opacity" value={opacity} min={5} max={100} onChange={setOpacity} suffix="%" />
-                    <Range label="Fill tolerance" value={tolerance} min={0} max={128} onChange={setTolerance} />
+                  {/* The settings belong to the tool that is selected, not to a
+                      generic "brush": an eraser has no colour, a rectangle has a
+                      fill switch, and the shade tool has a strength. */}
+                  <PanelSection title={TOOLS.find((entry) => entry.id === tool)?.name ?? "Tool"}>
+                    {["pencil", "eraser", "stamp", "shade", "noise", "mirror", "select", "move"].includes(tool) && (
+                      <Range label="Size" value={brush} min={1} max={16} onChange={setBrush} suffix="px" />
+                    )}
+                    {["line", "box", "circle", "fade"].includes(tool) && (
+                      <Range label="Thickness" value={brush} min={1} max={8} onChange={setBrush} suffix="px" />
+                    )}
+                    {["pencil", "eraser", "line", "box", "circle", "stamp", "fill"].includes(tool) && (
+                      <Range label="Opacity" value={opacity} min={5} max={100} onChange={setOpacity} suffix="%" />
+                    )}
+                    {tool === "fill" && (
+                      <Range label="Tolerance" value={tolerance} min={0} max={128} onChange={setTolerance} />
+                    )}
+                    {(tool === "box" || tool === "circle") && (
+                      <Toggle label="Fill the shape" on={filled} onChange={setFilled} />
+                    )}
+                    {tool === "shade" && (
+                      <Range label="Strength" value={shadeBy} min={5} max={50} onChange={setShadeBy} suffix="%" />
+                    )}
+                    {tool === "noise" && (
+                      <Range label="Second colour" value={noiseMix} min={0} max={100} onChange={setNoiseMix} suffix="%" />
+                    )}
+                    {tool === "fade" && (
+                      <Range label="Fade to" value={fadeBy} min={0} max={100} onChange={setFadeBy} suffix="%" />
+                    )}
+                    <p className="text-[10px] leading-snug text-muted">{TOOL_HINTS[tool]}</p>
                   </PanelSection>
+                  {["pencil", "fill", "line", "box", "circle", "noise", "fade"].includes(tool) && (
                   <PanelSection title="Colours">
                     <div className="flex items-center gap-2">
                       <ColourPicker colour={colour} onChange={chooseColour}
@@ -1852,6 +1914,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       ))}
                     </div>
                   </PanelSection>
+                  )}
                   <PanelSection title="Files">
                     <FileButton label="Upload a texture" accept="image/png" onFile={loadFile} />
                     <button type="button" onClick={() => download(flatten(), "png", noun)}
