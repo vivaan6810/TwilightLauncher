@@ -6,7 +6,8 @@
       "Painting on the model no longer runs across a seam: a stroke continues only while every hit stays on the same face of the same part, so dragging over a corner paints the pixel under the pointer instead of the texture between two unrelated surfaces.",
       "A save from the editor always lands in the wardrobe the edit was opened in, even if the account picker was used while painting, and the notification names that account when it is not the one on screen.",
       "Shift means the same thing on the model as in the texture view: with Shade it lightens, with the eyedropper it takes the opposite layer.",
-      "A long path or error wraps inside its notification card instead of running past the edge of the window, and the colour picker no longer hangs out of a narrow rail."
+      "A long path or error wraps inside its notification card instead of running past the edge of the window, and the colour picker no longer hangs out of a narrow rail.",
+      "A slow save that finishes after the editor was reopened drops only its own navigation hold, so the newer artwork stays protected."
     ],
     "removed": []
   },

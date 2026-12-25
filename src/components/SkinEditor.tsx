@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import { notify } from "../lib/notifications";
-import { clearNavigationHolds, holdNavigation } from "../lib/navigationLock";
+import { holdNavigation } from "../lib/navigationLock";
 import { SkinViewer3D } from "./SkinViewer3D";
 import { ColourPicker } from "./ColourPicker";
 import { PartDiagram } from "./PartDiagram";
@@ -1169,20 +1169,30 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const leaveTo = useCallback(() => {
     const pending = leaving.current.pending;
     leaving.current.pending = null;
-    // The work has been answered for, so the router may move again before the
-    // click that was held back is replayed.
-    clearNavigationHolds();
+    // Nothing was held back, so there is nothing to let through — and no hold to
+    // drop, since the editor that raised it is the one unmounting.
     if (!pending) return;
+    // The work has been answered for: drop this editor's own hold so the click it
+    // held back reaches the router.
+    releaseHold.current?.();
     leaving.current.bypass = true;
     pending.click();
     requestAnimationFrame(() => { leaving.current.bypass = false; });
   }, []);
 
   // The screen router refuses to move while this hold is up, which is what stops
-  // the command palette or any other route out from dropping unsaved edits.
+  // the command palette or any other route out from dropping unsaved edits. The
+  // release is kept per editor: a save that finishes after this editor was
+  // replaced must drop only its own hold, never the one the new editor raised.
+  const releaseHold = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!dirty) return;
-    return holdNavigation();
+    const release = holdNavigation();
+    releaseHold.current = release;
+    return () => {
+      if (releaseHold.current === release) releaseHold.current = null;
+      release();
+    };
   }, [dirty]);
 
   useEffect(() => {

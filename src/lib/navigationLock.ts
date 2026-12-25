@@ -24,12 +24,3 @@ export function holdNavigation(): () => void {
 export function navigationHeld(): boolean {
   return holds > 0;
 }
-
-/**
- * Drops every hold at once, for a screen that has just answered for its work and
- * is replaying the navigation it was holding back. Unmount cleanups run after
- * that replay and their releases are ignored, so the count cannot go negative.
- */
-export function clearNavigationHolds(): void {
-  holds = 0;
-}
