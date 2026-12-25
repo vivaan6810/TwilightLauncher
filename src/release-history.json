@@ -8,7 +8,8 @@
     "changed": [
       "Saving a cape never overwrites the one you opened: it lands in the wardrobe as the next Cape — Cape 1, Cape 2 — so trying a change never costs the original.",
       "Microsoft accounts can paint, add and wear custom capes too, not just offline ones; a custom cape sits beside the official ones and can be taken off again like any other.",
-      "The small preview beside the texture view is cape-only as well, so what you see there is the texture you are painting rather than a player wearing it."
+      "The small preview beside the texture view is cape-only as well, so what you see there is the texture you are painting rather than a player wearing it.",
+      "A custom cape now shows up in the game itself, on a Microsoft account as well as an offline one, and the account keeps the skin and official cape it already had."
     ],
     "removed": []
   },

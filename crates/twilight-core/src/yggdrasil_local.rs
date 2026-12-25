@@ -23,6 +23,72 @@ struct AuthlibChecksums {
     sha256: String,
 }
 
+/// The textures an account already wears, fetched from Mojang before we start
+/// our own endpoint. A Microsoft account's cape is not part of the profile the
+/// launcher keeps, so the only way to add one without taking the skin away is to
+/// carry the real one across.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteTextures {
+    pub skin: Option<String>,
+    pub cape: Option<String>,
+}
+
+/// Reads the signed texture blob Mojang holds for this account. Any failure is
+/// `None` rather than an error: the caller then launches the game as it would
+/// have anyway, with the official textures and no custom cape.
+pub async fn fetch_remote_textures(
+    client: &reqwest::Client,
+    uuid: &str,
+    token: Option<&str>,
+) -> Option<RemoteTextures> {
+    let clean_uuid = uuid.replace('-', "");
+    if clean_uuid.is_empty() {
+        return None;
+    }
+    let mut request = client.get(format!(
+        "https://sessionserver.mojang.com/session/minecraft/profile/{clean_uuid}"
+    ));
+    if let Some(token) = token.filter(|value| !value.is_empty()) {
+        request = request.bearer_auth(token);
+    }
+    let body: serde_json::Value = request
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let encoded = body
+        .get("properties")?
+        .as_array()?
+        .iter()
+        .find(|property| property.get("name").and_then(|name| name.as_str()) == Some("textures"))?
+        .get("value")?
+        .as_str()?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(encoded))
+        .ok()?;
+    let packed: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
+    let url_of = |key: &str| {
+        packed
+            .get("textures")
+            .and_then(|textures| textures.get(key))
+            .and_then(|entry| entry.get("url"))
+            .and_then(|url| url.as_str())
+            .map(|url| url.to_string())
+    };
+    let skin = url_of("SKIN");
+    // Without the skin the client would show Steve even though the account has
+    // one, so a half-read profile is treated as no profile at all.
+    if skin.is_none() {
+        return None;
+    }
+    Some(RemoteTextures { skin, cape: url_of("CAPE") })
+}
+
 /// Automatically downloads and verifies `authlib-injector.jar` so offline accounts
 /// can render user-provided `.png` skins and capes in-game.
 pub async fn ensure_authlib_injector_jar(
@@ -95,6 +161,8 @@ pub async fn ensure_authlib_injector_jar(
 pub async fn spawn_local_yggdrasil_skin_server(
     paths: LauncherPaths,
     account: Account,
+    remote: RemoteTextures,
+    client: reqwest::Client,
 ) -> Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -104,28 +172,34 @@ pub async fn spawn_local_yggdrasil_skin_server(
 
     let shared_paths = Arc::new(paths);
     let shared_account = Arc::new(account);
+    let shared_remote = Arc::new(remote);
+    let shared_client = Arc::new(client);
     let base_clone = base_url.clone();
 
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let paths_ref = Arc::clone(&shared_paths);
             let acct_ref = Arc::clone(&shared_account);
+            let remote_ref = Arc::clone(&shared_remote);
+            let client_ref = Arc::clone(&shared_client);
             let url_ref = base_clone.clone();
 
             tokio::spawn(async move {
-                let mut buf = [0u8; 4096];
-                let Ok(n) = stream.read(&mut buf).await else {
+                let Some((headers, body)) = read_http_request(&mut stream).await else {
                     return;
                 };
-                if n == 0 {
-                    return;
-                }
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let path = req
-                    .lines()
-                    .next()
-                    .and_then(|line| line.split_whitespace().nth(1))
-                    .unwrap_or("/");
+                let request_line = headers.lines().next().unwrap_or_default();
+                let mut request_parts = request_line.split_whitespace();
+                let method = request_parts.next().unwrap_or("GET").to_string();
+                let path = request_parts.next().unwrap_or("/").to_string();
+                let content_type = headers.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    if name.eq_ignore_ascii_case("content-type") {
+                        Some(value.trim().to_string())
+                    } else {
+                        None
+                    }
+                });
 
                 let clean_uuid = acct_ref.uuid.replace('-', "");
 
@@ -139,7 +213,13 @@ pub async fn spawn_local_yggdrasil_skin_server(
                         "skinDomains": ["127.0.0.1", "localhost"]
                     });
                     let _ = write_json_response(&mut stream, &meta.to_string()).await;
-                } else if path.contains("/sessionserver/session/minecraft/profile/") {
+                } else if path.contains("/sessionserver/session/minecraft/profile/")
+                    && path
+                        .rsplit('/')
+                        .next()
+                        .map(|requested| requested.eq_ignore_ascii_case(&clean_uuid))
+                        .unwrap_or(false)
+                {
                     let mut textures_obj = serde_json::Map::new();
                     if let Some(skin_hash) = &acct_ref.skin_sha256 {
                         let mut skin_entry = serde_json::json!({
@@ -149,6 +229,13 @@ pub async fn spawn_local_yggdrasil_skin_server(
                             skin_entry["metadata"] = serde_json::json!({ "model": "slim" });
                         }
                         textures_obj.insert("SKIN".to_string(), skin_entry);
+                    } else if remote_ref.skin.is_some() {
+                        // An account the launcher did not paint keeps its own skin;
+                        // it is proxied so the client never looks outside us.
+                        textures_obj.insert(
+                            "SKIN".to_string(),
+                            serde_json::json!({ "url": format!("{url_ref}/textures/remote/skin") }),
+                        );
                     }
                     if let Some(cape_hash) = &acct_ref.custom_cape_sha256 {
                         textures_obj.insert(
@@ -156,6 +243,11 @@ pub async fn spawn_local_yggdrasil_skin_server(
                             serde_json::json!({
                                 "url": format!("{url_ref}/textures/cape/{cape_hash}.png")
                             }),
+                        );
+                    } else if remote_ref.cape.is_some() {
+                        textures_obj.insert(
+                            "CAPE".to_string(),
+                            serde_json::json!({ "url": format!("{url_ref}/textures/remote/cape") }),
                         );
                     }
 
@@ -203,8 +295,68 @@ pub async fn spawn_local_yggdrasil_skin_server(
                     } else {
                         let _ = write_not_found(&mut stream).await;
                     }
+                } else if let Some(kind) = path.strip_prefix("/textures/remote/") {
+                    let source = match kind {
+                        "skin" => remote_ref.skin.clone(),
+                        "cape" => remote_ref.cape.clone(),
+                        _ => None,
+                    };
+                    match source {
+                        Some(url) => match client_ref.get(url).send().await {
+                            Ok(response) if response.status().is_success() => {
+                                match response.bytes().await {
+                                    Ok(bytes) => {
+                                        let _ = write_png_response(&mut stream, &bytes).await;
+                                    }
+                                    Err(_) => {
+                                        let _ = write_not_found(&mut stream).await;
+                                    }
+                                }
+                            }
+                            _ => {
+                                let _ = write_not_found(&mut stream).await;
+                            }
+                        },
+                        None => {
+                            let _ = write_not_found(&mut stream).await;
+                        }
+                    }
                 } else {
-                    let _ = write_not_found(&mut stream).await;
+                    // Everything else is the client's own account traffic: joining a
+                    // server, refreshing a session, reading the profile. A Microsoft
+                    // account keeps using Mojang for that, so it is forwarded without
+                    // being read. Without this, injecting a cape would break every
+                    // online server the account joins.
+                    let upstream = if path.starts_with("/sessionserver/") {
+                        "https://sessionserver.mojang.com"
+                    } else if path.starts_with("/authserver/") {
+                        "https://authserver.mojang.com"
+                    } else {
+                        "https://api.minecraftservices.com"
+                    };
+                    let method = reqwest::Method::from_bytes(method.as_bytes())
+                        .unwrap_or(reqwest::Method::POST);
+                    let mut request = client_ref.request(method, format!("{upstream}{path}"));
+                    if let Some(content_type) = &content_type {
+                        request = request.header("content-type", content_type);
+                    }
+                    if !body.is_empty() {
+                        request = request.body(body.clone());
+                    }
+                    match request.send().await {
+                        Ok(response) => {
+                            let status = response.status().as_u16();
+                            let text = response
+                                .text()
+                                .await
+                                .unwrap_or_else(|_| "{}".to_string());
+                            let _ =
+                                write_json_response_with_status(&mut stream, status, &text).await;
+                        }
+                        Err(_) => {
+                            let _ = write_not_found(&mut stream).await;
+                        }
+                    }
                 }
             });
         }
@@ -213,9 +365,76 @@ pub async fn spawn_local_yggdrasil_skin_server(
     Ok(base_url)
 }
 
+/// One HTTP request off the socket: the request line and headers as text, and the
+/// body exactly as long as its `Content-Length` promised. The account calls that
+/// get forwarded are POSTs with a JSON body, and reading only the bytes that came
+/// with the headers cut those short.
+async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(position) = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n".as_slice())
+        {
+            break position + 4;
+        }
+        if raw.len() > 64 * 1024 {
+            return None;
+        }
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return None,
+            Ok(read) => raw.extend_from_slice(&chunk[..read]),
+        }
+    };
+    let headers = String::from_utf8_lossy(&raw[..header_end]).to_string();
+    let body_len = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            if name.eq_ignore_ascii_case("content-length") {
+                value.trim().parse::<usize>().ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0);
+    while raw.len() < header_end + body_len {
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => raw.extend_from_slice(&chunk[..read]),
+        }
+    }
+    Some((headers, raw[header_end..].to_vec()))
+}
+
 async fn write_json_response(stream: &mut tokio::net::TcpStream, body: &str) -> Result<()> {
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).await?;
+    stream.write_all(body.as_bytes()).await?;
+    Ok(())
+}
+
+async fn write_json_response_with_status(
+    stream: &mut tokio::net::TcpStream,
+    status: u16,
+    body: &str,
+) -> Result<()> {
+    let reason = match status {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        429 => "Too Many Requests",
+        _ => "Response",
+    };
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes()).await?;
