@@ -162,21 +162,21 @@ export class ToastStack extends HTMLElement {
       if (closed || !this.cleanups.has(row)) return;
       closed = true;
       const positions = this.positions();
-      // Anchor the closing card to the stack's bottom edge, which is the edge
-      // that does not move when the row leaves the flow.
-      const drop = this.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+      // Anchor the closing card to the stack's top edge, which is the edge that
+      // does not move when the row leaves the flow.
+      const drop = row.getBoundingClientRect().top - this.getBoundingClientRect().top;
       const current = getComputedStyle(card);
       const from = { opacity: current.opacity, transform: current.transform };
       cleanup();
       this.cleanups.delete(row);
       this.cards.delete(row);
       for (const animation of row.getAnimations({ subtree: true })) animation.cancel();
-      row.style.cssText = `position:absolute;bottom:${drop}px;left:0;right:0;pointer-events:none`;
+      row.style.cssText = `position:absolute;top:${drop}px;left:0;right:0;pointer-events:none`;
       row.inert = true;
       this.glide(positions);
       if (this.motionPreference.matches) row.remove();
       else {
-        const exit = card.animate([from, { opacity: 0, transform: "translateY(8px) scale(.98)" }],
+        const exit = card.animate([from, { opacity: 0, transform: "translateY(-8px) scale(.98)" }],
           { duration: 150, easing: "ease-in", fill: "forwards" });
         exit.finished.then(() => row.remove(), () => row.remove());
       }
@@ -210,7 +210,7 @@ export class ToastStack extends HTMLElement {
     card.addEventListener("focusout", resume);
     this.glide(previous);
     if (!this.motionPreference.matches) {
-      card.animate([{ opacity: 0, transform: "translateY(14px) scale(.98)" }, { opacity: 1, transform: "none" }],
+      card.animate([{ opacity: 0, transform: "translateY(-10px) scale(.98)" }, { opacity: 1, transform: "none" }],
         { duration: 260, easing: "cubic-bezier(.2,.75,.25,1)" });
     }
     resume();
