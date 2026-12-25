@@ -163,6 +163,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [show, setShow] = useState({ base: true, overlay: true });
   const [locked, setLocked] = useState(true);
   const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
+  const mirrorOn = symmetry.x || symmetry.y;
+  // The lookup reports inside the Import panel, where the button is, instead of
+  // only in the workspace footer.
+  const [lookup, setLookup] = useState<{ busy: boolean; message: string; failed: boolean }>(
+    { busy: false, message: "", failed: false },
+  );
   const [panel, setPanel] = useState<Panel>("brush");
   const [view, setView] = useState<"model" | "texture">("model");
   const [variant, setVariant] = useState<SkinVariant>(initialVariant ?? "classic");
@@ -1416,17 +1422,20 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const importByUsername = async (username: string) => {
     const clean = username.trim();
     if (!/^[A-Za-z0-9_]{2,16}$/.test(clean)) {
-      setError("Enter a Minecraft name: 2 to 16 letters, numbers or underscores.");
+      setLookup({ busy: false, message: "2 to 16 letters, numbers or underscores.", failed: true });
       return;
     }
-    setError("");
-    setNotice(`Looking up ${clean}…`);
+    setLookup({ busy: true, message: `Looking up ${clean}…`, failed: false });
     try {
       const { fetchPlayerTextures } = await import("../lib/bridge");
       const textures = await fetchPlayerTextures(clean);
       const url = kind === "skin" ? textures.skin : textures.cape;
       if (!url) {
-        setError(kind === "skin" ? `${textures.name} has no skin set.` : `${textures.name} has no cape set.`);
+        setLookup({
+          busy: false,
+          message: kind === "skin" ? `${textures.name} has no skin set.` : `${textures.name} has no cape set.`,
+          failed: true,
+        });
         return;
       }
       const image = new Image();
@@ -1436,13 +1445,59 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         pushSnapshot(`Imported ${textures.name}`);
         composite();
         refreshPreview();
-        setNotice(`Loaded the ${noun} of ${textures.name}.`);
+        setLookup({ busy: false, message: `Loaded the ${noun} of ${textures.name}.`, failed: false });
       };
-      image.onerror = () => setError("That texture could not be decoded.");
+      image.onerror = () => setLookup({ busy: false, message: "That texture could not be decoded.", failed: true });
       image.src = url;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setLookup({
+        busy: false,
+        message: err instanceof Error ? err.message : String(err),
+        failed: true,
+      });
     }
+  };
+
+  /**
+   * The wing is a different part of the sheet from the cape, so opening Elytra on
+   * a finished cape shows blank wings and no sign of the artwork. This copies the
+   * cape's outside face onto both wing faces, centred, as a starting point.
+   */
+  const copyCapeOntoWings = () => {
+    const ctx = target();
+    if (!ctx) return;
+    const scaleX = tex.w / 64;
+    const scaleY = tex.h / 32;
+    const sized = (x: number, y: number, w: number, h: number) => ({
+      x: Math.round(x * scaleX),
+      y: Math.round(y * scaleY),
+      w: Math.round(w * scaleX),
+      h: Math.round(h * scaleY),
+    });
+    const source = sized(1, 1, 10, 16);
+    const art = ctx.getImageData(source.x, source.y, Math.max(1, source.w), Math.max(1, source.h));
+    const painted = art.data.some((value, index) => index % 4 === 3 && value > 0);
+    if (!painted) {
+      setNotice("Paint something on the cape first — there is nothing to copy yet.");
+      return;
+    }
+    const stamp = document.createElement("canvas");
+    stamp.width = art.width;
+    stamp.height = art.height;
+    stamp.getContext("2d")?.putImageData(art, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    // 24,2 is the wing's outer face and 36,2 the inner one; the cape is 16 tall
+    // against the wing's 20, so it sits centred.
+    [24, 36].forEach((x) => {
+      const face = sized(x, 2, 10, 20);
+      const inset = Math.max(0, Math.round((face.h - source.h) / 2));
+      ctx.drawImage(stamp, 0, 0, stamp.width, stamp.height,
+        face.x, face.y + inset, face.w, source.h);
+    });
+    pushSnapshot("Copied the cape onto the wings");
+    composite();
+    refreshPreview();
+    setNotice("Copied the cape onto both wings.");
   };
 
   const sizeOptions = kind === "skin"
@@ -1589,6 +1644,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     textureSize={tex}
                     onPixel={handleModelPixel}
                     paintBaseOnly={kind === "skin" && layer === "base"}
+                    showBase={show.base}
+                    showOuter={show.overlay}
                     hiddenParts={hiddenParts}
                     hitFilter={kind === "skin" ? "skin" : "cape"}
                   />
@@ -1644,15 +1701,26 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     ))}
                   </span>
                   {capeMode === "elytra" && (
-                    <button type="button" onClick={() => setWingPose((current) => current === "folded" ? "gliding" : "folded")}
-                      aria-pressed={wingPose === "gliding"}
-                      className="rounded-lg border border-border px-2 py-1 text-[11px]">
-                      {wingPose === "folded" ? "Folded" : "Gliding"}
-                    </button>
+                    <>
+                      <button type="button" onClick={() => setWingPose((current) => current === "folded" ? "gliding" : "folded")}
+                        aria-pressed={wingPose === "gliding"}
+                        className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                        {wingPose === "folded" ? "Folded" : "Gliding"}
+                      </button>
+                      <button type="button" onClick={copyCapeOntoWings}
+                        title="Copy the cape's own artwork onto both wing faces"
+                        className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                        Copy cape here
+                      </button>
+                    </>
                   )}
                 </>
               )}
-              <span className="ml-2">Layer: <strong className="text-fg">{LAYER_NAMES[layer]}</strong>{locked ? " (locked)" : " (free draw)"}</span>
+              {/* A cape has one sheet and no layers, so the layer readout only
+                  makes sense for a skin. */}
+              {kind === "skin" && (
+                <span className="ml-2">Layer: <strong className="text-fg">{LAYER_NAMES[layer]}</strong>{locked ? " (locked)" : " (free draw)"}</span>
+              )}
               {hasSelection && <span className="text-amber-500">Selection active</span>}
               {notice && <span className="truncate text-fg">{notice}</span>}
               {error && <span className="truncate text-red-500">{error}</span>}
@@ -1713,6 +1781,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     compact
                     hiddenParts={hiddenParts}
                     paintBaseOnly={kind === "skin" && layer === "base"}
+                    showBase={show.base}
+                    showOuter={show.overlay}
                   />
                   )}
                 </div>
@@ -1797,6 +1867,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       <Toggle label="Show outer" on={show.overlay} onChange={(value) => setShow((s) => ({ ...s, overlay: value }))} />
                     </div>
                     <Toggle label="Free draw (paint outside the layer)" on={!locked} onChange={(value) => setLocked(!value)} />
+                    <p className="text-[10px] leading-snug text-muted">
+                      {locked
+                        ? `Locked: only ${LAYER_NAMES[layer]} pixels take paint.`
+                        : "Free draw: paint lands on both layers, wherever you click."}
+                    </p>
                   </PanelSection>
                   <PanelSection title="Clear">
                     <div className="flex gap-1">
@@ -1865,17 +1940,34 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               {panel === "symmetry" && (
                 <>
                   <PanelSection title="Mirror">
-                    <Toggle label="Left and right" on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
-                    <Toggle label="Top and bottom" on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
-                    <div className="mt-2 flex gap-1">
-                      {(["base", "sleeves", "both"] as const).map((id) => (
-                        <button key={id} type="button" onClick={() => setSymmetry((s) => ({ ...s, scope: id }))}
-                          className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] ${symmetry.scope === id ? "bg-accent text-accent-fg" : ""}`}>
-                          {id}
-                        </button>
-                      ))}
+                    <div className="space-y-1">
+                      <AxisSwitch label="Left and right" hint="Folds along the spine"
+                        on={symmetry.x} onChange={(value) => setSymmetry((s) => ({ ...s, x: value }))} />
+                      <AxisSwitch label="Top and bottom" hint="Folds at the waist"
+                        on={symmetry.y} onChange={(value) => setSymmetry((s) => ({ ...s, y: value }))} />
                     </div>
-                    <p className="mt-1 text-[10px] text-muted">Scope decides which layer the mirror copies into.</p>
+                    {kind === "skin" && (
+                      <div className={`mt-2 transition-opacity ${mirrorOn ? "" : "pointer-events-none opacity-40"}`}>
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted">Copies into</p>
+                        <div className="flex gap-1">
+                          {([["base", "Body"], ["sleeves", "Sleeves"], ["both", "Both"]] as const).map(([id, label]) => (
+                            <button key={id} type="button" onClick={() => setSymmetry((s) => ({ ...s, scope: id }))}
+                              aria-pressed={symmetry.scope === id}
+                              className={`flex-1 rounded-lg border border-border px-1 py-1 text-[10px] font-semibold transition ${
+                                symmetry.scope === id ? "border-transparent bg-accent text-accent-fg" : "text-muted hover:text-fg"
+                              }`}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-1 text-[10px] leading-snug text-muted">Where the mirrored copy of a stroke lands.</p>
+                      </div>
+                    )}
+                    <p className="mt-1 text-[10px] leading-snug text-muted">
+                      {mirrorOn
+                        ? "Every stroke is drawn twice, reflected across the axis."
+                        : "Off: strokes land only where you paint."}
+                    </p>
                   </PanelSection>
                   <PanelSection title="Copy a limb">
                     <div className="grid grid-cols-2 gap-1">
@@ -1947,7 +2039,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               {panel === "import" && (
                 <>
                   <PanelSection title="From a player name">
-                    <UsernameImport onImport={importByUsername} />
+                    <UsernameImport onImport={importByUsername} state={lookup} />
                     <p className="text-[10px] text-muted">
                       Reads the public skin and cape Minecraft publishes for that name. Works offline from your own files too.
                     </p>
@@ -2133,6 +2225,23 @@ const PanelSection: React.FC<{ title: string; children: React.ReactNode }> = ({ 
   </section>
 );
 
+/** A named switch with a line about what it does, on the launcher's accent. */
+const AxisSwitch: React.FC<{
+  label: string; hint: string; on: boolean; onChange: (value: boolean) => void;
+}> = ({ label, hint, on, onChange }) => (
+  <button type="button" onClick={() => onChange(!on)} aria-pressed={on}
+    className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-surface px-2 py-1.5 text-left transition hover:bg-elevated">
+    <span className="min-w-0">
+      <span className="block text-[11px] font-semibold text-fg">{label}</span>
+      <span className="block text-[10px] text-muted">{hint}</span>
+    </span>
+    <span aria-hidden="true"
+      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${on ? "bg-accent" : "border border-border bg-elevated"}`}>
+      <span className={`absolute top-0.5 h-3 w-3 rounded-full transition-[left] ${on ? "left-3.5 bg-accent-fg" : "left-0.5 bg-muted"}`} />
+    </span>
+  </button>
+);
+
 const Toggle: React.FC<{ label: string; on: boolean; onChange: (value: boolean) => void }> = ({ label, on, onChange }) => (
   <label className="flex items-center gap-2 text-[10px]">
     <input type="checkbox" checked={on} onChange={(event) => onChange(event.target.checked)} />
@@ -2171,7 +2280,10 @@ const FileButton: React.FC<{ label: string; accept: string; onFile: (file: File)
   </>;
 };
 
-const UsernameImport: React.FC<{ onImport: (name: string) => void }> = ({ onImport }) => {
+const UsernameImport: React.FC<{
+  onImport: (name: string) => void;
+  state: { busy: boolean; message: string; failed: boolean };
+}> = ({ onImport, state }) => {
   const [value, setValue] = useState("");
   const [history, setHistory] = useState<string[]>(() => {
     try {
@@ -2199,9 +2311,17 @@ const UsernameImport: React.FC<{ onImport: (name: string) => void }> = ({ onImpo
         <input value={value} onChange={(event) => setValue(event.target.value)}
           placeholder="Minecraft name"
           className="min-w-0 flex-1 rounded-lg border border-border bg-bg px-2 py-1 text-[11px]" />
-        <button type="button" onClick={submit}
-          className="rounded-lg border border-border px-2 py-1 text-[11px]">Get</button>
+        <button type="button" onClick={submit} disabled={state.busy || !value.trim()}
+          className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg disabled:opacity-50">
+          {state.busy ? "Getting…" : "Get"}
+        </button>
       </div>
+      {(state.busy || state.message) && (
+        <p role="status" aria-live="polite"
+          className={`text-[10px] leading-snug ${state.failed ? "text-red-400" : "text-muted"}`}>
+          {state.message}
+        </p>
+      )}
       {history.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {history.map((entry) => (

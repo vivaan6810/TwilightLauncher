@@ -2,6 +2,20 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.4
+
+- Reported from screenshots, bug by bug:
+  - **The cape view was colour-blind.** `CapeViewer3D` set the sheet's filters but never `texture.colorSpace = SRGBColorSpace`, so an sRGB PNG was read as linear and written back out as sRGB — a saturated red cape came out pale pink. The lights were also `AmbientLight 2.1` + key 1.5 + rim 0.75, which pushed past 1.0 and greyed the shadows; they are now 1.55 / 0.55 / 0.25 so the sheet's own colours are what you see.
+  - **An empty cape was invisible.** `alphaTest: 0.02` throws away every pixel of a transparent sheet, so a new cape was a blank window. `backPiece()` now puts a 2-texel checkerboard on a copy of the same geometry a hair behind the artwork, plus an `EdgesGeometry` outline, so the shape and the whole 10 × 16 area are always visible and transparent pixels read as an image editor's grid.
+  - **Elytra looked like scrap.** The wings were `DoubleSide`, so the two wings and their back faces overlapped through each other; a wing is a solid box and now draws front side only (the cape stays double-sided, its lining is the far face). The box was also centred on the shoulder rather than hanging from it, so the rotation opened it upward — it is now offset `(-10/32, -10/16)` inside its pivot, which is the game's own joint.
+  - **Elytra had nothing on it.** The wings are a different part of the sheet, so a painted cape left them blank. The bottom bar gains **Copy cape here** (`copyCapeOntoWings`), which stamps the cape's outside face onto both wing faces (24,2 and 36,2), centred in the wing's 20-pixel height, scaled for HD sheets.
+  - **The Parts switches did nothing.** `show` is now passed to `SkinViewer3D` as `showBase` / `showOuter` and applied to skinview3d's own `inner` / `outer` meshes, in both the big view and the small preview; Free draw explains itself ("Locked: only Body pixels take paint" / "Free draw: paint lands on both layers").
+  - **The Parts diagram** was a 104 px stack where the body was 40 px against a 36 px head. It is now built on one unit (5 px per skin pixel): head 40 × 40, body 40 × 60, arms 20 × 60, legs 20 × 60. "All parts shown" is gone and Reset appears only when a part is hidden.
+  - **Mirror was remade**: two `AxisSwitch` rows ("Left and right" / "Folds along the spine", "Top and bottom" / "Folds at the waist") on the accent colour, over a Body / Sleeves / Both scope that greys out when neither axis is on, with a line saying what the mirror is doing.
+  - **The name lookup was silent**: every outcome went to the workspace footer, far from the button. `importByUsername` now reports through `lookup` state rendered inside the Import panel (busy spinner text, success, or the failure reason), and Get is disabled while it runs or when the field is empty.
+  - A cape's bottom bar no longer claims "Layer: Body (locked)"; capes have one sheet and no layers.
+- Bump to 1.9.4.
+
 ## 1.9.3
 
 - Round 27, cape workspace: the cape is now previewed on its own. `CapeViewer3D` builds the cape as its real 10×16×1 box and the elytra as the 10×20×2 wing from `texOffs (22,0)`, unwrapped with the game's own box layout (`boxRects`), so a raycast hit reports the texture pixel under the pointer and the drawing surface and the preview cannot disagree about where a pixel lives.

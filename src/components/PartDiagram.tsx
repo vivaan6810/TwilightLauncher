@@ -27,19 +27,23 @@ export const PartDiagram: React.FC<{
 
   return (
     <div className="mb-2">
-      <div className="mx-auto grid w-[104px] grid-cols-4 gap-[3px]">
-        {block("head", "col-start-2 col-span-2 h-9")}
-        {block("rightArm", "col-start-1 row-start-2 h-full")}
-        {block("body", "col-start-2 col-span-2 row-start-2 h-10")}
-        {block("leftArm", "col-start-4 row-start-2 h-full")}
-        {block("rightLeg", "col-start-2 row-start-3 h-10")}
-        {block("leftLeg", "col-start-3 row-start-3 h-10")}
+      {/* One unit is five pixels of the skin: the player is 8 px wide for the
+          head and body, 4 px for each arm and leg, and 12 px tall for the body.
+          Laid out on that grid it reads as a player instead of a stack of boxes. */}
+      <div className="mx-auto grid w-20 grid-cols-4 grid-rows-[2.5rem_3.75rem_3.75rem] gap-[2px]">
+        {block("head", "col-start-2 col-span-2")}
+        {block("rightArm", "col-start-1 row-start-2")}
+        {block("body", "col-start-2 col-span-2 row-start-2")}
+        {block("leftArm", "col-start-4 row-start-2")}
+        {block("rightLeg", "col-start-2 row-start-3")}
+        {block("leftLeg", "col-start-3 row-start-3")}
       </div>
-      <div className="mt-1 flex items-center justify-between text-[10px] text-muted">
-        <span>{hidden.length ? `${hidden.length} hidden` : "All parts shown"}</span>
-        <button type="button" onClick={onShowAll} disabled={!hidden.length}
-          className="rounded border border-border px-1.5 py-0.5 disabled:opacity-40">Reset</button>
-      </div>
+      {hidden.length > 0 && (
+        <div className="mt-1 flex justify-end text-[10px] text-muted">
+          <button type="button" onClick={onShowAll}
+            className="rounded border border-border px-1.5 py-0.5 hover:bg-elevated">Reset</button>
+        </div>
+      )}
     </div>
   );
 };

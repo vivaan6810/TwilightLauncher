@@ -1,4 +1,19 @@
 {
+  "1.9.4": {
+    "added": [
+      "The cape editor shows the sheet you are painting: a checkerboard backing and an outline, so a new cape is something you can see and start on instead of a blank window.",
+      "Elytra mode has Copy cape here, which puts the cape's own artwork on both wings, and the wings now hang from the shoulder and draw as one solid piece.",
+      "Looking a player up in Import says what happened right under the field — looking up, loaded, or the reason it failed — instead of leaving the button looking dead."
+    ],
+    "changed": [
+      "Colours in the cape view are the colours in the file: the sheet is read as sRGB under a flat light, so a red cape no longer comes out pale pink.",
+      "The Parts diagram is drawn in the player's own proportions — head 8 × 8, body 8 × 12, arms and legs 4 × 12 — so it reads as a player; the \"All parts shown\" line is gone and Reset appears only when something is hidden.",
+      "Show body, Show outer and Free draw do what they say: they change the model in front of you, and Free draw tells you which pixels will take paint.",
+      "Mirror is two named switches over a Body / Sleeves / Both scope on the launcher accent, and the scope greys out when neither axis is on.",
+      "A cape no longer shows a Body layer it does not have."
+    ],
+    "removed": []
+  },
   "1.9.3": {
     "added": [
       "The cape editor shows the cape on its own, with no player underneath it, so the whole workspace belongs to the texture you are painting.",

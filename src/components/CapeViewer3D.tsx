@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  AmbientLight, BoxGeometry, BufferAttribute, Color, DirectionalLight, Group,
-  Mesh, MeshLambertMaterial, NearestFilter, PerspectiveCamera, Raycaster, Scene,
-  TextureLoader, Vector2, WebGLRenderer,
+  AmbientLight, BoxGeometry, BufferAttribute, CanvasTexture, Color, DirectionalLight,
+  DoubleSide, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh,
+  MeshBasicMaterial, MeshLambertMaterial, NearestFilter, PerspectiveCamera,
+  Raycaster, RepeatWrapping, SRGBColorSpace, Scene, Texture, TextureLoader,
+  Vector2, WebGLRenderer,
 } from "three";
 
 /**
@@ -67,6 +69,55 @@ function applyBoxUv(geometry: BoxGeometry, rects: Record<Face, Rect>, size: { w:
   uv.needsUpdate = true;
 }
 
+/**
+ * A cape starts out empty, and an empty texture has nothing to draw: alphaTest
+ * throws away every pixel of it, so the workspace looked like a blank screen with
+ * nowhere to paint. Two help the eye: this grid, drawn on a copy of the same
+ * geometry just behind the cape, so transparent pixels show checkerboard the way
+ * an image editor does, and an outline of the shape on top of that.
+ */
+function checkerTexture(): Texture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 2;
+  canvas.height = 2;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#23262c";
+    ctx.fillRect(0, 0, 2, 2);
+    ctx.fillStyle = "#2d3138";
+    ctx.fillRect(0, 0, 1, 1);
+    ctx.fillRect(1, 1, 1, 1);
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.magFilter = NearestFilter;
+  texture.minFilter = NearestFilter;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+/** The sheet a cape or wing is cut from, so the backing grid lines up with texels. */
+function backPiece(geometry: BoxGeometry, size: { w: number; h: number }) {
+  const grid = checkerTexture();
+  grid.repeat.set(size.w / 2, size.h / 2);
+  const backing = new Mesh(
+    geometry.clone(),
+    new MeshBasicMaterial({ map: grid, side: DoubleSide, depthWrite: false }),
+  );
+  backing.name = "backing";
+  // A hair inside the cape, so the artwork always wins where the two overlap.
+  backing.scale.setScalar(0.997);
+  backing.renderOrder = -1;
+  const outline = new LineSegments(
+    new EdgesGeometry(geometry),
+    new LineBasicMaterial({ color: 0x8a93a3, transparent: true, opacity: 0.7 }),
+  );
+  const group = new Group();
+  group.add(backing, outline);
+  return group;
+}
+
 /** Frees a stage's geometry, materials and the texture each material maps. */
 const disposeObject = (root: Group | null) => {
   root?.traverse((child) => {
@@ -75,7 +126,7 @@ const disposeObject = (root: Group | null) => {
     const material = mesh.material as MeshLambertMaterial | MeshLambertMaterial[] | undefined;
     const list = Array.isArray(material) ? material : material ? [material] : [];
     list.forEach((entry) => {
-      entry.map?.dispose();
+      (entry as MeshLambertMaterial).map?.dispose();
       entry.dispose();
     });
   });
@@ -135,13 +186,15 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     rendererRef.current = renderer;
 
+    // The point of this view is the artwork, so the light is almost flat: enough
+    // shading to show the fold of a wing, not enough to shift a colour.
     const scene = new Scene();
-    scene.add(new AmbientLight(0xffffff, 2.1));
-    const key = new DirectionalLight(0xffffff, 1.5);
-    key.position.set(2.5, 3, 4);
+    scene.add(new AmbientLight(0xffffff, 1.55));
+    const key = new DirectionalLight(0xffffff, 0.55);
+    key.position.set(1.5, 2, 3);
     scene.add(key);
-    const rim = new DirectionalLight(new Color(0x8fb4ff), 0.75);
-    rim.position.set(-3, -1, -2.5);
+    const rim = new DirectionalLight(new Color(0xcfd8ea), 0.25);
+    rim.position.set(-2, -1, -1.5);
     scene.add(rim);
     sceneRef.current = scene;
 
@@ -202,10 +255,14 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
     const material = new MeshLambertMaterial({
       transparent: true,
       alphaTest: 0.02,
-      side: 2, // DoubleSide: the lining is a back face and must still draw.
+      // The cape is one sheet, and its lining is the far face, so both sides draw.
+      // A wing is a solid box: drawing its inside as well made the two wings (and
+      // their own back faces) overlap into a pile of transparent planks.
+      side: mode === "cape" ? DoubleSide : 1,
     });
     materialRef.current = material;
     const stage = new Group();
+    const sheet = textureSize ?? { w: 64, h: 32 };
 
     if (mode === "cape") {
       const geometry = new BoxGeometry(10 / 16, 16 / 16, 1 / 16);
@@ -213,7 +270,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       const mesh = new Mesh(geometry, material);
       mesh.name = "cape";
       mesh.position.y = 0;
-      stage.add(mesh);
+      stage.add(backPiece(geometry, sheet), mesh);
     } else {
       const angle = (POSE[pose] * Math.PI) / 180;
       const wing = () => {
@@ -221,18 +278,20 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
         applyBoxUv(geometry, WING_RECTS, { w: 64, h: 32 });
         const mesh = new Mesh(geometry, material);
         mesh.name = "elytra";
-        // Vanilla puts the wing's inner edge at the shoulder: the box hangs from
-        // x=0 down to -10/16, so the origin is the shoulder, not the middle.
-        mesh.position.x = -10 / 32;
+        // Vanilla hangs the wing off the shoulder: the box spans -10/16 to 0 in x
+        // and -20/16 to 0 in y, so the group's origin is the shoulder joint and a
+        // rotation opens the wing the way the game does.
+        mesh.position.set(-10 / 32, -10 / 16, 0);
         return mesh;
       };
       const left = new Group();
-      left.add(wing());
+      const leftWing = wing();
+      left.add(backPiece(leftWing.geometry as BoxGeometry, sheet), leftWing);
       left.rotation.z = angle;
       const right = new Group();
       const mirrored = wing();
       mirrored.scale.x = -1;
-      right.add(mirrored);
+      right.add(backPiece(mirrored.geometry as BoxGeometry, sheet), mirrored);
       right.rotation.z = -angle;
       stage.add(left, right);
       stage.position.y = -0.1;
@@ -241,7 +300,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
     scene.add(stage);
     stageRef.current = stage;
     draw();
-  }, [mode, pose]);
+  }, [mode, pose, textureSize?.w, textureSize?.h]);
 
   // --- texture ------------------------------------------------------------
   useEffect(() => {
@@ -263,6 +322,9 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       texture.magFilter = NearestFilter;
       texture.minFilter = NearestFilter;
       texture.generateMipmaps = false;
+      // Without this the sheet is read as linear and written back out as sRGB, so
+      // every colour is lifted and flattened — a red cape came out pale pink.
+      texture.colorSpace = SRGBColorSpace;
       const previous = material.map;
       material.map = texture;
       material.color.set(0xffffff);
