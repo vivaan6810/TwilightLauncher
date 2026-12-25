@@ -1,7 +1,7 @@
 name: Diagnose the release publish step
 
-# Temporary: downloads the same artifacts the publisher does and reports what is
-# inside them as check annotations (job logs are not downloadable from here).
+# Temporary: replays the 1.8.8 publish step verbatim, from the v1.8.8 tag, with
+# the same artifacts, and reports whatever it says as check annotations.
 on:
   push:
     branches: [arena/b3bda5ad-twilightlauncher]
@@ -14,12 +14,14 @@ permissions:
 
 jobs:
   probe:
-    name: Probe release assets
+    name: Replay the 1.8.8 publish
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: v1.8.8
 
-      - name: Download the artifacts of the 1.8.8 publish run
+      - name: Download the 1.8.8 release bundles
         uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -27,11 +29,101 @@ jobs:
           run-id: 51697044475
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Sign Windows installers for automatic updates
+        env:
+          TWILIGHT_UPDATE_PUBLIC_KEY: ${{ vars.TWILIGHT_UPDATE_PUBLIC_KEY }}
+          TWILIGHT_UPDATE_PRIVATE_KEY: ${{ secrets.TWILIGHT_UPDATE_PRIVATE_KEY }}
+        run: bash .github/sign-windows.sh
+
+      - name: Replay the publish step
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPAIR_RELEASE: "false"
+        run: |
+          cat > publish-body.sh <<'PUBLISH_BODY'
+set -euo pipefail
+shopt -s nullglob
+VERSION="$(jq -r '.version' src-tauri/tauri.conf.json)"
+TAG="v${VERSION}"
+notes="$RUNNER_TEMP/twilight-release-notes.md"
+node .github/release-notes.mjs > "$notes"
+if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+  echo "::error::Tag and embedded app version differ."
+  exit 1
+fi
+cd release-assets
+files=(*)
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "No release assets found in release-assets/" >&2
+  exit 1
+fi
+ls -lh -- "${files[@]}"
+sha256sum -- "${files[@]}" > SHA256SUMS.txt
+verify_tag() {
+  git fetch --no-tags origin "refs/tags/${TAG}"
+  [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$GITHUB_SHA" ]] || {
+    echo "::error::The release tag points to another commit."
+    exit 1
+  }
+}
+# Upload to a draft so interrupted uploads can resume before the version goes live.
+draft_exists=false
+if info=$(gh release view "${TAG}" --json isDraft,targetCommitish); then
+  draft_exists=true
+  if [[ $(jq -r '.isDraft' <<<"$info") != true ]]; then
+    if [[ "$REPAIR_RELEASE" == true ]]; then
+      verify_tag
+      gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
+      obsolete="TwilightLauncher_${VERSION}_amd64.AppImage"
+      if [[ -f "TwilightLauncher_${VERSION}_amd64-Slim.AppImage" ]]; then
+        asset_list=$(gh release view "${TAG}" --json assets --jq '.assets[].name')
+        if grep -Fxq -- "$obsolete" <<<"$asset_list"; then
+          gh release delete-asset "${TAG}" "$obsolete" --yes
+        fi
+      fi
+      exit 0
+    fi
+    echo "::error::Release ${TAG} already exists. Bump the version for a different build."
+    exit 1
+  fi
+fi
+# A normal tag push cannot overwrite a competing tag. Preserve annotated tags.
+existing_tag=$(git ls-remote --tags origin "refs/tags/${TAG}")
+if [[ -z "$existing_tag" ]]; then
+  git push origin "${GITHUB_SHA}:refs/tags/${TAG}"
+fi
+verify_tag
+if [[ "$draft_exists" == true ]]; then
+  gh release edit "${TAG}" --target "${GITHUB_SHA}" --notes-file "$notes"
+else
+  gh release create "${TAG}" --verify-tag --target "${GITHUB_SHA}" --draft \
+    --title "TwilightLauncher ${TAG}" --notes-file "$notes"
+fi
+verify_tag
+gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
+asset_list=$(gh release view "${TAG}" --json assets --jq '.assets[].name')
+while IFS= read -r asset; do
+  if [[ ! -f "$asset" ]]; then
+    gh release delete-asset "${TAG}" "$asset" --yes
+  fi
+done <<<"$asset_list"
+# Build completion order can differ from version order. This check runs under the publisher lock.
+latest_tag=$(gh api graphql -F owner="$GITHUB_REPOSITORY_OWNER" -F name="${GITHUB_REPOSITORY#*/}" \
+  -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){latestRelease{tagName}}}' \
+  --jq '.data.repository.latestRelease.tagName // ""')
+promote=true
+if [[ -n "$latest_tag" ]] && dpkg --compare-versions "$VERSION" lt "${latest_tag#v}"; then
+  promote=false
+fi
+verify_tag
+gh release edit "${TAG}" --draft=false --latest="$promote"
+PUBLISH_BODY
+          set +e
+          bash -x publish-body.sh > publish.log 2>&1
+          echo "exit=$?" >> publish.log
+
       - name: Report
+        if: always()
         run: |
           set +e
-          report() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | tr -s ' ' | tail -c 900)"; }
-          report "dirs" "$(find release-assets -maxdepth 3 -type d | sort | tr '\n' ' ')"
-          report "files" "$(find release-assets -maxdepth 3 -type f | sort | tr '\n' ' ')"
-          out=$(cd release-assets && files=(*) && sha256sum -- "${files[@]}" 2>&1)
-          report "sha256sum" "exit $? out=$out"
+          printf '::error title=%s::%s\n' "publish trace" "$(tail -c 900 publish.log | tr '\n' ' ' | tr -s ' ')"
