@@ -673,8 +673,7 @@ pub async fn install_update(
     // looking at the install confirmation. Record it before opening, and refuse
     // the update if that cannot be recorded rather than leaving an untracked copy.
     if matches!(kind, Package::Deb | Package::Rpm) {
-        let private = download_dir.as_ref().ok_or("Missing download directory.")?;
-        signed::record_cleanup(&ctx.paths.root, private.path()).map_err(err)?;
+        signed::record_cleanup(&ctx.paths.root, &dest).map_err(err)?;
     }
     let handoff = match kind {
         Package::Image => unreachable!(),
@@ -815,13 +814,21 @@ mod tests {
         assert!(pick(&assets, &[Package::Image], "x86_64").unwrap().unwrap().1.name.ends_with("-Slim.AppImage"));
     }
 
+    /// A copy the launcher wrote more than an hour ago; `discard` will not spare it.
+    fn age(path: &Path) {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+        std::fs::File::options().write(true).open(path).unwrap()
+            .set_modified(old).unwrap();
+    }
+
     #[test]
     fn cleanup_record_removes_files_and_directories_only() {
         let root = tempfile::tempdir().unwrap();
         let updates = root.path().join("updates");
-        let directory = updates.join("1.9.9").join("installer-a");
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("payload.deb"), b"x").unwrap();
+        let wrapper = updates.join("1.9.9").join("installer-a");
+        std::fs::create_dir_all(&wrapper).unwrap();
+        let payload = wrapper.join("payload.deb");
+        std::fs::write(&payload, b"x").unwrap();
         let kept = updates.join("kept.exe");
         std::fs::write(&kept, b"y").unwrap();
         #[cfg(unix)]
@@ -833,7 +840,9 @@ mod tests {
             std::os::unix::fs::symlink(&outside, &link).unwrap();
             (link, outside)
         };
-        let mut lines = format!("{}\n{}\n", directory.display(), kept.display());
+        age(&payload);
+        age(&kept);
+        let mut lines = format!("{}\n{}\n", payload.display(), kept.display());
         #[cfg(unix)]
         {
             lines.push_str(&format!("{}\n", link.display()));
@@ -844,7 +853,8 @@ mod tests {
 
         signed::sweep_kept(root.path());
 
-        assert!(!directory.exists());
+        assert!(!payload.exists());
+        assert!(!wrapper.exists(), "the empty installer directory goes with it");
         assert!(!kept.exists());
         assert!(!updates.join("cleanup").exists());
         assert!(!updates.join("signed-cleanup").exists());
@@ -857,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_record_keeps_a_fresh_installer_for_an_open_installer() {
+    fn cleanup_spares_a_copy_that_may_still_be_installing() {
         let root = tempfile::tempdir().unwrap();
         let updates = root.path().join("updates");
         std::fs::create_dir_all(&updates).unwrap();
@@ -866,20 +876,13 @@ mod tests {
         for path in [&fresh, &stale] {
             std::fs::write(path, b"package").unwrap();
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        age(&stale);
         let record = updates.join("cleanup");
-        std::fs::write(
-            &record,
-            format!("{now}\t{}\n{}\t{}\n", fresh.display(), now - 7200, stale.display()),
-        )
-        .unwrap();
+        std::fs::write(&record, format!("{}\n{}\n", fresh.display(), stale.display())).unwrap();
 
         signed::sweep_kept(root.path());
 
-        // A package opened in the last hour may still be waiting for confirmation.
+        // The player may still be looking at the confirmation for this one.
         assert!(fresh.exists());
         assert!(!stale.exists());
         let remaining = std::fs::read_to_string(&record).unwrap();

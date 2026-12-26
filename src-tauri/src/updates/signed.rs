@@ -66,45 +66,30 @@ pub(super) async fn stage(
     Ok("ready")
 }
 
-/// How long a recorded copy is left alone. `xdg-open` returns while the package
-/// manager is still waiting for the player to confirm, so a copy deleted on the
-/// next start could vanish under an open installer. An hour is well past that,
-/// and still reclaims the space on the launch after.
-const RETAIN: u64 = 60 * 60;
+/// How long a freshly written copy is left alone. `xdg-open` returns while the
+/// package manager is still waiting for the player to confirm the install, so a
+/// copy deleted at the next start could vanish under an open installer.
+const RETAIN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
-/// Remember a copy that cannot be deleted yet, with the time it was kept.
+/// Remember a copy that cannot be deleted yet.
 pub(super) fn record_cleanup(root: &Path, path: &Path) -> std::io::Result<()> {
     let record = root.join("updates").join("cleanup");
     if let Some(dir) = record.parent() { std::fs::create_dir_all(dir)?; }
-    let line = format!("{}\t{}\n", now(), path.display());
+    let line = format!("{}\n", path.display());
     std::fs::OpenOptions::new().create(true).append(true).open(&record)
         .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()))
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0)
-}
-
-/// Delete what a previous run had to keep, file or directory, once it let go and
-/// its grace period has passed. Earlier releases named this record
-/// `signed-cleanup` and wrote no timestamp; those lines are eligible at once and
-/// are drained too, so an installer they left behind is not stranded.
+/// Delete what a previous run had to keep, once it let go. Earlier releases named
+/// this record `signed-cleanup`; it is drained too, so an installer they left
+/// behind is not stranded.
 pub(crate) fn sweep_kept(root: &Path) {
     let dir = root.join("updates");
-    let now = now();
     for record in [dir.join("cleanup"), dir.join("signed-cleanup")] {
         let Ok(text) = std::fs::read_to_string(&record) else { continue };
         let mut remaining = String::new();
         for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            let (kept, path) = match line.split_once('\t') {
-                Some((stamp, path)) => (stamp.parse().unwrap_or(0), path),
-                None => (0, line),
-            };
-            // Still inside the grace period, or still held by something: keep it.
-            if now < kept.saturating_add(RETAIN) || !discard(Path::new(path)) {
+            if !discard(Path::new(line)) {
                 remaining.push_str(line);
                 remaining.push('\n');
             }
@@ -114,12 +99,29 @@ pub(crate) fn sweep_kept(root: &Path) {
     }
 }
 
-/// True once the path is gone. Symlinks are removed rather than followed, so a
-/// record can never delete the contents of a directory it merely points at.
+/// True once the path is gone.
+///
+/// A regular file written in the last hour is kept: the package manager may still
+/// be showing its confirmation dialog. Symlinks are unlinked rather than followed,
+/// so a record can never delete the contents of a directory it merely points at.
 fn discard(path: &Path) -> bool {
     let Ok(metadata) = std::fs::symlink_metadata(path) else { return true };
-    if metadata.is_dir() { std::fs::remove_dir_all(path).is_ok() }
-    else { std::fs::remove_file(path).is_ok() }
+    let installing = !metadata.is_dir()
+        && !metadata.file_type().is_symlink()
+        && metadata.modified().ok().and_then(|written| written.elapsed().ok())
+            .is_some_and(|age| age < RETAIN);
+    if installing { return false; }
+    let gone = if metadata.is_dir() { std::fs::remove_dir_all(path).is_ok() }
+        else { std::fs::remove_file(path).is_ok() };
+    // A kept installer lived in a directory of its own; take the empty wrapper too.
+    if gone {
+        if let Some(parent) = path.parent() {
+            if parent.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("installer-")) {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
+    }
+    gone
 }
 
 fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
