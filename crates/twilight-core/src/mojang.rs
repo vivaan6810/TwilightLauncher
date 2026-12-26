@@ -559,10 +559,20 @@ where
             for entry in std::fs::read_dir(stage.path())? {
                 let entry = entry?;
                 staged += 1;
+                let target = dir.join(entry.file_name());
                 // A hard link fails instead of replacing, so a library another
                 // process holds open is left exactly as it is.
-                if std::fs::hard_link(entry.path(), dir.join(entry.file_name())).is_ok() {
+                if std::fs::hard_link(entry.path(), &target).is_ok() {
                     published += 1;
+                } else if let (Ok(theirs), Ok(ours)) =
+                    (compute_file_sha1(&target), compute_file_sha1(&entry.path()))
+                {
+                    // An interrupted or simultaneous launch already published this
+                    // exact file. Counting it lets a retry finish and write the
+                    // marker instead of re-extracting on every start.
+                    if theirs == ours {
+                        published += 1;
+                    }
                 }
             }
             if complete && staged > 0 && published == staged {
