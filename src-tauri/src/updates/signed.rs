@@ -66,29 +66,62 @@ pub(super) async fn stage(
     Ok("ready")
 }
 
-fn record_kept(root: &Path, path: &Path) {
-    let record = root.join("updates").join("signed-cleanup");
-    if let Some(dir) = record.parent() { let _ = std::fs::create_dir_all(dir); }
+/// How long a freshly written copy is left alone. `xdg-open` returns while the
+/// package manager is still waiting for the player to confirm the install, so a
+/// copy deleted at the next start could vanish under an open installer.
+const RETAIN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Remember a copy that cannot be deleted yet.
+pub(super) fn record_cleanup(root: &Path, path: &Path) -> std::io::Result<()> {
+    let record = root.join("updates").join("cleanup");
+    if let Some(dir) = record.parent() { std::fs::create_dir_all(dir)?; }
     let line = format!("{}\n", path.display());
-    let _ = std::fs::OpenOptions::new().create(true).append(true).open(&record)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+    std::fs::OpenOptions::new().create(true).append(true).open(&record)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()))
 }
 
-/// Remove installers a previous run had to keep for Windows setup.
+/// Delete what a previous run had to keep, once it let go. Earlier releases named
+/// this record `signed-cleanup`; it is drained too, so an installer they left
+/// behind is not stranded.
 pub(crate) fn sweep_kept(root: &Path) {
-    let record = root.join("updates").join("signed-cleanup");
-    let Ok(text) = std::fs::read_to_string(&record) else { return };
-    let mut remaining = String::new();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        // Setup still holds its own file; that entry survives to the next start.
-        let path = Path::new(line);
-        if path.exists() && std::fs::remove_file(path).is_err() {
-            remaining.push_str(line);
-            remaining.push('\n');
+    let dir = root.join("updates");
+    for record in [dir.join("cleanup"), dir.join("signed-cleanup")] {
+        let Ok(text) = std::fs::read_to_string(&record) else { continue };
+        let mut remaining = String::new();
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if !discard(Path::new(line)) {
+                remaining.push_str(line);
+                remaining.push('\n');
+            }
+        }
+        let _ = if remaining.is_empty() { std::fs::remove_file(&record) }
+            else { std::fs::write(&record, remaining) };
+    }
+}
+
+/// True once the path is gone.
+///
+/// A regular file written in the last hour is kept: the package manager may still
+/// be showing its confirmation dialog. Symlinks are unlinked rather than followed,
+/// so a record can never delete the contents of a directory it merely points at.
+fn discard(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else { return true };
+    let installing = !metadata.is_dir()
+        && !metadata.file_type().is_symlink()
+        && metadata.modified().ok().and_then(|written| written.elapsed().ok())
+            .is_some_and(|age| age < RETAIN);
+    if installing { return false; }
+    let gone = if metadata.is_dir() { std::fs::remove_dir_all(path).is_ok() }
+        else { std::fs::remove_file(path).is_ok() };
+    // A kept installer lived in a directory of its own; take the empty wrapper too.
+    if gone {
+        if let Some(parent) = path.parent() {
+            if parent.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("installer-")) {
+                let _ = std::fs::remove_dir(parent);
+            }
         }
     }
-    let _ = if remaining.is_empty() { std::fs::remove_file(&record) }
-        else { std::fs::write(&record, remaining) };
+    gone
 }
 
 fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
@@ -120,17 +153,15 @@ fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
     // If the same older launcher starts again, offer manual recovery instead of looping.
     let marker = dir.join("signed-attempt");
     if !marker.exists() { std::fs::File::create_new(marker).map_err(err)?; }
+    // Record before the installer starts: a run that is interrupted between the two
+    // would otherwise leave a copy nothing ever cleans up.
+    record_cleanup(&ctx.paths.root, &installer.path).map_err(err)?;
     let mut command = Command::new(installer.path.as_os_str());
     command.args(["/S", "/UPDATE"]);
     if restart { command.arg("/R"); }
     command.spawn().map_err(err)?;
-    // Windows must be able to read the installer after the launcher exits. Setup owns
-    // it from here, so record it and let the next launch clean it up.
-    if let Some(installer) = slot.take() {
-        let kept = installer.path.to_path_buf();
-        let _ = installer.path.keep();
-        record_kept(&ctx.paths.root, &kept);
-    }
+    // Windows must be able to read the installer after the launcher exits.
+    if let Some(installer) = slot.take() { let _ = installer.path.keep(); }
     Ok(())
 }
 

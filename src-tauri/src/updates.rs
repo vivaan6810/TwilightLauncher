@@ -42,6 +42,19 @@ enum Package {
     Portable,
 }
 
+impl Package {
+    fn label(self) -> &'static str {
+        match self {
+            Package::Image => "AppImage",
+            Package::Deb => "Debian package",
+            Package::Rpm => "RPM package",
+            Package::Msi => "MSI installer",
+            Package::Nsis => "setup executable",
+            Package::Portable => "portable executable",
+        }
+    }
+}
+
 fn installed() -> Option<Package> {
     if cfg!(target_os = "linux") && image_path().is_some() {
         return Some(Package::Image);
@@ -330,9 +343,13 @@ async fn latest(http: &Client, running: &Version) -> Result<Option<Found>, Strin
     if version <= *running || !version.pre.is_empty() {
         return Ok(None);
     }
-    let kind = package;
-    let Some((_, asset)) = pick(&release.assets, &[kind], std::env::consts::ARCH)? else {
-        if replaces_itself(package) { return Err("The release lacks a verified portable launcher.".into()); }
+    let Some((_, asset)) = pick(&release.assets, &[package], std::env::consts::ARCH)? else {
+        if replaces_itself(package) {
+            return Err(format!(
+                "Twilight {} has no verified {} to install. Download it from GitHub.",
+                release.tag_name.trim_start_matches('v'), package.label()
+            ));
+        }
         return Ok(None);
     };
     let signed = package == Package::Nsis && signed::configured() && release.assets.iter().any(|a|
@@ -652,6 +669,12 @@ pub async fn install_update(
     }
     stage("installer");
     temp.persist(&dest).map_err(err)?;
+    // A package opened with xdg-open outlives this call: the player may still be
+    // looking at the install confirmation. Record it before opening, and refuse
+    // the update if that cannot be recorded rather than leaving an untracked copy.
+    if matches!(kind, Package::Deb | Package::Rpm) {
+        signed::record_cleanup(&ctx.paths.root, &dest).map_err(err)?;
+    }
     let handoff = match kind {
         Package::Image => unreachable!(),
         Package::Deb | Package::Rpm => tokio::process::Command::new("xdg-open")
@@ -677,7 +700,9 @@ pub async fn install_update(
         }
         Package::Nsis | Package::Portable => unreachable!(),
     };
-    if handoff.is_ok() {
+    // msiexec has exited, so its copy is safe to drop. The Debian or RPM copy is
+    // kept for the package manager and swept once it is an hour old.
+    if handoff.is_ok() && matches!(kind, Package::Deb | Package::Rpm) {
         if let Some(private) = download_dir { let _ = private.keep(); }
     }
     handoff.map(|_| if matches!(kind, Package::Deb | Package::Rpm) { "handoff" } else { "installed" })
@@ -745,6 +770,124 @@ mod tests {
         assert!(pick(&[exe.clone()], &[Package::Portable], "x86_64").unwrap().is_some());
         exe.digest = None;
         assert!(pick(&[setup, exe], &[Package::Portable], "x86_64").unwrap().is_none());
+    }
+
+    /// The asset list of the v1.9.8 release, verbatim. A name change or an extra
+    /// bundle in the release must not make `pick` ambiguous or silent.
+    #[test]
+    fn published_assets_select_one_package_for_every_install_type() {
+        let names = [
+            "SHA256SUMS.txt",
+            "TwilightLauncher-1.9.8-1.x86_64.rpm",
+            "TwilightLauncher-portable-x64.exe",
+            "TwilightLauncher_1.9.8_amd64-Slim.AppImage",
+            "TwilightLauncher_1.9.8_amd64.deb",
+            "TwilightLauncher_1.9.8_x64-setup.exe",
+            "TwilightLauncher_1.9.8_x64-setup.exe.sig",
+            "TwilightLauncher_1.9.8_x64_en-US.msi",
+            "TwilightUpdater.exe",
+        ];
+        let assets: Vec<Asset> = names
+            .iter()
+            .map(|name| Asset {
+                name: (*name).into(),
+                browser_download_url: String::new(),
+                digest: Some(format!("sha256:{}", "a".repeat(64))),
+                size: 1,
+            })
+            .collect();
+        for package in [
+            Package::Image,
+            Package::Deb,
+            Package::Rpm,
+            Package::Msi,
+            Package::Nsis,
+            Package::Portable,
+        ] {
+            let (chosen, asset) = pick(&assets, &[package], "x86_64")
+                .unwrap()
+                .unwrap_or_else(|| panic!("{package:?} matched no asset"));
+            assert_eq!(chosen, package);
+            assert!(matches_asset(&asset.name, package, "x86_64"), "{package:?} picked {}", asset.name);
+        }
+        assert!(pick(&assets, &[Package::Image], "aarch64").unwrap().is_none());
+        assert!(pick(&assets, &[Package::Image], "x86_64").unwrap().unwrap().1.name.ends_with("-Slim.AppImage"));
+    }
+
+    /// A copy the launcher wrote more than an hour ago; `discard` will not spare it.
+    fn age(path: &Path) {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+        std::fs::File::options().write(true).open(path).unwrap()
+            .set_modified(old).unwrap();
+    }
+
+    #[test]
+    fn cleanup_record_removes_files_and_directories_only() {
+        let root = tempfile::tempdir().unwrap();
+        let updates = root.path().join("updates");
+        let wrapper = updates.join("1.9.9").join("installer-a");
+        std::fs::create_dir_all(&wrapper).unwrap();
+        let payload = wrapper.join("payload.deb");
+        std::fs::write(&payload, b"x").unwrap();
+        let kept = updates.join("kept.exe");
+        std::fs::write(&kept, b"y").unwrap();
+        #[cfg(unix)]
+        let (link, outside) = {
+            let outside = root.path().join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            std::fs::write(outside.join("keep"), b"z").unwrap();
+            let link = updates.join("link");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            (link, outside)
+        };
+        age(&payload);
+        age(&kept);
+        let mut lines = format!("{}\n{}\n", payload.display(), kept.display());
+        #[cfg(unix)]
+        {
+            lines.push_str(&format!("{}\n", link.display()));
+        }
+        // The record an earlier release wrote is drained too.
+        std::fs::write(updates.join("signed-cleanup"), format!("{}\n", kept.display())).unwrap();
+        std::fs::write(updates.join("cleanup"), lines).unwrap();
+
+        signed::sweep_kept(root.path());
+
+        assert!(!payload.exists());
+        assert!(!wrapper.exists(), "the empty installer directory goes with it");
+        assert!(!kept.exists());
+        assert!(!updates.join("cleanup").exists());
+        assert!(!updates.join("signed-cleanup").exists());
+        #[cfg(unix)]
+        {
+            // A recorded symlink is unlinked, never followed.
+            assert!(std::fs::symlink_metadata(&link).is_err());
+            assert!(outside.join("keep").is_file());
+        }
+    }
+
+    #[test]
+    fn cleanup_spares_a_copy_that_may_still_be_installing() {
+        let root = tempfile::tempdir().unwrap();
+        let updates = root.path().join("updates");
+        std::fs::create_dir_all(&updates).unwrap();
+        let fresh = updates.join("fresh.deb");
+        let stale = updates.join("stale.deb");
+        for path in [&fresh, &stale] {
+            std::fs::write(path, b"package").unwrap();
+        }
+        age(&stale);
+        let record = updates.join("cleanup");
+        std::fs::write(&record, format!("{}\n{}\n", fresh.display(), stale.display())).unwrap();
+
+        signed::sweep_kept(root.path());
+
+        // The player may still be looking at the confirmation for this one.
+        assert!(fresh.exists());
+        assert!(!stale.exists());
+        let remaining = std::fs::read_to_string(&record).unwrap();
+        assert!(remaining.contains(fresh.to_str().unwrap()));
+        assert!(!remaining.contains(stale.to_str().unwrap()));
     }
 
     #[test]

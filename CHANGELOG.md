@@ -2,6 +2,17 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.9
+
+- **Every Debian, RPM and MSI update leaked its installer.** `install_update` staged the package in `updates/<version>/installer-*` and called `keep()` after a successful handoff, and nothing in the tree ever removes those directories: a Debian user accumulated a full ~11 MB installer per update. The MSI copy now drops when the awaited `msiexec` exits. The Debian/RPM copy is recorded in `updates/cleanup` and swept at startup once the file is an hour old, because `xdg-open` returns while the package manager is still showing its confirmation dialog and deleting the package then breaks the install.
+- **The kept-installer record was written after setup started.** A run interrupted between the spawn and the record left an installer nothing knew about. It is recorded before the spawn now, and a failed record aborts the launch instead of leaking.
+- **The cleanup sweep could not reclaim directories.** `sweep_kept` only unlinked files, and `path.exists()` is false for a broken symlink, so such a record entry was dropped while the link stayed. It now branches on `symlink_metadata` (a recorded symlink is unlinked, never followed), removes directories, and takes the empty `installer-*` wrapper with the package. Records written by earlier releases as `signed-cleanup` are still drained.
+- **The missing-asset error named the wrong artifact.** When a release asset had no digest, every install type was told "The release lacks a verified portable launcher", which no NSIS, MSI, deb or RPM install has. It names the version and the real package now.
+- **Three `unwrap()`s on fallible paths** in `twilight-updater`: two `path.parent().unwrap()` calls that panicked on a parentless path, and a progress serialisation that could not fail the update anyway.
+- **Update prompt effect hazards.** The startup effect read `query.get("hold")` through a `URLSearchParams` rebuilt every render while declaring only `preview`; the hold flag is read once and named. The mount cleanup bumped `revision.current` directly, which the hooks linter cannot reason about; the bump moved into a stable callback. An unrecognised stage from Rust rendered an empty status line and now falls back to "Updating".
+- Regression tests pin the real v1.9.8 asset list to exactly one package per install type (a renamed or added bundle would make selection ambiguous and break Linux updates), and cover the cleanup record: files, directories, symlinks, the one-hour grace period, and the legacy record name.
+- Bump to 1.9.9.
+
 ## 1.9.8
 
 - Share wardrobe selection and upload handling, preserve reconnect prompts after failed uploads, and avoid duplicate PNG encoding.

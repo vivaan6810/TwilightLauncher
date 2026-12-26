@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { randomId } from "../lib/randomId";
@@ -37,12 +37,13 @@ const secondary = "rounded-xl bg-elevated px-4 py-2 hover:bg-fg/10 disabled:opac
 export function LauncherStartup({ children }: { children: (starting: boolean) => React.ReactNode }) {
   const query = new URLSearchParams(window.location.search);
   const preview = !isTauriDesktop() && query.get("preview") === "startup";
+  const hold = query.get("hold") === "1";
   const [starting, setStarting] = useState(preview);
   useEffect(() => {
-    if (!preview || query.get("hold") === "1") return;
+    if (!preview || hold) return;
     const timer = setTimeout(() => setStarting(false), 1200);
     return () => clearTimeout(timer);
-  }, [preview]);
+  }, [preview, hold]);
   return <>{children(starting)}<UpdatePrompt /></>;
 }
 
@@ -67,6 +68,7 @@ function UpdatePrompt() {
   const last = useRef(0);
   const timer = useRef<number>();
   const dialog = useRef<HTMLDialogElement>(null);
+  const invalidateChecks = useCallback(() => { revision.current++; }, []);
 
   async function check(forRestore = false, foreground = true, retryVersion?: string) {
     if (request.current || ready.current) { if (foreground) show(true); return; }
@@ -157,13 +159,13 @@ function UpdatePrompt() {
     window.addEventListener("twilight:restore-previous-version", backup);
     return () => {
       active = false;
-      revision.current++;
+      invalidateChecks();
       clearTimeout(timer.current);
       window.removeEventListener("twilight:check-update", open);
       window.removeEventListener("twilight:restore-previous-version", backup);
       activity("update");
     };
-  }, []);
+  }, [invalidateChecks]);
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("twilight:restore-availability", { detail: canRestore }));
   }, [canRestore]);
@@ -180,7 +182,7 @@ function UpdatePrompt() {
   const percent = progress?.stage === "downloading" && progress.total ?
     Math.floor(100 * progress.downloaded / progress.total) : undefined;
   const status = cancelling && transferring ? "Cancelling download" : stalled && transferring ?
-    "Waiting for data" : progress ? stages[progress.stage] : "";
+    "Waiting for data" : progress ? stages[progress.stage] ?? "Updating" : "";
   const bytes = progress && transferring ? size(progress.downloaded) + " / " + size(progress.total) : "";
   const speed = progress?.speed && !stalled ? size(progress.speed) + "/s" : "—";
   const remaining = progress?.speed && !stalled ? eta((progress.total - progress.downloaded) / progress.speed) :
@@ -254,6 +256,7 @@ function UpdatePrompt() {
       setProgress(undefined);
     }
   }
+
   async function restart() {
     if (!ready.current || request.current) return;
     request.current = "restart";

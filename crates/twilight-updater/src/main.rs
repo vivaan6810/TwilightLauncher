@@ -135,7 +135,7 @@ fn install(
 
 fn restart(path: &Path) -> Result<()> {
     let mut child = Command::new(path)
-        .current_dir(path.parent().unwrap())
+        .current_dir(path.parent().context("Missing installation folder")?)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -197,7 +197,8 @@ async fn run(auto: bool) -> Result<()> {
         if !dialog(&format!("Download Twilight {VERSION} from GitHub and replace {}? Twilight will reopen automatically.", path.display()), true) { return Ok(()); }
     }
     let original = hash(&target)?;
-    let mut staged = NamedTempFile::new_in(target.parent().unwrap())
+    let folder = target.parent().context("Missing installation folder")?;
+    let mut staged = NamedTempFile::new_in(folder)
         .context("Cannot write to the installation folder")?;
     let http = reqwest::Client::builder()
         .user_agent("TwilightUpdater")
@@ -232,7 +233,7 @@ async fn run(auto: bool) -> Result<()> {
     let mut line = String::new();
     let download = transfer::download(&http, &url, asset.size, digest, &mut staged, |progress| {
         if auto {
-            let _ = send(&serde_json::to_string(&progress).unwrap());
+            if let Ok(line) = serde_json::to_string(&progress) { let _ = send(&line); }
         }
     });
     tokio::select! {

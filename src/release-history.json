@@ -1,4 +1,14 @@
 {
+  "1.9.9": {
+    "added": [],
+    "changed": [
+      "Updates no longer leave a copy of the installer behind after a Debian, RPM or MSI update.",
+      "A package handed to your system installer is kept for an hour, so confirming the install after reopening Twilight still works.",
+      "When a release cannot be verified, the message names the file you actually need instead of a portable launcher you never had.",
+      "The update prompt always shows a stage label, even one the updater reports for the first time."
+    ],
+    "removed": []
+  },
   "1.9.8": {
     "added": [],
     "changed": [
