@@ -116,7 +116,7 @@ mod tests {
 
     #[tokio::test]
     async fn transfer_reports_real_bytes_and_rejects_invalid_payloads() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let client = Client::builder().no_proxy().build().unwrap();
         let digest = hex::encode(Sha256::digest(b"abcdef"));
         for (total, expected, valid) in [
@@ -129,7 +129,8 @@ mod tests {
             let url = format!("http://{}/file", listener.local_addr().unwrap());
             let server = tokio::spawn(async move {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                stream.read(&mut [0; 1024]).await.unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                while !lines.next_line().await.unwrap().expect("incomplete request").is_empty() {}
                 stream
                     .write_all(
                         b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef",
