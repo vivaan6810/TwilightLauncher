@@ -71,12 +71,14 @@ pub async fn duplicate_profile(ctx: State<'_, AppContext>, profile_id: String) -
 
 #[tauri::command]
 pub async fn export_pack(ctx: State<'_, AppContext>, profile_id: String, folders: Vec<String>) -> Result<String, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let client = ctx.http.clone();
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let lock = reserve_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _lock = lock;
-        library::export(&paths, &profile, folders)
+        library::export(&paths, &profile, folders, &client)
     }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
