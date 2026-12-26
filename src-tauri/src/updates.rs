@@ -669,6 +669,13 @@ pub async fn install_update(
     }
     stage("installer");
     temp.persist(&dest).map_err(err)?;
+    // A package opened with xdg-open outlives this call: the player may still be
+    // looking at the install confirmation. Record it before opening, and refuse
+    // the update if that cannot be recorded rather than leaving an untracked copy.
+    if matches!(kind, Package::Deb | Package::Rpm) {
+        let private = download_dir.as_ref().ok_or("Missing download directory.")?;
+        signed::record_cleanup(&ctx.paths.root, private.path()).map_err(err)?;
+    }
     let handoff = match kind {
         Package::Image => unreachable!(),
         Package::Deb | Package::Rpm => tokio::process::Command::new("xdg-open")
@@ -695,14 +702,9 @@ pub async fn install_update(
         Package::Nsis | Package::Portable => unreachable!(),
     };
     if handoff.is_ok() {
-        if let Some(private) = download_dir {
-            // msiexec has exited, so its copy is safe to drop. xdg-open returns
-            // first, so that copy is recorded and removed by the next launch.
-            if matches!(kind, Package::Deb | Package::Rpm) {
-                let _ = signed::record_cleanup(&ctx.paths.root, private.path());
-                let _ = private.keep();
-            }
-        }
+        // msiexec has exited, so its copy is safe to drop. The recorded Debian or
+        // RPM copy is kept for the package manager and swept after its grace period.
+        if let Some(private) = download_dir { let _ = private.keep(); }
     }
     handoff.map(|_| if matches!(kind, Package::Deb | Package::Rpm) { "handoff" } else { "installed" })
 }
@@ -852,6 +854,37 @@ mod tests {
             assert!(std::fs::symlink_metadata(&link).is_err());
             assert!(outside.join("keep").is_file());
         }
+    }
+
+    #[test]
+    fn cleanup_record_keeps_a_fresh_installer_for_an_open_installer() {
+        let root = tempfile::tempdir().unwrap();
+        let updates = root.path().join("updates");
+        std::fs::create_dir_all(&updates).unwrap();
+        let fresh = updates.join("fresh.deb");
+        let stale = updates.join("stale.deb");
+        for path in [&fresh, &stale] {
+            std::fs::write(path, b"package").unwrap();
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let record = updates.join("cleanup");
+        std::fs::write(
+            &record,
+            format!("{now}\t{}\n{}\t{}\n", fresh.display(), now - 7200, stale.display()),
+        )
+        .unwrap();
+
+        signed::sweep_kept(root.path());
+
+        // A package opened in the last hour may still be waiting for confirmation.
+        assert!(fresh.exists());
+        assert!(!stale.exists());
+        let remaining = std::fs::read_to_string(&record).unwrap();
+        assert!(remaining.contains(fresh.to_str().unwrap()));
+        assert!(!remaining.contains(stale.to_str().unwrap()));
     }
 
     #[test]

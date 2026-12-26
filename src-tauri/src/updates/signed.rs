@@ -66,26 +66,45 @@ pub(super) async fn stage(
     Ok("ready")
 }
 
-/// Remember a copy that cannot be deleted yet: Windows setup still reads the
-/// installer, and `xdg-open` returns before the system installer has opened one.
+/// How long a recorded copy is left alone. `xdg-open` returns while the package
+/// manager is still waiting for the player to confirm, so a copy deleted on the
+/// next start could vanish under an open installer. An hour is well past that,
+/// and still reclaims the space on the launch after.
+const RETAIN: u64 = 60 * 60;
+
+/// Remember a copy that cannot be deleted yet, with the time it was kept.
 pub(super) fn record_cleanup(root: &Path, path: &Path) -> std::io::Result<()> {
     let record = root.join("updates").join("cleanup");
     if let Some(dir) = record.parent() { std::fs::create_dir_all(dir)?; }
-    let line = format!("{}\n", path.display());
+    let line = format!("{}\t{}\n", now(), path.display());
     std::fs::OpenOptions::new().create(true).append(true).open(&record)
         .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()))
 }
 
-/// Delete what a previous run had to keep, file or directory, once it let go.
-/// Earlier releases named this record `signed-cleanup`; it is drained too, so an
-/// installer they left behind is not stranded.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+/// Delete what a previous run had to keep, file or directory, once it let go and
+/// its grace period has passed. Earlier releases named this record
+/// `signed-cleanup` and wrote no timestamp; those lines are eligible at once and
+/// are drained too, so an installer they left behind is not stranded.
 pub(crate) fn sweep_kept(root: &Path) {
     let dir = root.join("updates");
+    let now = now();
     for record in [dir.join("cleanup"), dir.join("signed-cleanup")] {
         let Ok(text) = std::fs::read_to_string(&record) else { continue };
         let mut remaining = String::new();
         for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            if !discard(Path::new(line)) {
+            let (kept, path) = match line.split_once('\t') {
+                Some((stamp, path)) => (stamp.parse().unwrap_or(0), path),
+                None => (0, line),
+            };
+            // Still inside the grace period, or still held by something: keep it.
+            if now < kept.saturating_add(RETAIN) || !discard(Path::new(path)) {
                 remaining.push_str(line);
                 remaining.push('\n');
             }
