@@ -130,7 +130,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
   const [selecting, setSelecting] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
   const [group, setGroup] = useState("");
-  const [exporting, setExporting] = useState(false);
+  const [exportId, setExportId] = useState("");
   const [included, setIncluded] = useState(folders.filter(f => f !== "saves"));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -149,6 +149,8 @@ export function InstanceLibrary({ profiles, refresh, children }: {
     if (filter === "hidden") return shelf.hidden;
     return !shelf.hidden && (filter === "all" || (filter === "favorites" ? shelf.favorite : shelf.group === filter.slice(6)));
   });
+  const exportable = visible.filter(p => !p.horizon);
+  const exporting = exportable.find(p => p.id === exportId);
   const selected = visible.filter(p => selection.includes(p.id));
   const one = selected.length === 1 ? selected[0] : undefined;
   useEffect(() => {
@@ -197,7 +199,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
         }, { id });
         if (filter.startsWith("group:") && !profiles.some(p => next[p.id]?.group === filter.slice(6))) setFilter("all");
         setSelection([]);
-        setExporting(false);
+        setExportId("");
       });
     }
     catch (error) {
@@ -213,11 +215,15 @@ export function InstanceLibrary({ profiles, refresh, children }: {
   }
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      <Select label="Library view" value={filter} className={button} onChange={value => { setFilter(value); setSelection([]); setExporting(false); }}
+      <Select label="Library view" value={filter} className={button} onChange={value => { setFilter(value); setSelection([]); setExportId(""); }}
         items={[{ value: "all", label: "All profiles" }, { value: "favorites", label: "Favorites" }, { value: "hidden", label: "Hidden" },
           ...groups.map(g => ({ value: "group:" + g, label: g }))]} />
-      <button className={button} aria-pressed={selecting} onClick={() => {setSelecting(!selecting); setSelection([]); setExporting(false);}}>{selecting ? "Done" : "Select profiles"}</button>
+      <button className={button} aria-pressed={selecting} onClick={() => {setSelecting(!selecting); setSelection([]); setExportId("");}}>{selecting ? "Done" : "Select profiles"}</button>
       {desktop && <><button className={`${button} inline-flex items-center gap-1.5`} disabled={busy} onClick={() => picker.current?.click()}><RepoIcon name="mrpack" className="size-3.5" />Import .mrpack</button>
+        <button className={button} disabled={busy || !exportable.length} aria-expanded={!!exporting} onClick={() => {
+          setExportId(exporting ? "" : one && !one.horizon ? one.id : exportable[0].id);
+          setIncluded(folders.filter(f => f !== "saves"));
+        }}>Export .mrpack</button>
         <input type="file" accept=".mrpack" hidden ref={picker} onChange={e => {
           const file=e.target.files?.[0]; e.target.value=""; if (!file) return;
           void run(async () => {
@@ -239,20 +245,23 @@ export function InstanceLibrary({ profiles, refresh, children }: {
       </>}
       {one && desktop && <><button className={button} onClick={() => void run(async () => {
         const p=await invoke<Profile>("duplicate_profile", {profileId:one.id}); await refresh(); return "Created " + p.name;
-      })}>Duplicate</button>{!one.horizon && <button className={`${button} inline-flex items-center gap-1.5`} onClick={() => setExporting(!exporting)}><RepoIcon name="mrpack" className="size-3.5" />Export .mrpack</button>}</>}
+      })}>Duplicate</button></>}
     </fieldset>}
-    {exporting && one && <fieldset disabled={busy} className="flex flex-wrap items-center gap-3 rounded-xl bg-surface p-3 text-xs">
-      <legend>Include folders from {one.name}</legend>
+    {exporting && <fieldset disabled={busy} className="flex flex-wrap items-center gap-3 rounded-xl bg-surface p-3 text-xs">
+      <legend>Export Java profile</legend>
+      <Select label="Profile to export" className={button} value={exportId} onChange={setExportId}
+        items={exportable.map(p => ({ value: p.id, label: p.name }))}/>
+      <p className="w-full text-muted">Twilight checks file hashes with Modrinth. Other selected files are bundled directly. Review private settings and permissions before sharing.</p>
       {folders.map(f => <label key={f}><input type="checkbox" checked={included.includes(f)} onChange={e => setIncluded(e.target.checked ? [...included,f] : included.filter(v => v!==f))}/> {f}</label>)}
       <button className={button} onClick={() => void run(async () => {
-        const path=await invoke<string>("export_pack",{profileId:one.id,folders:included}); setExporting(false); return "Exported to " + path;
+        const path=await invoke<string>("export_pack",{profileId:exporting.id,folders:included}); setExportId(""); return "Exported to " + path;
       })}><RepoIcon name="package-open" className="size-3.5" />Save pack</button>
     </fieldset>}
     {message && <p role="status" className="select-text break-all text-xs">{message}</p>}
     {visible.length === 0 ? <p className="text-sm text-muted">No profiles in this view.</p> :
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">{visible.map(p =>
         <div key={p.id}>{selecting && <label className="mb-1 flex items-center gap-2 text-xs"><input type="checkbox" checked={selection.includes(p.id)}
-          onChange={e => {setExporting(false); setSelection(e.target.checked ? [...selection,p.id] : selection.filter(id => id !== p.id));}}/>Select {p.name}</label>}{children(p)}</div>
+          onChange={e => {setExportId(""); setSelection(e.target.checked ? [...selection,p.id] : selection.filter(id => id !== p.id));}}/>Select {p.name}</label>}{children(p)}</div>
       )}</div>}
   </>;
 }

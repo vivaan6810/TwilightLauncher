@@ -27,6 +27,9 @@
       return copy;
     };
     switch (cmd) {
+      case "export_pack":
+        window.lastExport = args;
+        return "test.mrpack";
       case "get_launcher_state": break;
       case "update_launcher_settings":
         write(key, { ...state, settings: args.settings });

@@ -19,6 +19,13 @@ with preview() as (page, base_url):
     expect(page.get_by_role("heading", name="Jump back in")).to_be_visible()
     expect(page.get_by_role("button", name="Play Played", exact=True)).to_be_visible()
     page.get_by_role("button", name="Profiles", exact=True).click()
+    page.get_by_role("button", name="Export .mrpack", exact=True).click()
+    choose(page, "Profile to export", "Played")
+    expect(page.get_by_role("checkbox", name="saves", exact=True)).not_to_be_checked()
+    page.get_by_role("button", name="Save pack").click()
+    expect(page.get_by_text("Exported to test.mrpack")).to_be_visible()
+    exported = page.evaluate("window.lastExport")
+    assert exported["profileId"] == "Played" and "saves" not in exported["folders"]
     for width, height in [(1024, 574), (1366, 768)]:
         page.set_viewport_size({"width": width, "height": height})
         page.get_by_role("button", name="New Profile", exact=True).click()
