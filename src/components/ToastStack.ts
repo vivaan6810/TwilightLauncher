@@ -39,8 +39,6 @@ export class ToastStack extends HTMLElement {
 
   disconnectedCallback() {
     this.motionPreference.removeEventListener("change", this.finishMotion);
-    // Any handle the registry holds now points at a card that no longer exists.
-    window.dispatchEvent(new Event("twilight-toasts-gone"));
     for (const cleanup of this.cleanups.values()) cleanup();
     this.cleanups.clear();
     this.cards.clear();
