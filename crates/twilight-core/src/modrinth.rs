@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::{
     DatapackInstallTarget, ModLoaderKind, ModrinthContentKind, ModrinthSearchHit, Profile,
 };
-use crate::mojang::{download_verified_batch, DownloadTask};
+use crate::mojang::{download_single_verified, DownloadTask};
 use crate::paths::LauncherPaths;
 
 const MODRINTH_API_V2: &str = "https://api.modrinth.com/v2";
@@ -114,17 +114,12 @@ pub async fn search_modrinth(
 
     let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{project_type}")]];
 
-    if let Some(ver) = mc_version {
-        if !ver.is_empty() {
-            facets.push(vec![format!("versions:{ver}")]);
-        }
+    if let Some(ver) = mc_version.filter(|v| !v.is_empty()) {
+        facets.push(vec![format!("versions:{ver}")]);
     }
-
     if matches!(kind, ModrinthContentKind::Mod | ModrinthContentKind::Modpack) {
-        if let Some(ldr) = loader {
-            if ldr != ModLoaderKind::None {
-                facets.push(vec![format!("categories:{}", ldr.as_str())]);
-            }
+        if let Some(ldr) = loader.filter(|l| *l != ModLoaderKind::None) {
+            facets.push(vec![format!("categories:{}", ldr.as_str())]);
         }
     }
 
@@ -158,16 +153,15 @@ pub struct PackReleaseMetadata {
 }
 
 pub async fn fetch_pack_releases(client: &reqwest::Client, project_id: &str) -> Result<Vec<PackReleaseMetadata>> {
-    Ok(client.get(format!("{MODRINTH_API_V2}/project/{project_id}/version"))
-        .send().await?.error_for_status()?.json().await?)
+    crate::fetch_json(client, &format!("{MODRINTH_API_V2}/project/{project_id}/version")).await
 }
 
 pub async fn fetch_pack_version(
     client: &reqwest::Client, project_id: &str, version_id: &str,
 ) -> Result<ModrinthProjectVersion> {
     anyhow::ensure!(!version_id.is_empty() && version_id.bytes().all(|b| b.is_ascii_alphanumeric()), "Invalid version ID");
-    let version: ModrinthProjectVersion = client.get(format!("{MODRINTH_API_V2}/version/{version_id}"))
-        .send().await?.error_for_status()?.json().await?;
+    let url = format!("{MODRINTH_API_V2}/version/{version_id}");
+    let version: ModrinthProjectVersion = crate::fetch_json(client, &url).await?;
     anyhow::ensure!(version.id == version_id && version.project_id == project_id, "Modpack release mismatch");
     Ok(version)
 }
@@ -180,18 +174,12 @@ pub async fn fetch_compatible_versions(
 ) -> Result<Vec<ModrinthProjectVersion>> {
     let mut req = client.get(format!("{MODRINTH_API_V2}/project/{project_id}/version"));
     if let Some(v) = mc_version {
-        let ver_json = serde_json::to_string(&vec![v])?;
-        req = req.query(&[("game_versions", ver_json)]);
+        req = req.query(&[("game_versions", serde_json::to_string(&[v])?)]);
     }
-    if let Some(l) = loader {
-        if l != ModLoaderKind::None {
-            let ldr_json = serde_json::to_string(&vec![l.as_str()])?;
-            req = req.query(&[("loaders", ldr_json)]);
-        }
+    if let Some(l) = loader.filter(|l| *l != ModLoaderKind::None) {
+        req = req.query(&[("loaders", serde_json::to_string(&[l.as_str()])?)]);
     }
-
-    let versions: Vec<ModrinthProjectVersion> = req.send().await?.error_for_status()?.json().await?;
-    Ok(versions)
+    Ok(req.send().await?.error_for_status()?.json().await?)
 }
 
 /// Recommend a newer release of the same pack, starting from the installed
@@ -278,12 +266,25 @@ pub async fn install_content_into_profile(
     kind: ModrinthContentKind,
     datapack_target: Option<DatapackInstallTarget>,
 ) -> Result<Vec<String>> {
+    use ModrinthContentKind::{Datapack, Mod, Modpack, Resourcepack, Shader};
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
-    let loader_filter = match kind {
-        ModrinthContentKind::Mod => Some(profile.loader),
+    let target = datapack_target.unwrap_or(DatapackInstallTarget::AllWorlds);
+    // A rejected per-world install must never enable the pack globally.
+    let staging = match (&kind, &target) {
+        (Datapack, DatapackInstallTarget::SpecificWorlds(worlds)) => {
+            anyhow::ensure!(!worlds.is_empty(), "Choose at least one world for this data pack");
+            Some(tempfile::tempdir_in(&profile_dir)?)
+        }
         _ => None,
     };
-
+    let folder = match kind {
+        Mod => profile_dir.join("mods"),
+        Resourcepack => profile_dir.join("resourcepacks"),
+        Shader => profile_dir.join("shaderpacks"),
+        Datapack => staging.as_ref().map_or_else(|| profile_dir.join("datapacks_global"), |d| d.path().to_owned()),
+        Modpack => anyhow::bail!("Use install_modpack_as_new_profile for .mrpack modpacks"),
+    };
+    let loader_filter = (kind == Mod).then_some(profile.loader);
     let mut installed_files = Vec::new();
     let mut visited = HashSet::new();
     let mut stack = vec![project_id.to_string()];
@@ -321,121 +322,38 @@ pub async fn install_content_into_profile(
             .context("Invalid Modrinth filename")?
             .to_string();
 
-        match kind {
-            ModrinthContentKind::Mod => {
-                let dest = profile_dir.join("mods").join(&safe_filename);
-                download_verified_batch(
-                    client,
-                    vec![DownloadTask {
-                        url: file.url.clone(),
-                        destination: dest,
-                        expected_sha1: file.hashes.sha1.clone(),
-                        label: safe_filename.clone(),
-                    }],
-                    1,
-                    |_, _, _| {},
-                )
-                .await?;
-                installed_files.push(safe_filename);
+        let destination = folder.join(&safe_filename);
+        download_single_verified(client, &DownloadTask {
+            url: file.url.clone(),
+            destination: destination.clone(),
+            expected_sha1: file.hashes.sha1.clone(),
+            label: safe_filename.clone(),
+        }).await?;
 
-                for dep in &chosen.dependencies {
-                    if dep.dependency_type == DependencyType::Required {
-                        if let Some(dep_proj) = &dep.project_id {
-                            stack.push(dep_proj.clone());
+        if kind == Mod {
+            stack.extend(chosen.dependencies.iter()
+                .filter(|dep| dep.dependency_type == DependencyType::Required)
+                .filter_map(|dep| dep.project_id.clone()));
+        } else if kind == Datapack {
+            match &target {
+                DatapackInstallTarget::AllWorlds => {
+                    sync_global_datapacks_to_worlds(&profile_dir, &paths.checked_saves_dir(&profile.id)?)?;
+                }
+                DatapackInstallTarget::SpecificWorlds(worlds) => {
+                    for world in worlds {
+                        let dir = crate::snapshots::world_path(paths, &profile.id, world)?.join("datapacks");
+                        if !crate::paths::plain_directory(&dir)? {
+                            std::fs::create_dir(&dir)?;
                         }
+                        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+                        std::io::copy(&mut std::fs::File::open(&destination)?, &mut temp)?;
+                        temp.persist(dir.join(&safe_filename))?;
                     }
                 }
-            }
-            ModrinthContentKind::Resourcepack => {
-                let dest = profile_dir.join("resourcepacks").join(&safe_filename);
-                download_verified_batch(
-                    client,
-                    vec![DownloadTask {
-                        url: file.url.clone(),
-                        destination: dest,
-                        expected_sha1: file.hashes.sha1.clone(),
-                        label: safe_filename.clone(),
-                    }],
-                    1,
-                    |_, _, _| {},
-                )
-                .await?;
-                installed_files.push(safe_filename);
-            }
-            ModrinthContentKind::Shader => {
-                let dest = profile_dir.join("shaderpacks").join(&safe_filename);
-                download_verified_batch(
-                    client,
-                    vec![DownloadTask {
-                        url: file.url.clone(),
-                        destination: dest,
-                        expected_sha1: file.hashes.sha1.clone(),
-                        label: safe_filename.clone(),
-                    }],
-                    1,
-                    |_, _, _| {},
-                )
-                .await?;
-                installed_files.push(safe_filename);
-            }
-            ModrinthContentKind::Datapack => {
-                let target = datapack_target
-                    .clone()
-                    .unwrap_or(DatapackInstallTarget::AllWorlds);
-                // An empty world list used to download the archive, copy it into
-                // nothing, delete the staging file and still report success.
-                if let DatapackInstallTarget::SpecificWorlds(worlds) = &target {
-                    anyhow::ensure!(
-                        !worlds.is_empty(),
-                        "Choose at least one world for this data pack"
-                    );
-                }
-                // A rejected per-world install must not leave the pack enabled globally.
-                let staging = match &target {
-                    DatapackInstallTarget::SpecificWorlds(_) => Some(tempfile::tempdir_in(&profile_dir)?),
-                    DatapackInstallTarget::AllWorlds => None,
-                };
-                let staging_file = match &staging {
-                    Some(dir) => dir.path().join(&safe_filename),
-                    None => profile_dir.join("datapacks_global").join(&safe_filename),
-                };
-                download_verified_batch(
-                    client,
-                    vec![DownloadTask {
-                        url: file.url.clone(),
-                        destination: staging_file.clone(),
-                        expected_sha1: file.hashes.sha1.clone(),
-                        label: safe_filename.clone(),
-                    }],
-                    1,
-                    |_, _, _| {},
-                )
-                .await?;
-
-                match target {
-                    DatapackInstallTarget::AllWorlds => {
-                        sync_global_datapacks_to_worlds(&profile_dir, &paths.checked_saves_dir(&profile.id)?)?;
-                    }
-                    DatapackInstallTarget::SpecificWorlds(worlds) => {
-                        for world in worlds {
-                            let dir = crate::snapshots::world_path(paths, &profile.id, &world)?.join("datapacks");
-                            if !crate::paths::plain_directory(&dir)? {
-                                std::fs::create_dir(&dir)?;
-                            }
-                            let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-                            std::io::copy(&mut std::fs::File::open(&staging_file)?, &mut temp)?;
-                            temp.persist(dir.join(&safe_filename))?;
-                        }
-                    }
-                }
-                installed_files.push(safe_filename);
-            }
-            ModrinthContentKind::Modpack => {
-                anyhow::bail!("Use install_modpack_as_new_profile for .mrpack modpacks");
             }
         }
+        installed_files.push(safe_filename);
     }
-
     Ok(installed_files)
 }
 

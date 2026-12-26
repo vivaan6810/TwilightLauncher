@@ -23,3 +23,6 @@ __pycache__/
 
 # Reference checkouts: readable locally, never committed
 external/
+
+# Tauri recreates the platform copy of desktop-schema.json on Linux.
+/src-tauri/gen/schemas/linux-schema.json

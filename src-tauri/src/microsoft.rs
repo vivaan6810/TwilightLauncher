@@ -799,7 +799,7 @@ esac
             updating: Default::default(), lifecycle: Default::default(), uninstalling: std::sync::atomic::AtomicBool::new(false), microsoft: Mutex::new(None), renewal: tokio::sync::Mutex::new(()),
             active_games: Mutex::new(HashMap::new()), profile_activity: Mutex::new(HashMap::new()),
             wardrobe_fs_lock: tokio::sync::Mutex::new(()), skin_sync_lock: tokio::sync::Mutex::new(()),
-            java_sessions: Mutex::new(HashMap::new()), skin_sync_seq: Mutex::new(HashMap::new()),
+            java_sessions: Mutex::new(HashMap::new()),
             secrets: Box::new(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
             keychain_lock: tokio::sync::Mutex::new(()), notices: Mutex::new(Vec::new()), app: std::sync::OnceLock::new(),
             state_recovery: Mutex::new(None),

@@ -3,7 +3,7 @@ import { readProfileImage } from "./profileImage";
 import { withStorageLock } from "./lock";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
-  DatapackInstallTarget,
+  Account, WardrobeItem, DatapackInstallTarget,
   FileNode,
   JavaRuntimeInfo,
   LauncherSettings,
@@ -116,6 +116,48 @@ function previewWorld(files: Record<string, WebVfsEntry>, path: string) {
   return ["level.dat", "level.dat_old"].some(name => files[path + "/" + name]?.isDir === false);
 }
 
+// Same ordering as twilight-core/loaders.rs, including four-part Forge versions.
+function compareLoaderVersions(a: string, b: string): number {
+  function parts(left: string, right: string, prerelease: boolean) {
+    const x = left.split(".");
+    const y = right.split(".");
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      if (prerelease && (i >= x.length || i >= y.length)) return x.length - y.length;
+      const l = x[i] ?? "0", r = y[i] ?? "0";
+      if (l === r) continue;
+      const ln = /^\d+$/.test(l), rn = /^\d+$/.test(r);
+      if (ln && rn) {
+        const diff = BigInt(l) - BigInt(r);
+        if (diff) return diff > 0n ? 1 : -1;
+      } else if (prerelease && ln !== rn) return ln ? -1 : 1;
+      else return l < r ? -1 : 1;
+    }
+    return 0;
+  }
+  const [left, preL] = b.split("+")[0].split(/-(.*)/);
+  const [right, preR] = a.split("+")[0].split(/-(.*)/);
+  const core = parts(left, right, false);
+  if (core) return core;
+  if (preL === undefined || preR === undefined) return Number(preR !== undefined) - Number(preL !== undefined);
+  return parts(preL, preR, true);
+}
+
+function previewJava(major: number, version = `${major}.0.5-jre`): JavaRuntimeInfo {
+  return {
+    major_version: major,
+    vendor: "Eclipse Temurin (Portable)",
+    version_string: version,
+    executable_path: `shared/java/temurin-${major}/bin/java`,
+    managed_portable: true,
+  };
+}
+
+const previewContent = {
+  mod: { folder: "mods", size: 842_000 },
+  resourcepack: { folder: "resourcepacks", size: 4_120_000 },
+  shader: { folder: "shaderpacks", size: 1_950_000 },
+};
+
 function previewFilename(slug: string, kind: ModrinthContentKind) {
   return slug.toLowerCase().replace(/\s+/g, "-") + (kind === "mod" ? ".jar" : ".zip");
 }
@@ -160,20 +202,23 @@ function seedProfileVfs(now: string, withMods: boolean): Record<string, WebVfsEn
   return vfs;
 }
 
-function loadWebVfs(profiles: Profile[]): WebVfsMap {
-  try {
-    const raw = localStorage.getItem(VFS_KEY);
-    if (raw) {
-      const saved: WebVfsMap = JSON.parse(raw);
-      for (const profile of profiles) {
-        if (saved[profile.id] && !saved[profile.id].logs) {
-          saved[profile.id].logs = { isDir: true, size: 0, modifiedAt: profile.created_at };
-        }
-      }
-      return saved;
+// Treat a missing index as first run. Never replace unreadable user data.
+function readPreview<T>(key: string): T | null {
+  const raw = localStorage.getItem(key);
+  if (raw === null) return null;
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid preview data.");
+  return value;
+}
+
+function loadWebVfs(profiles = getInitialWebState().profiles): WebVfsMap {
+  const saved = readPreview<WebVfsMap>(VFS_KEY);
+  if (saved) {
+    for (const profile of profiles) {
+      const files = saved[profile.id];
+      if (files) files.logs ??= { isDir: true, size: 0, modifiedAt: profile.created_at };
     }
-  } catch {
-    // ignore
+    return saved;
   }
   const now = new Date().toISOString();
   const init: WebVfsMap = {};
@@ -191,6 +236,15 @@ const SUPPORTED_THEMES: LauncherSettings["theme"][] = ["dark", "oled", "seasonal
 /** The preview VFS is stored as one map, so two windows saving at once would
  *  drop one another's work; the shared storage lock serialises the write. */
 const withPreviewLock = <T,>(task: () => T) => withStorageLock("twilight-preview-vfs", task);
+
+function changeFiles<T>(profileId: string, edit: (files: WebVfsMap[string]) => T) {
+  return withPreviewLock(() => {
+    const vfs = loadWebVfs();
+    const result = edit(vfs[profileId] ??= {});
+    saveWebVfs(vfs);
+    return result;
+  });
+}
 
 const DEFAULT_WEB_SETTINGS: LauncherSettings = {
   window_launch_action: "minimize", // Spec default: Minimize on launch
@@ -214,55 +268,56 @@ const DEFAULT_WEB_SETTINGS: LauncherSettings = {
 };
 
 function getInitialWebState(initialize = false): LauncherStateSnapshot {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const stored = JSON.parse(raw) as Partial<LauncherStateSnapshot> | null;
-      if (stored && typeof stored === "object") {
-        // Settings added since the preview state was written keep their default,
-        // so a picker never receives `undefined`.
-        const settings: LauncherSettings = {
-          ...DEFAULT_WEB_SETTINGS,
-          ...(stored.settings ?? {}),
-          linux_gaming: { ...DEFAULT_WEB_SETTINGS.linux_gaming, ...(stored.settings?.linux_gaming ?? {}) },
-        };
-        if (!SUPPORTED_THEMES.includes(settings.theme)) settings.theme = "dark";
-        return {
-          settings,
-          profiles: Array.isArray(stored.profiles) ? stored.profiles : [],
-          accounts: Array.isArray(stored.accounts) ? stored.accounts : [],
-          wardrobe: Array.isArray(stored.wardrobe) ? stored.wardrobe : [],
-        };
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  const initial: LauncherStateSnapshot = {
-    settings: { ...DEFAULT_WEB_SETTINGS, linux_gaming: { ...DEFAULT_WEB_SETTINGS.linux_gaming } },
-    profiles: [],
-    accounts: [],
-    wardrobe: [],
+  const stored = readPreview<Partial<LauncherStateSnapshot>>(STORAGE_KEY);
+  const settings = {
+    ...DEFAULT_WEB_SETTINGS,
+    ...stored?.settings,
+    linux_gaming: { ...DEFAULT_WEB_SETTINGS.linux_gaming, ...stored?.settings?.linux_gaming },
   };
-
-  if (initialize) {
-    try { saveWebState(initial); } catch { /* A full storage must not stop the preview from opening. */ }
+  if (!SUPPORTED_THEMES.includes(settings.theme)) settings.theme = "dark";
+  const { profiles = [], accounts = [], wardrobe = [] } = stored ?? {};
+  if (![profiles, accounts, wardrobe].every(Array.isArray)) throw new Error("Invalid preview index.");
+  const state = { settings, profiles, accounts, wardrobe };
+  if (!stored && initialize) {
+    try { saveWebState(state); } catch { /* Allow a read-only preview when storage is full. */ }
   }
-  loadWebVfs(initial.profiles);
-  return initial;
+  return state;
 }
 
 function saveWebState(next: LauncherStateSnapshot) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // A large background image can exceed the preview's storage quota. Keep
-    // everything else instead of losing the whole preview state with it.
-    const trimmed = { ...next, settings: { ...next.settings, background_image: null } };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-    throw new Error("The preview browser storage is full, so the background image was not saved. Choose a smaller image.");
+    throw new Error("Could not save the preview. Check browser storage and available space.");
   }
+}
+
+function changePreview(change: (state: LauncherStateSnapshot) => void) {
+  return withStorageLock(STORAGE_KEY, () => {
+    const state = getInitialWebState();
+    change(state);
+    saveWebState(state);
+    return state;
+  });
+}
+
+function changeAccount(id: string, change: (account: Account, state: LauncherStateSnapshot) => void) {
+  return changePreview(state => {
+    const account = state.accounts.find(a => a.id === id);
+    if (!account) throw new LauncherError("account_removed", "This account was removed.");
+    change(account, state);
+  });
+}
+
+function equip(account: Account, item: WardrobeItem | undefined, kind: WardrobeAssetKind, variant: SkinVariant) {
+  if (kind === "cape") {
+    account.custom_cape_sha256 = item?.sha256 ?? null;
+    return;
+  }
+  if (item) item.variant = variant;
+  account.skin_sha256 = item?.sha256 ?? null;
+  account.skin_variant = variant;
+  account.pending_skin_upload = false;
 }
 
 // ============================================================================
@@ -320,9 +375,8 @@ function savePreviewProfile(profile: Profile, signal?: AbortSignal) {
     const idx = s.profiles.findIndex((p) => p.id === profile.id);
     if (idx >= 0) s.profiles[idx] = profile;
     else s.profiles.push(profile);
-    saveWebState(s);
-
     const vfs = loadWebVfs(s.profiles);
+    saveWebState(s);
     if (!vfs[profile.id]) {
       vfs[profile.id] = seedProfileVfs(new Date().toISOString(), profile.loader !== "none");
       saveWebVfs(vfs);
@@ -449,144 +503,44 @@ export const LauncherBridge = {
       return invoke("fetch_loader_versions", { loader, mcVersion });
     }
 
-    const compareSemverAsc = (a: string, b: string): number => {
-      const stripBuild = (v: string) => v.split("+")[0];
-      const splitPre = (v: string): [string, string | null] => {
-        const clean = stripBuild(v);
-        const idx = clean.indexOf("-");
-        return idx === -1 ? [clean, null] : [clean.slice(0, idx), clean.slice(idx + 1)];
-      };
-      const isDigits = (s: string) => s.length > 0 && /^\d+$/.test(s);
-
-      const [coreA, preA] = splitPre(a);
-      const [coreB, preB] = splitPre(b);
-      const segsA = coreA.split(".");
-      const segsB = coreB.split(".");
-      const maxCore = Math.max(segsA.length, segsB.length);
-      for (let i = 0; i < maxCore; i++) {
-        const sa = segsA[i] ?? "0";
-        const sb = segsB[i] ?? "0";
-        if (isDigits(sa) && isDigits(sb)) {
-          const diff = Number(sa) - Number(sb);
-          if (diff !== 0) return diff;
-        } else if (sa !== sb) {
-          return sa < sb ? -1 : 1;
-        }
-      }
-      if (preA === null && preB === null) return 0;
-      if (preA === null) return 1;
-      if (preB === null) return -1;
-
-      const idsA = preA.split(".");
-      const idsB = preB.split(".");
-      const minLen = Math.min(idsA.length, idsB.length);
-      for (let i = 0; i < minLen; i++) {
-        const ia = idsA[i];
-        const ib = idsB[i];
-        const da = isDigits(ia);
-        const db = isDigits(ib);
-        if (da && db) {
-          const diff = Number(ia) - Number(ib);
-          if (diff !== 0) return diff;
-        } else if (da !== db) {
-          return da ? -1 : 1;
-        } else if (ia !== ib) {
-          return ia < ib ? -1 : 1;
-        }
-      }
-      return idsA.length - idsB.length;
-    };
-
-    const compareDesc = (a: string, b: string): number => compareSemverAsc(b, a);
-
-    const neoforgePrefix = (mc: string): string => {
-      const base = mc.split("-")[0].trim();
-      if (base.startsWith("1.")) {
-        const rem = base.slice(2);
-        return rem.includes(".") ? `${rem}.` : `${rem}.0.`;
-      }
-      return base.split(".").length === 2 ? `${base}.0.` : `${base}.`;
-    };
-
-    const neoforgeMatchesMc = (nfVer: string, mc: string): boolean => {
-      if (!nfVer.startsWith(neoforgePrefix(mc))) return false;
-      const snapIdx = mc.indexOf("-snapshot-");
-      if (snapIdx !== -1) {
-        const snapNum = mc.slice(snapIdx + "-snapshot-".length);
-        return nfVer.endsWith(`+snapshot-${snapNum}`);
-      }
-      return !nfVer.includes("+snapshot-");
-    };
-
+    const option = (version: string, stable = !/-|beta|alpha/.test(version)) => ({ version, stable, loader });
+    const newest = (versions: string[]) => versions.sort(compareLoaderVersions).slice(0, 25);
     try {
-      if (loader === "fabric") {
-        const r = await fetch(`https://meta.fabricmc.net/v2/versions/loader/${mcVersion}`);
-        if (r.ok) {
-          const data = await r.json();
-          return data.slice(0, 25).map((item: { loader: { version: string; stable?: boolean } }) => ({
-            version: item.loader.version,
-            stable: item.loader.stable ?? true,
-            loader: "fabric" as const,
-          }));
+      if (loader === "fabric" || loader === "quilt") {
+        const host = loader === "fabric" ? "meta.fabricmc.net/v2" : "meta.quiltmc.org/v3";
+        const response = await fetch(`https://${host}/versions/loader/${mcVersion}`);
+        if (response.ok) {
+          const entries: { loader: { version: string; stable?: boolean } }[] = await response.json();
+          if (loader === "fabric") return entries.slice(0, 25).map(({ loader: v }) => option(v.version, v.stable ?? true));
+          return newest(entries.map(v => v.loader.version)).map(v => option(v));
         }
-      }
-      if (loader === "quilt") {
-        const r = await fetch(`https://meta.quiltmc.org/v3/versions/loader/${mcVersion}`);
-        if (r.ok) {
-          const data: { loader: { version: string } }[] = await r.json();
-          return data
-            .map((item) => ({
-              version: item.loader.version,
-              stable:
-                !item.loader.version.includes("-") &&
-                !item.loader.version.includes("beta") &&
-                !item.loader.version.includes("alpha"),
-              loader: "quilt" as const,
-            }))
-            .sort((a, b) => compareDesc(a.version, b.version))
-            .slice(0, 25);
+      } else if (loader === "neoforge") {
+        const response = await fetch("/api-neoforge/api/maven/versions/releases/net/neoforged/neoforge");
+        if (response.ok) {
+          const { versions }: { versions: string[] } = await response.json();
+          const base = mcVersion.split("-")[0].trim();
+          const prefix = base.replace(/^1\./, "") + (base.split(".").length === 2 ? ".0." : ".");
+          const snapshot = mcVersion.split("-snapshot-")[1];
+          const matches = versions.filter(v => v.startsWith(prefix) &&
+            (snapshot === undefined ? !v.includes("+snapshot-") : v.endsWith(`+snapshot-${snapshot}`)));
+          if (matches.length) return newest(matches).map(v => option(v));
         }
-      }
-      if (loader === "neoforge") {
-        const r = await fetch("/api-neoforge/api/maven/versions/releases/net/neoforged/neoforge");
-        if (r.ok) {
-          const data: { versions: string[] } = await r.json();
-          const matched = data.versions
-            .filter((v) => neoforgeMatchesMc(v, mcVersion))
-            .sort(compareDesc)
-            .slice(0, 25)
-            .map((v) => ({
-              version: v,
-              stable: !v.includes("-") && !v.includes("beta") && !v.includes("alpha"),
-              loader: "neoforge" as const,
-            }));
-          if (matched.length > 0) return matched;
+      } else {
+        const base = "/api-forge/net/minecraftforge/forge";
+        const [metadata, promotions] = await Promise.all([
+          fetch(`${base}/maven-metadata.json`).then(r => r.ok ? r.json() : null).catch(() => null),
+          fetch(`${base}/promotions_slim.json`).then(r => r.ok ? r.json() : null).catch(() => null),
+        ]);
+        const recommended = promotions?.promos?.[`${mcVersion}-recommended`];
+        const latest = promotions?.promos?.[`${mcVersion}-latest`];
+        const builds: string[] = metadata?.[mcVersion] ?? [];
+        const prefix = mcVersion + "-";
+        if (builds.length) {
+          return newest(builds.map(v => v.startsWith(prefix) ? v.slice(prefix.length) : v))
+            .map(v => option(v, recommended ? v === recommended : !v.includes("beta")));
         }
-      }
-      if (loader === "forge") {
-        const metaRes = await fetch("/api-forge/net/minecraftforge/forge/maven-metadata.json");
-        const promos: Record<string, string> = await fetch(
-          "/api-forge/net/minecraftforge/forge/promotions_slim.json"
-        )
-          .then((r) => (r.ok ? r.json() : null))
-          .then((j) => (j && typeof j.promos === "object" && j.promos ? j.promos : {}))
-          .catch(() => ({}));
-        const rec = promos[`${mcVersion}-recommended`];
-        if (metaRes.ok) {
-          const allMap: Record<string, string[]> = await metaRes.json();
-          const rawList = allMap[mcVersion] ?? [];
-          const strip = `${mcVersion}-`;
-          const matched = rawList
-            .map((entry) => (entry.startsWith(strip) ? entry.slice(strip.length) : entry))
-            .sort(compareDesc)
-            .slice(0, 25)
-            .map((v) => ({
-              version: v,
-              stable: rec ? v === rec : !v.includes("beta"),
-              loader: "forge" as const,
-            }));
-          if (matched.length > 0) return matched;
-        }
+        const fallback = [...new Set([recommended, latest].filter(v => typeof v === "string" && v))];
+        if (fallback.length) return fallback.map((v, i) => option(v, i === 0));
       }
     } catch {
       // Offline fallback below
@@ -633,8 +587,7 @@ export const LauncherBridge = {
     if (isTauriDesktop()) {
       return invokeCommand("create_offline_account_cmd", { username, externalYggdrasilUrl });
     }
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
+    return changePreview(s => {
       const error = offlineNameError(username, s.accounts);
       if (error) throw new Error(error);
       s.accounts.forEach((a) => (a.active = false));
@@ -644,15 +597,13 @@ export const LauncherBridge = {
         uuid: randomId(),
         account_type: "offline",
         active: true,
-        skin_sha256: s.wardrobe.find((w) => w.kind === "skin")?.sha256 ?? null,
+        skin_sha256: null,
         skin_variant: "classic",
         custom_cape_sha256: null,
         official_cape_id: null,
         official_capes: [],
         external_yggdrasil_url: externalYggdrasilUrl || null,
       });
-      saveWebState(s);
-      return s;
     });
   },
 
@@ -665,26 +616,16 @@ export const LauncherBridge = {
       accountSwitchQueue = result.then(() => {}, () => {});
       return result;
     }
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
-      if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
-      s.accounts.forEach((a) => (a.active = a.id === accountId));
-      saveWebState(s);
-      return s;
+    return changeAccount(accountId, (selected, state) => {
+      state.accounts.forEach(account => account.active = account === selected);
     });
   },
 
   async removeAccount(accountId: string): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invokeCommand("remove_account", { accountId });
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
-      if (!s.accounts.some(a => a.id === accountId)) throw new LauncherError("account_removed", "This account was removed.");
-      s.accounts = s.accounts.filter((a) => a.id !== accountId);
-      if (s.accounts.length > 0 && !s.accounts.some((a) => a.active)) {
-        s.accounts[0].active = true;
-      }
-      saveWebState(s);
-      return s;
+    return changeAccount(accountId, (removed, state) => {
+      state.accounts = state.accounts.filter(account => account !== removed);
+      if (state.accounts.length && !state.accounts.some(a => a.active)) state.accounts[0].active = true;
     });
   },
 
@@ -704,45 +645,26 @@ export const LauncherBridge = {
         variant,
       });
     }
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
-      const existingItem = s.wardrobe.find(
-        (item) => item.kind === kind && item.preview_data_url === base64Png
-      );
-      const hash = existingItem?.sha256 ?? Array.from(
-        crypto.getRandomValues(new Uint8Array(16)),
-        (byte) => byte.toString(16).padStart(2, "0")
-      ).join("");
-      if (existingItem && kind === "skin") existingItem.variant = variant;
-      if (!existingItem) {
+    return changeAccount(accountId, (account, { wardrobe }) => {
+      let item = wardrobe.find(w => w.kind === kind && w.preview_data_url === base64Png);
+      if (!item) {
         if (kind === "skin") {
-          const next = s.wardrobe.filter(item => item.kind === "skin").reduce((latest, item) => {
-            const number = Number(/^Skin (\d+)$/.exec(item.name)?.[1]);
-            return Number.isSafeInteger(number) ? Math.max(latest, number) : latest;
+          const next = wardrobe.reduce((latest, w) => {
+            const number = Number(/^Skin (\d+)$/.exec(w.name)?.[1]);
+            return w.kind === "skin" && Number.isSafeInteger(number) ? Math.max(latest, number) : latest;
           }, 0) + 1;
           name = `Skin ${next}`;
         }
-        s.wardrobe.unshift({
-          sha256: hash,
-          name,
-          kind,
-          variant,
+        item = {
+          sha256: randomId().replaceAll("-", ""),
+          name, kind, variant,
           file_name: `${name.toLowerCase().replace(/\s+/g, "_")}.png`,
           added_at: new Date().toISOString(),
           preview_data_url: base64Png,
-        });
+        };
+        wardrobe.unshift(item);
       }
-      const acct = s.accounts.find((a) => a.id === accountId);
-      if (acct) {
-        if (kind === "skin") {
-          acct.skin_sha256 = hash;
-          acct.skin_variant = variant;
-        } else {
-          acct.custom_cape_sha256 = hash;
-        }
-      }
-      saveWebState(s);
-      return s;
+      equip(account, item, kind, variant);
     });
   },
 
@@ -755,21 +677,10 @@ export const LauncherBridge = {
     if (isTauriDesktop()) {
       return invokeCommand("equip_existing_wardrobe_item", { accountId, sha256, kind, variant });
     }
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
-      const acct = s.accounts.find((a) => a.id === accountId);
-      if (acct) {
-        if (kind === "skin") {
-          acct.skin_sha256 = sha256 || null;
-          acct.skin_variant = variant;
-          const skin = s.wardrobe.find((w) => w.kind === "skin" && w.sha256 === sha256);
-          if (skin) skin.variant = variant;
-        } else {
-          acct.custom_cape_sha256 = sha256 || null;
-        }
-      }
-      saveWebState(s);
-      return s;
+    return changeAccount(accountId, (account, { wardrobe }) => {
+      const item = wardrobe.find(w => w.kind === kind && w.sha256 === sha256);
+      if (sha256 && !item) throw new LauncherError("not_found", "That wardrobe item was removed.");
+      equip(account, item, kind, variant);
     });
   },
 
@@ -779,13 +690,10 @@ export const LauncherBridge = {
       throw new Error("Enter a skin name of 1 to 64 characters.");
     }
     if (isTauriDesktop()) return invokeCommand("rename_wardrobe_skin", { sha256, name: trimmed });
-    return withStorageLock(STORAGE_KEY, () => {
-      const state = getInitialWebState();
+    return changePreview(state => {
       const skin = state.wardrobe.find(item => item.kind === "skin" && item.sha256 === sha256);
       if (!skin) throw new Error("Skin not found");
       skin.name = trimmed;
-      saveWebState(state);
-      return state;
     });
   },
 
@@ -796,26 +704,21 @@ export const LauncherBridge = {
     if (isTauriDesktop()) {
       return invokeCommand("remove_wardrobe_item", { sha256, kind });
     }
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
+    return changePreview(s => {
       s.wardrobe = s.wardrobe.filter((w) => !(w.sha256 === sha256 && w.kind === kind));
       s.accounts.forEach((a) => {
-        if (kind === "skin" && a.skin_sha256 === sha256) a.skin_sha256 = null;
+        if (kind === "skin" && a.skin_sha256 === sha256) equip(a, undefined, kind, a.skin_variant);
         if (kind === "cape" && a.custom_cape_sha256 === sha256) a.custom_cape_sha256 = null;
       });
-      saveWebState(s);
-      return s;
     });
   },
 
   async selectOfficialCape(accountId: string, capeId: string | null): Promise<LauncherStateSnapshot> {
     if (isTauriDesktop()) return invokeCommand("select_official_cape_cmd", { accountId, capeId });
-    return withStorageLock(STORAGE_KEY, () => {
-      const s = getInitialWebState();
-      const acct = s.accounts.find((a) => a.id === accountId);
-      if (acct) acct.official_cape_id = capeId;
-      saveWebState(s);
-      return s;
+    return changeAccount(accountId, account => {
+      account.custom_cape_sha256 = null;
+      account.official_cape_id = capeId;
+      for (const cape of account.official_capes ?? []) cape.state = cape.id === capeId ? "ACTIVE" : "INACTIVE";
     });
   },
 
@@ -859,12 +762,12 @@ export const LauncherBridge = {
   async modrinthInventory(profileId: string, folder: string, projectId: string | null, hits: ModrinthSearchHit[] = []):
     Promise<Record<string, { name: string; version: string; update: { id: string; hash: string; label: string } | null }>> {
     if (isTauriDesktop()) return invoke("modrinth_inventory", { profileId, folder, projectId });
-    const vfs = loadWebVfs(getInitialWebState().profiles);
+    const vfs = loadWebVfs();
     const files = vfs[profileId] ?? {};
     // Old previews stored simulated installs by slug and fixed size, without a project ID.
     // Match only that exact format, never uploaded archives or similarly named projects.
     const kind = folder === "mods" ? "mod" : folder === "resourcepacks" ? "resourcepack" : "shader";
-    const size = { mod: 842_000, resourcepack: 4_120_000, shader: 1_950_000 }[kind];
+    const { size } = previewContent[kind];
     let migrated = false;
     for (const hit of [...FALLBACK_MODRINTH_CATALOG, ...hits]) {
       if (hit.project_type !== kind || (projectId && projectId !== hit.project_id)) continue;
@@ -906,36 +809,26 @@ export const LauncherBridge = {
         datapackTarget: datapackTarget ?? null,
       });
     }
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
-    const pMap = (vfs[profileId] = vfs[profileId] || {});
-    const now = new Date().toISOString();
-    const fileName = previewFilename(titleSlug, kind);
-
-    if (kind === "mod") {
-      pMap[`mods/${fileName}`] = { isDir: false, modrinthId: projectId, size: 842_000, modifiedAt: now };
-    } else if (kind === "resourcepack") {
-      pMap[`resourcepacks/${fileName}`] = { isDir: false, modrinthId: projectId, size: 4_120_000, modifiedAt: now };
-    } else if (kind === "shader") {
-      pMap[`shaderpacks/${fileName}`] = { isDir: false, modrinthId: projectId, size: 1_950_000, modifiedAt: now };
-    } else if (kind === "datapack") {
-      if (!datapackTarget || datapackTarget.mode === "all_worlds") {
-        pMap[`datapacks_global/${fileName}`] = { isDir: false, size: 320_000, modifiedAt: now };
-        for (const k of Object.keys(pMap)) {
-          if (previewWorld(pMap, k)) {
-            pMap[`${k}/datapacks`] = { isDir: true, size: 0, modifiedAt: now };
-            pMap[`${k}/datapacks/${fileName}`] = { isDir: false, size: 320_000, modifiedAt: now };
-          }
+    if (kind === "modpack") throw new Error("Install modpacks as a new profile.");
+    return changeFiles(profileId, files => {
+      const modifiedAt = new Date().toISOString();
+      const name = previewFilename(titleSlug, kind);
+      if (kind === "datapack") {
+        const pack = { isDir: false, size: 320_000, modifiedAt };
+        const specific = datapackTarget?.mode === "specific_worlds";
+        const worlds = specific ? datapackTarget.worlds.map(w => `saves/${w}`) :
+          Object.keys(files).filter(path => previewWorld(files, path));
+        if (!specific) files[`datapacks_global/${name}`] = pack;
+        for (const world of worlds) {
+          files[`${world}/datapacks`] = { isDir: true, size: 0, modifiedAt };
+          files[`${world}/datapacks/${name}`] = pack;
         }
       } else {
-        for (const w of datapackTarget.worlds) {
-          pMap[`saves/${w}/datapacks`] = { isDir: true, size: 0, modifiedAt: now };
-          pMap[`saves/${w}/datapacks/${fileName}`] = { isDir: false, size: 320_000, modifiedAt: now };
-        }
+        const { folder, size } = previewContent[kind];
+        files[`${folder}/${name}`] = { isDir: false, modrinthId: projectId, size, modifiedAt };
       }
-    }
-    saveWebVfs(vfs);
-    return [fileName];
+      return [name];
+    });
   },
 
   async modpackVersions(projectId: string): Promise<PackRelease[]> {
@@ -1016,8 +909,7 @@ export const LauncherBridge = {
 
   async listDir(profileId: string, relativeDir: string): Promise<FileNode[]> {
     if (isTauriDesktop()) return invoke("explorer_list_dir", { profileId, relativeDir });
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles)[profileId] || {};
+    const vfs = loadWebVfs()[profileId] || {};
     const cleanPrefix = relativeDir.replace(/^\/+|\/+$/g, "");
     const nodes: FileNode[] = [];
 
@@ -1044,15 +936,13 @@ export const LauncherBridge = {
 
   async createDir(profileId: string, relativeDir: string): Promise<void> {
     if (isTauriDesktop()) return invoke("explorer_create_dir", { profileId, relativeDir });
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
-    const p = (vfs[profileId] = vfs[profileId] || {});
-    p[relativeDir.replace(/^\/+|\/+$/g, "")] = {
-      isDir: true,
-      size: 0,
-      modifiedAt: new Date().toISOString(),
-    };
-    saveWebVfs(vfs);
+    return changeFiles(profileId, files => {
+      files[relativeDir.replace(/^\/+|\/+$/g, "")] = {
+        isDir: true,
+        size: 0,
+        modifiedAt: new Date().toISOString(),
+      };
+    });
   },
 
   async uploadFile(
@@ -1069,69 +959,65 @@ export const LauncherBridge = {
         base64Bytes,
       });
     }
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
-    const p = (vfs[profileId] = vfs[profileId] || {});
-    const cleanDir = relativeDir.replace(/^\/+|\/+$/g, "");
-    const full = cleanDir ? `${cleanDir}/${fileName}` : fileName;
-    p[full] = {
-      isDir: false,
-      size: Math.round(base64Bytes.length * 0.75),
-      modifiedAt: new Date().toISOString(),
-      binary: full.startsWith("saves/") ? base64Bytes.split(",").pop() : undefined,
-      content: base64Bytes.startsWith("data:text") ? atob(base64Bytes.split(",")[1] || "") : undefined,
-    };
-    saveWebVfs(vfs);
-
+    return changeFiles(profileId, files => {
+      const cleanDir = relativeDir.replace(/^\/+|\/+$/g, "");
+      const full = cleanDir ? `${cleanDir}/${fileName}` : fileName;
+      files[full] = {
+        isDir: false,
+        size: Math.round(base64Bytes.length * 0.75),
+        modifiedAt: new Date().toISOString(),
+        binary: full.startsWith("saves/") ? base64Bytes.split(",").pop() : undefined,
+        content: base64Bytes.startsWith("data:text") ? atob(base64Bytes.split(",")[1] || "") : undefined,
+      };
+    });
   },
 
   async extractArchive(profileId: string, archiveRelativePath: string): Promise<number> {
     if (isTauriDesktop()) {
       return invoke("explorer_extract_archive", { profileId, archiveRelativePath });
     }
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
-    const p = (vfs[profileId] = vfs[profileId] || {});
-    const folder = archiveRelativePath.replace(/\.zip$/i, "");
-    const now = new Date().toISOString();
-    p[folder] = { isDir: true, size: 0, modifiedAt: now };
-    p[`${folder}/pack.mcmeta`] = {
-      isDir: false,
-      size: 128,
-      modifiedAt: now,
-      content: '{\n  "pack": {\n    "pack_format": 46,\n    "description": "Extracted inside TwilightLauncher"\n  }\n}\n',
-    };
-    saveWebVfs(vfs);
-    return 1;
+    return changeFiles(profileId, files => {
+      const folder = archiveRelativePath.replace(/\.zip$/i, "");
+      const now = new Date().toISOString();
+      files[folder] = { isDir: true, size: 0, modifiedAt: now };
+      files[`${folder}/pack.mcmeta`] = {
+        isDir: false,
+        size: 128,
+        modifiedAt: now,
+        content: '{\n  "pack": {\n    "pack_format": 46,\n    "description": "Extracted inside TwilightLauncher"\n  }\n}\n',
+      };
+      return 1;
+    });
   },
 
   async renameOrMove(profileId: string, fromRel: string, toRel: string): Promise<void> {
     if (isTauriDesktop()) return invoke("explorer_rename_or_move", { profileId, fromRel, toRel });
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
-    const p = vfs[profileId] || {};
-    if (p[fromRel]) {
-      p[toRel] = p[fromRel];
-      delete p[fromRel];
-      saveWebVfs(vfs);
-    }
+    if (fromRel === toRel) return;
+    if (!fromRel || !toRel || toRel.startsWith(fromRel + "/")) throw new Error("Invalid destination.");
+    return changeFiles(profileId, files => {
+      const paths = Object.keys(files);
+      const moving = paths.filter(path => path === fromRel || path.startsWith(fromRel + "/"));
+      if (!moving.length) throw new Error("Source no longer exists.");
+      if (paths.some(path => path === toRel || path.startsWith(toRel + "/"))) throw new Error("Destination already exists.");
+      for (const path of moving) {
+        files[toRel + path.slice(fromRel.length)] = files[path];
+        delete files[path];
+      }
+    });
   },
 
   async deleteEntry(profileId: string, relativePath: string): Promise<void> {
     if (isTauriDesktop()) return invoke("explorer_delete_entry", { profileId, relativePath });
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
-    const p = vfs[profileId] || {};
-    for (const k of Object.keys(p)) {
-      if (k === relativePath || k.startsWith(`${relativePath}/`)) delete p[k];
-    }
-    saveWebVfs(vfs);
+    return changeFiles(profileId, files => {
+      for (const k of Object.keys(files)) {
+        if (k === relativePath || k.startsWith(`${relativePath}/`)) delete files[k];
+      }
+    });
   },
 
   async readConfigText(profileId: string, relativePath: string): Promise<string> {
     if (isTauriDesktop()) return invoke("config_read_text", { profileId, relativePath });
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
+    const vfs = loadWebVfs();
     return vfs[profileId]?.[relativePath]?.content ?? "# Empty config file\n";
   },
 
@@ -1140,16 +1026,14 @@ export const LauncherBridge = {
     if (relativePath.toLowerCase().endsWith(".log")) {
       throw new Error("Log files are read-only");
     }
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles);
-    const p = (vfs[profileId] = vfs[profileId] || {});
-    p[relativePath] = {
-      isDir: false,
-      size: content.length,
-      modifiedAt: new Date().toISOString(),
-      content,
-    };
-    saveWebVfs(vfs);
+    return changeFiles(profileId, files => {
+      files[relativePath] = {
+        isDir: false,
+        size: content.length,
+        modifiedAt: new Date().toISOString(),
+        content,
+      };
+    });
   },
 
   async importWorld(profileId: string | null, folder: boolean): Promise<string | null> {
@@ -1158,7 +1042,7 @@ export const LauncherBridge = {
 
   async profileWorlds(profileId: string): Promise<ProfileWorld[]> {
     if (isTauriDesktop()) return invoke("profile_worlds", { profileId });
-    const files = loadWebVfs(getInitialWebState().profiles)[profileId] || {};
+    const files = loadWebVfs()[profileId] || {};
     return (await LauncherBridge.listProfileWorlds(profileId)).map(name => ({
       name, icon: null, modified_at: files["saves/" + name]?.modifiedAt ?? null,
     }));
@@ -1271,8 +1155,7 @@ export const LauncherBridge = {
 
   async listProfileWorlds(profileId: string): Promise<string[]> {
     if (isTauriDesktop()) return invoke("list_profile_worlds_cmd", { profileId });
-    const s = getInitialWebState();
-    const vfs = loadWebVfs(s.profiles)[profileId] || {};
+    const vfs = loadWebVfs()[profileId] || {};
     return Object.keys(vfs).filter(path => previewWorld(vfs, path)).map(path => path.slice("saves/".length));
   },
 
@@ -1333,40 +1216,12 @@ export const LauncherBridge = {
 
   async listPortableJavas(): Promise<JavaRuntimeInfo[]> {
     if (isTauriDesktop()) return invoke("list_portable_javas_cmd");
-    return [
-      {
-        major_version: 25,
-        vendor: "Eclipse Temurin (Portable)",
-        version_string: "25.0.5+10-jre",
-        executable_path: "shared/java/temurin-25/bin/java",
-        managed_portable: true,
-      },
-      {
-        major_version: 21,
-        vendor: "Eclipse Temurin (Portable)",
-        version_string: "21.0.9+11-jre",
-        executable_path: "shared/java/temurin-21/bin/java",
-        managed_portable: true,
-      },
-      {
-        major_version: 17,
-        vendor: "Eclipse Temurin (Portable)",
-        version_string: "17.0.17+10-jre",
-        executable_path: "shared/java/temurin-17/bin/java",
-        managed_portable: true,
-      },
-    ];
+    return [previewJava(25, "25.0.5+10-jre"), previewJava(21, "21.0.9+11-jre"), previewJava(17, "17.0.17+10-jre")];
   },
 
   async installPortableJava(majorVersion: number): Promise<JavaRuntimeInfo> {
     if (isTauriDesktop()) return invoke("install_portable_java_cmd", { majorVersion });
-    return {
-      major_version: majorVersion,
-      vendor: "Eclipse Temurin (Portable)",
-      version_string: `${majorVersion}.0.5-jre`,
-      executable_path: `shared/java/temurin-${majorVersion}/bin/java`,
-      managed_portable: true,
-    };
+    return previewJava(majorVersion);
   },
 
   async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string, server?: string): Promise<number | null> {
@@ -1394,13 +1249,12 @@ export const LauncherBridge = {
     onLog("[Preview] Game window open. Launcher idling…");
     await new Promise(resolve => setTimeout(resolve, 4000));
     onLog("[Preview] Game closed.");
-    const vfs = loadWebVfs(getInitialWebState().profiles);
-    const now = new Date().toISOString();
-    const folder = (vfs[profileId] = vfs[profileId] || {});
-    folder.logs ??= { isDir: true, size: 0, modifiedAt: now };
-    const content = demo.join("\n") + "\n";
-    folder["logs/latest.log"] = { isDir: false, size: content.length, content, modifiedAt: now };
-    saveWebVfs(vfs);
+    await changeFiles(profileId, files => {
+      const modifiedAt = new Date().toISOString();
+      const content = demo.join("\n") + "\n";
+      files.logs ??= { isDir: true, size: 0, modifiedAt };
+      files["logs/latest.log"] = { isDir: false, size: content.length, content, modifiedAt };
+    });
     return 0;
   },
 };

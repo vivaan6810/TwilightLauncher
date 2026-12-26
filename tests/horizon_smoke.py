@@ -1,8 +1,6 @@
 """Exercise the Rust mod browser against a deliberately delayed desktop bridge."""
-import os
-import shutil
-import subprocess
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import browser_page, bundle
 from fixtures.select import choose
 
 fixture = """
@@ -45,14 +43,8 @@ window.show = (installed,id="one") => root.render(<HorizonPanel key={id} profile
   showInstalled={installed} running={false} accountSignal="" save={async()=>{}}/>);
 show(true);
 """
-script = subprocess.run(
-    ["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--loader:.css=empty", "--jsx=automatic"],
-    input=fixture, text=True, capture_output=True, check=True,
-).stdout
-
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv("CHROME_BIN") or shutil.which("google-chrome"))
-    page = browser.new_page()
+script = bundle(fixture)
+with browser_page() as page:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("https://horizon-rust.github.io/**", lambda route: route.fulfill(
@@ -135,5 +127,4 @@ with sync_playwright() as pw:
     expect(page.get_by_role("button", name="Install Zoom").first).to_be_enabled()
     assert page.evaluate("calls.filter(c => c==='uninstall').length") == 1
     assert not errors, errors
-    browser.close()
     print("PASS Horizon preview, icons, cached tabs, install refresh, profile isolation, early search, toggles and confirmed removal")

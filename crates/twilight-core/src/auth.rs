@@ -128,6 +128,33 @@ pub fn create_offline_account(username: &str) -> Account {
     }
 }
 
+/// Returns whether the new selection can be uploaded immediately.
+pub fn equip_wardrobe_item(
+    account: &mut Account, wardrobe: &mut [WardrobeItem], hash: &str,
+    kind: WardrobeAssetKind, variant: SkinVariant,
+) -> Result<bool> {
+    let selected = if hash.is_empty() {
+        None
+    } else {
+        let item = wardrobe.iter_mut().find(|w| w.kind == kind && w.sha256 == hash)
+            .context("That wardrobe item was removed.")?;
+        if kind == WardrobeAssetKind::Skin {
+            item.variant = variant;
+        }
+        Some(item.sha256.clone())
+    };
+    if kind == WardrobeAssetKind::Cape {
+        account.custom_cape_sha256 = selected;
+        return Ok(false);
+    }
+    account.skin_sha256 = selected;
+    account.skin_texture_url = None;
+    account.skin_variant = variant;
+    account.pending_skin_upload = account.skin_sha256.is_some() && account.account_type == AccountType::Microsoft;
+    Ok(account.pending_skin_upload && (account.access_token.is_some() || account.secrets_in_keychain
+        || account.id.starts_with(crate::horizon::LINKED_ACCOUNT_PREFIX)))
+}
+
 /// Imports a user-provided `.png` Skin or Cape into TwilightLauncher's persistent Wardrobe,
 /// deduplicating by SHA-256 so previously used skins & capes are always saved for 1-click reuse.
 pub fn import_png_to_wardrobe(

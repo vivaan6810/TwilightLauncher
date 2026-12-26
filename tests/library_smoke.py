@@ -1,20 +1,11 @@
 """Exercise the built launcher preview with a fresh, isolated browser profile."""
-import os
-import shutil
 import struct
-import threading
 import zlib
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import preview
 from fixtures.select import choose
-handler = partial(SimpleHTTPRequestHandler, directory='dist')
-server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
-threading.Thread(target=server.serve_forever, daemon=True).start()
-with sync_playwright() as p:
-    b = p.chromium.launch(executable_path=os.environ.get('CHROME_BIN') or shutil.which('google-chrome'), args=['--no-sandbox'])
-    page = b.new_page()
-    page.goto(f'http://127.0.0.1:{server.server_port}')
+with preview() as (page, base_url):
+    page.goto(base_url)
     page.wait_for_function("localStorage.getItem('twilight_launcher_web_state_v1')")
     page.evaluate("""() => {
  const key='twilight_launcher_web_state_v1', s=JSON.parse(localStorage.getItem(key));
@@ -274,5 +265,3 @@ with sync_playwright() as p:
     assert page.evaluate("(k) => localStorage.getItem(k)", kept[0]) == "{oops"
     print('PASS unreadable library layout is kept and reported')
     print('PASS account switching, status text, favorites, groups, hiding and persistence')
-    b.close()
-server.shutdown()

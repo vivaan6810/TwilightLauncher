@@ -1,8 +1,6 @@
 """Exercise the update dialog and notification center without installing a release."""
-import os
-import shutil
-import subprocess
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import browser_page, bundle
 
 fixture = """
 import React from 'react';
@@ -40,11 +38,8 @@ window.__TAURI_INTERNALS__ = {
 };
 createRoot(document.querySelector('#root')).render(<React.StrictMode><LauncherStartup>{starting => starting ? "Loading launcher" : <NotificationCenter/>}</LauncherStartup></React.StrictMode>);
 """
-script = subprocess.run(["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--jsx=automatic"],
-    input=fixture, text=True, capture_output=True, check=True).stdout
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_BIN") or shutil.which("google-chrome"))
-    page = browser.new_page()
+script = bundle(fixture)
+with browser_page() as page:
     page.set_default_timeout(4000)
     page.route("http://localhost/**", lambda route: route.fulfill(content_type='text/html', body='<div id="root"></div>'))
     page.goto("http://localhost/")
@@ -150,4 +145,3 @@ with sync_playwright() as pw:
             expect(page.get_by_text('paused on this connection', exact=False)).to_be_visible()
             assert page.evaluate("attempts.length === 0")
         expect(dialog).to_have_count(0)
-    browser.close()

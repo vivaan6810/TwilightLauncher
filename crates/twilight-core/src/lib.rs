@@ -117,10 +117,47 @@ pub fn save_state(paths: &LauncherPaths, snapshot: &LauncherStateSnapshot) -> Re
     Ok(())
 }
 
+async fn fetch_json<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url: &str) -> Result<T> {
+    Ok(client.get(url).send().await?.error_for_status()?.json().await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::{ModLoaderKind, SkinVariant, WardrobeAssetKind, WindowLaunchAction};
+
+    fn test_paths() -> (tempfile::TempDir, LauncherPaths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::from_root(dir.path().to_owned()).unwrap();
+        (dir, paths)
+    }
+
+    #[test]
+    fn gallery_uses_the_file_type_and_skips_oversized_images() -> Result<()> {
+        let (_dir, paths) = test_paths();
+        let shots = paths.ensure_profile_layout("player")?.join("screenshots");
+        std::fs::write(shots.join("image.WeBp"), b"abc")?;
+        std::fs::File::create(shots.join("huge.png"))?.set_len(9 * 1024 * 1024)?;
+        let gallery = files::list_profile_screenshots(&paths, "player")?;
+        assert_eq!(gallery.len(), 1);
+        assert_eq!(gallery[0].data_url, "data:image/webp;base64,YWJj");
+        Ok(())
+    }
+
+    #[test]
+    fn installed_java_excludes_staging_and_keeps_the_release_label() -> Result<()> {
+        let (_dir, paths) = test_paths();
+        for folder in ["temurin-21", ".temurin-staging"] {
+            let root = paths.shared_java_dir().join(folder);
+            std::fs::create_dir_all(root.join("bin"))?;
+            std::fs::write(root.join("bin").join(java_manager::java_binary_name()), b"")?;
+            std::fs::write(root.join(".semver"), "21.0.9+11\n")?;
+        }
+        let installed = java_manager::list_installed_portable_javas(&paths);
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].version_string, "21.0.9+11");
+        Ok(())
+    }
 
     #[test]
     fn saved_profiles_with_retired_settings_still_load() {
@@ -140,8 +177,7 @@ mod tests {
 
     #[test]
     fn old_launcher_cannot_replace_the_migrated_library() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let paths = LauncherPaths::from_root(root.path().to_owned())?;
+        let (_dir, paths) = test_paths();
         let legacy = paths.root.join("state.json");
         let saved = br#"{"settings":{},"profiles":[{"id":"one","folder":"Minecraft 26.3"},{"id":"two","folder":"Fabulously Optimized"}],"accounts":[],"wardrobe":[]}"#;
         std::fs::write(&legacy, saved)?;
@@ -158,8 +194,7 @@ mod tests {
 
     #[test]
     fn unreadable_legacy_index_is_not_moved_or_replaced() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let paths = LauncherPaths::from_root(root.path().to_owned())?;
+        let (_dir, paths) = test_paths();
         let legacy = paths.root.join("state.json");
         for bytes in [
             b"{truncated".as_slice(),
@@ -178,8 +213,7 @@ mod tests {
 
     #[test]
     fn missing_index_with_instances_does_not_create_blank_state() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let paths = LauncherPaths::from_root(root.path().to_owned())?;
+        let (_dir, paths) = test_paths();
         std::fs::create_dir(paths.instances_dir().join("Survival"))?;
         assert!(load_or_init_state(&paths).is_err());
         assert!(!paths.state_file().exists());
@@ -188,8 +222,7 @@ mod tests {
 
     #[test]
     fn legacy_recovery_notice_is_still_delivered_once() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let paths = LauncherPaths::from_root(root.path().to_owned())?;
+        let (_dir, paths) = test_paths();
         std::fs::write(
             state_recovery_note_path(&paths),
             br#"{"backup":"old.json","at":"then"}"#,
@@ -201,8 +234,7 @@ mod tests {
 
     #[test]
     fn keychain_tokens_never_reach_the_state_file() {
-        let root = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(root.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let mut state = load_or_init_state(&paths).unwrap();
         let mut kept = auth::create_offline_account("Kept");
         kept.access_token = Some("file-token".into());
@@ -237,8 +269,7 @@ mod tests {
 
     #[test]
     fn fresh_state_has_no_default_profiles_or_accounts() {
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let state = load_or_init_state(&paths).unwrap();
         assert!(state.profiles.is_empty());
         assert!(state.accounts.is_empty());
@@ -253,8 +284,7 @@ mod tests {
 
     #[test]
     fn storage_paths_enforce_strict_vanilla_loader_and_profile_isolation() {
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
 
         let vanilla = paths.shared_vanilla_libraries_dir();
         let fabric = paths.isolated_loader_dir(ModLoaderKind::Fabric, "1.21.4", "0.16.10");
@@ -272,8 +302,7 @@ mod tests {
 
     #[test]
     fn resolving_a_path_inside_a_profile_creates_nothing() {
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let root = paths.profile_dir("prof-1").unwrap();
         std::fs::create_dir_all(&root).unwrap();
 
@@ -292,24 +321,25 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn pack(root: &std::path::Path, entries: &[(&str, &[u8])]) {
+        let file = std::fs::File::create(root.join("mods/pack.zip")).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        for &(name, bytes) in entries {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[cfg(unix)]
     #[test]
     fn extraction_does_not_write_through_a_link_in_the_destination() {
-        use std::io::Write as _;
         use std::os::unix::fs::symlink;
-        use zip::write::SimpleFileOptions;
 
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let root = paths.ensure_profile_layout("prof-1").unwrap();
 
-        let archive = root.join("mods/pack.zip");
-        {
-            let file = std::fs::File::create(&archive).unwrap();
-            let mut zip = zip::ZipWriter::new(file);
-            zip.start_file("inner/evil.txt", SimpleFileOptions::default()).unwrap();
-            zip.write_all(b"escaped").unwrap();
-            zip.finish().unwrap();
-        }
+        pack(&root, &[("inner/evil.txt", b"escaped")]);
 
         // The same archive into a clean destination is a normal extraction, and a
         // destination written with a leading separator means the same folder.
@@ -324,7 +354,7 @@ mod tests {
         assert_eq!(std::fs::read(root.join("mods/ok/inner/evil.txt")).unwrap(), b"escaped");
 
         // The archive itself is fine; the destination holds a link that points out.
-        let outside = temp.path().join("outside");
+        let outside = paths.root_path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(root.join("mods/pack")).unwrap();
         symlink(&outside, root.join("mods/pack/inner")).unwrap();
@@ -342,28 +372,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_refused_entry_takes_back_the_entries_extracted_before_it() {
-        use std::io::Write as _;
         use std::os::unix::fs::symlink;
-        use zip::write::SimpleFileOptions;
 
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let root = paths.ensure_profile_layout("prof-1").unwrap();
 
-        let archive = root.join("mods/pack.zip");
-        {
-            let file = std::fs::File::create(&archive).unwrap();
-            let mut zip = zip::ZipWriter::new(file);
-            // Written before the entry that is refused, so it is on disk when the
-            // refusal happens.
-            zip.start_file("good/first.txt", SimpleFileOptions::default()).unwrap();
-            zip.write_all(b"first").unwrap();
-            zip.start_file("inner/evil.txt", SimpleFileOptions::default()).unwrap();
-            zip.write_all(b"escaped").unwrap();
-            zip.finish().unwrap();
-        }
+        pack(&root, &[("good/first.txt", b"first"), ("inner/evil.txt", b"escaped")]);
 
-        let outside = temp.path().join("outside");
+        let outside = paths.root_path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(root.join("mods/pack")).unwrap();
         symlink(&outside, root.join("mods/pack/inner")).unwrap();
@@ -380,26 +396,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn extraction_does_not_truncate_a_hard_link_out_of_the_profile() {
-        use std::io::Write as _;
-        use zip::write::SimpleFileOptions;
 
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let root = paths.ensure_profile_layout("prof-1").unwrap();
 
-        let archive = root.join("mods/pack.zip");
-        {
-            let file = std::fs::File::create(&archive).unwrap();
-            let mut zip = zip::ZipWriter::new(file);
-            zip.start_file("notes.txt", SimpleFileOptions::default()).unwrap();
-            zip.write_all(b"from the archive").unwrap();
-            zip.finish().unwrap();
-        }
+        pack(&root, &[("notes.txt", b"from the archive")]);
 
         // A hard link has no target to canonicalize away: the same file is simply
         // reachable under a second name. Truncating it through the inside name
         // would rewrite the file outside.
-        let outside = temp.path().join("outside.txt");
+        let outside = paths.root_path().join("outside.txt");
         std::fs::write(&outside, b"outside").unwrap();
         std::fs::create_dir_all(root.join("mods/pack")).unwrap();
         std::fs::hard_link(&outside, root.join("mods/pack/notes.txt")).unwrap();
@@ -417,8 +423,7 @@ mod tests {
     #[test]
     fn deleting_a_link_removes_the_link_and_keeps_its_target() {
         use std::os::unix::fs::symlink;
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let root = paths.ensure_profile_layout("prof-1").unwrap();
         std::fs::write(root.join("datapacks_global/keep.txt"), b"keep").unwrap();
         symlink(root.join("datapacks_global/keep.txt"), root.join("config/link.txt")).unwrap();
@@ -440,8 +445,7 @@ mod tests {
     #[test]
     fn renaming_a_link_moves_the_link_and_keeps_its_target() {
         use std::os::unix::fs::symlink;
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let root = paths.ensure_profile_layout("prof-1").unwrap();
         std::fs::write(root.join("datapacks_global/keep.txt"), b"keep").unwrap();
         symlink(root.join("datapacks_global/keep.txt"), root.join("config/link.txt")).unwrap();
@@ -456,10 +460,9 @@ mod tests {
     #[test]
     fn a_link_inside_a_profile_cannot_lead_out_of_it() {
         use std::os::unix::fs::symlink;
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let root = paths.ensure_profile_layout("prof-1").unwrap();
-        let outside = temp.path().join("outside");
+        let outside = paths.root_path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("secret.txt"), b"secret").unwrap();
         symlink(&outside, root.join("mods").join("escape")).unwrap();
@@ -507,35 +510,45 @@ mod tests {
 
     #[test]
     fn wardrobe_deduplicates_skins_by_sha256() {
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
 
-        // Signature, the IHDR chunk header, and a real 64x64 size: the importer
-        // validates those bytes, and the payload after them only has to differ.
-        let fake_png =
-            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x40\x00\x00\x00\x40fake_skin_payload";
-        let first = auth::import_png_to_wardrobe(
-            &paths,
-            fake_png,
-            "Knight",
-            WardrobeAssetKind::Skin,
-            SkinVariant::Slim,
-        )
-        .unwrap();
-        let second = auth::import_png_to_wardrobe(
-            &paths,
-            fake_png,
-            "Knight Copy",
-            WardrobeAssetKind::Skin,
-            SkinVariant::Slim,
-        )
-        .unwrap();
-        assert_eq!(first.sha256, second.sha256);
+        let import = |name| auth::import_png_to_wardrobe(
+            &paths, &png_with_size(64, 64), name, WardrobeAssetKind::Skin, SkinVariant::Slim,
+        ).unwrap();
+        assert_eq!(import("Knight").sha256, import("Knight Copy").sha256);
+    }
+
+    #[test]
+    fn wardrobe_rejects_stale_selections_and_tracks_pending_uploads() {
+        use auth::equip_wardrobe_item as equip;
+        use SkinVariant::{Classic, Slim};
+        use WardrobeAssetKind::{Cape, Skin};
+        let (_dir, paths) = test_paths();
+        let mut items = [auth::import_png_to_wardrobe(
+            &paths, &png_with_size(64, 64), "Skin", Skin, Classic,
+        ).unwrap()];
+        let hash = items[0].sha256.clone();
+        let mut a = auth::create_offline_account("Player");
+        assert!(!equip(&mut a, &mut items, &hash, Skin, Slim).unwrap());
+        assert_eq!(items[0].variant, Slim);
+        assert!(!a.pending_skin_upload);
+        a.account_type = crate::models::AccountType::Microsoft;
+        assert!(equip(&mut a, &mut items, &hash, Skin, Classic).unwrap());
+        assert!(equip(&mut a, &mut items, &hash, Cape, Slim).is_err());
+        assert!(equip(&mut a, &mut items, "missing", Skin, Slim).is_err());
+        assert_eq!(a.skin_sha256.as_ref(), Some(&hash));
+        assert_eq!(a.skin_variant, Classic);
+        assert!(a.pending_skin_upload);
+        assert!(!equip(&mut a, &mut items, "", Skin, Classic).unwrap());
+        assert!(a.skin_sha256.is_none() && !a.pending_skin_upload);
     }
 
     #[test]
     fn java_and_loader_version_mappings_support_mc_26_and_java_25() {
-        assert_eq!(java_manager::required_java_major_for_mc("1.16.5"), 8);
+        for (mc, java) in [("20w01a", 8), ("21w12b", 17), ("24w14a", 21), ("26w04a", 25),
+            ("1.20.4-pre1", 17), ("1.20.5-rc1", 21), ("1.16.5", 8)] {
+            assert_eq!(java_manager::required_java_major_for_mc(mc), java, "{mc}");
+        }
         assert_eq!(java_manager::required_java_major_for_mc("1.20.4"), 17);
         assert_eq!(java_manager::required_java_major_for_mc("1.21.11"), 21);
         assert_eq!(java_manager::required_java_major_for_mc("26.1"), 25);
@@ -555,23 +568,16 @@ mod tests {
             "26.1-snapshot-1"
         ));
 
-        let mut quilt = vec![
-            "0.20.0-beta.9".to_string(),
-            "0.30.2".to_string(),
-            "0.31.0-beta.6".to_string(),
-            "0.31.0-rc.1".to_string(),
-            "0.29.1".to_string(),
-        ];
-        quilt.sort_by(|a, b| loaders::compare_loader_versions_desc(a, b));
-        assert_eq!(quilt[0], "0.31.0-rc.1");
-        assert_eq!(quilt[1], "0.31.0-beta.6");
-        assert_eq!(quilt[2], "0.30.2");
+        let mut versions = ["0.20.0-beta.9", "0.30.2", "0.31.0-beta.6", "0.31.0-rc.1", "0.29.1",
+            "0.31.0", "0.31.0-beta.18446744073709551616", "0.31.0-beta.10"];
+        versions.sort_by(|a, b| loaders::compare_loader_versions_desc(a, b));
+        assert_eq!(versions, ["0.31.0", "0.31.0-rc.1", "0.31.0-beta.18446744073709551616",
+            "0.31.0-beta.10", "0.31.0-beta.6", "0.30.2", "0.29.1", "0.20.0-beta.9"]);
     }
 
     #[test]
     fn log_files_are_read_only_and_distinct_from_editable_configs() {
-        let temp = tempfile::tempdir().unwrap();
-        let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
+        let (_dir, paths) = test_paths();
         let prof_dir = paths.ensure_profile_layout("prof-logs").unwrap();
         std::fs::write(prof_dir.join("logs/latest.log"), b"[main/INFO]: Ready \xff\n").unwrap();
         std::fs::write(prof_dir.join("options.txt"), b"fov:0.0\n").unwrap();

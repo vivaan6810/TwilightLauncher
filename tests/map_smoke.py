@@ -1,17 +1,9 @@
 """World actions in the production preview. No native terrain provider in web mode."""
-import os
-import shutil
-import threading
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import preview
 
-server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory='dist'))
-threading.Thread(target=server.serve_forever, daemon=True).start()
-with sync_playwright() as p:
-    b = p.chromium.launch(executable_path=os.environ.get('CHROME_BIN') or shutil.which('google-chrome'), args=['--no-sandbox'])
-    page = b.new_page(viewport={"width":960, "height":640})
-    page.goto(f'http://127.0.0.1:{server.server_port}')
+with preview(viewport={"width":960, "height":640}) as (page, base_url):
+    page.goto(base_url)
     page.wait_for_function("localStorage.getItem('twilight_launcher_web_state_v1')")
     page.evaluate("""() => {
     const key = "twilight_launcher_web_state_v1", state = JSON.parse(localStorage.getItem(key));
@@ -56,5 +48,3 @@ with sync_playwright() as p:
     expect(page.get_by_role("alertdialog")).to_be_visible()
     page.get_by_role("button",name="Cancel",exact=True).click()
     expect(row).to_be_visible()
-    b.close()
-server.shutdown()

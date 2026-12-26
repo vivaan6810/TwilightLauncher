@@ -309,8 +309,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
    * unmounted, so the layers are composited on a scratch canvas instead of
    * reading a canvas that is not there.
    */
-  const flattenedContext = useCallback(() => {
-    const view = viewRef.current?.getContext("2d", { willReadFrequently: true });
+  const flattenedContext = useCallback((useView = true) => {
+    const view = useView && viewRef.current?.getContext("2d", { willReadFrequently: true });
     if (view) return view;
     const temp = document.createElement("canvas");
     temp.width = tex.w;
@@ -323,19 +323,13 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     return ctx;
   }, [tex.w, tex.h]);
 
-  const flatten = useCallback(() => {
-    const out = document.createElement("canvas");
-    out.width = tex.w;
-    out.height = tex.h;
-    const ctx = out.getContext("2d");
-    if (!ctx) return "";
-    ctx.imageSmoothingEnabled = false;
-    if (baseRef.current) ctx.drawImage(baseRef.current, 0, 0);
-    if (overRef.current) ctx.drawImage(overRef.current, 0, 0);
-    return out.toDataURL("image/png");
-  }, [tex.w, tex.h]);
+  // Export both layers even when the visible canvas has one hidden.
+  const flatten = useCallback(() => flattenedContext(false)?.canvas.toDataURL("image/png") ?? "", [flattenedContext]);
 
+  const previewTimer = useRef<number | undefined>(undefined);
   const refreshPreview = useCallback(() => {
+    window.clearTimeout(previewTimer.current);
+    previewTimer.current = undefined;
     setPreview(flatten());
   }, [flatten]);
 
@@ -350,17 +344,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   // The 3D card reloads its texture on every new preview, so a drag asks for one
   // at most every 140 ms instead of once per painted pixel.
-  const previewTimer = useRef<number | undefined>(undefined);
   const schedulePreview = useCallback(() => {
-    if (previewTimer.current !== undefined) return;
-    previewTimer.current = window.setTimeout(() => {
-      previewTimer.current = undefined;
-      refreshPreview();
-    }, 140);
+    previewTimer.current ??= window.setTimeout(refreshPreview, 140);
   }, [refreshPreview]);
-  useEffect(() => () => {
-    if (previewTimer.current !== undefined) window.clearTimeout(previewTimer.current);
-  }, []);
+  useEffect(() => () => window.clearTimeout(previewTimer.current), []);
 
   const pushSnapshot = useCallback((label: string, model = variant,
     changes: Pick<Snapshot, "draftName" | "move"> = {}) => {
@@ -731,7 +718,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (symmetry.y && fitsY && my !== y) points.push({ x, y: my });
     if (symmetry.x && symmetry.y && fitsX && fitsY && mx !== x && my !== y) points.push({ x: mx, y: my });
     return points;
-  }, [kind, layer, parts, symmetry.scope, symmetry.x, symmetry.y, tex.w, tex.h, variant]);
+  }, [kind, layer, parts, symmetry.scope, symmetry.x, symmetry.y, tex.w, variant]);
 
   const paintDot = useCallback((x: number, y: number, size = brush, erase = false, tint?: string) => {
     const ctx = target();
@@ -817,7 +804,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
     }
     ctx.putImageData(image, 0, 0);
-  }, [colour, opacity, pixelAllowed, target, tex.w, tex.h, tolerance, tool]);
+  }, [colour, opacity, pixelAllowed, target, tex.w, tex.h, tolerance]);
 
   const shadeAt = useCallback((x: number, y: number, lighten: boolean) => {
     const ctx = target();
@@ -910,7 +897,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     const cx = x - (face[0] - 1) * scale;
     const cy = y - 3 * scale;
     return ctx.getImageData(cx, cy, 1, 1).data;
-  }, [kind, tex.w, tex.h]);
+  }, [kind, tex.w]);
 
   const pickAt = useCallback((x: number, y: number, second: boolean) => {
     const ctx = flattenedContext();
@@ -1217,7 +1204,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
     composite();
     drawDecorations();
-  }, [applySelectionMask, commitShape, composite, drawDecorations, maskCanvas, pushSnapshot, refreshPreview,
+  }, [applySelectionMask, commitShape, composite, drawDecorations, maskCanvas, pushSnapshot,
     place, selectMode, tex.w, tex.h, tool]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1305,10 +1292,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (tool === "pencil" || tool === "eraser") {
       // The same face and a short hop: everything else is a seam, where a line
       // would paint the texture between two unrelated surfaces.
-      const sameFace = last?.surface === surface;
-      const near = sameFace && last !== null
+      const near = last.surface === surface
         && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
-      if (last && near) strokeLine(last, { x, y }, tool === "eraser", true);
+      if (near) strokeLine(last, { x, y }, tool === "eraser", true);
       else paintDot(x, y, brush, tool === "eraser");
     } else if (tool === "shade") shadeAt(x, y, shift);
     else if (tool === "noise") noiseAt(x, y);
@@ -1317,7 +1303,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     modelLast.current = { x, y, surface };
     composite();
     schedulePreview();
-  }, [cancelDrag, brush, composite, floodFill, mirrorPart, noiseAt, paintDot, pickAt, pushSnapshot, refreshPreview,
+  }, [cancelDrag, brush, composite, floodFill, mirrorPart, noiseAt, paintDot, pickAt, pushSnapshot,
     comparing, saving, schedulePreview, shadeAt, stampAt, status, strokeLine, tool]);
 
   // --- files, palettes, sizes ---------------------------------------------
@@ -1547,8 +1533,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         if (ctx) {
           flipRegionVertical(ctx, { x: 0, y: 0, w: tex.w, h: tex.h });
           pushSnapshot("Flipped");
-          composite();
-          refreshPreview();
         }
       } else if (key === "Escape") {
         if (hasSelection) applySelectionMask(null);
@@ -1557,7 +1541,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [cancelDrag, fitTexture, view, clipboard, editSelection, save, canReplace, status, saving, confirming, applySelectionMask, close, colour, colour2, composite, dirty, hasSelection, pushSnapshot, refreshPreview, restore, target, tex.w, tex.h]);
+  }, [chooseTool, cancelDrag, fitTexture, view, clipboard, editSelection, save, canReplace, status, saving, confirming, applySelectionMask, close, colour, colour2, dirty, hasSelection, pushSnapshot, restore, target, tex.w, tex.h]);
 
   const undo = () => {
     if (cursorRef.current > 0) restore(cursorRef.current - 1);
@@ -1702,8 +1686,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       else return;
     }
     pushSnapshot("Cleared");
-    composite();
-    refreshPreview();
   };
 
   const buildCharacter = () => {
@@ -1711,8 +1693,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (!base) return;
     randomCharacter(base, tex.w, tex.h, swatches);
     pushSnapshot("Character builder");
-    composite();
-    refreshPreview();
     refreshSwatches();
   };
 
@@ -1753,8 +1733,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           return;
         }
         pushSnapshot(`Imported ${textures.name}`);
-        composite();
-        refreshPreview();
         setLookup({ busy: false, message: `Loaded the ${noun} of ${textures.name}.`, failed: false });
       };
       image.onerror = () => setLookup({ busy: false, message: "That texture could not be decoded.", failed: true });
@@ -1799,8 +1777,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       ctx.putImageData(art, face.x, face.y + (face.h - source.h) / 2);
     }
     pushSnapshot("Copied the cape onto the wings");
-    composite();
-    refreshPreview();
     setNotice("Copied the cape onto both wings.");
   };
 
@@ -1830,10 +1806,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         <button type="button" onClick={() => applySelectionMask(null)}
           className="rounded-lg border border-border px-2 py-1 text-[10px]">Drop</button>
         <button type="button" disabled={!hasSelection}
-          onClick={() => { fillSelection(false); pushSnapshot("Filled selection"); composite(); refreshPreview(); }}
+          onClick={() => { fillSelection(false); pushSnapshot("Filled selection"); }}
           className="rounded-lg border border-border px-2 py-1 text-[10px] disabled:opacity-40">Fill</button>
         <button type="button" disabled={!hasSelection}
-          onClick={() => { fillSelection(true); pushSnapshot("Cleared selection"); composite(); refreshPreview(); }}
+          onClick={() => { fillSelection(true); pushSnapshot("Cleared selection"); }}
           className="rounded-lg border border-border px-2 py-1 text-[10px] disabled:opacity-40">Clear</button>
       </div>
     </PanelSection>
@@ -2309,8 +2285,6 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                             if (!current() || !paintImage(image)) return;
                             setVariant("classic");
                             pushSnapshot("Steve template", "classic");
-                            composite();
-                            refreshPreview();
                           };
                           image.src = steveDataUrl;
                         }}
@@ -2369,9 +2343,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                   </PanelSection>
                   <PanelSection title="Copy a limb">
                     <div className="grid grid-cols-2 gap-1">
-                      <button type="button" onClick={() => { const ctx = target(); if (ctx) { copyLimb(ctx, "arm", layer, variant); pushSnapshot("Copied arm"); composite(); refreshPreview(); } }}
+                      <button type="button" onClick={() => { const ctx = target(); if (ctx) { copyLimb(ctx, "arm", layer, variant); pushSnapshot("Copied arm"); } }}
                         className="rounded-lg border border-border px-2 py-1 text-[10px]">Arm → other arm</button>
-                      <button type="button" onClick={() => { const ctx = target(); if (ctx) { copyLimb(ctx, "leg", layer, variant); pushSnapshot("Copied leg"); composite(); refreshPreview(); } }}
+                      <button type="button" onClick={() => { const ctx = target(); if (ctx) { copyLimb(ctx, "leg", layer, variant); pushSnapshot("Copied leg"); } }}
                         className="rounded-lg border border-border px-2 py-1 text-[10px]">Leg → other leg</button>
                     </div>
                   </PanelSection>
@@ -2379,7 +2353,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                     <div className="grid grid-cols-2 gap-1">
                       {PART_ORDER.map((id) => (
                         <button key={id} type="button"
-                          onClick={() => { const ctx = target(); if (ctx) { flipRegionVertical(ctx, parts[id][layer]); pushSnapshot("Flipped"); composite(); refreshPreview(); } }}
+                          onClick={() => { const ctx = target(); if (ctx) { flipRegionVertical(ctx, parts[id][layer]); pushSnapshot("Flipped"); } }}
                           className="rounded-lg border border-border px-2 py-1 text-[10px]">
                           {PART_LABELS[id]}
                         </button>

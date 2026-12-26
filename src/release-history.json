@@ -1,4 +1,13 @@
 {
+  "1.9.8": {
+    "added": [],
+    "changed": [
+      "The wardrobe keeps Reconnect account visible after a failed skin upload and clears it when a retry succeeds.",
+      "Skin and cape previews skip duplicate redraws. The wardrobe also checks that an item still exists before equipping it.",
+      "The launcher sorts large mod loader version numbers correctly and skips unfinished Java installations."
+    ],
+    "removed": []
+  },
   "1.9.7": {
     "added": [
       "Twilight now lints its own code on every build, and the account and secret tests that were being skipped now run."

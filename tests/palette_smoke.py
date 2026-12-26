@@ -1,19 +1,9 @@
 """Exercise the Ctrl+K command palette in the built preview."""
-import os
-import shutil
-import threading
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import preview
 
-handler = partial(SimpleHTTPRequestHandler, directory='dist')
-server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
-threading.Thread(target=server.serve_forever, daemon=True).start()
-with sync_playwright() as p:
-    b = p.chromium.launch(executable_path=os.environ.get('CHROME_BIN') or shutil.which('google-chrome'),
-                          args=['--no-sandbox'])
-    page = b.new_page()
-    page.goto(f'http://127.0.0.1:{server.server_port}')
+with preview() as (page, base_url):
+    page.goto(base_url)
     page.wait_for_function("localStorage.getItem('twilight_launcher_web_state_v1')")
     page.evaluate("""() => {
       const key = 'twilight_launcher_web_state_v1', s = JSON.parse(localStorage.getItem(key));
@@ -118,5 +108,3 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
 
     print("PASS command palette: focus, highlight, wrap, tab trap, filter, run, close and the modal guard")
-    b.close()
-server.shutdown()

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::fetch_json;
 use crate::models::{ModLoaderKind, Profile};
 use crate::mojang::{download_verified_batch, maven_coord_to_path, DownloadTask};
 use crate::paths::LauncherPaths;
@@ -16,24 +17,14 @@ pub struct LoaderVersionOption {
 }
 
 #[derive(Debug, Deserialize)]
-struct FabricLoaderResponseItem {
-    loader: FabricLoaderMeta,
+struct LoaderEntry {
+    loader: LoaderMeta,
 }
 
 #[derive(Debug, Deserialize)]
-struct FabricLoaderMeta {
+struct LoaderMeta {
     version: String,
     stable: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct QuiltLoaderResponseItem {
-    loader: QuiltLoaderMeta,
-}
-
-#[derive(Debug, Deserialize)]
-struct QuiltLoaderMeta {
-    version: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,19 +57,11 @@ pub struct LoaderProfileLib {
 /// - `"26.1.2"`  -> `"26.1.2."`
 pub fn neoforge_version_prefix_for_mc(mc_version: &str) -> String {
     let base = mc_version.split('-').next().unwrap_or(mc_version).trim();
-    if let Some(after_one) = base.strip_prefix("1.") {
-        if after_one.contains('.') {
-            format!("{after_one}.")
-        } else {
-            format!("{after_one}.0.")
-        }
+    let version = base.strip_prefix("1.").unwrap_or(base);
+    if base.matches('.').count() == 1 {
+        format!("{version}.0.")
     } else {
-        let segs: Vec<&str> = base.split('.').collect();
-        if segs.len() == 2 {
-            format!("{base}.0.")
-        } else {
-            format!("{base}.")
-        }
+        format!("{version}.")
     }
 }
 
@@ -86,15 +69,15 @@ pub fn neoforge_version_prefix_for_mc(mc_version: &str) -> String {
 /// - For snapshot versions (`"<base>-snapshot-<n>"`), requires `<prefix>...+snapshot-<n>`.
 /// - For release versions, requires `<prefix>...` and excludes `+snapshot-` builds.
 pub fn neoforge_matches_mc_version(neoforge_ver: &str, mc_version: &str) -> bool {
-    let prefix = neoforge_version_prefix_for_mc(mc_version);
-    if !neoforge_ver.starts_with(&prefix) {
-        return false;
-    }
-    if let Some((_, snap_num)) = mc_version.trim().split_once("-snapshot-") {
-        let required_suffix = format!("+snapshot-{snap_num}");
-        neoforge_ver.ends_with(&required_suffix)
-    } else {
-        !neoforge_ver.contains("+snapshot-")
+    neoforge_filter(mc_version)(neoforge_ver)
+}
+
+fn neoforge_filter(mc: &str) -> impl Fn(&str) -> bool {
+    let prefix = neoforge_version_prefix_for_mc(mc);
+    let snapshot = mc.trim().split_once("-snapshot-").map(|(_, n)| format!("+snapshot-{n}"));
+    move |version| version.starts_with(&prefix) && match &snapshot {
+        Some(suffix) => version.ends_with(suffix),
+        None => !version.contains("+snapshot-"),
     }
 }
 
@@ -105,215 +88,124 @@ pub fn neoforge_matches_mc_version(neoforge_ver: &str, mc_version: &str) -> bool
 /// - Compares prerelease dot-separated identifiers per SemVer 2.0.0 §11.4 (numeric < textual;
 ///   both numeric compared numerically; both textual compared lexically in ASCII order).
 pub fn compare_loader_versions_desc(a: &str, b: &str) -> Ordering {
-    compare_semver_asc(b, a)
-}
-
-fn compare_semver_asc(a: &str, b: &str) -> Ordering {
-    fn split_pre(v: &str) -> (&str, Option<&str>) {
+    fn split(v: &str) -> (&str, Option<&str>) {
         let clean = v.split('+').next().unwrap_or(v);
-        match clean.split_once('-') {
-            Some((c, p)) => (c, Some(p)),
-            None => (clean, None),
-        }
+        clean.split_once('-').map_or((clean, None), |(core, pre)| (core, Some(pre)))
     }
-    let is_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-
-    let (core_a, pre_a) = split_pre(a);
-    let (core_b, pre_b) = split_pre(b);
-
-    let segs_a: Vec<&str> = core_a.split('.').collect();
-    let segs_b: Vec<&str> = core_b.split('.').collect();
-    let max_core = segs_a.len().max(segs_b.len());
-    for i in 0..max_core {
-        let sa = segs_a.get(i).copied().unwrap_or("0");
-        let sb = segs_b.get(i).copied().unwrap_or("0");
-        let ord = if is_digits(sa) && is_digits(sb) {
-            sa.parse::<u64>()
-                .unwrap_or(0)
-                .cmp(&sb.parse::<u64>().unwrap_or(0))
-        } else {
-            sa.cmp(sb)
-        };
-        if ord != Ordering::Equal {
-            return ord;
-        }
-    }
-
-    match (pre_a, pre_b) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(pa), Some(pb)) => {
-            let ids_a: Vec<&str> = pa.split('.').collect();
-            let ids_b: Vec<&str> = pb.split('.').collect();
-            for (ia, ib) in ids_a.iter().zip(ids_b.iter()) {
-                let da = is_digits(ia);
-                let db = is_digits(ib);
-                let ord = match (da, db) {
-                    (true, true) => ia
-                        .parse::<u64>()
-                        .unwrap_or(0)
-                        .cmp(&ib.parse::<u64>().unwrap_or(0)),
-                    (true, false) => Ordering::Less,
-                    (false, true) => Ordering::Greater,
-                    (false, false) => ia.cmp(ib),
-                };
-                if ord != Ordering::Equal {
-                    return ord;
+    fn compare_parts(a: &str, b: &str, pre: bool) -> Ordering {
+        let mut left = a.split('.');
+        let mut right = b.split('.');
+        loop {
+            let (a, b) = match (left.next(), right.next()) {
+                (None, None) => return Ordering::Equal,
+                (None, Some(_)) if pre => return Ordering::Less,
+                (Some(_), None) if pre => return Ordering::Greater,
+                (a, b) => (a.unwrap_or("0"), b.unwrap_or("0")),
+            };
+            let numeric = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+            let order = match (numeric(a), numeric(b)) {
+                (true, true) => {
+                    // Compare arbitrary-length identifiers without integer overflow.
+                    let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+                    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
                 }
+                (true, false) if pre => Ordering::Less,
+                (false, true) if pre => Ordering::Greater,
+                _ => a.cmp(b),
+            };
+            if order != Ordering::Equal {
+                return order;
             }
-            ids_a.len().cmp(&ids_b.len())
         }
     }
+
+    let (left, pre_left) = split(b);
+    let (right, pre_right) = split(a);
+    compare_parts(left, right, false).then_with(|| match (pre_left, pre_right) {
+        (Some(x), Some(y)) => compare_parts(x, y, true),
+        _ => pre_right.is_some().cmp(&pre_left.is_some()),
+    })
 }
 
-/// Fetches available mod loader versions for a given Minecraft version, ordered newest-first.
-/// If `loader == ModLoaderKind::None`, returns an empty list (Vanilla).
+fn loader_url(loader: ModLoaderKind, mc: &str) -> String {
+    let host = match loader {
+        ModLoaderKind::Fabric => "meta.fabricmc.net/v2",
+        ModLoaderKind::Quilt => "meta.quiltmc.org/v3",
+        _ => unreachable!(),
+    };
+    format!("https://{host}/versions/loader/{mc}")
+}
+
+fn forge_versions(mc: &str, builds: Vec<String>, promos: HashMap<String, String>) -> Vec<LoaderVersionOption> {
+    let recommended = promos.get(&format!("{mc}-recommended"));
+    let option = |version, stable| LoaderVersionOption { version, stable, loader: ModLoaderKind::Forge };
+    if builds.is_empty() {
+        let latest = promos.get(&format!("{mc}-latest")).filter(|v| Some(*v) != recommended);
+        return recommended.into_iter().chain(latest).enumerate()
+            .map(|(i, v)| option(v.clone(), i == 0)).collect();
+    }
+    let prefix = format!("{mc}-");
+    builds.into_iter().map(|entry| {
+        let version = entry.strip_prefix(&prefix).unwrap_or(&entry);
+        let stable = recommended.map_or_else(|| !version.contains("beta"), |rec| rec == version);
+        option(version.to_owned(), stable)
+    }).collect()
+}
+
+#[test]
+fn forge_prefers_recommended_and_deduplicates_promotions() {
+    let promos = HashMap::from([("1.21-recommended".into(), "2".into()), ("1.21-latest".into(), "2".into())]);
+    let fallback = forge_versions("1.21", vec![], promos.clone());
+    assert_eq!(fallback.len(), 1);
+    assert!(fallback[0].stable);
+    let builds = forge_versions("1.21", vec!["1.21-2".into(), "3".into()], promos);
+    assert_eq!(builds[0].version, "2");
+    assert!(builds[0].stable && !builds[1].stable);
+}
+
+/// Fabric keeps the API's ordering. Forge prefers the recommended promotion when metadata is missing.
 pub async fn list_loader_versions(
     client: &reqwest::Client,
     loader: ModLoaderKind,
     mc_version: &str,
 ) -> Result<Vec<LoaderVersionOption>> {
-    match loader {
-        ModLoaderKind::None => Ok(Vec::new()),
-        ModLoaderKind::Fabric => {
-            let url = format!("https://meta.fabricmc.net/v2/versions/loader/{mc_version}");
-            let items: Vec<FabricLoaderResponseItem> = client
-                .get(&url)
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
-            Ok(items
-                .into_iter()
-                .map(|i| LoaderVersionOption {
-                    version: i.loader.version,
-                    stable: i.loader.stable.unwrap_or(true),
-                    loader: ModLoaderKind::Fabric,
-                })
-                .collect())
+    use ModLoaderKind::{Fabric, Forge, Neoforge, Quilt};
+    let option = |version: String, stable: Option<bool>| LoaderVersionOption {
+        stable: stable.unwrap_or_else(|| !version.contains('-') && !version.contains("beta") && !version.contains("alpha")),
+        version, loader,
+    };
+    let mut versions: Vec<_> = match loader {
+        ModLoaderKind::None => return Ok(Vec::new()),
+        Fabric | Quilt => {
+            let url = loader_url(loader, mc_version);
+            let entries: Vec<LoaderEntry> = fetch_json(client, &url).await?;
+            entries.into_iter().map(|entry| {
+                let stable = (loader == Fabric).then_some(entry.loader.stable.unwrap_or(true));
+                option(entry.loader.version, stable)
+            }).collect()
         }
-        ModLoaderKind::Quilt => {
-            let url = format!("https://meta.quiltmc.org/v3/versions/loader/{mc_version}");
-            let items: Vec<QuiltLoaderResponseItem> = client
-                .get(&url)
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
-            let mut opts: Vec<LoaderVersionOption> = items
-                .into_iter()
-                .map(|i| LoaderVersionOption {
-                    stable: !i.loader.version.contains('-')
-                        && !i.loader.version.contains("beta")
-                        && !i.loader.version.contains("alpha"),
-                    version: i.loader.version,
-                    loader: ModLoaderKind::Quilt,
-                })
-                .collect();
-            opts.sort_by(|a, b| compare_loader_versions_desc(&a.version, &b.version));
-            Ok(opts)
+        Neoforge => {
+            let url = "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge";
+            let data: NeoForgeMavenVersions = fetch_json(client, url).await?;
+            let matches = neoforge_filter(mc_version);
+            data.versions.into_iter().filter(|v| matches(v)).map(|v| option(v, None)).collect()
         }
-        ModLoaderKind::Neoforge => {
-            let resp: NeoForgeMavenVersions = client
-                .get("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge")
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
-            let mut matched: Vec<LoaderVersionOption> = resp
-                .versions
-                .into_iter()
-                .filter(|v| neoforge_matches_mc_version(v, mc_version))
-                .map(|v| LoaderVersionOption {
-                    stable: !v.contains('-') && !v.contains("beta") && !v.contains("alpha"),
-                    version: v,
-                    loader: ModLoaderKind::Neoforge,
-                })
-                .collect();
-            matched.sort_by(|a, b| compare_loader_versions_desc(&a.version, &b.version));
-            Ok(matched)
-        }
-        ModLoaderKind::Forge => {
-            let promos_opt: Option<ForgePromotionsSlim> = match client
-                .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
-                .send()
-                .await
-            {
-                Ok(r) if r.status().is_success() => r.json().await.ok(),
-                _ => None,
-            };
-
-            let rec_ver = promos_opt
-                .as_ref()
-                .and_then(|p| p.promos.get(&format!("{mc_version}-recommended")))
-                .cloned();
-
-            // Fetch full per-MC Forge build list from maven-metadata.json
-            if let Ok(resp) = client
-                .get("https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json")
-                .send()
-                .await
-            {
-                if resp.status().is_success() {
-                    if let Ok(all_map) = resp.json::<HashMap<String, Vec<String>>>().await {
-                        if let Some(raw_list) = all_map.get(mc_version) {
-                            let strip_prefix = format!("{mc_version}-");
-                            let mut builds: Vec<LoaderVersionOption> = raw_list
-                                .iter()
-                                .map(|entry| {
-                                    let clean = entry
-                                        .strip_prefix(&strip_prefix)
-                                        .unwrap_or(entry)
-                                        .to_string();
-                                    let is_stable = rec_ver
-                                        .as_ref()
-                                        .map(|rec| rec == &clean)
-                                        .unwrap_or_else(|| !clean.contains("beta"));
-                                    LoaderVersionOption {
-                                        version: clean,
-                                        stable: is_stable,
-                                        loader: ModLoaderKind::Forge,
-                                    }
-                                })
-                                .collect();
-                            builds.sort_by(|a, b| {
-                                compare_loader_versions_desc(&a.version, &b.version)
-                            });
-                            if !builds.is_empty() {
-                                return Ok(builds);
-                            }
-                        }
-                    }
-                }
+        Forge => {
+            let base = "https://files.minecraftforge.net/net/minecraftforge/forge";
+            let promos = fetch_json::<ForgePromotionsSlim>(client, &format!("{base}/promotions_slim.json"))
+                .await.map(|p| p.promos).unwrap_or_default();
+            let builds = fetch_json::<HashMap<String, Vec<String>>>(client, &format!("{base}/maven-metadata.json"))
+                .await.ok().and_then(|mut map| map.remove(mc_version)).unwrap_or_default();
+            if builds.is_empty() {
+                return Ok(forge_versions(mc_version, builds, promos));
             }
-
-            // Fallback to promotions_slim.json if maven-metadata.json didn't list mc_version
-            let mut out = Vec::new();
-            if let Some(promos) = promos_opt {
-                if let Some(v) = promos.promos.get(&format!("{mc_version}-recommended")) {
-                    out.push(LoaderVersionOption {
-                        version: v.clone(),
-                        stable: true,
-                        loader: ModLoaderKind::Forge,
-                    });
-                }
-                if let Some(v) = promos.promos.get(&format!("{mc_version}-latest")) {
-                    if !out.iter().any(|x| &x.version == v) {
-                        out.push(LoaderVersionOption {
-                            version: v.clone(),
-                            stable: rec_ver.is_none(),
-                            loader: ModLoaderKind::Forge,
-                        });
-                    }
-                }
-            }
-            Ok(out)
+            forge_versions(mc_version, builds, promos)
         }
+    };
+    if loader != Fabric {
+        versions.sort_by(|a, b| compare_loader_versions_desc(&a.version, &b.version));
     }
+    Ok(versions)
 }
 
 /// Resolves the concrete loader version for a profile.
@@ -368,24 +260,8 @@ pub async fn prepare_isolated_loader(
 
     match loader {
         ModLoaderKind::Fabric | ModLoaderKind::Quilt => {
-            let profile_url = match loader {
-                ModLoaderKind::Fabric => format!(
-                    "https://meta.fabricmc.net/v2/versions/loader/{mc_version}/{loader_version}/profile/json"
-                ),
-                ModLoaderKind::Quilt => format!(
-                    "https://meta.quiltmc.org/v3/versions/loader/{mc_version}/{loader_version}/profile/json"
-                ),
-                _ => unreachable!(),
-            };
-
-            let meta: LoaderProfileJson = client
-                .get(&profile_url)
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
-
+            let url = format!("{}/{loader_version}/profile/json", loader_url(loader, mc_version));
+            let meta: LoaderProfileJson = fetch_json(client, &url).await?;
             let mut tasks = Vec::new();
             let mut jars = Vec::new();
             for lib in meta.libraries {
@@ -393,7 +269,7 @@ pub async fn prepare_isolated_loader(
                 let base_repo = lib
                     .url
                     .unwrap_or_else(|| "https://libraries.minecraft.net/".to_string());
-                let full_url = format!("{}{}", base_repo.trim_end_matches('/'), format!("/{rel}"));
+                let full_url = format!("{}/{rel}", base_repo.trim_end_matches('/'));
                 let dest = iso_dir.join("libraries").join(&rel);
                 jars.push(dest.clone());
                 tasks.push(DownloadTask {

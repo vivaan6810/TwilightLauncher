@@ -13,7 +13,6 @@ mod sisu;
 use std::collections::HashMap;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak};
 use base64::Engine;
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use twilight_core::models::{
@@ -86,7 +85,6 @@ pub struct AppContext {
     profile_activity: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     pub wardrobe_fs_lock: tokio::sync::Mutex<()>,
     pub skin_sync_lock: tokio::sync::Mutex<()>,
-    pub skin_sync_seq: Mutex<std::collections::HashMap<String, u64>>,
     pub java_sessions: Mutex<HashMap<String, microsoft::CachedJavaSession>>,
     pub secrets: Box<dyn secrets::SecretStore>,
     /// Serializes keychain writes and deletions (src/secrets.rs).
@@ -133,13 +131,6 @@ fn take_launcher_notices(ctx: State<'_, AppContext>) -> Vec<String> {
 #[tauri::command]
 fn take_state_recovery(ctx: State<'_, AppContext>) -> Option<String> {
     ctx.state_recovery.lock().ok().and_then(|mut notice| notice.take())
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct IslandEventPayload {
-    pub status: String,
-    pub progress: f32,
-    pub active: bool,
 }
 
 // A game launch and an archive operation must never write/read the same world concurrently.
@@ -485,7 +476,6 @@ async fn search_modrinth_cmd(
 
 #[tauri::command]
 async fn install_modrinth_to_profile_cmd(
-    app: AppHandle,
     ctx: State<'_, AppContext>,
     profile_id: String,
     project_id: String,
@@ -494,28 +484,11 @@ async fn install_modrinth_to_profile_cmd(
 ) -> Result<Vec<String>, String> {
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
-    let profile = {
-        let guard = ctx.state.lock().map_err(|e| e.to_string())?;
-        guard
-            .profiles
-            .iter()
-            .find(|p| p.id == profile_id)
-            .cloned()
-            .ok_or_else(|| "Target profile not found".to_string())?
-    };
-
+    let profile = snapshot_profile(&ctx, &profile_id)?;
     if profile.horizon { return Err("Use Add content in the Rust Edition profile".into()); }
     content::recover(&ctx, &profile_id)?;
-    let _ = app.emit(
-        "twilight://island",
-        IslandEventPayload {
-            status: format!("Installing into {}...", profile.name),
-            progress: 0.35,
-            active: true,
-        },
-    );
 
-    let res = twilight_core::modrinth::install_content_into_profile(
+    twilight_core::modrinth::install_content_into_profile(
         &ctx.http,
         &ctx.paths,
         &profile,
@@ -524,17 +497,7 @@ async fn install_modrinth_to_profile_cmd(
         datapack_target,
     )
     .await
-    .map_err(|e| e.to_string())?;
-
-    let _ = app.emit(
-        "twilight://island",
-        IslandEventPayload {
-            status: format!("Installed {} file(s)", res.len()),
-            progress: 1.0,
-            active: false,
-        },
-    );
-    Ok(res)
+    .map_err(|e| e.to_string())
 }
 
 const BUILTIN_PROFILE_ICONS: &[&str] = &[
@@ -650,7 +613,7 @@ fn explorer_upload_file(
 ) -> Result<(), String> {
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
-    let raw_b64 = base64_bytes.split(',').last().unwrap_or(&base64_bytes);
+    let raw_b64 = base64_bytes.rsplit(',').next().unwrap_or_default();
     // The whole upload arrives as one string, so refuse it before decoding rather
     // than letting a multi-gigabyte pick exhaust memory.
     if raw_b64.len() > 180_000_000 {
@@ -764,32 +727,12 @@ async fn list_available_java_majors_cmd(ctx: State<'_, AppContext>) -> Result<Ve
 
 #[tauri::command]
 async fn install_portable_java_cmd(
-    app: AppHandle,
     ctx: State<'_, AppContext>,
     major_version: u32,
 ) -> Result<JavaRuntimeInfo, String> {
     let _lifecycle = ctx.activity_guard()?;
-    let _ = app.emit(
-        "twilight://island",
-        IslandEventPayload {
-            status: format!("Downloading Portable OpenJDK {major_version}..."),
-            progress: 0.45,
-            active: true,
-        },
-    );
-    let info =
-        twilight_core::java_manager::ensure_portable_java(&ctx.http, &ctx.paths, major_version)
-            .await
-            .map_err(|e| e.to_string())?;
-    let _ = app.emit(
-        "twilight://island",
-        IslandEventPayload {
-            status: format!("OpenJDK {major_version} Ready"),
-            progress: 1.0,
-            active: false,
-        },
-    );
-    Ok(info)
+    twilight_core::java_manager::ensure_portable_java(&ctx.http, &ctx.paths, major_version)
+        .await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -869,14 +812,6 @@ async fn launch_profile_cmd(
             if last_percent == Some(percent) && status.starts_with("Verifying ") { return; }
             let _ = progress_output.send(format!("[{percent}%] {status}"));
             last_percent = Some(percent);
-            let _ = app_for_prog.emit(
-                "twilight://island",
-                IslandEventPayload {
-                    status: status.clone(),
-                    progress,
-                    active: true,
-                },
-            );
             // Applying the window action twice would hide the launcher again after
             // the player already brought it back (or chose "Browse anyway").
             if progress >= 1.0 && !*started_flag {
@@ -887,10 +822,7 @@ async fn launch_profile_cmd(
                         WindowLaunchAction::Minimize => {
                             let _ = win.minimize();
                         }
-                        WindowLaunchAction::MinimizeToTray => {
-                            let _ = win.hide();
-                        }
-                        WindowLaunchAction::Close => {
+                        WindowLaunchAction::MinimizeToTray | WindowLaunchAction::Close => {
                             let _ = win.hide();
                         }
                         WindowLaunchAction::KeepOpen => {}
@@ -912,10 +844,7 @@ async fn launch_profile_cmd(
         }
     }
 
-    let exit_code = exit_code.map_err(|e| {
-        let _ = app.emit("twilight://island", IslandEventPayload { status: "Launch failed".into(), progress: 0.0, active: false });
-        format!("{e:#}")
-    })?;
+    let exit_code = exit_code.map_err(|e| format!("{e:#}"))?;
     if exit_code == Some(0) && window_action == WindowLaunchAction::Close && !settings.restore_on_game_close {
         if let Some(window) = app.get_webview_window("main") { let _ = window.close(); }
     }
@@ -929,15 +858,6 @@ async fn launch_profile_cmd(
         }
         let _ = twilight_core::save_state(&ctx.paths, &guard);
     }
-
-    let _ = app.emit(
-        "twilight://island",
-        IslandEventPayload {
-            status: exit_code.map_or_else(|| "Minecraft stopped".into(), |code| format!("Minecraft exited (code {code})")),
-            progress: 1.0,
-            active: false,
-        },
-    );
 
     Ok(exit_code)
 }
@@ -1000,7 +920,6 @@ pub fn run() {
             notices: Mutex::new(Vec::new()),
             state_recovery: Mutex::new(state_recovery),
             app: std::sync::OnceLock::new(),
-            skin_sync_seq: Mutex::new(std::collections::HashMap::new()),
         })
         .setup(|app| {
             let handle = app.handle().clone();

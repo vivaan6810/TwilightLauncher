@@ -1,12 +1,8 @@
 """Check the built launcher's sweep against the CSS blade, including its random start phase."""
 import base64
-import os
-import shutil
-import threading
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import preview
 
 
 def check_tool(page):
@@ -30,14 +26,10 @@ def check_tool(page):
     """, arg=rest, timeout=2000)
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory="dist"))
-threading.Thread(target=server.serve_forever, daemon=True).start()
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv("CHROME_BIN") or shutil.which("google-chrome"))
-    page = browser.new_page(viewport={"width": 1100, "height": 700})
+with preview(viewport={"width": 1100, "height": 700}) as (page, base_url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    url = f"http://127.0.0.1:{server.server_port}/?weather="
+    url = base_url + "/?weather="
     canvas = page.locator(".weather-sweep-ground")
     for kind in ("petals", "leaves", "rain"):
         page.goto(url + kind)
@@ -117,6 +109,4 @@ with sync_playwright() as pw:
     expect(canvas).to_have_count(0)
     check_tool(page)
     assert not errors, errors
-    browser.close()
-server.shutdown()
 print("PASS tool lifts, low sweep profile, reduced motion, game mode and snow")
