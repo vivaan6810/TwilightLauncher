@@ -641,15 +641,19 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     let _serial = ctx.skin_sync_lock.lock().await;
     load_keychain_tokens(&ctx, &account_id).await?;
     // This background read must not rotate credentials after an account switch.
-    let account = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
+    let mut account = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
         .find(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft)
         .cloned().ok_or("Select an active Microsoft account.")?;
     let linked = account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
     if !linked {
-        if account.access_expires_at.is_some_and(|expires| expires <= chrono::Utc::now().timestamp()) {
-            return Err(CommandError::new("sign_in_required", "Reconnect your Microsoft account to refresh its wardrobe."));
+        // Opening the wardrobe after the 24 h token lifetime demanded a full
+        // re-sign-in even though the refresh token was still good. Renew the
+        // session silently, exactly as a launch does.
+        if account.access_expires_at.is_none_or(|expires| expires <= chrono::Utc::now().timestamp() + 120) {
+            let (renewed, _) = account_session(&*ctx, &account_id).await?;
+            if renewed.id == account_id { account = renewed; }
         }
-        account.access_token.as_deref()
+        account.access_token.as_deref().filter(|token| !token.is_empty())
             .ok_or_else(|| CommandError::new("sign_in_required", "Reconnect your Microsoft account."))?;
     }
     let read = |token: String| { let http = ctx.http.clone(); async move {

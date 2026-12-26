@@ -40,6 +40,10 @@ enum Kind {
     Toggle,
 }
 
+/// Must stay in step with `super::Folder::archive`: this is the predicate that
+/// decides whether a staged move can be rolled back. It hardcodes the two
+/// extensions every folder uses today; if a folder ever takes another one, pass
+/// the folder's extension in here rather than adding a third list.
 fn archive(name: &str) -> bool {
     let base = name
         .strip_suffix(".disabled")

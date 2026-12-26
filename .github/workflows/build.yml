@@ -147,6 +147,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: Lint the frontend
+        run: npm run lint
+
       - name: Build Tauri native bundles
         env:
           TWILIGHT_UPDATE_PUBLIC_KEY: ${{ vars.TWILIGHT_UPDATE_PUBLIC_KEY }}
@@ -182,7 +185,7 @@ jobs:
       - name: Test Linux updater, world map sessions and folder opener
         if: matrix.platform == 'ubuntu-22.04'
         run: |
-          cargo test --locked -p twilight-launcher -- updates:: worldmap::tests folder_opener_reports_failure failure_logs::
+          cargo test --locked -p twilight-launcher --lib
 
       - name: Stage Linux AppImage, DEB & RPM bundles
         if: matrix.platform == 'ubuntu-22.04'

@@ -1,12 +1,13 @@
 {
   "name": "twilight-launcher",
   "private": true,
-  "version": "1.9.6",
+  "version": "1.9.7",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 1420",
     "build": "tsc && vite build",
+    "lint": "eslint src --ext .ts,.tsx",
     "preview": "vite preview --host 0.0.0.0 --port 1420",
     "tauri": "tauri"
   },
@@ -21,14 +22,20 @@
     "three": "0.156.1"
   },
   "overrides": {
-    "@types/three": { "fflate": "$fflate" }
+    "@types/three": {
+      "fflate": "$fflate"
+    }
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "eslint": "^8.57.1",
+    "eslint-plugin-react-hooks": "^4.6.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",

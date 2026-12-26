@@ -2,6 +2,21 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.7
+
+- **Versions 1.13 - 1.18.2 launched without native libraries.** `LibraryEntry` had no `natives` field and `LibraryDownloads` had only `artifact`, so Mojang's `"natives": {"linux": "natives-linux"}` plus `downloads.classifiers` was dropped by serde — `verify` reported a complete install and the game died on the first LWJGL call with `UnsatisfiedLinkError: liblwjgl.so`. The classifier jars are now downloaded (`${arch}` substituted), put on the classpath for LWJGL 3, and extracted for LWJGL 2 with `-Djava.library.path`. They are published into `shared/natives/<version>` through a staging folder and a `.complete` marker, and an existing file is never replaced, because a second profile on the same version can have those libraries mapped in a running game.
+- **Unsaved editor pixels were lost on close.** The skin editor had no close guard: `TitleBar.handleClose` calls `getCurrentWindow().close()` and nothing else knew the editor was dirty. It now registers `beforeunload` and `onCloseRequested` (guarded by `isTauriDesktop`) and asks before dropping a dirty sheet.
+- **The Wardrobe demanded a re-sign-in every 24 h.** `refresh_wardrobe` returned `sign_in_required` as soon as `access_expires_at` had passed, while `account_session` refreshes silently within 120 s of expiry. It now renews through `account_session` and continues; only a genuinely missing token asks the user to sign in.
+- **Wardrobe imports validated only the 8-byte PNG magic.** Any size was accepted, stored and equipped, then rejected by the skin server or served broken by the offline texture proxy. `auth::ensure_png_dimensions` parses the IHDR and accepts 64×64 / 64×32 / 128×128 / 256×256 skins and 22×17 / 64×32 / 128×64 / 256×128 / 512×256 capes (22×17 because Mojang's CDN still serves legacy capes); it is called from the upload command, not from `import_png_to_wardrobe`, which also imports CDN textures. Files are capped at 1 MiB.
+- **`-Xmx` could be zero.** A profile below 512 MB (a modpack default, or an edited state file) emitted `-Xmx0M` and the JVM refused to start. Both bounds are clamped together now.
+- **Minus did not zoom out below 1×.** The shortcut stopped at 1 while the button stopped at 0.1; both share one floor and one rounding rule.
+- **Images were decoded before any size check.** `readProfileImage` and the palette importer now refuse files over 24 MiB *and* read the PNG/JPEG/WebP header dimensions first, so a 20 000 × 20 000 PNG (1.6 GB of RGBA) is rejected before `decode()` allocates it.
+- **Play history read every session file ever written.** An earlier change capped that at the newest 1 200 files, which silently turned "All time" into "newest 1 200 launches" and let the figure go down; that cap is reverted. The scan is a directory listing plus small JSON reads.
+- **Dead code removed:** `resample()` and `repairSkin()` (the latter filled every transparent pixel with the part's colour), `paths::cache_dir()`, the live-toast patch path (`updateToast`, the `live` registry, `ToastStack::patch`, the closure `push()` returned, `ToastPatch`, and the `twilight-toasts-gone` event that only cleared it), the duplicate `ToastPatch`, the two unused icon imports, and the second `hexToRgb`/`rgbToHex` pair — the strict copy returned black for `#fff`.
+- **Selection notice** only claims a selection when the mask it built holds pixels, so a two-point freehand no longer announces one.
+- **CI and lint gates.** `cargo test -p twilight-launcher --lib` replaces four path filters, so the 18 Microsoft account tests, the 2 secret tests and the `errors` test run for the first time; `eslint` with `react-hooks` + `@typescript-eslint` (bug-level rules) runs before the build at 0 errors / 29 warnings.
+- Bump to 1.9.7.
+
 ## 1.9.6
 
 - **Elytra alignment.** Move each wing and its guides together relative to the shoulder, mirror the centre offset, and open the tips outward. The preview accounts for the width of the spread wings.

@@ -145,10 +145,16 @@ where
 
     // 7. Build JVM arguments and offline texture overrides
     let mut jvm_args: Vec<String> = Vec::new();
-    jvm_args.push(format!("-Xmx{}M", profile.allocated_ram_mb));
     // A profile below 512 MB (a modpack default, or an edited state file) made
-    // `-Xms512M -Xmx256M`, which the JVM refuses to start with.
-    jvm_args.push(format!("-Xms{}M", profile.allocated_ram_mb.min(512)));
+    // `-Xmx0M`, which the JVM refuses to start with; nothing needs more than 64 GiB.
+    let ram_mb = profile.allocated_ram_mb.clamp(512, 65_536);
+    jvm_args.push(format!("-Xmx{ram_mb}M"));
+    jvm_args.push(format!("-Xms{}M", ram_mb.min(512)));
+    // LWJGL 2 (<= 1.12.2) looks for its natives on a library path, not the classpath.
+    let natives = paths.shared_dir().join("natives").join(&profile.mc_version);
+    if natives.is_dir() {
+        jvm_args.push(format!("-Djava.library.path={}", natives.display()));
+    }
     jvm_args.extend(settings.global_jvm_args.clone());
     jvm_args.extend(profile.custom_jvm_args.clone());
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { hexToRgb, rgbToHex } from "../lib/skinParts";
 
 interface Props {
   colour: string;
@@ -6,16 +7,6 @@ interface Props {
   /** Colours already on the texture, offered beside the wheel. */
   swatches: string[];
   label?: string;
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = /^#[0-9a-f]{6}$/i.test(hex) ? hex.slice(1) : "000000";
-  return [0, 2, 4].map((at) => parseInt(clean.slice(at, at + 2), 16)) as [number, number, number];
-}
-
-function rgbToHex(r: number, g: number, b: number): string {
-  const part = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
-  return `#${part(r)}${part(g)}${part(b)}`;
 }
 
 function hexToHsv(hex: string): { h: number; s: number; v: number } {

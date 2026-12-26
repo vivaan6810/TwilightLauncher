@@ -482,12 +482,38 @@ mod tests {
         assert_eq!(inside, root.canonicalize().unwrap().join("mods/mod.jar"));
     }
 
+    /// A PNG header with real dimensions, so the shape check has something to read.
+    fn png_with_size(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(b"payload");
+        bytes
+    }
+
+    #[test]
+    fn user_uploads_must_match_a_vanilla_shape() {
+        for (width, height) in [(64, 64), (64, 32), (128, 128), (256, 256)] {
+            assert!(auth::ensure_png_dimensions(&png_with_size(width, height), WardrobeAssetKind::Skin).is_ok());
+        }
+        for (width, height) in [(22, 17), (64, 32), (128, 64), (256, 128), (512, 256)] {
+            assert!(auth::ensure_png_dimensions(&png_with_size(width, height), WardrobeAssetKind::Cape).is_ok());
+        }
+        assert!(auth::ensure_png_dimensions(&png_with_size(100, 100), WardrobeAssetKind::Skin).is_err());
+        assert!(auth::ensure_png_dimensions(&png_with_size(512, 256), WardrobeAssetKind::Skin).is_err());
+        assert!(auth::ensure_png_dimensions(&png_with_size(64, 64), WardrobeAssetKind::Cape).is_err());
+        assert!(auth::ensure_png_dimensions(b"not a png, just long enough to read", WardrobeAssetKind::Skin).is_err());
+    }
+
     #[test]
     fn wardrobe_deduplicates_skins_by_sha256() {
         let temp = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::from_root(temp.path().to_path_buf()).unwrap();
 
-        let fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake_skin_payload";
+        // Signature, the IHDR chunk header, and a real 64x64 size: the importer
+        // validates those bytes, and the payload after them only has to differ.
+        let fake_png =
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x40\x00\x00\x00\x40fake_skin_payload";
         let first = auth::import_png_to_wardrobe(
             &paths,
             fake_png,

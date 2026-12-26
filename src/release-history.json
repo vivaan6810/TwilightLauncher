@@ -1,4 +1,20 @@
 {
+  "1.9.7": {
+    "added": [
+      "Twilight now lints its own code on every build, and the account and secret tests that were being skipped now run."
+    ],
+    "changed": [
+      "Minecraft 1.13 to 1.18.2 starts again. The native libraries those versions need were never installed, so the game closed while its window was still opening.",
+      "Closing the window no longer throws away unsaved skin or cape pixels — the editor asks first.",
+      "Opening the Wardrobe no longer asks you to sign in again once a day; the session is renewed and it carries on.",
+      "A skin or cape file of the wrong size is refused with its real dimensions instead of being accepted and then failing in game.",
+      "A profile with an unusual memory setting no longer stops Java from starting.",
+      "Minus zooms out below 1x the same way the button does."
+    ],
+    "removed": [
+      "The parts of the notification card that could never be used: a card could never be updated in place, so that code is gone."
+    ]
+  },
   "1.9.6": {
     "added": [],
     "changed": [

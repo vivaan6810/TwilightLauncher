@@ -13,10 +13,7 @@ export type ToastOptions = {
   /** Picks the icon and the accent of the card: info, success, error, warning. */
   tone?: Tone;
 };
-export type ToastPatch = Partial<ToastOptions & { text: string }>;
-/** Returns false once the card is gone, so the registry can drop the handle. */
-type ToastHandle = ((patch: ToastPatch) => boolean) | undefined;
-type ToastFn = (text: string, action: Action | undefined, tone: Tone | undefined, options?: ToastOptions) => ToastHandle;
+type ToastFn = (text: string, action: Action | undefined, tone: Tone | undefined, options?: ToastOptions) => void;
 type Notice = { id: string; text: string; time: number; unread: boolean; action?: Action; persistent?: boolean };
 type Activity = { text: string; detail?: string; percent?: number; action?: Action };
 const key = "twilight.alerts.v1";
@@ -31,8 +28,6 @@ function restore(): Notice[] {
 let snapshot = { history: restore(), tasks: new Map<string, Activity>() };
 const listeners = new Set<() => void>();
 const toasts = new Set<ToastFn>();
-/** Open toasts that can still be patched, e.g. a download that keeps moving. */
-const live = new Map<string, ToastHandle>();
 export const notifications = {
   read: () => snapshot,
   subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
@@ -57,26 +52,9 @@ export function notify(text: string, action?: Action, options: ToastOptions & {
   save([entry, ...snapshot.history.filter(n => n.id !== id)].slice(0, 100));
   if (options.quiet) return;
   const shown = { title: options.title, detail: options.detail, progress: options.progress, sticky: options.sticky };
-  toasts.forEach(fn => {
-    const handle = fn(text, action, options.tone, shown);
-    if (options.id && handle) live.set(options.id, handle);
-  });
+  toasts.forEach(fn => fn(text, action, options.tone, shown));
 }
 
-/**
- * Move a toast that is already on screen: a download bar, or a detail line that
- * changes while the card stays put. A no-op once the card is gone.
- */
-export function updateToast(id: string, patch: ToastPatch) {
-  const handle = live.get(id);
-  if (!handle) return;
-  if (!handle(patch)) live.delete(id);
-}
-
-// A torn-down stack leaves no card behind, so nothing should keep referencing one.
-if (typeof window !== "undefined") {
-  window.addEventListener("twilight-toasts-gone", () => live.clear());
-}
 export async function runAction(action: Action) {
   try { await action.run(); }
   catch (error) { notify(String(error), undefined, {tone: "error"}); }
