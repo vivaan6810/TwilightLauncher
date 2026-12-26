@@ -901,6 +901,7 @@ pub fn run() {
         .manage(updates::signed::Pending::default())
         .manage(updates::DownloadControl::default())
         .manage(PackDownloads::default())
+        .manage(library::ImportSources::default())
         .manage(AppContext {
             paths,
             http,
@@ -950,6 +951,8 @@ pub fn run() {
             library::switch_version,
             library::duplicate_profile,
             library::import_pack,
+            library::scan_launchers,
+            library::copy_launcher_profile,
             library::import_world,
             library::export_pack,
             get_launcher_state,
