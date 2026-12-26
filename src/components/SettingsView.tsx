@@ -286,6 +286,11 @@ export const SettingsView: React.FC<Props> = ({
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-elevated border border-border text-muted uppercase">
                   {acct.account_type === "microsoft" ? "Java" : "Offline"}
                 </span>
+                {acct.secrets_in_file && (
+                  <span className="text-xs text-amber-400">
+                    Sign-in tokens are stored in state-v2.json. Unlock your system keychain and restart Twilight.
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2">

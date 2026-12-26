@@ -1,4 +1,4 @@
-"""World actions in the production preview. No native terrain provider in web mode."""
+"""World actions in the built launcher with a test desktop bridge."""
 from playwright.sync_api import expect
 from fixtures.browser import preview
 
@@ -22,15 +22,14 @@ with preview(viewport={"width":960, "height":640}) as (page, base_url):
     page.get_by_role("button",name="Maps",exact=True).first.click()
     page.get_by_role("button",name="Worlds",exact=True).click()
     row=page.get_by_role('article').filter(has_text='Oak Hollow')
-    row.click()
     menu=page.get_by_role("menu",name="World actions")
     expect(menu).to_have_count(0)
     row.click(button='right')
     items=menu.get_by_role("menuitem")
     expect(items).to_have_count(4)
     expect(items.first).to_be_focused()
-    expect(items.first).to_be_disabled()
-    expect(menu).to_contain_text("The map needs the desktop app")
+    expect(items.first).to_be_enabled()
+    expect(items.first).to_contain_text("Open map")
     page.keyboard.press("End")
     expect(items.last).to_be_focused()
     page.keyboard.press("Tab")

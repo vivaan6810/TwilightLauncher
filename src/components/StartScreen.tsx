@@ -52,6 +52,8 @@ const LOADERS: { id: ModLoaderKind | "horizon"; label: string }[] = [
   { id: "horizon", label: "Rust Edition" },
 ];
 
+const dismissalKey = (name: string) => "twilight.dismissedFolder.v1:" + name;
+
 export const StartScreen: React.FC<Props> = ({
   profiles,
   mcVersions,
@@ -67,15 +69,37 @@ export const StartScreen: React.FC<Props> = ({
   onCreateProfile,
 }) => {
   const [missing, setMissing] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const [dismissError, setDismissError] = useState("");
   const [scanError, setScanError] = useState("");
   const [folder, setFolder] = useState("");
   useEffect(() => {
     let active = true;
     LauncherBridge.recoverableFolders().then(names => {
-      if (active) { setMissing(names); setScanError(""); }
+      if (!active) return;
+      setMissing(names);
+      setScanError("");
+      try {
+        setDismissed(names.filter(name => localStorage.getItem(dismissalKey(name)) === "1"));
+      } catch {
+        setDismissed([]);
+        setDismissError("Could not read dismissed folders. Showing all folders.");
+      }
     }).catch(error => { if (active) setScanError(String(error)); });
     return () => { active = false; };
   }, [profiles]);
+
+  function dismiss(name: string, hide: boolean) {
+    try {
+      if (hide) localStorage.setItem(dismissalKey(name), "1");
+      else localStorage.removeItem(dismissalKey(name));
+      setDismissed(current => hide ? [...current, name] : current.filter(item => item !== name));
+      setDismissError("");
+    } catch {
+      setDismissError("Could not save the folder preference. Check available storage.");
+    }
+  }
+  const visibleFolders = missing.filter(name => !dismissed.includes(name));
 
   const releaseVersions = useMemo(
     () => folder ? mcVersions : mcVersions.filter((v) => v.type === "release").slice(0, 60),
@@ -173,19 +197,31 @@ export const StartScreen: React.FC<Props> = ({
       </div>
 
       {scanError && <p role="alert" className="text-xs text-muted">Could not check for unlisted profiles. {scanError}</p>}
-      {missing.length > 0 && (
+      {dismissError && <p role="alert" className="text-xs text-muted">{dismissError}</p>}
+      {visibleFolders.length > 0 && (
         <section className="rounded-2xl bg-surface p-4 space-y-2">
           <h2 className="text-sm font-semibold">Unlisted profile folders</h2>
           <p className="text-xs text-muted">Reconnect a trusted folder to use its existing worlds and mods. Files stay in place.</p>
-          {missing.map(name => (
+          {visibleFolders.map(name => (
             <div key={name} className="flex items-center justify-between gap-2 text-xs">
-              <span className="break-all">{name}</span>
+              <span className="mr-auto break-all">{name}</span>
+              <button type="button" aria-label={`Dismiss ${name}`} onClick={() => dismiss(name, true)}
+                className="rounded-lg px-3 py-2 text-muted hover:bg-fg/10">Dismiss</button>
               <button type="button" aria-label={`Reconnect ${name}`} onClick={() => openForm(name)}
                 className="rounded-lg bg-elevated px-3 py-2 hover:bg-fg/10">Reconnect</button>
             </div>
           ))}
         </section>
       )}
+
+      {dismissed.length > 0 && <details className="text-xs text-muted">
+        <summary className="cursor-pointer">Dismissed folders ({dismissed.length})</summary>
+        {dismissed.map(name => <div key={name} className="flex items-center justify-between gap-2">
+          <span className="break-all">{name}</span>
+          <button type="button" aria-label={`Show ${name}`} onClick={() => dismiss(name, false)}
+            className="rounded-lg px-3 py-2 hover:bg-fg/10">Show again</button>
+        </div>)}
+      </details>}
 
       <InstanceLibrary profiles={profiles} refresh={onLibraryChange}>
         {prof => (

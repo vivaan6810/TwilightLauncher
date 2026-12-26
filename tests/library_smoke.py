@@ -10,6 +10,7 @@ with preview() as (page, base_url):
     page.evaluate("""() => {
  const key='twilight_launcher_web_state_v1', s=JSON.parse(localStorage.getItem(key));
  s.accounts=['TestOne','TestTwo'].map((username,i)=>({id:username,username,uuid:username,active:i===0,account_type:'offline',official_capes:[]}));
+ s.accounts.push({...s.accounts[1],id:'Fallback',username:'Fallback',account_type:'microsoft',secrets_in_file:true});
  s.profiles=['Fresh','Played'].map((name,i)=>({id:name,name,mc_version:'1.21.4',loader:'none',icon:'cube',last_played:i?'2026-01-01':null,custom_jvm_args:[],allocated_ram_mb:4096}));
  localStorage.setItem(key, JSON.stringify(s));
  }""")
@@ -19,6 +20,24 @@ with preview() as (page, base_url):
     expect(page.get_by_role("heading", name="Jump back in")).to_be_visible()
     expect(page.get_by_role("button", name="Play Played", exact=True)).to_be_visible()
     page.get_by_role("button", name="Profiles", exact=True).click()
+    page.get_by_role("button", name="Import from launcher").click()
+    expect(page.get_by_text("/example/Prism")).to_be_visible()
+    page.get_by_role("button", name="Choose folder", exact=True).click()
+    page.get_by_role("button", name="Copy into Twilight").click()
+    expect(page.get_by_text("Imported Adventure")).to_be_visible()
+    assert page.evaluate("window.lastImport") == {"id": "test-source"}
+    adventure = page.get_by_role("heading", name="Adventure", exact=True)
+    expect(adventure).to_have_count(1)
+    page.reload()
+    page.get_by_role("button", name="Profiles", exact=True).click()
+    expect(adventure).to_have_count(1)
+    page.get_by_role("button", name="Export .mrpack", exact=True).click()
+    choose(page, "Profile to export", "Played")
+    expect(page.get_by_role("checkbox", name="saves", exact=True)).not_to_be_checked()
+    page.get_by_role("button", name="Save pack").click()
+    expect(page.get_by_text("Exported to test.mrpack")).to_be_visible()
+    exported = page.evaluate("window.lastExport")
+    assert exported["profileId"] == "Played" and "saves" not in exported["folders"]
     for width, height in [(1024, 574), (1366, 768)]:
         page.set_viewport_size({"width": width, "height": height})
         page.get_by_role("button", name="New Profile", exact=True).click()
@@ -33,7 +52,7 @@ with preview() as (page, base_url):
     expect(page.get_by_role("button", name="Mods", exact=True)).to_be_visible()
     page.get_by_role("button", name="Profiles", exact=True).click()
     picker = page.get_by_role('button', name='Choose Minecraft account')
-    # Hold the preview write while the original picker is closed and reopened.
+    # Hold the desktop response while the original picker is closed and reopened.
     page.evaluate("""() => new Promise(ready => {
         navigator.locks.request('twilight_launcher_web_state_v1', () =>
             new Promise(release => { window.releaseSwitch = release; ready(); }));
@@ -46,7 +65,7 @@ with preview() as (page, base_url):
     expect(picker).to_contain_text('TestTwo')
     expect(picker).to_have_attribute('aria-expanded', 'true')
     page.keyboard.press('Escape')
-    expect(page.get_by_text('New Instance', exact=True)).to_have_count(1)
+    expect(page.get_by_text('New Instance', exact=True)).to_have_count(2)
     page.get_by_role('button', name='Select profiles').click()
     page.get_by_label('Select Fresh', exact=True).check()
     page.get_by_role('button', name='Favorite', exact=True).click()
@@ -81,6 +100,7 @@ with preview() as (page, base_url):
     page.get_by_role('button', name='Ungroup', exact=True).click()
     expect(page.get_by_label('Library view')).to_contain_text('All profiles')
     page.get_by_role('button', name='Settings', exact=True).click()
+    expect(page.get_by_text("Sign-in tokens are stored in state-v2.json", exact=False)).to_be_visible()
     username = page.get_by_label("Offline account username")
     for invalid in ["!", "testtwo", "a b"]:
         username.fill(invalid)
@@ -223,14 +243,11 @@ with preview() as (page, base_url):
     page.get_by_label("Save a backup first").uncheck()
     click("Delete permanently")
     expect(page.get_by_text("Deleted Island 2.", exact=True)).to_be_visible()
-    page.route("https://api.modrinth.com/**", lambda route: route.fulfill(json={
-        "hits": [dict(project_id="old123", project_type="mod", title="Legacy", slug="old-example",
-                      categories=["fabric"], versions=["1.21.4"], downloads=1234)], "total_hits": 1}))
     page.get_by_role("button", name="Modrinth", exact=True).last.click()
     expect(page.get_by_role("button", name="Installed", exact=True)).to_be_disabled()
     assert page.evaluate("""JSON.parse(localStorage.getItem('twilight_launcher_web_vfs_v1'))
-        .Fresh['mods/old-example.jar.disabled'].modrinthId""") == "old123"
-    print("PASS legacy preview migration and non-world filtering")
+        .Fresh['mods/old-example.jar.disabled'].size""") == 842000
+    print("PASS disabled mod remains installed and unchanged")
     print("PASS Worlds tab, manual and bulk backups, cancel, delete and restore")
     settings = page.get_by_role('button', name='Profile settings')
     settings.hover()

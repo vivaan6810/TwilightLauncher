@@ -691,7 +691,7 @@ async fn pack_staging_stays_private_and_cleans_up_on_cancel() -> Result<()> {
     let mut state = crate::load_or_init_state(&paths)?;
     let source = Profile::default();
     paths.save_profile(&mut state, source.clone(), false)?;
-    let bytes = fs::read(crate::library::export(&paths, &source, vec!["config".into()])?)?;
+    let bytes = fs::read(crate::library::export(&paths, &source, vec!["config".into()], &reqwest::Client::new())?)?;
     let mut stages = Vec::new();
     let (tx, cancel) = watch::channel(false);
     let result = import_with_progress(&paths, bytes.clone(), None, None, 4096, cancel, |event| {

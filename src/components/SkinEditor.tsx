@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriDesktop } from "../lib/bridge";
+import { randomId } from "../lib/randomId";
 import { assertDecodable } from "../lib/profileImage";
 import {
   ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2,
@@ -93,7 +94,7 @@ const PANELS: { id: Panel; name: string; Icon: typeof Pencil }[] = [
 
 const SKIN_SIZES = [64, 128, 256];
 const CAPE_SIZES: [number, number][] = [[64, 32], [128, 64], [256, 128], [512, 256]];
-const MAX_HISTORY = 30;
+const HISTORY_BYTES = 16 * 1024 * 1024;
 
 const BASE_SWATCHES = [
   "#f2d0b3", "#d8a07b", "#a86f4c", "#6f4630",
@@ -112,6 +113,34 @@ interface Snapshot {
   overlay: ImageData;
 }
 
+function snapshotBytes(s: Snapshot) {
+  return s.base.data.byteLength + s.overlay.data.byteLength
+    + (s.move?.before?.byteLength ?? 0) + (s.move?.after.byteLength ?? 0);
+}
+
+type Recovery = Draft & Pick<Snapshot, "oversized">;
+
+function readRecovery(key: string, kind: Draft["kind"]): Recovery | null {
+  if (!key) return null;
+  try {
+    const draft = JSON.parse(localStorage.getItem(key) ?? "null");
+    const png = (url: unknown) => typeof url === "string" && url.startsWith("data:image/png;base64,");
+    return draft?.kind === kind && typeof draft.name === "string" && png(draft.dataUrl)
+      && (kind === "skin" ? png(draft.overlay) : !draft.overlay)
+      && (draft.variant === "classic" || draft.variant === "slim")
+      && (!draft.oversized || (Number.isInteger(draft.oversized.width) && Number.isInteger(draft.oversized.height)))
+      ? draft : null;
+  } catch { return null; }
+}
+
+function encodeLayer(image: ImageData) {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  canvas.getContext("2d")!.putImageData(image, 0, 0);
+  return canvas.toDataURL();
+}
+
 interface DragState {
   start: { x: number; y: number };
   last: { x: number; y: number };
@@ -124,6 +153,7 @@ export interface SkinEditorProps {
   /** Texture being edited, or null for a blank one. */
   initial: string | null;
   /** Name of the asset being edited; absent means this is a new one. */
+  recoveryScope?: string;
   sourceName?: string;
   /** The model the edited asset was saved with. */
   initialVariant?: SkinVariant;
@@ -139,7 +169,7 @@ export const LAYER_HINTS: Record<Layer, string> = {
 };
 
 export const SkinEditor: React.FC<SkinEditorProps> = ({
-  kind, initial, sourceName, initialVariant, onSave, onClose,
+  kind, initial, recoveryScope, sourceName, initialVariant, onSave, onClose,
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   // A click on another section would unmount the editor mid-stroke, so those
@@ -288,6 +318,46 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const dirty = historyRef.current[history.cursor] !== opened.current
     || (kind === "skin" && variant !== openedVariant.current) || name.trim() !== (sourceName ?? "");
 
+  const recoveryKey = recoveryScope ? `twilight.recovery.${kind}.${recoveryScope}` : "";
+  const [recovery, setRecovery] = useState(() => readRecovery(recoveryKey, kind));
+  const [storageError, setStorageError] = useState(false);
+  const recoveryRevision = useRef<string>();
+  const clearRecovery = useCallback((expected?: string) => {
+    if (!recoveryKey) return;
+    try {
+      if (expected && readRecovery(recoveryKey, kind)?.id !== expected) return;
+      localStorage.removeItem(recoveryKey);
+      recoveryRevision.current = undefined;
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  }, [kind, recoveryKey]);
+
+  const committed = historyRef.current[history.cursor];
+  const encoded = useRef<{ snapshot: Snapshot; dataUrl: string; overlay?: string }>();
+  useEffect(() => {
+    if (!recoveryKey || recovery || !committed) return;
+    if (!dirty) {
+      encoded.current = undefined;
+      return clearRecovery();
+    }
+    try {
+      if (encoded.current?.snapshot !== committed) {
+        encoded.current = {
+          snapshot: committed, dataUrl: encodeLayer(committed.base),
+          overlay: kind === "skin" ? encodeLayer(committed.overlay) : undefined,
+        };
+      }
+      const draft: Recovery = {
+        id: randomId(), at: Date.now(), kind, variant, name, oversized: committed.oversized,
+        width: committed.base.width, height: committed.base.height,
+        dataUrl: encoded.current.dataUrl, overlay: encoded.current.overlay,
+      };
+      localStorage.setItem(recoveryKey, JSON.stringify(draft));
+      recoveryRevision.current = draft.id;
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  }, [clearRecovery, committed, dirty, kind, name, recovery, recoveryKey, variant]);
+
   const layerCtx = useCallback((which: Layer) => {
     const node = which === "base" ? baseRef.current : overRef.current;
     return node?.getContext("2d", { willReadFrequently: true }) ?? null;
@@ -376,7 +446,15 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     }
     const list = historyRef.current.slice(0, cursorRef.current + 1);
     list.push(snapshot);
-    while (list.length > MAX_HISTORY + 1) list.shift();
+    // Compare retains the opening sheet even after it leaves undo history.
+    let bytes = opened.current ? snapshotBytes(opened.current) : 0;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i] !== opened.current) bytes += snapshotBytes(list[i]);
+      if (bytes > HISTORY_BYTES && i < list.length - 1) {
+        list.splice(0, i + 1);
+        break;
+      }
+    }
     historyRef.current = list;
     cursorRef.current = list.length - 1;
     setHistory({ entries: list.length, cursor: cursorRef.current });
@@ -720,52 +798,43 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     return points;
   }, [kind, layer, parts, symmetry.scope, symmetry.x, symmetry.y, tex.w, variant]);
 
-  const paintDot = useCallback((x: number, y: number, size = brush, erase = false, tint?: string) => {
-    const ctx = target();
-    if (!ctx) return;
-    const [r, g, b] = hexToRgb(tint ?? colour);
-    const alpha = Math.max(0, Math.min(1, opacity / 100));
-    const points = mirrorPoints(x, y, size);
-    for (const point of points) {
-      for (let dy = 0; dy < size; dy += 1) {
-        for (let dx = 0; dx < size; dx += 1) {
-          const px = point.x + dx;
-          const py = point.y + dy;
-          if (!pixelAllowed(px, py)) continue;
-          // A wide brush overlaps its own trail. Apply opacity once per
-          // pixel per stroke, including reflections that meet in the middle.
-          const index = py * ctx.canvas.width + px;
-          if (touched.current.has(index)) continue;
-          touched.current.add(index);
-          if (erase) {
-            ctx.save();
-            ctx.globalCompositeOperation = "destination-out";
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = "#000";
-            ctx.fillRect(px, py, 1, 1);
-            ctx.restore();
-          } else {
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = `rgb(${r} ${g} ${b})`;
-            ctx.fillRect(px, py, 1, 1);
-            ctx.restore();
-          }
+  const brushPixels = useCallback((x: number, y: number, visit: (px: number, py: number) => void) => {
+    for (const point of mirrorPoints(x, y, brush)) {
+      for (let py = point.y; py < point.y + brush; py++) {
+        for (let px = point.x; px < point.x + brush; px++) {
+          if (pixelAllowed(px, py)) visit(px, py);
         }
       }
     }
-  }, [brush, colour, mirrorPoints, opacity, pixelAllowed, target]);
+  }, [brush, mirrorPoints, pixelAllowed]);
+
+  const paintDot = useCallback((x: number, y: number, erase: boolean) => {
+    const ctx = target();
+    if (!ctx) return;
+    ctx.save();
+    if (erase) ctx.globalCompositeOperation = "destination-out";
+    ctx.globalAlpha = Math.max(0, Math.min(1, opacity / 100));
+    ctx.fillStyle = erase ? "#000" : colour;
+    brushPixels(x, y, (px, py) => {
+      // Apply opacity once even when the stroke overlaps its own reflection.
+      const index = py * ctx.canvas.width + px;
+      if (touched.current.has(index)) return;
+      touched.current.add(index);
+      ctx.fillRect(px, py, 1, 1);
+    });
+    ctx.restore();
+  }, [brushPixels, colour, opacity, target]);
 
   const strokeLine = useCallback((from: { x: number; y: number }, to: { x: number; y: number }, erase = false, continuing = false) => {
     const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
     if (!steps) {
-      if (!continuing) paintDot(from.x, from.y, brush, erase);
+      if (!continuing) paintDot(from.x, from.y, erase);
       return;
     }
     for (let step = continuing ? 1 : 0; step <= steps; step += 1) {
-      paintDot(Math.round(from.x + (to.x - from.x) * step / steps), Math.round(from.y + (to.y - from.y) * step / steps), brush, erase);
+      paintDot(Math.round(from.x + (to.x - from.x) * step / steps), Math.round(from.y + (to.y - from.y) * step / steps), erase);
     }
-  }, [brush, paintDot]);
+  }, [paintDot]);
 
   const floodFill = useCallback((start: { x: number; y: number }) => {
     const ctx = target();
@@ -809,42 +878,23 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const shadeAt = useCallback((x: number, y: number, lighten: boolean) => {
     const ctx = target();
     if (!ctx) return;
-    for (const point of mirrorPoints(x, y, brush)) {
-      for (let dy = 0; dy < brush; dy += 1) {
-        for (let dx = 0; dx < brush; dx += 1) {
-          const px = point.x + dx;
-          const py = point.y + dy;
-          if (!pixelAllowed(px, py)) continue;
-          const pixel = ctx.getImageData(px, py, 1, 1);
-          if (pixel.data[3] === 0) continue;
-          const factor = lighten ? 1 + shadeBy / 100 : 1 - shadeBy / 100;
-          pixel.data[0] = Math.min(255, pixel.data[0] * factor);
-          pixel.data[1] = Math.min(255, pixel.data[1] * factor);
-          pixel.data[2] = Math.min(255, pixel.data[2] * factor);
-          ctx.putImageData(pixel, px, py);
-        }
-      }
-    }
-  }, [brush, mirrorPoints, pixelAllowed, shadeBy, target]);
+    const factor = 1 + (lighten ? shadeBy : -shadeBy) / 100;
+    brushPixels(x, y, (px, py) => {
+      const pixel = ctx.getImageData(px, py, 1, 1);
+      if (!pixel.data[3]) return;
+      for (let i = 0; i < 3; i++) pixel.data[i] *= factor;
+      ctx.putImageData(pixel, px, py);
+    });
+  }, [brushPixels, shadeBy, target]);
 
   const noiseAt = useCallback((x: number, y: number) => {
     const ctx = target();
     if (!ctx) return;
-    const [r1, g1, b1] = hexToRgb(colour);
-    const [r2, g2, b2] = hexToRgb(colour2);
-    for (const point of mirrorPoints(x, y, brush)) {
-      for (let dy = 0; dy < brush; dy += 1) {
-        for (let dx = 0; dx < brush; dx += 1) {
-          const px = point.x + dx;
-          const py = point.y + dy;
-          if (!pixelAllowed(px, py)) continue;
-          const useSecond = Math.random() * 100 < noiseMix;
-          ctx.fillStyle = useSecond ? `rgb(${r2} ${g2} ${b2})` : `rgb(${r1} ${g1} ${b1})`;
-          ctx.fillRect(px, py, 1, 1);
-        }
-      }
-    }
-  }, [brush, colour, colour2, mirrorPoints, noiseMix, pixelAllowed, target]);
+    brushPixels(x, y, (px, py) => {
+      ctx.fillStyle = Math.random() * 100 < noiseMix ? colour2 : colour;
+      ctx.fillRect(px, py, 1, 1);
+    });
+  }, [brushPixels, colour, colour2, noiseMix, target]);
 
   const stampAt = useCallback((x: number, y: number) => {
     const ctx = target();
@@ -1056,17 +1106,21 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     return { x, y };
   }, [tex.w, tex.h]);
 
-  const beginDrag = useCallback((point: { x: number; y: number }, event: React.PointerEvent<HTMLCanvasElement>) => {
+  const startTool = useCallback((x: number, y: number, shift: boolean) => {
     touched.current.clear();
+    if (tool === "pencil" || tool === "eraser") paintDot(x, y, tool === "eraser");
+    else if (tool === "shade") shadeAt(x, y, shift);
+    else if (tool === "noise") noiseAt(x, y);
+    else if (tool === "stamp") stampAt(x, y);
+    else if (tool === "fill") floodFill({ x, y });
+    else if (tool === "picker") pickAt(x, y, shift);
+    else if (tool === "mirror") mirrorPart({ x, y });
+  }, [floodFill, mirrorPart, noiseAt, paintDot, pickAt, shadeAt, stampAt, tool]);
+
+  const beginDrag = useCallback((point: { x: number; y: number }, event: React.PointerEvent<HTMLCanvasElement>) => {
     dragRef.current = { start: point, last: point, points: [point], active: true };
-    if (tool === "pencil" || tool === "eraser") paintDot(point.x, point.y, brush, tool === "eraser");
-    else if (tool === "shade") shadeAt(point.x, point.y, event.shiftKey);
-    else if (tool === "noise") noiseAt(point.x, point.y);
-    else if (tool === "stamp") stampAt(point.x, point.y);
-    else if (tool === "fill") floodFill(point);
-    else if (tool === "picker") pickAt(point.x, point.y, event.shiftKey || event.button === 2);
-    else if (tool === "mirror") mirrorPart(point);
-    else if (tool === "move") {
+    startTool(point.x, point.y, event.shiftKey || event.button === 2);
+    if (tool === "move") {
       const ctx = target();
       const patch = ctx && liftPixels(ctx, selectionRef.current, layerAllows);
       if (!ctx || !patch) {
@@ -1082,7 +1136,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       background.getContext("2d")!.putImageData(remaining, 0, 0);
       floatRef.current = { patch, background, canvas, dx: 0, dy: 0 };
     }
-  }, [brush, floodFill, layerAllows, maskCanvas, mirrorPart, noiseAt, paintDot, pickAt, shadeAt, stampAt, target, tex.w, tex.h, tool]);
+  }, [layerAllows, maskCanvas, startTool, target, tex.w, tex.h, tool]);
 
   const place = useCallback((patch: PixelPatch, dx: number, dy: number, moving: boolean) => {
     const ctx = target();
@@ -1274,15 +1328,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     if (phase === "down") {
-      touched.current.clear();
       modelLast.current = { x, y, surface };
-      if (tool === "picker") pickAt(x, y, shift);
-      else if (tool === "fill") floodFill({ x, y });
-      else if (tool === "shade") shadeAt(x, y, shift);
-      else if (tool === "stamp") stampAt(x, y);
-      else if (tool === "noise") noiseAt(x, y);
-      else if (tool === "mirror") mirrorPart({ x, y });
-      else if (tool === "pencil" || tool === "eraser") paintDot(x, y, brush, tool === "eraser");
+      startTool(x, y, shift);
       composite();
       schedulePreview();
       return;
@@ -1295,7 +1342,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       const near = last.surface === surface
         && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
       if (near) strokeLine(last, { x, y }, tool === "eraser", true);
-      else paintDot(x, y, brush, tool === "eraser");
+      else paintDot(x, y, tool === "eraser");
     } else if (tool === "shade") shadeAt(x, y, shift);
     else if (tool === "noise") noiseAt(x, y);
     else if (tool === "stamp") stampAt(x, y);
@@ -1303,7 +1350,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     modelLast.current = { x, y, surface };
     composite();
     schedulePreview();
-  }, [cancelDrag, brush, composite, floodFill, mirrorPart, noiseAt, paintDot, pickAt, pushSnapshot,
+  }, [cancelDrag, composite, noiseAt, paintDot, startTool, pushSnapshot,
     comparing, saving, schedulePreview, shadeAt, stampAt, status, strokeLine, tool]);
 
   // --- files, palettes, sizes ---------------------------------------------
@@ -1380,7 +1427,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     setError("");
     try {
       const png = flatten();
+      // A later edit or a reopened editor can reuse this key while saving.
+      const revision = recoveryRevision.current;
       await onSave(png, replace, variant, name.trim());
+      if (revision) clearRecovery(revision);
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1388,7 +1438,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     } finally {
       setSaving(false);
     }
-  }, [flatten, name, onSave, saving, status, variant]);
+  }, [clearRecovery, flatten, name, onSave, saving, status, variant]);
 
   const close = useCallback(() => {
     // Backing out of an open prompt is the same answer as "keep editing"; only
@@ -1464,6 +1514,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (recovery) return;
       const command = event.ctrlKey || event.metaKey;
       const shortcut = event.key.toLowerCase();
       if (command && shortcut === "s") {
@@ -1541,7 +1592,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [chooseTool, cancelDrag, fitTexture, view, clipboard, editSelection, save, canReplace, status, saving, confirming, applySelectionMask, close, colour, colour2, dirty, hasSelection, pushSnapshot, restore, target, tex.w, tex.h]);
+  }, [recovery, chooseTool, cancelDrag, fitTexture, view, clipboard, editSelection, save, canReplace, status, saving, confirming, applySelectionMask, close, colour, colour2, dirty, hasSelection, pushSnapshot, restore, target, tex.w, tex.h]);
 
   const undo = () => {
     if (cursorRef.current > 0) restore(cursorRef.current - 1);
@@ -1660,6 +1711,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     try {
       const [image, outer] = await Promise.all([decode(draft.dataUrl), draft.overlay ? decode(draft.overlay) : undefined]);
       if (!current() || !paintImage(image, true, outer)) return;
+      if (draft === recovery) {
+        importSize.current ??= recovery.oversized;
+        setRecovery(null);
+      }
       const model = draft.variant ?? variant;
       setVariant(model);
       setName(draft.name ?? "");
@@ -2543,6 +2598,19 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           </aside>
         </div>
 
+        {storageError && <p role="alert" className="text-sm text-red-400">Recovery storage unavailable. Export a PNG before closing.</p>}
+        {recovery && (
+          <dialog ref={node => { if (node && !node.open) node.showModal(); }}
+            onCancel={event => event.preventDefault()} aria-label="Recover unsaved work"
+            className="m-auto rounded-xl border border-border bg-bg p-4 text-fg backdrop:bg-black/60">
+            <p>Recover your unsaved {noun}?</p>
+            {error && <p role="alert">{error}</p>}
+            <div className="mt-3 flex justify-end gap-4">
+              <button onClick={() => { ++importSequence.current; clearRecovery(); setRecovery(null); }}>Discard recovery</button>
+              <button disabled={status === "loading"} onClick={() => void restoreDraft(recovery)}>Restore edits</button>
+            </div>
+          </dialog>
+        )}
         {confirming && (
           <div className="absolute inset-0 z-50 grid place-items-center bg-black/50">
             <div role="alertdialog" aria-modal="true" aria-labelledby="editor-leave-title"
@@ -2554,7 +2622,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
               <div className="mt-3 flex flex-wrap justify-end gap-2">
                 <button type="button" onClick={() => { leaving.current.pending = null; setConfirming(false); }}
                   className="rounded-lg border border-border px-3 py-1.5 text-xs">Keep editing</button>
-                <button type="button" onClick={() => { onClose(); leaveTo(); }}
+                <button type="button" onClick={() => { clearRecovery(); onClose(); leaveTo(); }}
                   className="rounded-lg border border-red-700/60 px-3 py-1.5 text-xs font-semibold text-red-400">Discard</button>
                 <button type="button" disabled={saving || status !== "ready"}
                   onClick={async () => {

@@ -128,13 +128,18 @@ fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
     let ctx = app.state::<AppContext>();
     let pending = app.state::<Pending>();
     let mut slot = pending.0.lock().map_err(err)?;
-    let Some(installer) = slot.as_ref() else {
+    if slot.is_none() {
         return if restart { Err("No update is ready.".into()) } else { Ok(()) };
-    };
+    }
     let _exclusive = ctx.lifecycle.try_write().map_err(|_| "Close Minecraft and finish other operations before updating.")?;
     if ctx.uninstalling.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Uninstall is in progress.".into());
     }
+    spawn_installer(&mut slot, &ctx.paths.root, restart).map(drop)
+}
+
+fn spawn_installer(slot: &mut Option<Installer>, root: &Path, restart: bool) -> Result<std::process::Child, String> {
+    let installer = slot.as_ref().ok_or("No update is ready.")?;
     // Deny writes and deletion between re-verification and Windows opening the executable.
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -148,21 +153,21 @@ fn launch(app: &tauri::AppHandle, restart: bool) -> Result<(), String> {
         slot.take();
         return Err("The installer changed. Download the update again.".into());
     }
-    let dir = ctx.paths.root.join("updates").join(&installer.version);
+    let dir = root.join("updates").join(&installer.version);
     std::fs::create_dir_all(&dir).map_err(err)?;
     // If the same older launcher starts again, offer manual recovery instead of looping.
     let marker = dir.join("signed-attempt");
     if !marker.exists() { std::fs::File::create_new(marker).map_err(err)?; }
     // Record before the installer starts: a run that is interrupted between the two
     // would otherwise leave a copy nothing ever cleans up.
-    record_cleanup(&ctx.paths.root, &installer.path).map_err(err)?;
+    record_cleanup(root, &installer.path).map_err(err)?;
     let mut command = Command::new(installer.path.as_os_str());
     command.args(["/S", "/UPDATE"]);
     if restart { command.arg("/R"); }
-    command.spawn().map_err(err)?;
+    let child = command.spawn().map_err(err)?;
     // Windows must be able to read the installer after the launcher exits.
     if let Some(installer) = slot.take() { let _ = installer.path.keep(); }
-    Ok(())
+    Ok(child)
 }
 
 #[tauri::command]
@@ -186,4 +191,41 @@ fn signature_binds_version_filename_and_digest() {
     assert!(check("2.0.1", "setup.exe", "abc").is_err());
     assert!(check("2.0.0", "other.exe", "abc").is_err());
     assert!(check("2.0.0", "setup.exe", "def").is_err());
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn signed_handoff_rechecks_bytes_and_records_cleanup_before_start() {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::os::unix::fs::PermissionsExt;
+    let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    for (restart, tamper) in [(true, false), (false, false), (true, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let path = tempfile::NamedTempFile::new_in(root.path()).unwrap().into_temp_path();
+        let script = br#"#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+test -f updates/2.0.0/signed-attempt
+grep -Fxq -- "$0" updates/cleanup
+printf '%s\n' "$@" > args
+"#;
+        let hash = hex::encode(Sha256::digest(script));
+        let signature = key.sign(format!("TwilightLauncher\n2.0.0\nsetup.exe\n{hash}\n").as_bytes());
+        verify(key.public_key().as_ref(), "2.0.0", "setup.exe", &hash, signature.as_ref()).unwrap();
+        let mut payload = script.to_vec();
+        if tamper { payload[0] ^= 1; }
+        std::fs::write(&path, payload).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut slot = Some(Installer { path, hash, version: "2.0.0".into(), size: script.len() as u64 });
+        let result = spawn_installer(&mut slot, root.path(), restart);
+        assert!(slot.is_none());
+        if tamper {
+            assert!(result.unwrap_err().contains("installer changed"));
+            assert!(!root.path().join("updates").exists());
+        } else {
+            assert!(result.unwrap().wait().unwrap().success());
+            let args = std::fs::read_to_string(root.path().join("args")).unwrap();
+            assert_eq!(args, if restart { "/S\n/UPDATE\n/R\n" } else { "/S\n/UPDATE\n" });
+        }
+    }
 }

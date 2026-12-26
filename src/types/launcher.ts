@@ -78,6 +78,7 @@ export interface Profile {
 }
 
 export interface WardrobeItem {
+  cape_url?: string;
   sha256: string;
   name: string;
   kind: WardrobeAssetKind;
@@ -104,6 +105,7 @@ export interface Account {
   pending_skin_upload?: boolean;
   /** Sign-in tokens are in the OS keychain (Java-only Microsoft accounts, 1.1.9+). */
   secrets_in_keychain?: boolean;
+  secrets_in_file?: boolean;
   skin_sha256: string | null;
   skin_variant: SkinVariant;
   custom_cape_sha256: string | null;

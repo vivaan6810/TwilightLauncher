@@ -471,8 +471,12 @@ pub fn restore_appimage(ctx: State<'_, AppContext>) -> Result<(), String> {
     let _guard = ctx.updating.try_lock().map_err(|_| "An update is already running.")?;
     let _lifecycle = ctx.activity_guard()?;
     let path = image_path().ok_or("AppImage location unavailable.")?;
-    let _image_lock = lock_image(&path)?;
-    std::fs::rename(previous_image(&path), &path).map_err(err)
+    restore_image(&path)
+}
+
+fn restore_image(path: &Path) -> Result<(), String> {
+    let _image_lock = lock_image(path)?;
+    std::fs::rename(previous_image(path), path).map_err(err)
 }
 
 #[derive(Default)]
@@ -669,48 +673,90 @@ pub async fn install_update(
     }
     stage("installer");
     temp.persist(&dest).map_err(err)?;
-    // A package opened with xdg-open outlives this call: the player may still be
-    // looking at the install confirmation. Record it before opening, and refuse
-    // the update if that cannot be recorded rather than leaving an untracked copy.
-    if matches!(kind, Package::Deb | Package::Rpm) {
-        signed::record_cleanup(&ctx.paths.root, &dest).map_err(err)?;
-    }
-    let handoff = match kind {
-        Package::Image => unreachable!(),
-        Package::Deb | Package::Rpm => tokio::process::Command::new("xdg-open")
-            .arg(&dest)
-            .status()
-            .await
-            .map_err(err)?
-            .success()
-            .then_some(())
-            .ok_or("Could not open the system installer.".into()),
+    let manager = if kind == Package::Msi { "msiexec.exe" } else { "xdg-open" };
+    handoff_package(kind, &ctx.paths.root, &dest, download_dir.ok_or("Missing installer directory.")?, manager.as_ref()).await
+}
+
+async fn handoff_package(
+    kind: Package, root: &Path, dest: &Path, directory: tempfile::TempDir, manager: &Path,
+) -> Result<&'static str, String> {
+    let mut command = tokio::process::Command::new(manager);
+    match kind {
+        Package::Deb | Package::Rpm => {
+            // The confirmation dialog can outlive xdg-open. Log cleanup before spawning.
+            signed::record_cleanup(root, dest).map_err(err)?;
+            if !command.arg(dest).status().await.map_err(err)?.success() {
+                return Err("Could not open the system installer.".into());
+            }
+            let _ = directory.keep();
+            Ok("handoff")
+        }
         Package::Msi => {
-            let status = tokio::process::Command::new("msiexec.exe")
-                .arg("/i")
-                .arg(dest)
-                .status()
-                .await
-                .map_err(err)?;
-            if matches!(status.code(), Some(0 | 3010)) {
-                Ok(())
-            } else {
-                Err(format!("The Windows installer exited with {status}."))
+            let status = command.arg("/i").arg(dest).status().await.map_err(err)?;
+            match status.code() {
+                Some(0 | 3010) => Ok("installed"),
+                _ => Err(format!("The Windows installer exited with {status}.")),
             }
         }
-        Package::Nsis | Package::Portable => unreachable!(),
-    };
-    // msiexec has exited, so its copy is safe to drop. The Debian or RPM copy is
-    // kept for the package manager and swept once it is an hour old.
-    if handoff.is_ok() && matches!(kind, Package::Deb | Package::Rpm) {
-        if let Some(private) = download_dir { let _ = private.keep(); }
+        _ => unreachable!(),
     }
-    handoff.map(|_| if matches!(kind, Package::Deb | Package::Rpm) { "handoff" } else { "installed" })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn installer_handoff_records_before_open_and_keeps_only_pending_packages() {
+        use std::os::unix::fs::PermissionsExt;
+        for kind in [Package::Deb, Package::Rpm, Package::Msi] {
+            for success in [true, false] {
+                let root = tempfile::tempdir().unwrap();
+                let manager = root.path().join("fake manager");
+                std::fs::write(&manager, r#"#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+printf '%s\n' "$@" > args
+if [ "$1" = /i ]; then
+    test -f "$2"
+    test ! -f updates/cleanup
+else
+    test -f "$1"
+    grep -Fxq -- "$1" updates/cleanup
+fi
+test ! -f fail
+"#).unwrap();
+                std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o700)).unwrap();
+                if !success { std::fs::write(root.path().join("fail"), b"").unwrap(); }
+                let dir = tempfile::tempdir_in(root.path()).unwrap();
+                let path = dir.path().join("Twilight Launcher");
+                std::fs::write(&path, b"payload").unwrap();
+                let result = handoff_package(kind, root.path(), &path, dir, &manager).await;
+                let msi = kind == Package::Msi;
+                assert_eq!(result.is_ok(), success, "{kind:?} {result:?}");
+                let args = std::fs::read_to_string(root.path().join("args")).unwrap();
+                assert_eq!(args, format!("{}{}\n", if msi { "/i\n" } else { "" }, path.display()));
+                assert_eq!(path.exists(), success && !msi);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn restore_is_exclusive_and_consumes_only_the_previous_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Twilight.AppImage");
+        std::fs::write(&path, b"current").unwrap();
+        std::fs::write(previous_image(&path), b"previous").unwrap();
+        let lock = lock_image(&path).unwrap();
+        assert!(restore_image(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"current");
+        drop(lock);
+        restore_image(&path).unwrap();
+        assert!(restore_image(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn appimage_lock_serializes_replacement_and_restore() {

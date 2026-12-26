@@ -459,6 +459,10 @@ fn published(v: &Release) -> Option<chrono::DateTime<chrono::FixedOffset>> {
     chrono::DateTime::parse_from_rfc3339(&v.date_published).ok()
 }
 
+pub(crate) async fn export_versions(client: &Client, hashes: &[&str]) -> Result<HashMap<String, Release>> {
+    lookup(client, &format!("{MODRINTH_API_V2}/version_files"), hashes).await
+}
+
 async fn lookup(client: &Client, url: &str, hashes: &[&str]) -> Result<HashMap<String, Release>> {
     Ok(client
         .post(url)

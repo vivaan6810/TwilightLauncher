@@ -21,7 +21,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { isTauriDesktop, LauncherBridge, MODRINTH_PAGE_SIZE, type PackProgress, type PackRelease } from "../lib/bridge";
+import { LauncherBridge, MODRINTH_PAGE_SIZE, type PackProgress, type PackRelease } from "../lib/bridge";
 import { Select } from "./Select";
 import {
   PRESS_TAP,
@@ -63,14 +63,13 @@ const folders: Partial<Record<ModrinthContentKind, string>> = {
 
 // Search and pagination share one snapshot. Opening a picker or switching profiles
 // takes a fresh snapshot, including files installed elsewhere or toggled off.
-function useInventory(profiles: Profile[], scoped: Profile | null, kind: ModrinthContentKind, pending: ModrinthSearchHit | null, hits: ModrinthSearchHit[]) {
+function useInventory(profiles: Profile[], scoped: Profile | null, kind: ModrinthContentKind, pending: ModrinthSearchHit | null) {
   const folder = folders[kind];
   const projectId = scoped ? null : pending?.project_id ?? null;
   const targets = scoped ? [scoped] : pending ? profiles : [];
   const signature = JSON.stringify(targets.map(p => [p.id, p.mc_version, p.loader]));
   const [revision, setRevision] = useState(0);
-  const previewHits = isTauriDesktop() ? [] : pending ? [pending] : hits;
-  const key = JSON.stringify([folder, projectId, signature, revision, previewHits.map(hit => hit.project_id)]);
+  const key = JSON.stringify([folder, projectId, signature, revision]);
   const [snapshot, setSnapshot] = useState<{ key: string; results: Map<string, LoadResult> }>({key: "", results: new Map()});
 
   useEffect(() => {
@@ -82,7 +81,7 @@ function useInventory(profiles: Profile[], scoped: Profile | null, kind: Modrint
         const profile = queue.shift()!;
         let result: LoadResult;
         try {
-          result = { data: await LauncherBridge.modrinthInventory(profile.id, directory, projectId, previewHits) };
+          result = { data: await LauncherBridge.modrinthInventory(profile.id, directory, projectId) };
         } catch (error) {
           result = { error: String(error) };
         }
@@ -182,7 +181,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
   }
 
   const [installingId, setInstallingId] = useState<string | null>(null);
-  const inventory = useInventory(profiles, scopedProfile, kind, pendingItem, hits);
+  const inventory = useInventory(profiles, scopedProfile, kind, pendingItem);
   const selectedAction = pendingItem ? inventory.action(selectedProfileId, pendingItem.project_id) : null;
 
   useEffect(() => {

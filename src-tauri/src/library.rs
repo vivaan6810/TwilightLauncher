@@ -71,12 +71,14 @@ pub async fn duplicate_profile(ctx: State<'_, AppContext>, profile_id: String) -
 
 #[tauri::command]
 pub async fn export_pack(ctx: State<'_, AppContext>, profile_id: String, folders: Vec<String>) -> Result<String, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let client = ctx.http.clone();
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let lock = reserve_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _lock = lock;
-        library::export(&paths, &profile, folders)
+        library::export(&paths, &profile, folders, &client)
     }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
@@ -206,4 +208,45 @@ pub async fn switch_version(ctx: State<'_, AppContext>, profile_id: String, vers
         Ok(target)
     }).await.map_err(|e| e.to_string())??;
     register(&ctx, target)
+}
+
+// Only the native picker and the known launcher roots can grant a copy source.
+#[derive(Default)]
+pub struct ImportSources(std::sync::Mutex<Vec<twilight_core::launcher_import::Source>>);
+
+#[tauri::command]
+pub async fn scan_launchers(
+    window: tauri::WebviewWindow, sources: State<'_, ImportSources>, browse: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    let root = if browse {
+        let Some(folder) = rfd::AsyncFileDialog::new().set_parent(&window)
+            .set_title("Choose a launcher or instance folder").pick_folder().await else { return Ok(None) };
+        Some(folder.path().to_owned())
+    } else { None };
+    let found = tokio::task::spawn_blocking(move || twilight_core::launcher_import::discover(root))
+        .await.map_err(|e| e.to_string())?;
+    let data = serde_json::to_value(&found).map_err(|e| e.to_string())?;
+    *sources.0.lock().map_err(|e| e.to_string())? = found;
+    Ok(Some(data))
+}
+
+#[tauri::command]
+pub async fn copy_launcher_profile(
+    ctx: State<'_, AppContext>, sources: State<'_, ImportSources>, id: String,
+) -> Result<Profile, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let mut source = {
+        let mut items = sources.0.lock().map_err(|e| e.to_string())?;
+        let index = items.iter().position(|s| s.profile.id == id).ok_or("Scan again to select this instance.")?;
+        items.swap_remove(index)
+    };
+    if matches!(source.profile.mc_version.as_str(), "latest-release" | "latest-snapshot") {
+        let latest = twilight_core::mojang::fetch_live_version_manifest(&ctx.http)
+            .await.map_err(|e| e.to_string())?.latest;
+        source.profile.mc_version = if source.profile.mc_version == "latest-release" { latest.release } else { latest.snapshot };
+    }
+    let paths = ctx.paths.clone();
+    let profile = tokio::task::spawn_blocking(move || twilight_core::launcher_import::copy(&paths, source))
+        .await.map_err(|e| e.to_string())?.map_err(|e| format!("{e:#}"))?;
+    register(&ctx, profile)
 }
