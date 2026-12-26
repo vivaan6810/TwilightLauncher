@@ -24,8 +24,12 @@ const MAX_PIXELS = 24_000_000;
  * before `decode()` allocates its bitmap. Covers the formats the pickers accept.
  */
 export async function headerSize(file: File): Promise<{ width: number; height: number } | null> {
-  const bytes = new Uint8Array(await file.slice(0, 65_536).arrayBuffer());
-  const view = new DataView(bytes.buffer);
+  return sizeOfBytes(new Uint8Array(await file.slice(0, 65_536).arrayBuffer()));
+}
+
+/** The same header parse, for callers that already hold bytes. */
+export function sizeOfBytes(bytes: Uint8Array): { width: number; height: number } | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const isPng = bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50;
   if (isPng) return { width: view.getUint32(16), height: view.getUint32(20) };
   if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
@@ -86,6 +90,19 @@ export async function readProfileImage(file: File, maxSide = 1920): Promise<stri
 /// Banners are stored inside `state.json`, which is rewritten on every save, so a
 /// screenshot data URL (up to ~11 MB) must be shrunk before it is kept there.
 export async function shrinkImageDataUrl(dataUrl: string, maxSide = 1600): Promise<string> {
+  // Data URLs skip the File path, so they need the same pre-decode size check.
+  const head = dataUrl.slice(0, 88_000);
+  const encoded = head.slice(head.indexOf(",") + 1);
+  const usable = encoded.slice(0, Math.floor(encoded.length / 4) * 4);
+  try {
+    const bytes = Uint8Array.from(atob(usable), (char) => char.charCodeAt(0));
+    const size = sizeOfBytes(bytes);
+    if (size && size.width * size.height > MAX_PIXELS) {
+      throw new Error("That picture is too large. Choose one under 24 megapixels.");
+    }
+  } catch (cause) {
+    if (cause instanceof Error && cause.message.startsWith("That picture")) throw cause;
+  }
   const image = new Image();
   image.src = dataUrl;
   await image.decode();
