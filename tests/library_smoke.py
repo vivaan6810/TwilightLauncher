@@ -100,7 +100,7 @@ with preview() as (page, base_url):
     page.get_by_role('button', name='Ungroup', exact=True).click()
     expect(page.get_by_label('Library view')).to_contain_text('All profiles')
     page.get_by_role('button', name='Settings', exact=True).click()
-    expect(page.get_by_text("Sign-in tokens are stored in state.json", exact=False)).to_be_visible()
+    expect(page.get_by_text("Sign-in tokens are stored in state-v2.json", exact=False)).to_be_visible()
     username = page.get_by_label("Offline account username")
     for invalid in ["!", "testtwo", "a b"]:
         username.fill(invalid)

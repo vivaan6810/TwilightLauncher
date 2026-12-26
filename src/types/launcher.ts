@@ -78,6 +78,7 @@ export interface Profile {
 }
 
 export interface WardrobeItem {
+  cape_url?: string;
   sha256: string;
   name: string;
   kind: WardrobeAssetKind;

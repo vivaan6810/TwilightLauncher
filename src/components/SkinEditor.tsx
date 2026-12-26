@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriDesktop } from "../lib/bridge";
+import { randomId } from "../lib/randomId";
 import { assertDecodable } from "../lib/profileImage";
 import {
   ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2,
@@ -320,13 +321,16 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const recoveryKey = recoveryScope ? `twilight.recovery.${kind}.${recoveryScope}` : "";
   const [recovery, setRecovery] = useState(() => readRecovery(recoveryKey, kind));
   const [storageError, setStorageError] = useState(false);
-  const clearRecovery = useCallback(() => {
+  const recoveryRevision = useRef<string>();
+  const clearRecovery = useCallback((expected?: string) => {
     if (!recoveryKey) return;
     try {
+      if (expected && readRecovery(recoveryKey, kind)?.id !== expected) return;
       localStorage.removeItem(recoveryKey);
+      recoveryRevision.current = undefined;
       setStorageError(false);
     } catch { setStorageError(true); }
-  }, [recoveryKey]);
+  }, [kind, recoveryKey]);
 
   const committed = historyRef.current[history.cursor];
   const encoded = useRef<{ snapshot: Snapshot; dataUrl: string; overlay?: string }>();
@@ -344,11 +348,12 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
         };
       }
       const draft: Recovery = {
-        id: recoveryKey, at: Date.now(), kind, variant, name, oversized: committed.oversized,
+        id: randomId(), at: Date.now(), kind, variant, name, oversized: committed.oversized,
         width: committed.base.width, height: committed.base.height,
         dataUrl: encoded.current.dataUrl, overlay: encoded.current.overlay,
       };
       localStorage.setItem(recoveryKey, JSON.stringify(draft));
+      recoveryRevision.current = draft.id;
       setStorageError(false);
     } catch { setStorageError(true); }
   }, [clearRecovery, committed, dirty, kind, name, recovery, recoveryKey, variant]);
@@ -1422,8 +1427,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     setError("");
     try {
       const png = flatten();
+      // A later edit or a reopened editor can reuse this key while saving.
+      const revision = recoveryRevision.current;
       await onSave(png, replace, variant, name.trim());
-      clearRecovery();
+      if (revision) clearRecovery(revision);
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

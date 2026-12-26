@@ -199,6 +199,8 @@ pub enum WardrobeAssetKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WardrobeItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cape_url: Option<String>,
     pub sha256: String,
     pub name: String,
     pub kind: WardrobeAssetKind,

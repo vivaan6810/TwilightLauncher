@@ -96,10 +96,10 @@ pub fn write_uploaded_bytes_into_profile(
     let safe_name = Path::new(file_name)
         .file_name()
         .context("Invalid file name")?;
-    let dest_dir = paths.resolve_inside_profile(profile_id, target_relative_dir)?;
-    std::fs::create_dir_all(&dest_dir)?;
-    std::fs::write(dest_dir.join(safe_name), bytes)?;
-    Ok(())
+    let root = paths.checked_profile_dir(profile_id)?;
+    let parent = LauncherPaths::resolve_inside_dir(&root, Path::new(target_relative_dir.trim_start_matches(['/', '\\'])))?;
+    std::fs::create_dir_all(&parent)?;
+    replace_file(&parent.join(safe_name), bytes)
 }
 
 /// Extracts a `.zip` archive directly inside the profile's File Explorer,
@@ -249,13 +249,6 @@ pub fn delete_profile_entry(
 ) -> Result<()> {
     // Deleting removes the entry, not the target of a link inside the profile.
     let target = paths.resolve_entry_inside_profile(profile_id, relative_path)?;
-    // Both paths are lexical here, so this comparison needs no filesystem and cannot
-    // be skipped when the profile has not been created yet.
-    anyhow::ensure!(
-        target != paths.profile_dir(profile_id)?,
-        "Cannot delete profile root via file explorer"
-    );
-
     // `remove_dir_all` on a link to a directory fails, and `is_dir` follows the link,
     // so ask the entry what it is before choosing how to remove it.
     match target.symlink_metadata() {
@@ -319,6 +312,11 @@ pub fn write_profile_text_file(
         }
         anyhow::ensure!(dir.canonicalize()? == dir && dir.is_dir(), "Linked directory unavailable");
     }
+    replace_file(&target, content.as_bytes())
+}
+
+fn replace_file(target: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = target.parent().context("Missing parent")?;
     use std::io::Write;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     match target.symlink_metadata() {
@@ -329,7 +327,7 @@ pub fn write_profile_text_file(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    tmp.write_all(content.as_bytes())?;
+    tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
     tmp.persist(target)?;
     Ok(())
@@ -423,4 +421,24 @@ fn mixed_case_crash_reports_are_read_only() -> Result<()> {
     assert!(write_profile_text_file(&paths, "demo", &entries[0].relative_path, "edit").is_err());
     assert_eq!(std::fs::read_to_string(dir.join("report.txt"))?, "original");
     write_profile_text_file(&paths, "demo", "config/crash-reports.txt", "allowed")
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn explorer_leaves_link_targets_alone() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let paths = LauncherPaths::from_root(temp.path().to_owned())?;
+    let root = paths.ensure_profile_layout("demo")?;
+    let file = temp.path().join("keep.txt");
+    std::fs::write(&file, "original")?;
+    symlink(temp.path(), root.join("outside"))?;
+    symlink(&file, root.join("link"))?;
+    assert!(write_uploaded_bytes_into_profile(&paths, "demo", "", "link", b"oops").is_err());
+    assert!(delete_profile_entry(&paths, "demo", "outside/keep.txt").is_err());
+    assert!(rename_or_move_profile_entry(&paths, "demo", "outside/keep.txt", "move").is_err());
+    assert!(rename_or_move_profile_entry(&paths, "demo", ".", "move").is_err());
+    delete_profile_entry(&paths, "demo", "link")?;
+    assert_eq!(std::fs::read_to_string(file)?, "original");
+    write_uploaded_bytes_into_profile(&paths, "demo", "mods", "valid.jar", b"ok")
 }

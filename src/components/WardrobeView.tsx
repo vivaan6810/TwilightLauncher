@@ -6,6 +6,7 @@ import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import {
   PANEL_TRANSITION,
   type LauncherStateSnapshot,
+  type OfficialMojangCape,
   type SkinVariant,
   type WardrobeAssetKind,
   type WardrobeItem,
@@ -15,6 +16,9 @@ import { SkinHead } from "./SkinHead";
 import type { ToastOptions } from "../lib/notifications";
 import { SkinEditor } from "./SkinEditor";
 import { SkinViewer3D } from "./SkinViewer3D";
+
+type Card = { item: WardrobeItem; cape?: undefined } | { cape: OfficialMojangCape; item?: WardrobeItem };
+const textureKey = (url: string) => url.replace(/^http:/, "https:");
 
 interface Props {
   state: LauncherStateSnapshot;
@@ -138,19 +142,38 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
 
   const steveDataUrl = useMemo(() => getDefaultSteveSkinDataUrl(), []);
 
-  const { allSkins, savedSkins, savedCapes } = useMemo(() => {
-    const allSkins = state.wardrobe.filter(w => w.kind === "skin");
-    return {
-      allSkins,
-      savedSkins: allSkins.filter(w => w.preview_data_url !== steveDataUrl),
-      savedCapes: state.wardrobe.filter(w => w.kind === "cape"),
-    };
-  }, [state.wardrobe, steveDataUrl]);
-
+  const allSkins = state.wardrobe.filter(w => w.kind === "skin");
+  const savedSkins = allSkins.filter(w => w.preview_data_url !== steveDataUrl);
   const activeSkinUrl = allSkins.find(s => s.sha256 === activeAccount?.skin_sha256)?.preview_data_url ?? null;
-  const activeCapeUrl = activeAccount?.custom_cape_sha256
-    ? savedCapes.find(c => c.sha256 === activeAccount.custom_cape_sha256)?.preview_data_url ?? null
-    : activeAccount?.official_capes?.find(c => c.id === activeAccount.official_cape_id)?.url ?? null;
+  const custom = activeAccount?.custom_cape_sha256;
+  const official = activeAccount?.official_cape_id;
+  const cards = useMemo(() => {
+    const local = new Map(state.wardrobe.filter(w => w.kind === "cape").map(w => [w.sha256, w]));
+    const byUrl = new Map<string, WardrobeItem>();
+    for (const item of local.values()) if (item.cape_url) byUrl.set(textureKey(item.cape_url), item);
+    const cards: Card[] = [];
+    const seen = new Map<string, Card>();
+    for (const cape of isMicrosoft ? activeAccount.official_capes : []) {
+      const texture = textureKey(cape.url);
+      const duplicate = seen.get(cape.id) ?? (texture && seen.get(texture));
+      if (duplicate) {
+        if (cape.id === official) duplicate.cape = cape;
+        continue;
+      }
+      // Before source URLs were saved, the texture digest was the only cache key.
+      const digest = /^https:\/\/textures\.minecraft\.net\/texture\/([a-f0-9]{64})$/i.exec(texture)?.[1].toLowerCase();
+      const cached = byUrl.get(texture) ?? (digest ? local.get(digest) : undefined);
+      const item = cached && local.delete(cached.sha256) ? cached : undefined;
+      const card = {cape, item};
+      cards.push(card);
+      seen.set(cape.id, card);
+      if (texture) seen.set(texture, card);
+    }
+    for (const item of local.values()) cards.push({item});
+    return cards;
+  }, [state.wardrobe, activeAccount, isMicrosoft, official]);
+  const equipped = cards.find(({item, cape}) => custom ? item?.sha256 === custom : official && cape?.id === official);
+  const activeCapeUrl = equipped?.item?.preview_data_url ?? equipped?.cape?.url ?? null;
 
   const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot, skinOwner?: string) => {
     if (wardrobeReqSeqRef.current !== reqId) return;
@@ -227,7 +250,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     // "Cape 2", the way a copy would, so an afternoon of tweaking never costs
     // the cape you started from.
     const name = kind === "cape"
-      ? nextCapeName(savedCapes.map((cape) => cape.name), requested)
+      ? nextCapeName(cards.map(({item, cape}) => cape ? cape.alias : item.name), requested)
       : requested || session.name || "skin";
     const shouldReplace = kind === "skin" && replace;
     // The editor decides the model: it shows Steve and Alex, and an edited asset
@@ -407,18 +430,23 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     </div>
   );
 
-  const renderItem = (item: WardrobeItem) => {
-    const { kind, sha256, name, preview_data_url: initial } = item;
-    const skin = kind === "skin";
-    const selected = sha256 === (skin ? activeAccount?.skin_sha256 : activeAccount?.custom_cape_sha256);
-    const equip = () => skin ? handleEquipSkin(sha256, item.variant) : handleEquipCape(sha256);
+  const renderItem = ({item, cape}: Card) => {
+    const kind = item?.kind ?? "cape";
+    const sha256 = item?.sha256;
+    const name = cape ? cape.alias : item.name;
+    const initial = item?.preview_data_url ?? cape?.url ?? "";
+    const skin = item?.kind === "skin";
+    const selected = skin ? sha256 === activeAccount?.skin_sha256
+      : !!equipped && (cape ? equipped.cape === cape : equipped.item === item);
+    const equip = () => cape ? selectOfficial(cape.id)
+      : skin ? handleEquipSkin(item.sha256, item.variant) : handleEquipCape(item.sha256);
     const shape = skin ? "rounded-2xl" : "rounded-xl min-h-[158px] justify-center";
     const surface = selected
       ? (skin ? "border-accent/60 bg-accent/10" : "border-accent bg-elevated")
       : (skin ? "border-border/70 bg-surface shadow-sm hover:-translate-y-px hover:border-border hover:bg-elevated"
           : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40");
     return (
-      <div key={sha256} role="button" tabIndex={0} aria-pressed={selected}
+      <div key={cape ? "official-" + cape.id : sha256} role="button" tabIndex={0} aria-pressed={selected}
         className={`group relative cursor-pointer p-2.5 border pressable flex flex-col items-center gap-2 ${shape} ${surface}`}
         onClick={equip} onKeyDown={e => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
@@ -426,16 +454,16 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
             void equip();
           }
         }}>
-        <button type="button" aria-label={`Remove ${name}`} onClick={e => void handleRemoveAsset(e, sha256, kind)}
+        {item && !cape && <button type="button" aria-label={`Remove ${name}`} onClick={e => void handleRemoveAsset(e, item.sha256, kind)}
           className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-bg/85 border border-border text-muted hover:text-fg transition-opacity">
           <Trash2 className="w-3 h-3" />
-        </button>
-        <button type="button" aria-label={`Edit ${name}`} onClick={e => {
+        </button>}
+        {item && <button type="button" aria-label={`Edit ${name}`} onClick={e => {
           e.stopPropagation();
           setEditor({ kind, initial, name, sha256, accountId, variant: skin ? item.variant : undefined });
         }} className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg">
           <Pencil className="w-3 h-3" />
-        </button>
+        </button>}
         {skin ? <>
           {selected && <Check aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-accent" />}
           <SkinHead skinUrl={initial} plate />
@@ -460,7 +488,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
               onClick={event => { event.stopPropagation(); setRename({ sha256: item.sha256, name: item.name }); }}>Rename</button>
           </>}
         </> : <>
-          <CapeThumbnail src={initial} alt={name} />
+          {initial ? <CapeThumbnail src={initial} alt={name} /> : <span className="text-xs text-muted">CAPE</span>}
           <span className="text-[11px] font-medium truncate w-full text-center">{name}</span>
           {selected && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">Equipped</span>}
         </>}
@@ -510,7 +538,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                   </button>}
 
                   {/* Saved Skins */}
-                  {savedSkins.map(renderItem)}
+                  {savedSkins.map(item => renderItem({item}))}
                 </div>
               </div>
             </section>
@@ -538,37 +566,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                     <span className="text-[11px] font-medium">None</span>
                   </button>
 
-                  {/* Official Mojang Capes (when Microsoft account is active) */}
-                  {isMicrosoft &&
-                    activeAccount.official_capes.map((cape) => {
-                      const selected = !activeAccount.custom_cape_sha256 && activeAccount.official_cape_id === cape.id;
-                      return (
-                        <button
-                          key={cape.id}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => void selectOfficial(cape.id)}
-                          className={`min-h-[158px] p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 ${
-                            selected
-                              ? "border-accent bg-elevated"
-                              : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40"
-                          }`}
-                        >
-                          {cape.url ? <CapeThumbnail src={cape.url} alt={cape.alias} /> : (
-                            <div className="flex aspect-[10/16] w-14 items-center justify-center rounded-md bg-elevated">
-                              <span className="text-[10px] font-mono text-muted">CAPE</span>
-                            </div>
-                          )}
-                          <span className="text-[11px] font-medium truncate w-full text-center">
-                            {cape.alias}
-                          </span>
-                          {selected && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">Equipped</span>}
-                        </button>
-                      );
-                    })}
-
-                  {/* Saved Custom Capes */}
-                  {savedCapes.map(renderItem)}
+                  {cards.map(renderItem)}
                 </div>
               </div>
             </section>

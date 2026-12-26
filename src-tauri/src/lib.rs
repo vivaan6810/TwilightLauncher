@@ -142,6 +142,12 @@ fn reserve_profile(ctx: &AppContext, id: &str) -> Result<tokio::sync::OwnedMutex
     lock.try_lock_owned().map_err(|_| "Profile is in use. Close the game or wait for the save to finish.".into())
 }
 
+fn profile_guards<'a>(ctx: &'a AppContext, id: &str)
+    -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, tokio::sync::OwnedMutexGuard<()>), String>
+{
+    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?))
+}
+
 fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
     ctx.state.lock().map_err(|e| e.to_string())?.profiles.iter()
         .find(|p| p.id == id).cloned().ok_or_else(|| "Profile not found".to_string())
@@ -157,8 +163,7 @@ async fn profile_worlds(ctx: State<'_, AppContext>, profile_id: String) -> Resul
 
 #[tauri::command]
 async fn delete_world(ctx: State<'_, AppContext>, profile_id: String, world: String, backup: bool) -> Result<(), String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let activity = reserve_profile(&ctx, &profile_id)?;
+    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
@@ -169,8 +174,7 @@ async fn delete_world(ctx: State<'_, AppContext>, profile_id: String, world: Str
 
 #[tauri::command]
 async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let activity = reserve_profile(&ctx, &profile_id)?;
+    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
@@ -198,8 +202,7 @@ async fn delete_world_save(ctx: State<'_, AppContext>, id: String) -> Result<(),
 
 #[tauri::command]
 async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let activity = reserve_profile(&ctx, &profile_id)?;
+    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     let id = id.parse().map_err(|_| "Invalid snapshot ID".to_string())?;
@@ -404,8 +407,7 @@ fn delete_profile(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<Vec<Profile>, String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
     if !guard.profiles.iter().any(|profile| profile.id == profile_id) {
         return Err("Profile not found".into());
@@ -481,8 +483,7 @@ async fn install_modrinth_to_profile_cmd(
     kind: ModrinthContentKind,
     datapack_target: Option<DatapackInstallTarget>,
 ) -> Result<Vec<String>, String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     if profile.horizon { return Err("Use Add content in the Rust Edition profile".into()); }
     content::recover(&ctx, &profile_id)?;
@@ -596,8 +597,7 @@ fn explorer_create_dir(
     profile_id: String,
     relative_dir: String,
 ) -> Result<(), String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     twilight_core::files::create_profile_subfolder(&ctx.paths, &profile_id, &relative_dir)
         .map_err(|e| e.to_string())
 }
@@ -610,18 +610,20 @@ fn explorer_upload_file(
     file_name: String,
     base64_bytes: String,
 ) -> Result<(), String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     let raw_b64 = base64_bytes.rsplit(',').next().unwrap_or_default();
     // The whole upload arrives as one string, so refuse it before decoding rather
     // than letting a multi-gigabyte pick exhaust memory.
-    if raw_b64.len() > 180_000_000 {
-        return Err("That file is larger than the 128 MiB upload limit.".into());
+    const LIMIT: usize = 128 << 20;
+    const TOO_LARGE: &str = "That file is larger than the 128 MiB upload limit.";
+    if raw_b64.len() > LIMIT.div_ceil(3) * 4 {
+        return Err(TOO_LARGE.into());
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw_b64)
         .map_err(|e| e.to_string())?;
 
+    if bytes.len() > LIMIT { return Err(TOO_LARGE.into()); }
     twilight_core::files::write_uploaded_bytes_into_profile(
         &ctx.paths,
         &profile_id,
@@ -638,8 +640,7 @@ fn explorer_extract_archive(
     profile_id: String,
     archive_relative_path: String,
 ) -> Result<usize, String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     twilight_core::files::extract_archive_inside_profile(
         &ctx.paths,
         &profile_id,
@@ -656,8 +657,7 @@ fn explorer_rename_or_move(
     from_rel: String,
     to_rel: String,
 ) -> Result<(), String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     twilight_core::files::rename_or_move_profile_entry(&ctx.paths, &profile_id, &from_rel, &to_rel)
         .map_err(|e| e.to_string())
 }
@@ -668,8 +668,7 @@ fn explorer_delete_entry(
     profile_id: String,
     relative_path: String,
 ) -> Result<(), String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     twilight_core::files::delete_profile_entry(&ctx.paths, &profile_id, &relative_path)
         .map_err(|e| e.to_string())
 }
@@ -691,8 +690,7 @@ fn config_write_text(
     relative_path: String,
     content: String,
 ) -> Result<(), String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     twilight_core::files::write_profile_text_file(&ctx.paths, &profile_id, &relative_path, &content)
         .map_err(|e| e.to_string())
 }
@@ -752,8 +750,7 @@ async fn launch_profile_cmd(
     world: Option<String>,
     server: Option<String>,
 ) -> Result<Option<i32>, String> {
-    let _lifecycle = ctx.activity_guard()?;
-    let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _guards = profile_guards(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let prof = guard

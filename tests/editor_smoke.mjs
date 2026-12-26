@@ -49,7 +49,7 @@ const { outputFiles } = await build({
       ctx.fillRect(4, 20, 1, 1);
       ctx.fillRect(8, 8, 1, 1);
       root.render(<SkinEditor recoveryScope={recoveryScope} key={++id} kind={kind} initial={width ? canvas.toDataURL() : null}
-        initialVariant={variant} onClose={() => {}} onSave={async (png,replace,variant,name) => {if(window.failSave) throw new Error("Test failure"); window.saved = png; window.meta = [variant,name];}}/>);
+        initialVariant={variant} onClose={() => {}} onSave={async (png,replace,variant,name) => {if(window.pendingSave) await window.pendingSave; if(window.failSave) throw new Error("Test failure"); window.saved = png; window.meta = [variant,name];}}/>);
     };
   ` },
   loader: { ".css": "empty" }, write: false, bundle: true, jsx: "automatic"
@@ -101,6 +101,19 @@ try {
   await page.evaluate(() => window.failSave=false);
   await click("Save");
   check("save clears recovery", !await recovered());
+  await dot(8,8);
+  await page.evaluate(() => { window.pendingSave = new Promise(resolve => window.finishSave = resolve); });
+  await click("Save");
+  await click("Back — unsaved changes");
+  await click("Discard");
+  await open("cape",0,0,"classic","account-a");
+  await dot(7,7);
+  await page.waitForFunction(() => localStorage.getItem("twilight.recovery.cape.account-a"));
+  const newer = await recovered();
+  await page.evaluate(async () => { window.finishSave(); await window.pendingSave; window.pendingSave = null; });
+  check("late save preserves newer recovery", newer === await recovered());
+  await click("Back — unsaved changes");
+  await click("Discard");
   await open("skin",128,128,"classic","account-a");
   await click("Body parts");
   await click("Alex");

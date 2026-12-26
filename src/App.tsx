@@ -526,14 +526,14 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                   const refreshed = next.accounts.find(a => a.id === id);
                   if (!prev || !refreshed || !prev.accounts.some(a => a.id === id && a.active)) return prev;
                   const item = next.wardrobe.find(w => w.kind === "skin" && w.sha256 === refreshed.skin_sha256);
-                  const cachedCapes = next.wardrobe.filter(w => w.kind === "cape"
-                    && !prev.wardrobe.some(existing => existing.kind === "cape" && existing.sha256 === w.sha256));
-                  const wardrobe = [
-                    ...cachedCapes,
-                    ...(item ? [item] : []),
-                    ...prev.wardrobe.filter(w => !cachedCapes.some(cape => cape.sha256 === w.sha256)
-                      && (!item || w.kind !== item.kind || w.sha256 !== item.sha256)),
-                  ];
+                  const capes = new Map(next.wardrobe.filter(w => w.kind === "cape").map(w => [w.sha256, w]));
+                  const retained = prev.wardrobe.filter(w => !item || w.kind !== "skin" || w.sha256 !== item.sha256).map(w => {
+                    if (w.kind !== "cape") return w;
+                    const cached = capes.get(w.sha256);
+                    capes.delete(w.sha256);
+                    return cached?.cape_url ? {...w, cape_url: cached.cape_url} : w;
+                  });
+                  const wardrobe = [...capes.values(), ...(item ? [item] : []), ...retained];
                   return {...prev, wardrobe, accounts: prev.accounts.map(a => a.id === id ? {
                     ...a, skin_sha256: refreshed.skin_sha256, skin_variant: refreshed.skin_variant,
                     official_capes: refreshed.official_capes, official_cape_id: refreshed.official_cape_id,

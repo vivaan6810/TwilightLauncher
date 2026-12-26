@@ -288,7 +288,7 @@ export const SettingsView: React.FC<Props> = ({
                 </span>
                 {acct.secrets_in_file && (
                   <span className="text-xs text-amber-400">
-                    Sign-in tokens are stored in state.json. Unlock your system keychain and restart Twilight.
+                    Sign-in tokens are stored in state-v2.json. Unlock your system keychain and restart Twilight.
                   </span>
                 )}
               </div>

@@ -12,20 +12,16 @@ use crate::AppContext;
 use crate::errors::CommandError;
 use twilight_core::models::{
     Account, AccountType, LauncherStateSnapshot, OfficialMojangCape, SkinVariant,
-    WardrobeAssetKind, WardrobeItem,
+    WardrobeAssetKind,
 };
 
 const TOKEN: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 
-struct CapeDownloads {
-    assets: Vec<(String, Vec<u8>)>,
-    failures: usize,
-}
-
-fn validated_cape_texture_url(raw: &str) -> Option<reqwest::Url> {
+fn validated_texture_url(raw: &str) -> Option<reqwest::Url> {
     let mut url = reqwest::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str() != Some("textures.minecraft.net")
+        || url.port().is_some() || !url.username().is_empty() || url.password().is_some()
         || !url.path().starts_with("/texture/")
         || url.set_scheme("https").is_err()
     {
@@ -34,85 +30,76 @@ fn validated_cape_texture_url(raw: &str) -> Option<reqwest::Url> {
     Some(url)
 }
 
-async fn download_mojang_capes(capes: &[OfficialMojangCape], http: &Client) -> CapeDownloads {
+pub(crate) async fn texture_png(http: &Client, raw: &str) -> Result<Vec<u8>, String> {
+    let url = validated_texture_url(raw).ok_or("Unexpected Minecraft texture address.")?;
+    let mut response = http.get(url).timeout(Duration::from_secs(15)).send().await
+        .and_then(reqwest::Response::error_for_status).map_err(|e| format!("Could not download the Minecraft texture: {e}"))?;
+    if response.url().scheme() != "https" || validated_texture_url(response.url().as_str()).is_none() {
+        return Err("Unexpected Minecraft texture address.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "Incomplete Minecraft texture.")? {
+        if bytes.len() + chunk.len() > 1 << 20 { return Err("Minecraft texture exceeds 1 MiB.".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("Invalid Minecraft texture PNG.".into()); }
+    Ok(bytes)
+}
+
+async fn cache_capes(ctx: &AppContext, capes: &[OfficialMojangCape]) -> Result<(), String> {
     let mut downloads = tokio::task::JoinSet::new();
     let mut failures = capes.len().saturating_sub(32);
+    let dir = ctx.paths.wardrobe_capes_dir();
+    let mut seen: std::collections::HashSet<_> = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?
+        .wardrobe.iter().filter(|w| w.kind == WardrobeAssetKind::Cape && w.cape_url.is_some()
+            && w.sha256.len() == 64 && w.sha256.bytes().all(|c| c.is_ascii_hexdigit())
+            && dir.join(format!("{}.png", w.sha256)).is_file())
+        .filter_map(|w| w.cape_url.clone()).collect();
     for cape in capes.iter().take(32) {
-        let Some(url) = validated_cape_texture_url(&cape.url) else {
-            failures += 1;
-            continue;
-        };
-        let client = http.clone();
+        if !seen.insert(cape.url.clone()) { continue; }
+        let http = ctx.http.clone();
+        let url = cape.url.clone();
         let name = cape.alias.trim().chars().take(64).collect::<String>();
-        downloads.spawn(async move {
-            let mut response = client.get(url).timeout(Duration::from_secs(12)).send().await
-                .map_err(|_| ())?.error_for_status().map_err(|_| ())?;
-            if response.url().scheme() != "https"
-                || response.url().host_str() != Some("textures.minecraft.net")
-            {
-                return Err(());
-            }
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
-                if bytes.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
-                    return Err(());
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            if bytes.is_empty() { return Err(()); }
-            Ok((name, bytes))
-        });
+        downloads.spawn(async move { (texture_png(&http, &url).await, name, url) });
     }
     let mut assets = Vec::new();
     while let Some(result) = downloads.join_next().await {
         match result {
-            Ok(Ok(asset)) => assets.push(asset),
+            Ok((Ok(bytes), name, url)) => assets.push((bytes, name, url)),
             _ => failures += 1,
         }
     }
-    CapeDownloads { assets, failures }
-}
-
-fn merge_cached_capes(wardrobe: &mut Vec<WardrobeItem>, cached: Vec<WardrobeItem>) {
-    for item in cached {
-        if !wardrobe.iter().any(|existing| {
-            existing.kind == WardrobeAssetKind::Cape && existing.sha256 == item.sha256
-        }) {
-            wardrobe.insert(0, item);
-        }
-    }
-}
-
-async fn save_cached_capes(ctx: &AppContext, downloads: CapeDownloads) -> Result<(usize, usize), String> {
+    if assets.is_empty() && failures == 0 { return Ok(()); }
     let _fs = ctx.wardrobe_fs_lock.lock().await;
-    let mut failures = downloads.failures;
     let mut cached = Vec::new();
-    for (name, bytes) in downloads.assets {
+    for (bytes, name, url) in assets {
         let name = if name.is_empty() { "Mojang Cape" } else { &name };
-        match twilight_core::auth::import_png_to_wardrobe(
-            &ctx.paths, &bytes, name, WardrobeAssetKind::Cape, SkinVariant::Classic,
-        ) {
-            Ok(item) => cached.push(item),
+        match twilight_core::auth::import_png_to_wardrobe(&ctx.paths, &bytes, name, WardrobeAssetKind::Cape, SkinVariant::Classic) {
+            Ok(mut item) => { item.cape_url = Some(url); cached.push(item); }
             Err(_) => failures += 1,
         }
     }
-    if cached.is_empty() { return Ok((0, failures)); }
-    let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
-    let mut next = state.clone();
-    let old_len = next.wardrobe.len();
-    let cached_count = cached.len();
-    merge_cached_capes(&mut next.wardrobe, cached);
-    if next.wardrobe.len() != old_len {
-        twilight_core::save_state(&ctx.paths, &next).map_err(|error| error.to_string())?;
-        *state = next;
-    }
-    Ok((cached_count, failures))
-}
-
-fn report_cape_cache_failures(ctx: &AppContext, failures: usize) {
     if failures > 0 {
         crate::notify(ctx, format!("Could not save {failures} Minecraft cape(s) to the local Wardrobe."));
     }
+    if cached.is_empty() { return Ok(()); }
+    let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
+    let mut next = state.clone();
+    let mut changed = false;
+    for item in cached {
+        if let Some(old) = next.wardrobe.iter_mut().find(|w| w.kind == item.kind && w.sha256 == item.sha256) {
+            changed |= old.cape_url != item.cape_url;
+            old.cape_url = item.cape_url;
+        } else {
+            next.wardrobe.insert(0, item);
+            changed = true;
+        }
+    }
+    if changed {
+        twilight_core::save_state(&ctx.paths, &next).map_err(|error| error.to_string())?;
+        *state = next;
+    }
+    Ok(())
 }
 
 pub(crate) fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -243,7 +230,7 @@ pub(crate) fn session_lifetime(mc: &Value) -> Result<(String,i64),String> {
         .filter(|v| *v > 0)
         .ok_or("Missing Minecraft session lifetime.")?;
     Ok((
-        field(&mc, "access_token")?.to_owned(),
+        field(mc, "access_token")?.to_owned(),
         chrono::Utc::now().timestamp().saturating_add(lifetime),
     ))
 }
@@ -355,10 +342,8 @@ pub async fn sign_in_microsoft(
             result => crate::notify_on_error(&ctx, result),
         }
     }
-    let downloaded_capes = download_mojang_capes(&capes_to_cache, &ctx.http).await;
-    match save_cached_capes(&ctx, downloaded_capes).await {
-        Ok((_, failures)) => report_cape_cache_failures(&ctx, failures),
-        Err(error) => crate::notify(&ctx, format!("Could not save Minecraft capes to the local Wardrobe: {error}")),
+    if let Err(error) = cache_capes(&ctx, &capes_to_cache).await {
+        crate::notify(&ctx, format!("Could not save Minecraft capes to the local Wardrobe: {error}"));
     }
     let state = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.clone();
     Ok(crate::public_snapshot(state))
@@ -502,7 +487,7 @@ where
     let mut retried = false;
     loop {
         let (account, reused) = account_session(ctx, account_id).await?;
-        let token = account.access_token.clone()
+        let token = account.access_token.clone().filter(|token| !token.is_empty())
             .ok_or_else(|| CommandError::new("sign_in_required", "Microsoft session unavailable. Sign in again in Twilight Accounts."))?;
         let started = std::time::Instant::now();
         match request(token.clone()).await {
@@ -639,69 +624,32 @@ pub async fn refresh_wardrobe(ctx: State<'_, AppContext>, account_id: String) ->
     use twilight_core::models::WardrobeAssetKind;
     let _lifecycle = ctx.activity_guard().map_err(|error| CommandError::new("uninstall_in_progress", error))?;
     let _serial = ctx.skin_sync_lock.lock().await;
-    load_keychain_tokens(&ctx, &account_id).await?;
-    // This background read must not rotate credentials after an account switch.
-    let mut account = ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
-        .find(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft)
-        .cloned().ok_or("Select an active Microsoft account.")?;
-    let linked = account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX);
-    if !linked {
-        // Opening the wardrobe after the 24 h token lifetime demanded a full
-        // re-sign-in even though the refresh token was still good. Renew the
-        // session silently, exactly as a launch does.
-        if account.access_expires_at.is_none_or(|expires| expires <= chrono::Utc::now().timestamp() + 120) {
-            let (renewed, _) = account_session(&*ctx, &account_id).await?;
-            if renewed.id == account_id { account = renewed; }
-        }
-        account.access_token.as_deref().filter(|token| !token.is_empty())
-            .ok_or_else(|| CommandError::new("sign_in_required", "Reconnect your Microsoft account."))?;
+    // Only the active Microsoft account may start a background renewal.
+    if !ctx.state.lock().map_err(|_| "Accounts unavailable.")?.accounts.iter()
+        .any(|a| a.id == account_id && a.active && a.account_type == AccountType::Microsoft)
+    {
+        return Err("Select an active Microsoft account.".into());
     }
-    let read = |token: String| { let http = ctx.http.clone(); async move {
-        twilight_core::auth::fetch_mojang_premium_profile(&http, &token).await
-    } };
-    let (uuid, _, capes, skin) = if linked {
-        with_java_session(&ctx, &account_id, "mojang_profile", "loading your Minecraft profile", read).await?.1
-    } else {
-        let started = std::time::Instant::now();
-        let token = account.access_token.clone().unwrap_or_default();
-        let result = read(token).await;
-        stage("mojang_profile", started, result.as_ref().map_or_else(outcome, |_| "ok".into()).as_str());
-        result.map_err(|error| mojang_error("loading your Minecraft profile", &error))?
-    };
+    let (account, (uuid, _, capes, skin)) = with_java_session(
+        &ctx, &account_id, "mojang_profile", "loading your Minecraft profile", |token| {
+            let http = ctx.http.clone();
+            async move { twilight_core::auth::fetch_mojang_premium_profile(&http, &token).await }
+        },
+    ).await?;
     if uuid != account.uuid {
         return Err(CommandError::new("sign_in_required", "The Minecraft profile changed. Reconnect your account."));
     }
-    let downloaded_capes = download_mojang_capes(&capes, &ctx.http).await;
-    let (_, failures) = save_cached_capes(&ctx, downloaded_capes).await
-        .map_err(|error| CommandError::new("wardrobe_unavailable", error))?;
-    report_cape_cache_failures(&ctx, failures);
+    cache_capes(&ctx, &capes).await.map_err(|e| CommandError::new("wardrobe_unavailable", e))?;
     let mut texture = None;
-    let mut unchanged_variant = None;
     let skin = skin.filter(|_| !account.pending_skin_upload);
-    if let Some(variant) = reusable_skin(&account, skin.as_ref(), &ctx.paths.wardrobe_skins_dir()) {
+    let unchanged_variant = reusable_skin(&account, skin.as_ref(), &ctx.paths.wardrobe_skins_dir());
+    if unchanged_variant.is_some() {
         stage("mojang_texture", std::time::Instant::now(), "reused");
-        unchanged_variant = Some(variant);
-    } else if let Some((source, variant)) = skin.clone() {
-        let mut url = reqwest::Url::parse(&source).map_err(|_| "Invalid Minecraft texture URL.")?;
-        if url.host_str() != Some("textures.minecraft.net") || !url.path().starts_with("/texture/") {
-            return Err("Unexpected Minecraft texture address.".into());
-        }
-        url.set_scheme("https").map_err(|_| "Invalid texture address.")?;
+    } else if let Some((source, variant)) = skin {
         let started = std::time::Instant::now();
-        let mut response = match ctx.http.get(url).timeout(Duration::from_secs(15)).send().await.and_then(|r| r.error_for_status()) {
-            Ok(response) => response,
-            Err(error) => {
-                stage("mojang_texture", started, &outcome(&error.into()));
-                return Err("Could not download the Minecraft skin.".into());
-            }
-        };
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| "Incomplete Minecraft skin.")? {
-            if bytes.len() + chunk.len() > 1024 * 1024 { return Err("Minecraft skin is too large.".into()); }
-            bytes.extend_from_slice(&chunk);
-        }
-        stage("mojang_texture", started, "ok");
-        texture = Some((bytes, variant, source));
+        let bytes = texture_png(&ctx.http, &source).await;
+        stage("mojang_texture", started, if bytes.is_ok() { "ok" } else { "failed" });
+        texture = Some((bytes?, variant, source));
     }
     let _fs = ctx.wardrobe_fs_lock.lock().await;
     let mut state = ctx.state.lock().map_err(|_| "Wardrobe unavailable.")?;
@@ -745,11 +693,11 @@ mod tests {
 
     #[test]
     fn cape_texture_urls_are_normalized_to_https_and_host_checked() {
-        let normalized = validated_cape_texture_url("http://textures.minecraft.net/texture/abc")
+        let normalized = validated_texture_url("http://textures.minecraft.net/texture/abc")
             .unwrap();
         assert_eq!(normalized.as_str(), "https://textures.minecraft.net/texture/abc");
-        assert!(validated_cape_texture_url("https://example.com/texture/abc").is_none());
-        assert!(validated_cape_texture_url("ftp://textures.minecraft.net/texture/abc").is_none());
+        assert!(validated_texture_url("https://example.com/texture/abc").is_none());
+        assert!(validated_texture_url("ftp://textures.minecraft.net/texture/abc").is_none());
     }
     use std::collections::HashMap;
     use std::os::unix::fs::PermissionsExt;
