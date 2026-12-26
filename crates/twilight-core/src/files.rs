@@ -150,7 +150,7 @@ pub fn extract_archive_inside_profile(
         let mut expanded: u64 = 0;
 
         for i in 0..zip.len() {
-            let mut entry = zip.by_index(i)?;
+            let entry = zip.by_index(i)?;
             let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
                 continue;
             };

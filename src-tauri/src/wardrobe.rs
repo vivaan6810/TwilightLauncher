@@ -27,6 +27,7 @@ pub(crate) async fn import_and_equip_wardrobe_png(
     let sync_seq = {
         let _fs_guard = ctx.wardrobe_fs_lock.lock().await;
 
+        twilight_core::auth::ensure_png_dimensions(&png_bytes, kind).map_err(|e| e.to_string())?;
         let mut item: WardrobeItem = twilight_core::auth::import_png_to_wardrobe(
             &ctx.paths,
             &png_bytes,

@@ -173,32 +173,18 @@ impl Session {
     }
 }
 
-/// One file per launch, and nothing ever deletes them. Reading the newest slice
-/// keeps a poll cheap instead of making it grow with the account's lifetime.
-const MAX_HISTORY_FILES: usize = 1_200;
-
 pub fn history(root: &Path) -> Result<Vec<Visit>> {
     let entries = match fs::read_dir(root.join("activity")) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(e.into()),
     };
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let mut all = Vec::new();
     for entry in entries {
         let path = entry?.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let at = path
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::UNIX_EPOCH);
-        files.push((at, path));
-    }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
-    files.truncate(MAX_HISTORY_FILES);
-    let mut all = Vec::new();
-    for (_, path) in files {
         if let Ok(file) = fs::File::open(path) {
             if let Ok(visits) = serde_json::from_reader::<_, Vec<Visit>>(file) {
                 all.extend(visits);

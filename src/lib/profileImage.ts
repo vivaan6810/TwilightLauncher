@@ -16,10 +16,62 @@ function assertSmall(result: string): string {
   return result;
 }
 
+/** Largest bitmap we will let the webview allocate: 24 MP is ~96 MB of RGBA. */
+const MAX_PIXELS = 24_000_000;
+
+/**
+ * Reads the pixel size out of the file header, so an oversized image is refused
+ * before `decode()` allocates its bitmap. Covers the formats the pickers accept.
+ */
+export async function headerSize(file: File): Promise<{ width: number; height: number } | null> {
+  const bytes = new Uint8Array(await file.slice(0, 65_536).arrayBuffer());
+  const view = new DataView(bytes.buffer);
+  const isPng = bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50;
+  if (isPng) return { width: view.getUint32(16), height: view.getUint32(20) };
+  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    for (let at = 2; at + 9 < bytes.length;) {
+      if (bytes[at] !== 0xff) { at += 1; continue; }
+      const marker = bytes[at + 1];
+      const length = view.getUint16(at + 2);
+      const sof = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
+      if (sof) return { height: view.getUint16(at + 5), width: view.getUint16(at + 7) };
+      at += 2 + length;
+    }
+    return null;
+  }
+  const isWebp = bytes.length > 30 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57;
+  if (isWebp) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === "VP8 ") {
+      return { width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
+    }
+    if (chunk === "VP8L") {
+      const bits = view.getUint32(21, true);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === "VP8X") {
+      return {
+        width: 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)),
+        height: 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)),
+      };
+    }
+  }
+  return null;
+}
+
+/** Refuses an image whose dimensions would not fit, before any decode happens. */
+export async function assertDecodable(file: File): Promise<void> {
+  const size = await headerSize(file).catch(() => null);
+  if (size && size.width * size.height > MAX_PIXELS) {
+    throw new Error("That picture is too large. Choose one under 24 megapixels.");
+  }
+}
+
 export async function readProfileImage(file: File, maxSide = 1920): Promise<string> {
   // Decoding is what allocates: a 20 000 x 20 000 PNG is 1.6 GB of RGBA before
   // any resize happens, so refuse large files before touching the bitmap.
   if (file.size > 24 << 20) throw new Error("Choose a smaller image.");
+  await assertDecodable(file);
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();

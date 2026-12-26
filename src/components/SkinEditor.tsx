@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriDesktop } from "../lib/bridge";
+import { assertDecodable } from "../lib/profileImage";
 import {
   ArrowLeft, Blend, Circle, Contrast, Dices, Download, Eraser, FlipHorizontal2,
   History, Layers, Maximize, Move, PaintBucket, Palette, PanelRightClose, PanelRightOpen,
@@ -1620,8 +1621,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     return () => { active = false; unlisten?.(); };
   }, [dirty]);
 
-  const importPaletteFromImage = (file: File) => {
-    if (file.size > 24 << 20) { setStatus("failed"); return; }
+  const importPaletteFromImage = async (file: File) => {
+    if (file.size > 24 << 20) { setNotice("Choose a palette picture smaller than 24 MiB."); return; }
+    try { await assertDecodable(file); } catch (cause) { setNotice(String(cause)); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const image = new Image();

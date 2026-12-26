@@ -528,7 +528,15 @@ where
         let dir = natives_dir.clone();
         let jars = native_jars.clone();
         let _ = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-            std::fs::create_dir_all(&dir)?;
+            // A game already running on this version may have these mapped, and
+            // truncating a mapped .so kills it. Publish once, then never again.
+            let marker = dir.join(".complete");
+            if marker.is_file() {
+                return Ok(());
+            }
+            let stage = dir.join(".staging");
+            let _ = std::fs::remove_dir_all(&stage);
+            std::fs::create_dir_all(&stage)?;
             for jar in jars {
                 let Ok(file) = std::fs::File::open(&jar) else { continue };
                 let Ok(mut archive) = zip::ZipArchive::new(file) else { continue };
@@ -539,10 +547,21 @@ where
                     if !(leaf.ends_with(".so") || leaf.ends_with(".dll") || leaf.ends_with(".dylib")) {
                         continue;
                     }
-                    let mut out = std::fs::File::create(dir.join(leaf))?;
+                    let mut out = std::fs::File::create(stage.join(leaf))?;
                     std::io::copy(&mut entry, &mut out)?;
                 }
             }
+            std::fs::create_dir_all(&dir)?;
+            for entry in std::fs::read_dir(&stage)? {
+                let entry = entry?;
+                let target = dir.join(entry.file_name());
+                // Never replace a file another process may be reading.
+                if !target.exists() {
+                    std::fs::rename(entry.path(), &target)?;
+                }
+            }
+            let _ = std::fs::remove_dir_all(&stage);
+            std::fs::write(&marker, b"ok")?;
             Ok(())
         })
         .await;
