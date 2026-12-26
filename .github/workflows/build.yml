@@ -311,6 +311,9 @@ jobs:
                   fi
                 fi
                 exit 0
+              elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+                echo "::notice::Release ${TAG} already exists. Skipping publication and keeping its assets unchanged."
+                exit 0
               fi
               echo "::error::Release ${TAG} already exists. Bump the version for a different build."
               exit 1
