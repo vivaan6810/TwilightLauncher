@@ -340,7 +340,7 @@ pub async fn sign_in_microsoft(
             official_capes: capes,
             external_yggdrasil_url: None,
             skin_texture_url: None,
-            secrets_in_keychain: false,
+            secrets_in_keychain: false, secrets_in_file: None,
         });
     }
     let signed_in = next.accounts.iter().find(|a| a.active).map(|a| a.id.clone());
@@ -789,7 +789,7 @@ esac
         let mut state = twilight_core::load_or_init_state(&paths).unwrap();
         state.accounts = vec![Account {
             id: ID.into(), username: "Player".into(), uuid: UUID.into(), account_type: AccountType::Microsoft,
-            active: true, access_token: None, refresh_token: None, secrets_in_keychain: false, microsoft_token_client_id: None,
+            active: true, access_token: None, refresh_token: None, secrets_in_keychain: false, secrets_in_file: None, microsoft_token_client_id: None,
             sisu_redirect_uri: None, access_expires_at: None, skin_sha256: None, pending_skin_upload: false,
             skin_variant: SkinVariant::Classic, custom_cape_sha256: None, official_cape_id: None,
             official_capes: Vec::new(), external_yggdrasil_url: None, skin_texture_url: None,

@@ -30,10 +30,19 @@
       case "scan_launchers":
         return args.browse ? null : [{ launcher: "Prism Launcher", path: "/example/Prism",
           profile: { id: "test-source", name: "Adventure", mc_version: "1.21", loader: "fabric" } }];
-      case "copy_launcher_profile":
+      case "copy_launcher_profile": {
         if (args.id !== "test-source") throw Error("Unknown source");
         window.lastImport = args;
-        return { name: "Adventure" };
+        const imported = {
+          id: crypto.randomUUID(), name: "Adventure", mc_version: "1.21", loader: "fabric",
+          loader_version: "0.16.9", auto_update_loader: false, allocated_ram_mb: 4096,
+          icon: "cube", banner_screenshot: null, custom_jvm_args: [], fullscreen_override: null,
+          created_at: new Date().toISOString(), last_played: null, linked_modpack_id: null,
+        };
+        state.profiles.push(imported);
+        write(key, state);
+        return imported;
+      }
       case "export_pack":
         window.lastExport = args;
         return "test.mrpack";

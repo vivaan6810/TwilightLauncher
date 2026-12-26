@@ -296,8 +296,7 @@ async fn folder_opener_reports_failure_and_reaps_the_child() {
 
 fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot {
     for account in &mut snapshot.accounts {
-        account.access_token = None;
-        account.refresh_token = None;
+        twilight_core::auth::redact_tokens(account);
     }
     snapshot
 }

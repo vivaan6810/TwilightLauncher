@@ -379,6 +379,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   if (editor) {
     return (
       <SkinEditor
+        recoveryScope={JSON.stringify([editor.accountId, editor.sha256 ?? "new"])}
         kind={editor.kind}
         initial={editor.initial}
         sourceName={editor.name}

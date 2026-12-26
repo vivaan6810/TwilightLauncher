@@ -124,7 +124,43 @@ pub fn create_offline_account(username: &str) -> Account {
         official_capes: Vec::new(),
         external_yggdrasil_url: None,
         skin_texture_url: None,
-        secrets_in_keychain: false,
+        secrets_in_keychain: false, secrets_in_file: None,
+    }
+}
+
+pub fn keychain_eligible(account: &Account) -> bool {
+    account.account_type == AccountType::Microsoft
+        && !account.id.starts_with(crate::horizon::LINKED_ACCOUNT_PREFIX)
+}
+
+pub fn redact_tokens(account: &mut Account) {
+    let has_token = [&account.access_token, &account.refresh_token].into_iter()
+        .flatten().any(|token| !token.is_empty() && token != "0");
+    account.secrets_in_file = (keychain_eligible(account) && !account.secrets_in_keychain && has_token).then_some(true);
+    account.access_token = None;
+    account.refresh_token = None;
+}
+
+#[test]
+fn fallback_warning_never_exposes_tokens_or_trusts_saved_flags() {
+    let mut account = create_offline_account("Alex");
+    account.account_type = AccountType::Microsoft;
+    account.refresh_token = Some("private".into());
+    let mut public = account.clone();
+    redact_tokens(&mut public);
+    let data = serde_json::to_string(&public).unwrap();
+    assert!(!data.contains("private"));
+    assert_eq!(public.secrets_in_file, Some(true));
+    assert_eq!(serde_json::from_str::<Account>(&data).unwrap().secrets_in_file, None);
+    let mut secured = account.clone();
+    secured.secrets_in_keychain = true;
+    let mut linked = account.clone();
+    linked.id = format!("{}alex", crate::horizon::LINKED_ACCOUNT_PREFIX);
+    account.refresh_token = None;
+    for mut other in [secured, linked, account] {
+        redact_tokens(&mut other);
+        assert_eq!(other.secrets_in_file, None);
+        assert!(other.refresh_token.is_none() && other.access_token.is_none());
     }
 }
 

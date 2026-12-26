@@ -10,6 +10,7 @@ with preview() as (page, base_url):
     page.evaluate("""() => {
  const key='twilight_launcher_web_state_v1', s=JSON.parse(localStorage.getItem(key));
  s.accounts=['TestOne','TestTwo'].map((username,i)=>({id:username,username,uuid:username,active:i===0,account_type:'offline',official_capes:[]}));
+ s.accounts.push({...s.accounts[1],id:'Fallback',username:'Fallback',account_type:'microsoft',secrets_in_file:true});
  s.profiles=['Fresh','Played'].map((name,i)=>({id:name,name,mc_version:'1.21.4',loader:'none',icon:'cube',last_played:i?'2026-01-01':null,custom_jvm_args:[],allocated_ram_mb:4096}));
  localStorage.setItem(key, JSON.stringify(s));
  }""")
@@ -25,6 +26,11 @@ with preview() as (page, base_url):
     page.get_by_role("button", name="Copy into Twilight").click()
     expect(page.get_by_text("Imported Adventure")).to_be_visible()
     assert page.evaluate("window.lastImport") == {"id": "test-source"}
+    adventure = page.get_by_role("heading", name="Adventure", exact=True)
+    expect(adventure).to_have_count(1)
+    page.reload()
+    page.get_by_role("button", name="Profiles", exact=True).click()
+    expect(adventure).to_have_count(1)
     page.get_by_role("button", name="Export .mrpack", exact=True).click()
     choose(page, "Profile to export", "Played")
     expect(page.get_by_role("checkbox", name="saves", exact=True)).not_to_be_checked()
@@ -59,7 +65,7 @@ with preview() as (page, base_url):
     expect(picker).to_contain_text('TestTwo')
     expect(picker).to_have_attribute('aria-expanded', 'true')
     page.keyboard.press('Escape')
-    expect(page.get_by_text('New Instance', exact=True)).to_have_count(1)
+    expect(page.get_by_text('New Instance', exact=True)).to_have_count(2)
     page.get_by_role('button', name='Select profiles').click()
     page.get_by_label('Select Fresh', exact=True).check()
     page.get_by_role('button', name='Favorite', exact=True).click()
@@ -94,6 +100,7 @@ with preview() as (page, base_url):
     page.get_by_role('button', name='Ungroup', exact=True).click()
     expect(page.get_by_label('Library view')).to_contain_text('All profiles')
     page.get_by_role('button', name='Settings', exact=True).click()
+    expect(page.get_by_text("Sign-in tokens are stored in state.json", exact=False)).to_be_visible()
     username = page.get_by_label("Offline account username")
     for invalid in ["!", "testtwo", "a b"]:
         username.fill(invalid)

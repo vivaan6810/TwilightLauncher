@@ -82,6 +82,29 @@ fn detect(dir: &Path) -> Result<Source> {
     Ok(Source { launcher, path: path.canonicalize()?, profile })
 }
 
+fn minecraft_profile(id: &str) -> Option<Profile> {
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let release = |s: &str| (2..=3).contains(&s.split('.').count()) && s.split('.').all(numeric);
+    let mut profile = Profile::default();
+    let game = if let Some((game, forge)) = id.split_once("-forge-") {
+        if !release(game) || !release(forge) { return None; }
+        profile.loader = ModLoaderKind::Forge;
+        profile.loader_version = version(forge).ok()?;
+        profile.auto_update_loader = false;
+        game
+    } else {
+        let snapshot = matches!(id.as_bytes(), [b'0'..=b'9', b'0'..=b'9', b'w', b'0'..=b'9', b'0'..=b'9', b'a'..=b'z']);
+        let preview = ["-pre", "-rc", "-snapshot-", "-pre-", "-rc-"].iter().any(|sep|
+            id.split_once(sep).is_some_and(|(base, n)| release(base) && numeric(n)));
+        if !matches!(id, "latest-release" | "latest-snapshot") && !release(id) && !snapshot && !preview {
+            return None;
+        }
+        id
+    };
+    profile.mc_version = version(game).ok()?;
+    Some(profile)
+}
+
 fn scan(root: &Path, out: &mut Vec<Source>) {
     if !root.symlink_metadata().is_ok_and(|m| is_plain_dir(&m)) { return; }
     if let Ok(source) = detect(root) {
@@ -93,13 +116,12 @@ fn scan(root: &Path, out: &mut Vec<Source>) {
         if let Some(profiles) = data["profiles"].as_object() {
             for entry in profiles.values() {
                 let Some(id) = entry["lastVersionId"].as_str().or_else(|| entry["type"].as_str()) else { continue };
-                if !id.starts_with(|c: char| c.is_ascii_digit()) && !matches!(id, "latest-release" | "latest-snapshot") { continue; }
-                let Ok(mc_version) = version(id) else { continue };
+                let Some(profile) = minecraft_profile(id) else { continue };
                 let game = entry["gameDir"].as_str().filter(|v| !v.is_empty()).map(Path::new).unwrap_or(root);
                 if !game.is_absolute() || !game.symlink_metadata().is_ok_and(|m| is_plain_dir(&m)) { continue; }
                 let Ok(path) = game.canonicalize() else { continue };
                 let name = entry["name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(id).to_owned();
-                out.push(Source { launcher: "Minecraft", path, profile: Profile { name, mc_version, ..Profile::default() } });
+                out.push(Source { launcher: "Minecraft", path, profile: Profile { name, ..profile } });
             }
         }
         return;
@@ -228,6 +250,21 @@ mod tests {
         fs::write(linked.join("minecraftinstance.json"), r#"{"gameVersion":"1.21"}"#)?;
         assert!(copy(&paths, detect(&linked)?).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn minecraft_versions_keep_forge_separate_and_skip_custom_ids() {
+        let forge = minecraft_profile("1.20.1-forge-47.3.0").unwrap();
+        assert_eq!(forge.mc_version, "1.20.1");
+        assert_eq!(forge.loader, ModLoaderKind::Forge);
+        assert_eq!(forge.loader_version, "47.3.0");
+        assert!(!forge.auto_update_loader);
+        for id in ["1.21.4", "24w14a", "1.21-pre1", "latest-snapshot"] {
+            assert_eq!(minecraft_profile(id).unwrap().mc_version, id);
+        }
+        for id in ["1.21.4-OptiFine", "1.20.1-forge-", "1.20.1-forge-47.3.0-custom"] {
+            assert!(minecraft_profile(id).is_none());
+        }
     }
 
     #[cfg(unix)]

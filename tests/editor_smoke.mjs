@@ -38,7 +38,7 @@ const { outputFiles } = await build({
       render(state);
     };
     let id = 0;
-    window.openEditor = (kind, width, height, variant) => {
+    window.openEditor = (kind, width, height, variant, recoveryScope) => {
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
@@ -48,7 +48,7 @@ const { outputFiles } = await build({
       ctx.fillRect(44, 20, 1, 1);
       ctx.fillRect(4, 20, 1, 1);
       ctx.fillRect(8, 8, 1, 1);
-      root.render(<SkinEditor key={++id} kind={kind} initial={width ? canvas.toDataURL() : null}
+      root.render(<SkinEditor recoveryScope={recoveryScope} key={++id} kind={kind} initial={width ? canvas.toDataURL() : null}
         initialVariant={variant} onClose={() => {}} onSave={async (png,replace,variant,name) => {if(window.failSave) throw new Error("Test failure"); window.saved = png; window.meta = [variant,name];}}/>);
     };
   ` },
@@ -82,6 +82,48 @@ try {
     await sheet.click({position:pos});
   };
   const check = (label, ok) => { console.log(ok ? "PASS" : "FAIL", label); if (!ok) errors.push(label); };
+  const recovered = () => page.evaluate(() => localStorage.getItem("twilight.recovery.cape.account-a"));
+  await open("cape",0,0,"classic","account-a");
+  await dot(4,5);
+  await page.waitForFunction(() => localStorage.getItem("twilight.recovery.cape.account-a"));
+  await page.reload();
+  await page.addStyleTag({ path: "dist/assets/" + css });
+  await page.addScriptTag({ content: outputFiles[0].text });
+  await open("cape",0,0,"classic","account-b");
+  check("account isolation", await alpha(4,5) === 0 && !!await recovered());
+  await page.evaluate(() => window.openEditor("cape",0,0,"classic","account-a"));
+  await click("Restore edits");
+  await click("Texture");
+  check("reload restores painted pixels", await alpha(4,5) > 0);
+  await page.evaluate(() => window.failSave=true);
+  await click("Save");
+  check("failure retains recovery", !!await recovered());
+  await page.evaluate(() => window.failSave=false);
+  await click("Save");
+  check("save clears recovery", !await recovered());
+  await open("skin",128,128,"classic","account-a");
+  await click("Body parts");
+  await click("Alex");
+  await click("Layers & more");
+  await page.getByPlaceholder("Name for the new skin").fill("Recovered");
+  await page.evaluate(() => window.openEditor("skin",128,128,"classic","account-a"));
+  await click("Restore edits");
+  await page.getByText("Draft restored.").waitFor();
+  await click("Save");
+  check("recovered skin model and name", await page.evaluate(() => window.meta.join() === "slim,Recovered"));
+  await open("cape",0,0,"classic","account-a");
+  await dot(4,5);
+  await click("Undo");
+  check("undo to clean clears recovery", !await recovered());
+  await click("Redo");
+  await page.evaluate(() => window.openEditor("cape",0,0,"classic","account-a"));
+  await click("Discard recovery");
+  check("discard clears recovery", !await recovered());
+  await open("cape",512,256);
+  for (let x=1; x<=18; x++) await dot(x,5);
+  await click("Layers & more");
+  check("HD undo reserves the opening sheet", await page.getByRole("button", {name:/^15\. /}).count() === 1
+    && await page.getByRole("button", {name:/^16\. /}).count() === 0);
   await open("skin",0,0);
   await click("Palette");
   const paletteFile=page.locator('input[accept*=".gpl"]');
