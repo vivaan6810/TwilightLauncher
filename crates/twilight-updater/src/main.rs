@@ -288,6 +288,50 @@ async fn main() {
 mod tests {
     use super::*;
 
+    // The test binary doubles as a portable launcher. A trailing byte distinguishes
+    // the failing candidate from the original without requiring a second build.
+    #[test]
+    fn fake_launcher() -> Result<()> {
+        if std::env::var_os("TWILIGHT_TEST_CHILD").is_none() {
+            return Ok(());
+        }
+        let candidate = fs::read(std::env::current_exe()?)?.ends_with(b"failed candidate");
+        let mut log = File::options().create(true).append(true).open("starts")?;
+        writeln!(log, "{}", if candidate { "new" } else { "old" })?;
+        ensure!(!candidate, "simulated startup failure");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_process_restarts_restored_launcher() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join(PORTABLE);
+        fs::copy(std::env::current_exe()?, &target)?;
+        let original = hash(&target)?;
+        let mut staged = NamedTempFile::new_in(dir.path())?;
+        io::copy(&mut File::open(&target)?, &mut staged)?;
+        staged.write_all(b"failed candidate")?;
+        let digest = hash(staged.path())?;
+        let result = install(&target, staged, &digest, |exe| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(exe, fs::Permissions::from_mode(0o700))?;
+            }
+            let output = Command::new(exe)
+                .current_dir(dir.path())
+                .env("TWILIGHT_TEST_CHILD", "1")
+                .args(["--exact", "tests::fake_launcher"])
+                .output()?;
+            ensure!(output.status.success(), "candidate failed");
+            Ok(())
+        });
+        assert!(result.unwrap_err().to_string().contains("Restored the previous executable"));
+        assert_eq!(hash(&target)?, original);
+        assert_eq!(fs::read_to_string(dir.path().join("starts"))?, "new\nold\n");
+        Ok(())
+    }
+
     #[test]
     fn replacement_and_rollback_preserve_sibling_files() -> Result<()> {
         for fail in [false, true] {
