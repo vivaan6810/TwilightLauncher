@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 1.9.8
+
+- Share wardrobe selection and upload handling, preserve reconnect prompts after failed uploads, and avoid duplicate PNG encoding.
+- Consolidate verified downloads, loader sorting and Java discovery. Add regression tests for preview storage, folder moves and wardrobe retries.
+
 ## 1.9.7
 
 - **Versions 1.13 - 1.18.2 launched without native libraries.** `LibraryEntry` had no `natives` field and `LibraryDownloads` had only `artifact`, so Mojang's `"natives": {"linux": "natives-linux"}` plus `downloads.classifiers` was dropped by serde — `verify` reported a complete install and the game died on the first LWJGL call with `UnsatisfiedLinkError: liblwjgl.so`. The classifier jars are now downloaded (`${arch}` substituted), put on the classpath for LWJGL 3, and extracted for LWJGL 2 with `-Djava.library.path`. They are published into `shared/natives/<version>` through a staging folder and a `.complete` marker, and an existing file is never replaced, because a second profile on the same version can have those libraries mapped in a running game.
