@@ -1,8 +1,6 @@
 """Check both desktop import destinations with a simulated native picker."""
-import os
-import shutil
-import subprocess
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import browser_page, bundle
 
 fixture = """
 import {createRoot} from 'react-dom/client';
@@ -32,11 +30,8 @@ createRoot(document.querySelector('#root')).render(<>
   <section id="running"><ProfileWorlds profile={{id:'busy', name:'Busy', horizon:true}} running returnWorld={{current:null}}/></section>
 </>);
 """
-script = subprocess.run(["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--jsx=automatic"],
-    input=fixture, text=True, capture_output=True, check=True).stdout
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_BIN") or shutil.which("google-chrome"))
-    page = browser.new_page()
+script = bundle(fixture)
+with browser_page() as page:
     page.route("http://localhost/**", lambda route: route.fulfill(content_type="text/html", body='<div id="root"></div>'))
     page.goto("http://localhost/")
     page.add_script_tag(content=script)
@@ -80,4 +75,3 @@ with sync_playwright() as pw:
     page.keyboard.press("Enter")
     expect(page.get_by_role("menu")).to_have_count(0)
     assert page.evaluate("window.openedMap") == "Village"
-    browser.close()

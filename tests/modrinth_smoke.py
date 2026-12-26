@@ -1,8 +1,6 @@
 """Exercise per-profile Modrinth actions with a simulated Tauri bridge."""
-import os
-import shutil
-import subprocess
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import browser_page, bundle
 from fixtures.select import choose
 
 fixture = """
@@ -53,12 +51,8 @@ window.show=(id)=>root.render(<><NotificationCenter/><ModrinthBrowser key={id} s
 window.old=old;
 show('main');
 """
-script = subprocess.run(["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--jsx=automatic"],
-    input=fixture, text=True, capture_output=True, check=True).stdout
-
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_BIN") or shutil.which("google-chrome"))
-    page = browser.new_page()
+script = bundle(fixture)
+with browser_page() as page:
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -157,5 +151,4 @@ with sync_playwright() as pw:
         return queued && result === null;
     }""")
     assert not errors, errors
-    browser.close()
     print("PASS Modrinth profile isolation, installs, disabled mods, updates, removal, retry, modpack release selection, background progress and cancellation")

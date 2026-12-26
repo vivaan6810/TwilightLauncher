@@ -5,10 +5,10 @@ import { invokeCommand, isTauriDesktop, LauncherBridge, LauncherError, RECONNECT
 import { getDefaultSteveSkinDataUrl } from "../lib/defaultSteve";
 import {
   PANEL_TRANSITION,
-  type Account,
   type LauncherStateSnapshot,
   type SkinVariant,
   type WardrobeAssetKind,
+  type WardrobeItem,
 } from "../types/launcher";
 import { RubberSegment } from "./RubberSegment";
 import { SkinHead } from "./SkinHead";
@@ -66,9 +66,6 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const [rename, setRename] = useState<{ sha256: string; name: string } | null>(null);
   const [savingName, setSavingName] = useState(false);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
-  const [renderLeftContent, setRenderLeftContent] = useState(true);
-  /** The account that still owes a skin upload; null when nothing is pending. */
-  const [pendingSkinSyncRetry, setPendingSkinSyncRetry] = useState<string | null>(null);
   const [retryingSkinSync, setRetryingSkinSync] = useState(false);
   const leftPanelRef = useRef<HTMLDivElement | null>(null);
   const collapseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -99,10 +96,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     if (error instanceof LauncherError && RECONNECT_CODES.has(error.code)) setReconnectFor(accountId);
   };
 
-  useEffect(() => {
-    setPendingSkinSyncRetry(null);
-  }, [activeAccount?.id]);
-
+  const accountId = activeAccount?.id;
   const [loadingAppearance, setLoadingAppearance] = useState(false);
   const [applying, setApplying] = useState<Record<string, number>>({});
   const remote = async <T,>(accountId: string, request: Promise<T>): Promise<T> => {
@@ -122,11 +116,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const callbacks = useRef({onRefresh, onToast, noteError});
   callbacks.current = {onRefresh, onToast, noteError};
   useEffect(() => {
-    if (!activeAccount || !isMicrosoft || !isTauriDesktop()) return;
+    if (!accountId || !isMicrosoft || !isTauriDesktop()) return;
     let current = true;
     const seq = wardrobeReqSeqRef.current;
     setLoadingAppearance(true);
-    const accountId = activeAccount.id;
     invokeCommand<LauncherStateSnapshot>("refresh_wardrobe", {accountId})
       .then(next => {
         if (!current) return;
@@ -140,95 +133,49 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       })
       .finally(() => { if (current) setLoadingAppearance(false); });
     return () => { current = false; };
-  }, [activeAccount?.id, isMicrosoft]);
+  }, [accountId, isMicrosoft]);
   const skinVariant = activeAccount?.skin_variant ?? "classic";
 
   const steveDataUrl = useMemo(() => getDefaultSteveSkinDataUrl(), []);
 
-  const allSkins = useMemo(
-    () => state.wardrobe.filter((w) => w.kind === "skin"),
-    [state.wardrobe]
-  );
-  const savedSkins = useMemo(
-    () => allSkins.filter((w) => w.preview_data_url !== steveDataUrl),
-    [allSkins, steveDataUrl]
-  );
-  const savedCapes = useMemo(
-    () => state.wardrobe.filter((w) => w.kind === "cape"),
-    [state.wardrobe]
-  );
+  const { allSkins, savedSkins, savedCapes } = useMemo(() => {
+    const allSkins = state.wardrobe.filter(w => w.kind === "skin");
+    return {
+      allSkins,
+      savedSkins: allSkins.filter(w => w.preview_data_url !== steveDataUrl),
+      savedCapes: state.wardrobe.filter(w => w.kind === "cape"),
+    };
+  }, [state.wardrobe, steveDataUrl]);
 
-  const activeSkinUrl = useMemo(() => {
-    if (!activeAccount?.skin_sha256) return null;
-    return (
-      allSkins.find((s) => s.sha256 === activeAccount.skin_sha256)
-        ?.preview_data_url ?? null
-    );
-  }, [activeAccount?.skin_sha256, allSkins]);
+  const activeSkinUrl = allSkins.find(s => s.sha256 === activeAccount?.skin_sha256)?.preview_data_url ?? null;
+  const activeCapeUrl = activeAccount?.custom_cape_sha256
+    ? savedCapes.find(c => c.sha256 === activeAccount.custom_cape_sha256)?.preview_data_url ?? null
+    : activeAccount?.official_capes?.find(c => c.id === activeAccount.official_cape_id)?.url ?? null;
 
-  const activeCapeUrl = useMemo(() => {
-    if (!activeAccount) return null;
-    if (activeAccount.custom_cape_sha256) {
-      return (
-        savedCapes.find((c) => c.sha256 === activeAccount.custom_cape_sha256)
-          ?.preview_data_url ?? null
-      );
-    }
-    if (activeAccount.official_cape_id) {
-      return (
-        activeAccount.official_capes.find(
-          (c) => c.id === activeAccount.official_cape_id
-        )?.url ?? null
-      );
-    }
-    return null;
-  }, [activeAccount, isMicrosoft, savedCapes]);
-
-  const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot, equippedSkin = false) => {
-    if (wardrobeReqSeqRef.current === reqId) {
-      onStateChange(next);
-      if (activeAccount) setReconnectFor(id => id === activeAccount.id ? null : id);
-      if (equippedSkin && activeAccount) {
-        setPendingSkinSyncRetry(null);
-        setWave({ accountId: activeAccount.id, request: reqId });
-      }
+  const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot, skinOwner?: string) => {
+    if (wardrobeReqSeqRef.current !== reqId) return;
+    onStateChange(next);
+    if (skinOwner) {
+      setWave({ accountId: skinOwner, request: reqId });
+      setReconnectFor(id => id === skinOwner ? null : id);
     }
   };
 
-  const refreshLatestStateAfterSyncError = async (
-    reqId: number,
-    err: unknown,
-    markSkinRetry = false,
-    /** Whose upload failed: the retry has to belong to that account. */
-    account: Account | undefined = activeAccount
-  ) => {
-    const message = String(err);
-    if (account) noteError(account.id, err);
-    onToast(message, { tone: "error" });
-    if (markSkinRetry && account?.account_type === "microsoft") {
-      setPendingSkinSyncRetry(account.id);
-    }
+  const refreshLatestStateAfterSyncError = async (reqId: number, err: unknown, owner = activeAccount) => {
+    if (owner) noteError(owner.id, err);
+    onToast(String(err), { tone: "error" });
+    // A local save may have succeeded before the upload failed. The saved
+    // pending flag determines whether there is actually a skin to retry.
     try {
-      const latest = await LauncherBridge.getState();
-      applyIfCurrent(reqId, latest);
+      applyIfCurrent(reqId, await LauncherBridge.getState());
     } catch {
-      // ignore fallback read failure
+      // Keep the last known snapshot if storage is unavailable.
     }
   };
 
   const handleToggleCollapse = () => {
-    if (!leftCollapsed) {
-      if (
-        typeof document !== "undefined" &&
-        leftPanelRef.current?.contains(document.activeElement)
-      ) {
-        collapseBtnRef.current?.focus();
-      }
-      setLeftCollapsed(true);
-    } else {
-      setRenderLeftContent(true);
-      setLeftCollapsed(false);
-    }
+    if (!leftCollapsed && leftPanelRef.current?.contains(document.activeElement)) collapseBtnRef.current?.focus();
+    setLeftCollapsed(value => !value);
   };
 
   const handleUploadPng = (
@@ -250,7 +197,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           kind,
           skinVariant
         ));
-        applyIfCurrent(reqId, next, kind === "skin");
+        applyIfCurrent(reqId, next, kind === "skin" ? activeAccount.id : undefined);
         const equipped = next.accounts.find(account => account.id === activeAccount.id);
         const hash = kind === "skin" ? equipped?.skin_sha256 : equipped?.custom_cape_sha256;
         const name = next.wardrobe.find(item => item.kind === kind && item.sha256 === hash)?.name;
@@ -259,7 +206,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           { title: `Added to ${kind === "cape" ? "capes" : "skins"}`, tone: "success" }
         );
       } catch (err) {
-        await refreshLatestStateAfterSyncError(reqId, err, kind === "skin");
+        await refreshLatestStateAfterSyncError(reqId, err);
       }
     };
     reader.readAsDataURL(file);
@@ -282,7 +229,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     const name = kind === "cape"
       ? nextCapeName(savedCapes.map((cape) => cape.name), requested)
       : requested || session.name || "skin";
-    const shouldReplace = kind === "cape" ? false : replace;
+    const shouldReplace = kind === "skin" && replace;
     // The editor decides the model: it shows Steve and Alex, and an edited asset
     // opens on the model it was saved with.
     const variant = chosenVariant ?? session.variant ?? skinVariant;
@@ -313,12 +260,12 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         // Another account may still be wearing the texture being replaced, and
         // removing it would blank that account's skin without a word.
         const stillWorn = next.accounts.some(account => account.id !== owner.id
-          && (kind === "skin" ? account.skin_sha256 : account.custom_cape_sha256) === session.sha256);
+          && account.skin_sha256 === session.sha256);
         if (!stillWorn) {
           next = await remote(owner.id, LauncherBridge.removeWardrobeItem(session.sha256, kind));
         }
       }
-      applyIfCurrent(reqId, next, kind === "skin");
+      applyIfCurrent(reqId, next, kind === "skin" ? owner.id : undefined);
       // A slow save must only close the session that started it: the player can
       // have opened another editor and started painting in the meantime.
       setEditor(current => current === session ? null : current);
@@ -329,81 +276,43 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         { title: shouldReplace ? `Replaced ${name}` : `${kind === "cape" ? "Cape" : "Skin"} saved`, tone: "success" }
       );
     } catch (err) {
-      await refreshLatestStateAfterSyncError(reqId, err, kind === "skin", owner);
+      await refreshLatestStateAfterSyncError(reqId, err, owner);
       throw err;
     }
   };
 
-  const handleEquipDefaultSteve = async () => {
-    if (!activeAccount) return;
+  const selectItem = async (
+    action: (id: string) => Promise<LauncherStateSnapshot>,
+    kind: "skin" | "cape" | "official",
+  ) => {
+    if (!accountId) return;
     const reqId = ++wardrobeReqSeqRef.current;
     try {
-      const next = await remote(activeAccount.id, LauncherBridge.importAndEquipWardrobePng(
-        activeAccount.id,
-        "Steve",
-        steveDataUrl,
-        "skin",
-        skinVariant
-      ));
-      applyIfCurrent(reqId, next, true);
-    } catch (err) {
-      await refreshLatestStateAfterSyncError(reqId, err, true);
-    }
-  };
-
-  const handleEquipSkin = async (sha256: string, variant: SkinVariant): Promise<boolean> => {
-    if (!activeAccount) return false;
-    const reqId = ++wardrobeReqSeqRef.current;
-    try {
-      const next = await remote(activeAccount.id, LauncherBridge.equipExistingWardrobeItem(
-        activeAccount.id,
-        sha256,
-        "skin",
-        variant
-      ));
-      applyIfCurrent(reqId, next, true);
-      return true;
-    } catch (err) {
-      await refreshLatestStateAfterSyncError(reqId, err, true);
-      return false;
-    }
-  };
-
-  const handleSwitchVariant = async (nextVariant: SkinVariant) => {
-    if (nextVariant === skinVariant && !pendingSkinSyncRetry) return;
-    await handleEquipSkin(activeAccount?.skin_sha256 ?? "", nextVariant);
-  };
-
-  const handleRetrySkinSync = async () => {
-    if (!activeAccount || retryingSkinSync) return;
-    // A retry belongs to the account that owes an upload: either the one whose
-    // save failed here, or the one the server says still has a pending upload.
-    // Another account's notice must not turn this button into a no-op.
-    if (pendingSkinSyncRetry !== activeAccount.id && !activeAccount.pending_skin_upload) return;
-    setRetryingSkinSync(true);
-    try {
-      if (await handleEquipSkin(activeAccount.skin_sha256 ?? "", skinVariant)
-        && pendingSkinSyncRetry === activeAccount.id) {
-        setPendingSkinSyncRetry(null);
-      }
-    } finally {
-      setRetryingSkinSync(false);
-    }
-  };
-
-  const handleEquipCape = async (sha256: string) => {
-    if (!activeAccount) return;
-    const reqId = ++wardrobeReqSeqRef.current;
-    try {
-      const next = await LauncherBridge.equipExistingWardrobeItem(
-        activeAccount.id,
-        sha256,
-        "cape",
-        skinVariant
-      );
-      applyIfCurrent(reqId, next);
+      const request = action(accountId);
+      const next = kind === "cape" ? await request : await remote(accountId, request);
+      applyIfCurrent(reqId, next, kind === "skin" ? accountId : undefined);
+      if (reqId === wardrobeReqSeqRef.current && kind === "official") setReconnectFor(id => id === accountId ? null : id);
     } catch (err) {
       await refreshLatestStateAfterSyncError(reqId, err);
+    }
+  };
+
+  const handleEquipDefaultSteve = () => selectItem(id =>
+    LauncherBridge.importAndEquipWardrobePng(id, "Steve", steveDataUrl, "skin", skinVariant), "skin");
+  const handleEquipSkin = (hash: string, variant: SkinVariant) => selectItem(id =>
+    LauncherBridge.equipExistingWardrobeItem(id, hash, "skin", variant), "skin");
+  const handleEquipCape = (hash: string) => selectItem(id =>
+    LauncherBridge.equipExistingWardrobeItem(id, hash, "cape", skinVariant), "cape");
+  const selectOfficial = (cape: string | null) => selectItem(id =>
+    LauncherBridge.selectOfficialCape(id, cape), "official");
+
+  const handleRetrySkinSync = async () => {
+    if (!activeAccount?.pending_skin_upload || !activeAccount.skin_sha256 || retryingSkinSync) return;
+    setRetryingSkinSync(true);
+    try {
+      await handleEquipSkin(activeAccount.skin_sha256, skinVariant);
+    } finally {
+      setRetryingSkinSync(false);
     }
   };
 
@@ -470,7 +379,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   if (editor) {
     return (
       <SkinEditor
-        kind={editor.kind === "cape" ? "cape" : "skin"}
+        kind={editor.kind}
         initial={editor.initial}
         sourceName={editor.name}
         initialVariant={editor.variant ?? skinVariant}
@@ -480,23 +389,86 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     );
   }
 
+  const sectionHeader = (kind: WardrobeAssetKind, input: React.RefObject<HTMLInputElement>) => (
+    <div className="h-11 shrink-0 px-4 flex items-center justify-between gap-2">
+      <span className="text-xs font-semibold tracking-tight">{kind === "skin" ? "Skins" : "Capes"}</span>
+      <div className="flex items-center gap-1.5">
+        <input ref={input} type="file" accept="image/png" className="hidden" onChange={e => handleUploadPng(e, kind)} />
+        <button type="button" onClick={() => setEditor({ kind, initial: kind === "skin" ? steveDataUrl : null, accountId })}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold">
+          <Pencil className="w-3.5 h-3.5" /> Create {kind}
+        </button>
+        <button type="button" onClick={() => input.current?.click()}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fg text-bg text-[11px] font-semibold">
+          <Plus className="w-3.5 h-3.5" /> Add
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderItem = (item: WardrobeItem) => {
+    const { kind, sha256, name, preview_data_url: initial } = item;
+    const skin = kind === "skin";
+    const selected = sha256 === (skin ? activeAccount?.skin_sha256 : activeAccount?.custom_cape_sha256);
+    const equip = () => skin ? handleEquipSkin(sha256, item.variant) : handleEquipCape(sha256);
+    const shape = skin ? "rounded-2xl" : "rounded-xl min-h-[158px] justify-center";
+    const surface = selected
+      ? (skin ? "border-accent/60 bg-accent/10" : "border-accent bg-elevated")
+      : (skin ? "border-border/70 bg-surface shadow-sm hover:-translate-y-px hover:border-border hover:bg-elevated"
+          : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40");
+    return (
+      <div key={sha256} role="button" tabIndex={0} aria-pressed={selected}
+        className={`group relative cursor-pointer p-2.5 border pressable flex flex-col items-center gap-2 ${shape} ${surface}`}
+        onClick={equip} onKeyDown={e => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            void equip();
+          }
+        }}>
+        <button type="button" aria-label={`Remove ${name}`} onClick={e => void handleRemoveAsset(e, sha256, kind)}
+          className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-bg/85 border border-border text-muted hover:text-fg transition-opacity">
+          <Trash2 className="w-3 h-3" />
+        </button>
+        <button type="button" aria-label={`Edit ${name}`} onClick={e => {
+          e.stopPropagation();
+          setEditor({ kind, initial, name, sha256, accountId, variant: skin ? item.variant : undefined });
+        }} className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg">
+          <Pencil className="w-3 h-3" />
+        </button>
+        {skin ? <>
+          {selected && <Check aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-accent" />}
+          <SkinHead skinUrl={initial} plate />
+          {rename?.sha256 === item.sha256 ? <form className="flex w-full flex-wrap justify-center gap-1"
+            onClick={event => event.stopPropagation()} onSubmit={async event => {
+              event.preventDefault();
+              if (savingName || !rename.name.trim()) return;
+              setSavingName(true);
+              try {
+                onStateChange(await LauncherBridge.renameWardrobeSkin(item.sha256, rename.name));
+                setRename(null);
+              } catch (error) { onToast(String(error), { tone: "error" }); }
+              finally { setSavingName(false); }
+            }}>
+            <input autoFocus aria-label="Skin name" value={rename.name} maxLength={64} disabled={savingName}
+              className="w-full rounded bg-elevated px-1 py-1 text-xs" onChange={event => setRename({ sha256: item.sha256, name: event.target.value })} />
+            <button type="submit" disabled={savingName} className="text-xs">Save</button>
+            <button type="button" disabled={savingName} className="text-xs text-muted" onClick={() => setRename(null)}>Cancel</button>
+          </form> : <>
+            <span className="w-full truncate text-center text-[11px] font-medium">{item.name}</span>
+            <button type="button" disabled={savingName} aria-label={`Rename ${item.name}`} className="text-[11px] text-muted hover:text-fg disabled:opacity-50"
+              onClick={event => { event.stopPropagation(); setRename({ sha256: item.sha256, name: item.name }); }}>Rename</button>
+          </>}
+        </> : <>
+          <CapeThumbnail src={initial} alt={name} />
+          <span className="text-[11px] font-medium truncate w-full text-center">{name}</span>
+          {selected && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">Equipped</span>}
+        </>}
+      </div>
+    );
+  };
+
   return (
     <div className="wardrobe-frame relative flex overflow-hidden">
-      <input
-        ref={skinInputRef}
-        type="file"
-        accept="image/png"
-        className="hidden"
-        onChange={(e) => handleUploadPng(e, "skin")}
-      />
-      <input
-        ref={capeInputRef}
-        type="file"
-        accept="image/png"
-        className="hidden"
-        onChange={(e) => handleUploadPng(e, "cape")}
-      />
-
       {/* LEFT 50% (Collapsible): Vertical 50/50 Split -> Top Skins / Bottom Capes */}
       <motion.div
         ref={leftPanelRef}
@@ -507,40 +479,15 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
           opacity: leftCollapsed ? 0 : 1,
         }}
         transition={PANEL_TRANSITION}
-        onAnimationComplete={() => {
-          if (leftCollapsed) {
-            setRenderLeftContent(false);
-          }
-        }}
         className={`h-full flex flex-col overflow-hidden ${
           leftCollapsed ? "pointer-events-none" : ""
         }`}
       >
-        {renderLeftContent && !leftCollapsed && (
+        {!leftCollapsed && (
           <>
             {/* TOP 50%: SKINS */}
             <section className="h-1/2 min-h-0 flex flex-col">
-              <div className="h-11 shrink-0 px-4 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold tracking-tight">Skins</span>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditor({ kind: "skin", initial: steveDataUrl, accountId: activeAccount?.id })}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold"
-                  >
-                    <Pencil className="w-3.5 h-3.5" /> Create skin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => skinInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fg text-bg text-[11px] font-semibold"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add
-                  </button>
-                </div>
-              </div>
-
+              {sectionHeader("skin", skinInputRef)}
               <div className="flex-1 min-h-0 overflow-y-auto p-3">
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                   {/* Default Steve Card */}
@@ -562,154 +509,23 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                   </button>}
 
                   {/* Saved Skins */}
-                  {savedSkins.map((skin) => {
-                    const selected = activeAccount?.skin_sha256 === skin.sha256;
-                    return (
-                      <div
-                        key={skin.sha256}
-                        role="button"
-                        tabIndex={0}
-                        aria-pressed={selected}
-                        onClick={() => void handleEquipSkin(skin.sha256, skin.variant)}
-                        onKeyDown={(e) => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            void handleEquipSkin(skin.sha256, skin.variant);
-                          }
-                        }}
-                        className={`group relative cursor-pointer p-2.5 rounded-2xl border pressable flex flex-col items-center gap-2 ${
-                          selected
-                            ? "border-accent/60 bg-accent/10"
-                            : "border-border/70 bg-surface shadow-sm hover:-translate-y-px hover:border-border hover:bg-elevated"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          aria-label={`Remove ${skin.name}`}
-                          onClick={(e) => void handleRemoveAsset(e, skin.sha256, "skin")}
-                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-bg/85 border border-border text-muted hover:text-fg transition-opacity"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Edit ${skin.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditor({
-                              kind: "skin",
-                              initial: skin.preview_data_url,
-                              name: skin.name,
-                              sha256: skin.sha256,
-                              variant: skin.variant,
-                              accountId: activeAccount?.id,
-                            });
-                          }}
-                          className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-
-                        {selected && <Check aria-hidden="true" className="absolute left-2 top-2 size-3.5 text-accent" />}
-                        <SkinHead skinUrl={skin.preview_data_url} plate />
-                        {rename?.sha256 === skin.sha256 ? <form className="flex w-full flex-wrap justify-center gap-1"
-                          onClick={event => event.stopPropagation()} onSubmit={async event => {
-                            event.preventDefault();
-                            if (savingName || !rename.name.trim()) return;
-                            setSavingName(true);
-                            try {
-                              onStateChange(await LauncherBridge.renameWardrobeSkin(skin.sha256, rename.name));
-                              setRename(null);
-                            } catch (error) { onToast(String(error), { tone: "error" }); }
-                            finally { setSavingName(false); }
-                          }}>
-                          <input autoFocus aria-label="Skin name" value={rename.name} maxLength={64} disabled={savingName}
-                            className="w-full rounded bg-elevated px-1 py-1 text-xs" onChange={event => setRename({ sha256: skin.sha256, name: event.target.value })} />
-                          <button type="submit" disabled={savingName} className="text-xs">Save</button>
-                          <button type="button" disabled={savingName} className="text-xs text-muted" onClick={() => setRename(null)}>Cancel</button>
-                        </form> : <>
-                          <span className="w-full truncate text-center text-[11px] font-medium">{skin.name}</span>
-                          <button type="button" disabled={savingName} aria-label={`Rename ${skin.name}`} className="text-[11px] text-muted hover:text-fg disabled:opacity-50"
-                            onClick={event => { event.stopPropagation(); setRename({ sha256: skin.sha256, name: skin.name }); }}>Rename</button>
-                        </>}
-                      </div>
-                    );
-                  })}
+                  {savedSkins.map(renderItem)}
                 </div>
               </div>
             </section>
 
             {/* BOTTOM 50%: CAPES */}
             <section className="h-1/2 min-h-0 flex flex-col pt-3">
-              <div className="h-11 shrink-0 px-4 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold tracking-tight">Capes</span>
-
-                <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setEditor({ kind: "cape", initial: null, accountId: activeAccount?.id })}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold"
-                    >
-                      <Pencil className="w-3.5 h-3.5" /> Create cape
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => capeInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fg text-bg text-[11px] font-semibold"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add
-                    </button>
-                  </div>
-              </div>
-
+              {sectionHeader("cape", capeInputRef)}
               <div className="flex-1 min-h-0 overflow-y-auto p-3">
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                   {/* No Cape Option */}
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (!activeAccount) return;
-                      const hasCustomCape = Boolean(
-                        activeAccount.custom_cape_sha256
-                      );
-                      const hasOfficialCape =
-                        isMicrosoft && Boolean(activeAccount.official_cape_id);
-                      if (!hasCustomCape && !hasOfficialCape) return;
-
-                      const reqId = ++wardrobeReqSeqRef.current;
-                      try {
-                        // Mojang first: the same write clears the custom cape, so a
-                        // failure here leaves the account wearing what it had instead
-                        // of stripping both capes at once.
-                        let next: LauncherStateSnapshot | null = null;
-                        if (hasOfficialCape) {
-                          next = await remote(activeAccount.id, LauncherBridge.selectOfficialCape(
-                            activeAccount.id,
-                            null
-                          ));
-                        }
-                        // Only a custom cape that is still there needs clearing: the
-                        // official call already cleared it in the same write, and a
-                        // second command sent later would erase a cape picked while
-                        // this one was waiting.
-                        const stillCustom = (next ?? state).accounts
-                          .find((account) => account.id === activeAccount.id)
-                          ?.custom_cape_sha256;
-                        if (stillCustom) {
-                          next = await LauncherBridge.equipExistingWardrobeItem(
-                            activeAccount.id,
-                            "",
-                            "cape",
-                            skinVariant
-                          );
-                        }
-                        if (next) {
-                          applyIfCurrent(reqId, next);
-                        }
-                      } catch (err) {
-                        await refreshLatestStateAfterSyncError(reqId, err);
-                      }
+                    onClick={() => {
+                      // The official command clears both selections in one write.
+                      if (isMicrosoft && activeAccount.official_cape_id) void selectOfficial(null);
+                      else if (activeAccount?.custom_cape_sha256) void handleEquipCape("");
                     }}
                     className={`p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 min-h-[158px] ${
                       !activeAccount?.custom_cape_sha256 &&
@@ -724,27 +540,13 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                   {/* Official Mojang Capes (when Microsoft account is active) */}
                   {isMicrosoft &&
                     activeAccount.official_capes.map((cape) => {
-                      const selected = activeAccount.official_cape_id === cape.id;
+                      const selected = !activeAccount.custom_cape_sha256 && activeAccount.official_cape_id === cape.id;
                       return (
                         <button
                           key={cape.id}
                           type="button"
                           aria-pressed={selected}
-                          onClick={async () => {
-                            const reqId = ++wardrobeReqSeqRef.current;
-                            try {
-                              // One ordered step: the backend clears the custom cape in
-                              // the same write, so a switch that fails leaves the account
-                              // wearing the cape it already had.
-                              const next = await remote(activeAccount.id, LauncherBridge.selectOfficialCape(
-                                activeAccount.id,
-                                cape.id
-                              ));
-                              applyIfCurrent(reqId, next);
-                            } catch (err) {
-                              await refreshLatestStateAfterSyncError(reqId, err);
-                            }
-                          }}
+                          onClick={() => void selectOfficial(cape.id)}
                           className={`min-h-[158px] p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 ${
                             selected
                               ? "border-accent bg-elevated"
@@ -765,58 +567,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                     })}
 
                   {/* Saved Custom Capes */}
-                  {savedCapes.map((cape) => {
-                      const selected =
-                        activeAccount?.custom_cape_sha256 === cape.sha256;
-                      return (
-                        <div
-                          key={cape.sha256}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => void handleEquipCape(cape.sha256)}
-                          onKeyDown={(e) => {
-                            if (e.target !== e.currentTarget) return;
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              void handleEquipCape(cape.sha256);
-                            }
-                          }}
-                          className={`group relative min-h-[158px] cursor-pointer p-2.5 rounded-xl border pressable flex flex-col items-center justify-center gap-2 ${
-                            selected
-                              ? "border-accent bg-elevated"
-                              : "border-border bg-surface shadow-sm hover:-translate-y-px hover:border-fg/40"
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            aria-label={`Remove ${cape.name}`}
-                            onClick={(e) =>
-                              void handleRemoveAsset(e, cape.sha256, "cape")
-                            }
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 absolute top-1.5 right-1.5 p-1 rounded-md bg-bg/85 border border-border text-muted hover:text-fg transition-opacity"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Edit ${cape.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditor({ kind: "cape", initial: cape.preview_data_url, name: cape.name, sha256: cape.sha256, accountId: activeAccount?.id });
-                            }}
-                            className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg"
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-
-                          <CapeThumbnail src={cape.preview_data_url} alt={cape.name} />
-                          <span className="text-[11px] font-medium truncate w-full text-center">
-                            {cape.name}
-                          </span>
-                          {selected && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">Equipped</span>}
-                        </div>
-                      );
-                    })}
+                  {savedCapes.map(renderItem)}
                 </div>
               </div>
             </section>
@@ -856,7 +607,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
               Reconnect account
             </button>
           )}
-          {isMicrosoft && (pendingSkinSyncRetry === activeAccount?.id || activeAccount?.pending_skin_upload) && (
+          {isMicrosoft && activeAccount.pending_skin_upload && activeAccount.skin_sha256 && (
             <button
               type="button"
               disabled={retryingSkinSync || !activeAccount}
@@ -873,7 +624,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
             items={[{ value: "classic", label: "Wide" }, { value: "slim", label: "Slim" }]}
             value={skinVariant}
             disabled={!activeAccount || retryingSkinSync || (isMicrosoft && (loadingAppearance || !activeSkinUrl))}
-            onChange={(variant) => void handleSwitchVariant(variant)}
+            onChange={variant => { if (variant !== skinVariant) void handleEquipSkin(activeAccount?.skin_sha256 ?? "", variant); }}
           />
         </div>
 

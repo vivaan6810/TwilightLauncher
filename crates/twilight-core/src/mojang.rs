@@ -170,23 +170,13 @@ pub fn library_allowed_on_host(rules: &Option<Vec<OsRule>>) -> bool {
     };
     let host_os = current_mojang_os_name();
     let host_arch = current_mojang_arch_name();
-    let mut allowed = false;
-    for rule in rule_list {
-        let os_matches = match &rule.os {
-            None => true,
-            Some(os) => {
-                let os_matches = os.name.as_deref().map_or(true, |n| n == host_os);
-                // Ignoring `arch` pulled in both the x86_64 and arm64 native sets on
-                // Apple Silicon, so a rule only counts when the arch matches too.
-                let arch_matches = os.arch.as_deref().map_or(true, |a| a == host_arch);
-                os_matches && arch_matches
-            }
-        };
-        if os_matches {
-            allowed = rule.action == "allow";
-        }
-    }
-    allowed
+    // Mojang applies the last matching rule, including the CPU architecture.
+    rule_list.iter().rev().find(|rule| {
+        rule.os.as_ref().is_none_or(|os| {
+            os.name.as_deref().is_none_or(|name| name == host_os)
+                && os.arch.as_deref().is_none_or(|arch| arch == host_arch)
+        })
+    }).is_some_and(|rule| rule.action == "allow")
 }
 
 pub fn compute_file_sha1(path: &Path) -> Result<String> {
@@ -233,7 +223,7 @@ pub(crate) async fn download_batch<F>(
     Ok(())
 }
 
-async fn download_single_verified(client: &reqwest::Client, task: &DownloadTask) -> Result<()> {
+pub(crate) async fn download_single_verified(client: &reqwest::Client, task: &DownloadTask) -> Result<()> {
     download_with_budget(client, task, None, None).await
 }
 
@@ -408,77 +398,32 @@ where
         label: format!("client-{mc_version}.jar"),
     });
 
-    // 2. Pure Vanilla Maven libraries
-    for lib in &detail.libraries {
-        if !library_allowed_on_host(&lib.rules) {
-            continue;
-        }
-        if let Some(downloads) = &lib.downloads {
-            if let Some(artifact) = &downloads.artifact {
-                let rel_path = artifact
-                    .path
-                    .clone()
-                    .unwrap_or_else(|| maven_coord_to_path(&lib.name));
-                anyhow::ensure!(
-                    is_safe_relative_path(&rel_path),
-                    "Library entry has an unsafe path: {}",
-                    lib.name
-                );
-                let dest = paths.shared_vanilla_libraries_dir().join(&rel_path);
-                classpath_jars.push(dest.clone());
-                tasks.push(DownloadTask {
-                    url: artifact.url.clone(),
-                    destination: dest,
-                    expected_sha1: Some(artifact.sha1.clone()),
-                    label: lib.name.clone(),
-                });
-            }
-        }
-    }
-
-    // 2b. Native libraries. 1.13 - 1.18 declare them as `natives` + `downloads.
-    // classifiers` instead of ordinary libraries, so they were never downloaded and
-    // the game died on the first LWJGL call. LWJGL 3 loads natives from the
-    // classpath; LWJGL 2 needs them extracted and handed over as a library path.
+    // Keep regular jars first, then the native classifiers used by 1.13–1.18.
+    // LWJGL 2 also needs the native jars extracted below.
     let native_os = current_mojang_os_name();
     let native_arch = if current_mojang_arch_name() == "x86" { "32" } else { "64" };
     let natives_dir = paths.shared_dir().join("natives").join(mc_version);
-    let mut native_jars: Vec<PathBuf> = Vec::new();
-    for lib in &detail.libraries {
-        if !library_allowed_on_host(&lib.rules) {
-            continue;
+    let libraries = paths.shared_vanilla_libraries_dir();
+    let mut native_jars = Vec::new();
+    for lib in detail.libraries.iter().filter(|lib| library_allowed_on_host(&lib.rules)) {
+        let Some(downloads) = &lib.downloads else { continue };
+        let native = lib.natives.as_ref().and_then(|map| map.get(native_os))
+            .and_then(|key| downloads.classifiers.as_ref()?.get(&key.replace("${arch}", native_arch)));
+        for (artifact, jars) in [(downloads.artifact.as_ref(), &mut classpath_jars), (native, &mut native_jars)] {
+            let Some(artifact) = artifact else { continue };
+            let rel = artifact.path.clone().unwrap_or_else(|| maven_coord_to_path(&lib.name));
+            anyhow::ensure!(is_safe_relative_path(&rel), "Library entry has an unsafe path: {}", lib.name);
+            let dest = libraries.join(rel);
+            jars.push(dest.clone());
+            tasks.push(DownloadTask {
+                url: artifact.url.clone(),
+                destination: dest,
+                expected_sha1: Some(artifact.sha1.clone()),
+                label: lib.name.clone(),
+            });
         }
-        let Some(natives) = &lib.natives else { continue };
-        let Some(classifier) = natives.get(native_os) else { continue };
-        let classifier = classifier.replace("${arch}", native_arch);
-        let Some(artifact) = lib
-            .downloads
-            .as_ref()
-            .and_then(|downloads| downloads.classifiers.as_ref())
-            .and_then(|classifiers| classifiers.get(&classifier))
-        else {
-            continue;
-        };
-        let rel_path = artifact
-            .path
-            .clone()
-            .unwrap_or_else(|| maven_coord_to_path(&lib.name));
-        anyhow::ensure!(
-            is_safe_relative_path(&rel_path),
-            "Native entry has an unsafe path: {}",
-            lib.name
-        );
-        let dest = paths.shared_vanilla_libraries_dir().join(&rel_path);
-        classpath_jars.push(dest.clone());
-        native_jars.push(dest.clone());
-        tasks.push(DownloadTask {
-            url: artifact.url.clone(),
-            destination: dest,
-            expected_sha1: Some(artifact.sha1.clone()),
-            label: lib.name.clone(),
-        });
     }
-
+    classpath_jars.extend(native_jars.iter().cloned());
     classpath_jars.push(client_jar);
 
     // 3. Shared Asset Index + Objects

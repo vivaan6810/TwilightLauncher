@@ -20,6 +20,23 @@ const { outputFiles } = await build({
       const render = state => root.render(<WardrobeView state={state} onStateChange={render} onToast={()=>{}}/>);
       render(await LauncherBridge.createOfflineAccount("Tester",null));
     };
+    window.testRetry = async () => {
+      const state = await LauncherBridge.getState();
+      const account = state.accounts[0];
+      account.account_type = "microsoft";
+      account.pending_skin_upload = true;
+      let attempts = 0;
+      window.__TAURI_INTERNALS__ = {invoke: async cmd => {
+        if (cmd === "equip_existing_wardrobe_item") {
+          if (!attempts++) throw {code: "session_rejected", message: "Reconnect"};
+          account.pending_skin_upload = false;
+        }
+        if (cmd === "get_launcher_state") window.reloaded = true;
+        return structuredClone(state);
+      }};
+      const render = next => root.render(<WardrobeView state={next} onStateChange={render} onRefresh={()=>{}} onToast={()=>{}}/>);
+      render(state);
+    };
     let id = 0;
     window.openEditor = (kind, width, height, variant) => {
       const canvas = document.createElement("canvas");
@@ -460,6 +477,15 @@ try {
     const skins=(await window.readWardrobe()).wardrobe.filter(item=>item.kind==="skin");
     return skins.length===2 && skins.every(item=>item.name==="Sunset skin");
   }));
+  await page.evaluate(() => window.testRetry());
+  await click("Retry sync");
+  await page.waitForFunction(() => window.reloaded);
+  await button("Reconnect account").waitFor();
+  check("failed upload keeps reconnect after refresh", await button("Retry sync").isVisible());
+  await click("Retry sync");
+  await button("Retry sync").waitFor({ state: "detached" });
+  check("successful retry clears reconnect", await button("Reconnect account").count() === 0);
+  await page.evaluate(() => { delete window.__TAURI_INTERNALS__; });
   await open("cape",0,0);
   await page.evaluate(() => {Storage.prototype.setItem = () => {throw new Error("quota");};});
   await click("Layers & more");

@@ -111,26 +111,12 @@ pub fn extract_archive_inside_profile(
     destination_relative_dir: Option<&str>,
 ) -> Result<usize> {
     let archive_path = paths.resolve_inside_profile(profile_id, archive_relative_path)?;
-    let default_dest = archive_path
-        .file_stem()
-        .map(|s| {
-            let parent = Path::new(archive_relative_path)
-                .parent()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if parent.is_empty() {
-                s.to_string_lossy().to_string()
-            } else {
-                format!("{parent}/{}", s.to_string_lossy())
-            }
-        })
-        .unwrap_or_else(|| "extracted".to_string());
-
+    let default_dest = Path::new(archive_relative_path).with_extension("");
     // `resolve_inside_profile` accepts a destination that starts with a separator
     // and strips it; the per-entry join below has to strip the same one, or the
     // destination resolves and every entry under it is refused.
     let dest_rel = destination_relative_dir
-        .unwrap_or(&default_dest)
+        .unwrap_or_else(|| default_dest.to_str().unwrap_or("extracted"))
         .trim_start_matches(['/', '\\']);
     let dest_root = paths.resolve_inside_profile(profile_id, dest_rel)?;
     std::fs::create_dir_all(&dest_root)?;
@@ -366,53 +352,37 @@ pub fn list_profile_screenshots(
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&shots_dir)?.flatten() {
         let path = entry.path();
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
-            continue;
-        }
+        let mime = match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            _ => continue,
+        };
         let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_file() || meta.len() > MAX_FILE {
-            continue;
+        if meta.is_file() && meta.len() <= MAX_FILE {
+            files.push((path, mime, meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)));
         }
-        let captured = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-        files.push((path, meta, captured));
     }
-    // Newest first: the gallery shows the shots the player just took even when
-    // the folder holds more than the budget allows.
-    files.sort_by(|a, b| b.2.cmp(&a.2));
+    files.sort_by_key(|(_, _, _, captured)| std::cmp::Reverse(*captured));
 
     let mut items = Vec::new();
-    let mut embedded = 0u64;
-    for (path, meta, captured) in files {
-        if items.len() >= LIMIT || embedded >= BUDGET {
-            break;
-        }
-        let Ok(bytes) = std::fs::read(&path) else { continue };
-        if bytes.len() as u64 > MAX_FILE {
-            continue;
-        }
-        let is_png = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
-        let mime = if is_png { "image/png" } else if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("webp"))
-        {
-            "image/webp"
-        } else {
-            "image/jpeg"
-        };
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        embedded += b64.len() as u64;
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
+    let mut remaining = BUDGET;
+    for (path, mime, len, captured) in files {
+        if items.len() >= LIMIT || remaining == 0 { break; }
+        if len.div_ceil(3) * 4 > remaining { continue; }
+        let Ok(file) = std::fs::File::open(&path) else { continue };
+        let mut bytes = Vec::new();
+        if file.take(MAX_FILE + 1).read_to_end(&mut bytes).is_err() { continue; }
+        let size_bytes = bytes.len() as u64;
+        let encoded = size_bytes.div_ceil(3) * 4;
+        if size_bytes > MAX_FILE || encoded > remaining { continue; }
+        remaining -= encoded;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         items.push(ScreenshotItem {
             relative_path: format!("screenshots/{name}"),
             file_name: name,
-            size_bytes: meta.len(),
+            size_bytes,
             captured_at: chrono::DateTime::<chrono::Utc>::from(captured).to_rfc3339(),
             data_url: format!("data:{mime};base64,{b64}"),
         });

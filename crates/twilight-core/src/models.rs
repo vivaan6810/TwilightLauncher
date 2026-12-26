@@ -1,34 +1,23 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowLaunchAction {
     KeepOpen,
+    #[default]
     Minimize,
     MinimizeToTray,
     Close,
 }
 
-impl Default for WindowLaunchAction {
-    fn default() -> Self {
-        // Spec requirement: Default on-launch window action is Minimize
-        Self::Minimize
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MonotoneTheme {
     Light,
+    #[default]
     Dark,
     Oled,
     Seasonal,
-}
-
-impl Default for MonotoneTheme {
-    fn default() -> Self {
-        Self::Dark
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -116,21 +105,15 @@ impl Default for LauncherSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ModLoaderKind {
+    #[default]
     None,
     Fabric,
     Quilt,
     Neoforge,
     Forge,
-}
-
-impl Default for ModLoaderKind {
-    fn default() -> Self {
-        // Spec requirement: Mod loader defaults to None (Vanilla)
-        Self::None
-    }
 }
 
 impl ModLoaderKind {
@@ -199,17 +182,12 @@ impl Default for Profile {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SkinVariant {
+    #[default]
     Classic,
     Slim,
-}
-
-impl Default for SkinVariant {
-    fn default() -> Self {
-        Self::Classic
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,8 +1,6 @@
 """Run after npm install. Exercise Content with a simulated desktop bridge."""
-import os
-import shutil
-import subprocess
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+from fixtures.browser import browser_page, bundle
 from fixtures.select import choose
 
 fixture = """
@@ -35,14 +33,8 @@ window.__TAURI_INTERNALS__ = {invoke: async (cmd, args) => {
 }};
 createRoot(document.body).render(<ProfileContent notify={text => window.notice = text} profile={{name:"Test",id:"profile",loader:"fabric",linked_modpack_id:"pack"}} />);
 """
-script = subprocess.run(
-    ["node_modules/.bin/esbuild", "--bundle", "--loader=jsx", "--jsx=automatic"],
-    input=fixture, text=True, capture_output=True, check=True,
-).stdout
-
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_BIN") or shutil.which("google-chrome"))
-    page = browser.new_page()
+script = bundle(fixture)
+with browser_page() as page:
     page.set_default_timeout(4000)
     page.set_content("<body></body>")
     page.add_script_tag(content=script)
@@ -83,5 +75,4 @@ with sync_playwright() as pw:
     click("Confirm")
     expect(page.get_by_text("Updated 1 file.")).to_be_visible()
     assert updates()[2]["folder"] == "saves/Home/datapacks"
-    browser.close()
     print("PASS linked content, toggles, batch, version selection, delete cancellation and world scope")
