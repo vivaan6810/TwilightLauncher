@@ -127,7 +127,7 @@ pub fn extract_archive_inside_profile(
     // Files and folders this extraction created, so a refusal halfway through can
     // put the destination back the way it found it instead of leaving a partial
     // install that the next attempt trips over.
-    let mut written: Vec<PathBuf> = Vec::new();
+    let mut written: Vec<(PathBuf, Option<tempfile::TempDir>)> = Vec::new();
     let mut created_dirs: Vec<PathBuf> = Vec::new();
 
     let outcome = (|| -> Result<usize> {
@@ -156,38 +156,44 @@ pub fn extract_archive_inside_profile(
                 }
                 std::fs::create_dir_all(&out_path)?;
             } else {
-                if let Some(p) = out_path.parent() {
-                    if !p.exists() {
-                        created_dirs.push(p.to_path_buf());
-                    }
-                    std::fs::create_dir_all(p)?;
+                let parent = out_path.parent().context("Missing archive entry parent")?;
+                if !parent.exists() {
+                    created_dirs.push(parent.to_path_buf());
+                    std::fs::create_dir_all(parent)?;
                 }
                 let size = entry.size();
                 expanded = expanded.saturating_add(size);
                 anyhow::ensure!(expanded <= crate::library::MAX_EXPANDED_BYTES, "Archive expands beyond 8 GiB");
-                // `File::create` truncates whatever is already there, and what is
-                // there can be a link: a symlink writes to its target, and a hard
-                // link truncates a file whose other name is outside the profile.
-                // Dropping the entry first and then refusing to reuse an existing
-                // path keeps both from being written through.
-                match std::fs::symlink_metadata(&out_path) {
+                // Finish decoding before touching the old file, including any hard links.
+                let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+                anyhow::ensure!(
+                    std::io::copy(&mut entry.take(size + 1), &mut staged)? == size,
+                    "Invalid archive entry size"
+                );
+                let backup = match std::fs::symlink_metadata(&out_path) {
                     Ok(metadata) if metadata.is_dir() => anyhow::bail!(
                         "Archive entry {} would replace a folder",
                         enclosed.display()
                     ),
-                    Ok(_) => std::fs::remove_file(&out_path)?,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Ok(_) => {
+                        let dir = tempfile::tempdir_in(parent)?;
+                        std::fs::rename(&out_path, dir.path().join("original"))?;
+                        Some(dir)
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error.into()),
+                };
+                if let Err(error) = staged.persist_noclobber(&out_path) {
+                    if let Some(dir) = backup {
+                        let original = dir.path().join("original");
+                        if out_path.exists() || std::fs::rename(&original, &out_path).is_err() {
+                            let _ = dir.keep();
+                            anyhow::bail!("Could not install {}: {error}. Original saved at {}", out_path.display(), original.display());
+                        }
+                    }
+                    return Err(error.into());
                 }
-                let mut out = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&out_path)?;
-                written.push(out_path.clone());
-                anyhow::ensure!(
-                    std::io::copy(&mut entry.take(size + 1), &mut out)? == size,
-                    "Invalid archive entry size"
-                );
+                written.push((out_path, backup));
                 extracted_count += 1;
             }
         }
@@ -197,13 +203,25 @@ pub fn extract_archive_inside_profile(
     match outcome {
         Ok(count) => Ok(count),
         Err(error) => {
-            for file in written.iter().rev() {
-                let _ = std::fs::remove_file(file);
+            let mut failures = Vec::new();
+            for (file, backup) in written.into_iter().rev() {
+                if let Some(dir) = backup {
+                    let original = dir.path().join("original");
+                    if let Err(cause) = std::fs::rename(&original, &file) {
+                        let _ = dir.keep();
+                        failures.push(format!("Restore {} from {}: {cause}", file.display(), original.display()));
+                    }
+                } else if let Err(cause) = std::fs::remove_file(&file) {
+                    if cause.kind() != std::io::ErrorKind::NotFound {
+                        failures.push(format!("Remove {}: {cause}", file.display()));
+                    }
+                }
             }
             for dir in created_dirs.iter().rev() {
                 let _ = std::fs::remove_dir(dir);
             }
-            Err(error)
+            if failures.is_empty() { Err(error) }
+            else { Err(error.context(format!("Incomplete rollback: {}", failures.join("; ")))) }
         }
     }
 }
