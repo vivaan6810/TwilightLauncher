@@ -52,3 +52,9 @@ assert.deepEqual(calls, [
 delete window.__TAURI_INTERNALS__;
 await assert.rejects(api.getState());
 console.log("PASS desktop account queue, error mapping, wardrobe validation and IPC arguments");
+
+const fixture = { window: {}, localStorage: { getItem: () => null } };
+const { readFileSync } = await import("node:fs");
+runInNewContext(readFileSync("tests/fixtures/desktop.js", "utf8"), fixture);
+await assert.rejects(fixture.window.__TAURI_INTERNALS__.invoke("misspelled_write"),
+  /Unsupported desktop command: misspelled_write/);

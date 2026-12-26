@@ -90,7 +90,17 @@
       case "recent_destinations":
       case "list_profile_screenshots_cmd":
       case "explorer_list_dir": return [];
-      default: return null;
+      case "list_profile_worlds_cmd": return [];
+      case "launcher_platform": return "linux";
+      case "can_restore_appimage":
+      case "can_uninstall_launcher": return false;
+      case "plugin:event|listen": return 1;
+      case "plugin:event|unlisten":
+      case "check_update":
+      case "linux_gaming_status":
+      case "system_memory_mb":
+      case "take_state_recovery": return null;
+      default: throw new Error("Unsupported desktop command: " + cmd);
     }
     write(key, state);
     return state;
