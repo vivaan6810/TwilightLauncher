@@ -8,7 +8,7 @@ use std::{future::Future, pin::Pin, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use crate::AppContext;
-use twilight_core::models::AccountType;
+use twilight_core::auth::keychain_eligible as eligible;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tokens {
@@ -263,11 +263,6 @@ pub async fn startup(ctx: &AppContext) -> Vec<String> {
         }
     }
     notices
-}
-
-fn eligible(account: &twilight_core::models::Account) -> bool {
-    account.account_type == AccountType::Microsoft
-        && !account.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX)
 }
 
 const SERVICE: &str = "io.vivo6810.TwilightLauncher";

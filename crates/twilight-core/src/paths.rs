@@ -286,18 +286,13 @@ impl LauncherPaths {
         Ok(if tail.as_os_str().is_empty() { real_existing } else { real_existing.join(tail) })
     }
 
-    /// The entry itself, with any link left in place.
-    ///
-    /// `resolve_inside_profile` follows links, which is what a reader or a writer of
-    /// file *contents* needs. Deleting and renaming act on the entry: a link inside
-    /// the profile is a thing the user can remove, and following it would delete or
-    /// move whatever it points at instead. Climbing with `..` is refused here too, so
-    /// an entry path cannot name anything outside the profile.
+    /// Resolve the parent while leaving the final entry intact for rename and unlink.
     pub fn resolve_entry_inside_profile(&self, profile_id: &str, rel: &str) -> Result<PathBuf> {
-        join_without_climbing(
-            &self.profile_dir(profile_id)?,
-            Path::new(rel.trim_start_matches(['/', '\\'])),
-        )
+        let root = self.checked_profile_dir(profile_id)?;
+        let entry = join_without_climbing(&root, Path::new(rel.trim_start_matches(['/', '\\'])))?;
+        let entry = entry.strip_prefix(&root)?;
+        let parent = entry.parent().context("Cannot delete or rename the profile root")?;
+        Ok(Self::resolve_inside_dir(&root, parent)?.join(entry.file_name().context("Invalid entry")?))
     }
 
     // --- 4. Wardrobe & Auxiliary Tools (authlib-injector) ---

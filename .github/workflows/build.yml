@@ -76,6 +76,8 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
 
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -107,6 +109,10 @@ jobs:
             librsvg2-dev \
             patchelf \
             rpm
+
+      - name: Lint Rust targets
+        run: cargo clippy --locked --workspace --all-targets
+
 
       - name: Test profile folders on Windows
         if: matrix.platform == 'windows-latest'
@@ -147,6 +153,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: Check desktop bridge contracts
+        run: node tests/preview_state.mjs
+
       - name: Lint the frontend
         run: npm run lint
 
@@ -172,15 +181,10 @@ jobs:
               exit 1
             fi
           }
-          run_check tests/library_smoke.py
-          run_check tests/profile_folder_smoke.py
-          run_check tests/modrinth_smoke.py
-          run_check tests/world_import_smoke.py
-          run_check tests/map_smoke.py
+          for suite in tests/*_smoke.py; do
+            run_check "$suite"
+          done
           node tests/map_tiles.mjs
-          run_check tests/palette_smoke.py
-          run_check tests/weather_smoke.py
-          run_check tests/update_smoke.py
 
       - name: Test Linux updater, world map sessions and folder opener
         if: matrix.platform == 'ubuntu-22.04'

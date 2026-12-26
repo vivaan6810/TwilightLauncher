@@ -32,6 +32,7 @@ def browser_page(**options):
 def preview(**options):
     handler = partial(SimpleHTTPRequestHandler, directory="dist")
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, browser_page(**options) as page:
+        page.add_init_script(path="tests/fixtures/desktop.js")
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             yield page, f"http://127.0.0.1:{server.server_port}"

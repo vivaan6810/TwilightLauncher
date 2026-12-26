@@ -262,16 +262,7 @@ pub(crate) async fn fetch_player_textures(
         };
         for (key, slot) in [("SKIN", &mut skin), ("CAPE", &mut cape)] {
             let Some(url) = textures["textures"][key]["url"].as_str() else { continue };
-            if !url.starts_with("https://textures.minecraft.net/") {
-                continue;
-            }
-            let Ok(response) = ctx.http.get(url).send().await else {
-                continue;
-            };
-            let Ok(bytes) = response.bytes().await else {
-                continue;
-            };
-            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            if let Ok(bytes) = microsoft::texture_png(&ctx.http, url).await {
                 *slot = Some(data_url(&bytes));
             }
         }

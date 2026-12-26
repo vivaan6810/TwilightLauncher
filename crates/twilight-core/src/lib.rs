@@ -333,6 +333,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn interrupted_extraction_preserves_existing_files() {
+        let (_dir, paths) = test_paths();
+        let root = paths.ensure_profile_layout("prof-1").unwrap();
+        let dest = root.join("mods/pack");
+        std::fs::create_dir_all(dest.join("blocked")).unwrap();
+        std::fs::write(dest.join("config.txt"), b"my settings").unwrap();
+        pack(&root, &[("config.txt", b"replacement"), ("new.txt", b"new"), ("blocked", b"file")]);
+
+        let result = files::extract_archive_inside_profile(&paths, "prof-1", "mods/pack.zip", None);
+        assert!(result.unwrap_err().to_string().contains("would replace a folder"));
+        assert_eq!(std::fs::read(dest.join("config.txt")).unwrap(), b"my settings");
+        assert!(!dest.join("new.txt").exists());
+        assert!(dest.join("blocked").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn extraction_does_not_write_through_a_link_in_the_destination() {
         use std::os::unix::fs::symlink;
 
@@ -604,4 +621,5 @@ mod tests {
 }
 
 pub mod library;
+pub mod launcher_import;
 pub mod horizon;

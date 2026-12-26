@@ -11,7 +11,7 @@ import {ProfileWorkspace} from './src/components/ProfileWorkspace';
 const root = createRoot(document.querySelector('#root'));
 window.calls = [];
 window.__TAURI_INTERNALS__ = {invoke: async (command, args) => {
-  if (command === 'recoverable_folders') return ['Minecraft 26.3'];
+  if (command === 'recoverable_folders') return ['Minecraft 26.3', 'Spare'];
   if (command === 'reconnect_profile') { window.reconnected = args; return [args.profile]; }
   if (command === 'open_profile_directory') {
     calls.push(args);
@@ -49,6 +49,19 @@ with browser_page() as page:
     page.wait_for_function("window.toast === 'Profile not found'")
     expect(page.get_by_role("button", name="Profile settings")).to_have_attribute("aria-pressed", "false")
     page.evaluate("showLibrary()")
+    page.get_by_role("button", name="Dismiss Minecraft 26.3").click()
+    expect(page.get_by_role("button", name="Reconnect Minecraft 26.3")).to_have_count(0)
+    page.reload()
+    page.add_script_tag(content=script)
+    page.evaluate("showLibrary()")
+    expect(page.get_by_role("button", name="Reconnect Spare")).to_be_visible()
+    expect(page.get_by_role("button", name="Reconnect Minecraft 26.3")).to_have_count(0)
+    page.get_by_text("Dismissed folders (1)").click()
+    page.get_by_role("button", name="Show Minecraft 26.3").click()
+    page.evaluate("() => { Storage.prototype.setItem = () => { throw Error('quota') } }")
+    page.get_by_role("button", name="Dismiss Spare").click()
+    expect(page.get_by_role("alert")).to_contain_text("Could not save")
+    expect(page.get_by_role("button", name="Reconnect Spare")).to_be_visible()
     page.get_by_role("button", name="Reconnect Minecraft 26.3").click()
     reconnect = page.get_by_role("button", name="Reconnect", exact=True)
     expect(reconnect).to_be_disabled()

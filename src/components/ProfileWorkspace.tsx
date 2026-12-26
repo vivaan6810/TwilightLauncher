@@ -165,43 +165,31 @@ export const ProfileWorkspace: React.FC<Props> = ({
     };
   }, [profile.loader, profile.mc_version]);
 
-  const refreshDir = async (dir = currentDir) => {
-    const list = await LauncherBridge.listDir(profile.id, dir);
-    setEntries(list);
-  };
-
+  // Refresh through the active tab so a late upload cannot show the old folder.
+  const [fileRevision, setFileRevision] = useState(0);
   const runFileAction = async (task: () => Promise<void>) => {
     try {
       await task();
     } catch (err) {
       onToast(String(err));
-    }
-    try {
-      await refreshDir(currentDir);
-    } catch (err) {
-      onToast(String(err));
+    } finally {
+      setFileRevision(value => value + 1);
     }
   };
 
   useEffect(() => {
     let current = true;
-    const loadTab = async () => {
-      try {
-        if (tab === "files") {
-          setEntries([]);
-          const list = await LauncherBridge.listDir(profile.id, currentDir);
-          if (current) setEntries(list);
-        } else if (tab === "screenshots") {
-          const list = await LauncherBridge.listProfileScreenshots(profile.id);
-          if (current) setScreenshots(list);
-        }
-      } catch (err) {
-        if (current) onToast(String(err));
-      }
-    };
-    void loadTab();
+    const failed = (err: unknown) => { if (current) onToast(String(err)); };
+    if (tab === "files") {
+      setEntries([]);
+      LauncherBridge.listDir(profile.id, currentDir)
+        .then(list => { if (current) setEntries(list); }, failed);
+    } else if (tab === "screenshots") {
+      LauncherBridge.listProfileScreenshots(profile.id)
+        .then(list => { if (current) setScreenshots(list); }, failed);
+    }
     return () => { current = false; };
-  }, [tab, currentDir, profile.id]);
+  }, [tab, currentDir, profile.id, fileRevision]);
 
   const visibleVersions = mcVersions.filter(
     (v) => showSnapshots || v.type === "release"
@@ -217,21 +205,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const b64 = String(reader.result || "");
-        await LauncherBridge.uploadFile(
-          profile.id,
-          currentDir,
-          file.name,
-          b64
-        );
-        await refreshDir(currentDir);
-        onToast(`Added ${file.name}`);
-      } catch (err) {
-        onToast(String(err));
-      }
-    };
+    reader.onload = () => void runFileAction(async () => {
+      await LauncherBridge.uploadFile(profile.id, currentDir, file.name, String(reader.result || ""));
+      onToast(`Added ${file.name}`);
+    });
     reader.onerror = () => onToast(`Couldn't read ${file.name}`);
     reader.readAsDataURL(file);
     e.target.value = "";
@@ -250,13 +227,10 @@ export const ProfileWorkspace: React.FC<Props> = ({
 
   const saveConfigEditor = async () => {
     if (!editingPath || editingReadOnly) return;
-    try {
+    await runFileAction(async () => {
       await LauncherBridge.writeConfigText(profile.id, editingPath, editingContent);
       onToast(`Saved ${editingPath}`);
-      await refreshDir(currentDir);
-    } catch (err) {
-      onToast(String(err));
-    }
+    });
   };
 
   const copyScreenshotToClipboard = async (shot: ScreenshotItem) => {

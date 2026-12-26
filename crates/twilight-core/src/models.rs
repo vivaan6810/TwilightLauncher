@@ -199,6 +199,8 @@ pub enum WardrobeAssetKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WardrobeItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cape_url: Option<String>,
     pub sha256: String,
     pub name: String,
     pub kind: WardrobeAssetKind,
@@ -235,6 +237,9 @@ pub struct Account {
     /// The tokens above are kept in the OS keychain, so `save_state` leaves them out of the file.
     #[serde(default)]
     pub secrets_in_keychain: bool,
+    /// Computed only when redacting a snapshot for the UI.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub secrets_in_file: Option<bool>,
     #[serde(default)]
     pub microsoft_token_client_id: Option<String>,
     #[serde(default)]

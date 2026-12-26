@@ -10,77 +10,9 @@ use crate::paths::LauncherPaths;
 /// Generates the standard Minecraft Offline UUIDv3 (`OfflinePlayer:<username>`)
 /// so local worlds, LAN games, and `online-mode=false` servers match player data identically.
 pub fn compute_offline_uuid(username: &str) -> String {
-    let input = format!("OfflinePlayer:{username}");
-    // MD5-based UUIDv3 construction per java.util.UUID.nameUUIDFromBytes
-    let digest = md5_bytes(input.as_bytes());
-    let mut bytes = digest;
-    bytes[6] = (bytes[6] & 0x0f) | 0x30; // version 3
-    bytes[8] = (bytes[8] & 0x3f) | 0x80; // IETF variant
-    uuid::Uuid::from_bytes(bytes).to_string()
-}
-
-/// Pure RFC 1321 MD5 implementation used solely for `UUID.nameUUIDFromBytes("OfflinePlayer:...")`
-/// compatibility with Java's standard library (zero extra crate bloat).
-fn md5_bytes(msg: &[u8]) -> [u8; 16] {
-    const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20,
-        5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-    ];
-    let mut k = [0u32; 64];
-    for i in 0..64 {
-        k[i] = ((4294967296.0 * ((i + 1) as f64).sin().abs()) as u64) as u32;
-    }
-
-    let mut a0: u32 = 0x67452301;
-    let mut b0: u32 = 0xefcdab89;
-    let mut c0: u32 = 0x98badcfe;
-    let mut d0: u32 = 0x10325476;
-
-    let bit_len = (msg.len() as u64) * 8;
-    let mut padded = msg.to_vec();
-    padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_le_bytes());
-
-    for chunk in padded.chunks_exact(64) {
-        let mut m = [0u32; 16];
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
-            m[i] = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
-        }
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
-        for i in 0..64 {
-            let (f, g) = match i {
-                0..=15 => ((b & c) | ((!b) & d), i),
-                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
-                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | (!d)), (7 * i) % 16),
-            };
-            let temp = d;
-            d = c;
-            c = b;
-            b = b.wrapping_add(
-                a.wrapping_add(f)
-                    .wrapping_add(k[i])
-                    .wrapping_add(m[g])
-                    .rotate_left(S[i]),
-            );
-            a = temp;
-        }
-        a0 = a0.wrapping_add(a);
-        b0 = b0.wrapping_add(b);
-        c0 = c0.wrapping_add(c);
-        d0 = d0.wrapping_add(d);
-    }
-
-    let mut out = [0u8; 16];
-    out[0..4].copy_from_slice(&a0.to_le_bytes());
-    out[4..8].copy_from_slice(&b0.to_le_bytes());
-    out[8..12].copy_from_slice(&c0.to_le_bytes());
-    out[12..16].copy_from_slice(&d0.to_le_bytes());
-    out
+    // Java hashes the name alone, without a UUID namespace prefix.
+    let bytes = md5::Md5::digest(format!("OfflinePlayer:{username}"));
+    uuid::Builder::from_md5_bytes(bytes.into()).into_uuid().to_string()
 }
 
 pub fn validate_offline_name(name: &str, accounts: &[Account]) -> Result<()> {
@@ -124,7 +56,43 @@ pub fn create_offline_account(username: &str) -> Account {
         official_capes: Vec::new(),
         external_yggdrasil_url: None,
         skin_texture_url: None,
-        secrets_in_keychain: false,
+        secrets_in_keychain: false, secrets_in_file: None,
+    }
+}
+
+pub fn keychain_eligible(account: &Account) -> bool {
+    account.account_type == AccountType::Microsoft
+        && !account.id.starts_with(crate::horizon::LINKED_ACCOUNT_PREFIX)
+}
+
+pub fn redact_tokens(account: &mut Account) {
+    let has_token = [&account.access_token, &account.refresh_token].into_iter()
+        .flatten().any(|token| !token.is_empty() && token != "0");
+    account.secrets_in_file = (keychain_eligible(account) && !account.secrets_in_keychain && has_token).then_some(true);
+    account.access_token = None;
+    account.refresh_token = None;
+}
+
+#[test]
+fn fallback_warning_never_exposes_tokens_or_trusts_saved_flags() {
+    let mut account = create_offline_account("Alex");
+    account.account_type = AccountType::Microsoft;
+    account.refresh_token = Some("private".into());
+    let mut public = account.clone();
+    redact_tokens(&mut public);
+    let data = serde_json::to_string(&public).unwrap();
+    assert!(!data.contains("private"));
+    assert_eq!(public.secrets_in_file, Some(true));
+    assert_eq!(serde_json::from_str::<Account>(&data).unwrap().secrets_in_file, None);
+    let mut secured = account.clone();
+    secured.secrets_in_keychain = true;
+    let mut linked = account.clone();
+    linked.id = format!("{}alex", crate::horizon::LINKED_ACCOUNT_PREFIX);
+    account.refresh_token = None;
+    for mut other in [secured, linked, account] {
+        redact_tokens(&mut other);
+        assert_eq!(other.secrets_in_file, None);
+        assert!(other.refresh_token.is_none() && other.access_token.is_none());
     }
 }
 
@@ -190,6 +158,7 @@ pub fn import_png_to_wardrobe(
 
     let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
     Ok(WardrobeItem {
+        cape_url: None,
         sha256,
         name: display_name.to_string(),
         kind,

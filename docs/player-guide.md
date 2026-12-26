@@ -27,6 +27,18 @@ For a fresh modpack, use **Profiles → Modrinth**. To add mods to an existing p
 
 Java profiles support vanilla, Fabric, Quilt, NeoForge and Forge. Open **Content** to manage installed mods, resource packs, shaders and data packs.
 
+### Export a Java profile
+
+Open **Profiles → Export .mrpack**, choose a Java profile and select the folders to include. Worlds are off by default. Choose **Save pack** to see the output path.
+
+Twilight sends project file hashes to Modrinth. Recognized files become download entries. Other selected files, including unmatched mods, travel inside the archive. Check redistribution permissions and remove private configuration before sharing. If verification fails, check your connection and retry.
+
+### Copy an instance from another launcher
+
+Close Minecraft, then choose **Profiles → Import from launcher**. Twilight scans common locations for Prism Launcher, CurseForge, GDLauncher and the vanilla Minecraft launcher. For a custom installation, use **Choose folder** and select the launcher directory or a supported instance. For vanilla, select the Minecraft directory containing the launcher profiles file.
+
+Check the source path, Minecraft version and loader before choosing **Copy into Twilight**. Only copy trusted instances. The new profile gets its own game files, including saves, mods, settings and scripts. Sign in separately in Twilight. Later changes in either launcher stay separate. Linked game files are refused.
+
 ## Worlds
 
 ### World maps
@@ -58,3 +70,5 @@ Close older launchers and Minecraft before upgrading. Back up the entire Twiligh
 If the original folders still exist, open **Profiles → Unlisted profile folders → Reconnect**. Choose the original game version and loader for each trusted folder. Check loader settings before playing. This creates a new profile entry without moving game files. You may need to sign in again and restore custom settings or modpack links separately.
 
 If Twilight reports an unreadable index, close the launcher and keep a copy of the whole data directory. Restore a known-good index from your private backup before restarting. Index files can contain account credentials. Do not share them.
+
+Choose **Dismiss** beside an unlisted folder to hide it without changing its contents. To bring it back, expand **Dismissed folders** and choose **Show again**.

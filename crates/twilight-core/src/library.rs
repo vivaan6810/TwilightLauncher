@@ -52,7 +52,42 @@ pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
     Ok(copy)
 }
 
-pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) -> Result<String> {
+struct Candidate {
+    path: String,
+    size: u64,
+    sha1: String,
+    sha512: String,
+}
+
+impl Candidate {
+    fn read(file: &Path, path: String, size: u64) -> Result<Self> {
+        use sha2::Digest;
+        let mut sha1 = sha1::Sha1::new();
+        let mut sha512 = sha2::Sha512::new();
+        let mut input = fs::File::open(file)?.take(size + 1);
+        let mut buf = [0; 32768];
+        loop {
+            let n = input.read(&mut buf)?;
+            if n == 0 { break; }
+            sha1.update(&buf[..n]);
+            sha512.update(&buf[..n]);
+        }
+        ensure!(input.limit() == 1, "File size changed during export");
+        Ok(Self { path, size, sha1: hex::encode(sha1.finalize()), sha512: hex::encode(sha512.finalize()) })
+    }
+}
+
+/// Run on a blocking worker. Only project hashes leave the launcher.
+pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>, client: &reqwest::Client) -> Result<String> {
+    export_with(paths, profile, folders, |hashes| {
+        tokio::runtime::Handle::try_current()?.block_on(crate::modrinth::content::export_versions(client, hashes))
+            .context("Could not verify files with Modrinth. Check your connection and retry.")
+    })
+}
+
+fn export_with(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>,
+    lookup: impl Fn(&[&str]) -> Result<std::collections::HashMap<String, crate::modrinth::PackReleaseMetadata>>,
+) -> Result<String> {
     let root = checked_root(paths, &profile.id)?;
     ensure!(!profile.horizon, "Rust Edition profiles cannot be exported as Java modpacks");
     let dir = paths.root.join("exports");
@@ -69,13 +104,15 @@ pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) ->
         ensure!(!profile.loader_version.is_empty() && profile.loader_version != "latest", "Launch this profile once to resolve its loader version before exporting.");
         deps[key] = serde_json::json!(profile.loader_version);
     }
-    archive.start_file("modrinth.index.json", SimpleFileOptions::default())?;
-    serde_json::to_writer(&mut archive, &serde_json::json!({"formatVersion":1,"game":"minecraft","versionId":"1.0.0","name":profile.name,"files":[],"dependencies":deps}))?;
+    let mut candidates = Vec::new();
+    let mut overrides = Vec::new();
+    let mut indexed = Vec::new();
+    let mut names = std::collections::HashSet::new();
     let mut entries = 1;
     let mut remaining = MAX_EXPANDED_BYTES;
     for folder in folders.into_iter().collect::<std::collections::BTreeSet<_>>() {
         ensure!(PACK_FOLDERS.contains(&folder.as_str()), "Unknown export folder");
-        let path = root.join(folder);
+        let path = root.join(&folder);
         if !path.exists() { continue; }
         ensure!(path.canonicalize()? == path, "Linked export folder");
         for item in WalkDir::new(&path) {
@@ -83,15 +120,57 @@ pub fn export(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>) ->
             if item.file_type().is_dir() { continue; }
             ensure!(item.file_type().is_file(), "Cannot export linked or special files");
             let relative = item.path().strip_prefix(&root)?.to_str().context("Unsupported filename")?.replace(std::path::MAIN_SEPARATOR, "/");
+            let lower = relative.to_lowercase();
+            if lower.split('/').any(|part| part.starts_with('.'))
+                || ["mods/mcef-cache/", "mods/mcef-libraries/", "config/super_resolution/libraries/",
+                    "config/veinminer/update/", "config/epicfight/native/"].iter().any(|prefix| lower.starts_with(prefix)) {
+                continue;
+            }
+            ensure!(crate::modrinth::safe_pack_path(&relative) && names.insert(lower.clone()), "Invalid or duplicate pack path: {relative}");
             entries += 1;
             ensure!(entries <= MAX_PACK_ENTRIES, "Too many archive entries");
             let size = item.metadata()?.len();
             ensure!(size <= remaining, "Selected files exceed the unpacked size limit");
-            archive.start_file(format!("overrides/{relative}"), SimpleFileOptions::default().large_file(item.metadata()?.len() >= u32::MAX as u64))?;
-            let copied = io::copy(&mut fs::File::open(item.path())?.take(size + 1), &mut archive)?;
-            ensure!(copied == size, "File size changed during export");
-            remaining -= copied;
+            remaining -= size;
+            let enabled = lower.strip_suffix(".disabled").unwrap_or(&lower);
+            if matches!(folder.as_str(), "mods" | "resourcepacks" | "shaderpacks" | "datapacks_global")
+                && (enabled.ends_with(".jar") || enabled.ends_with(".zip")) {
+                candidates.push(Candidate::read(item.path(), relative, size)?);
+            } else {
+                overrides.push((relative, size));
+            }
         }
+    }
+    for batch in candidates.chunks(100) {
+        let hashes: Vec<_> = batch.iter().map(|item| item.sha1.as_str()).collect();
+        let matches = lookup(&hashes)?;
+        for item in batch {
+            let Some(release) = matches.get(&item.sha1) else {
+                overrides.push((item.path.clone(), item.size));
+                continue;
+            };
+            let file = release.version.files.iter().find(|f| f.size == item.size
+                && f.hashes.sha1.as_ref() == Some(&item.sha1) && f.hashes.sha512.as_ref() == Some(&item.sha512))
+                .with_context(|| format!("Modrinth file mismatch for {}", item.path))?;
+            let url = reqwest::Url::parse(&file.url)?;
+            ensure!(url.scheme() == "https" && url.host_str() == Some("cdn.modrinth.com")
+                && url.port().is_none() && url.username().is_empty() && url.password().is_none(), "Invalid project download URL");
+            indexed.push(serde_json::json!({"path":item.path, "fileSize":item.size, "hashes":file.hashes, "downloads":[url.as_str()]}));
+        }
+    }
+    let index = serde_json::to_vec(&serde_json::json!({
+        "formatVersion":1, "game":"minecraft", "versionId":uuid::Uuid::new_v4().to_string(),
+        "name":profile.name, "files":indexed, "dependencies":deps
+    }))?;
+    ensure!(index.len() <= 16 << 20, "Pack index too large");
+    archive.start_file("modrinth.index.json", SimpleFileOptions::default())?;
+    archive.write_all(&index)?;
+    for (relative, size) in overrides {
+        let path = root.join(&relative);
+        ensure!(path.canonicalize()? == path && path.symlink_metadata()?.is_file(), "Export path changed: {relative}");
+        archive.start_file(format!("overrides/{relative}"), SimpleFileOptions::default().large_file(size >= u32::MAX as u64))?;
+        let copied = io::copy(&mut fs::File::open(path)?.take(size + 1), &mut archive)?;
+        ensure!(copied == size, "File size changed during export");
     }
     archive.finish()?;
     ensure!(tmp.as_file().metadata()?.len() <= MAX_LOCAL_PACK_BYTES, "Archive exceeds 512 MiB. Select fewer folders and export again.");
@@ -113,6 +192,45 @@ pub fn world_timestamp(saves: &Path, name: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn export_indexes_exact_matches_and_keeps_selected_local_files() -> Result<()> {
+        use sha2::Digest;
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().to_owned())?;
+        let profile = Profile { loader: ModLoaderKind::Fabric, loader_version: "0.16.9".into(), ..Profile::default() };
+        let dir = paths.ensure_profile_layout(&profile.id)?;
+        fs::write(dir.join("mods/test.jar.disabled"), b"test")?;
+        fs::write(dir.join("mods/local.jar"), b"local")?;
+        fs::write(dir.join("config/options.txt"), b"cfg")?;
+        fs::write(dir.join("config/.secret"), b"secret")?;
+        let sha1 = hex::encode(sha1::Sha1::digest(b"test"));
+        let sha512 = hex::encode(sha2::Sha512::digest(b"test"));
+        let export = |url: &str, digest: &str| export_with(&paths, &profile, vec!["mods".into(), "config".into()], |hashes| {
+            assert_eq!(hashes.len(), 2);
+            assert!(hashes.contains(&sha1.as_str()));
+            let release = serde_json::from_value(serde_json::json!({
+                "id":"a", "project_id":"b", "name":"Test", "version_number":"1", "loaders":[], "game_versions":[],
+                "dependencies":[], "files":[{"filename":"test.jar", "primary":true, "url":url, "size":4,
+                    "hashes":{"sha1":sha1, "sha512":digest}}]
+            }))?;
+            Ok(std::collections::HashMap::from([(sha1.clone(), release)]))
+        });
+        let cdn = "https://cdn.modrinth.com/data/b/versions/a/test.jar";
+        assert!(export(cdn, "wrong").is_err());
+        assert!(export("https://example.org/test.jar", &sha512).is_err());
+        assert_eq!(fs::read_dir(paths.root.join("exports"))?.count(), 0);
+        let mut zip = zip::ZipArchive::new(fs::File::open(export(cdn, &sha512)?)?)?;
+        let index: serde_json::Value = serde_json::from_reader(zip.by_name("modrinth.index.json")?)?;
+        assert_eq!(index["dependencies"]["fabric-loader"], "0.16.9");
+        assert_eq!(index["files"], serde_json::json!([{
+            "path":"mods/test.jar.disabled", "downloads":[cdn], "fileSize":4, "hashes":{"sha1":sha1,"sha512":sha512}
+        }]));
+        assert_eq!(zip.len(), 3);
+        assert!(zip.by_name("overrides/mods/local.jar").is_ok());
+        assert!(zip.by_name("overrides/config/options.txt").is_ok());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn duplicate_and_local_pack_round_trip() {
         let temp = tempfile::tempdir().unwrap();
@@ -127,7 +245,7 @@ mod tests {
         fs::write(copy_dir.join("config/options.txt"), b"changed").unwrap();
         assert_eq!(fs::read(dir.join("config/options.txt")).unwrap(), b"example");
         assert_eq!(fs::read(copy_dir.join("saves/World/level.dat")).unwrap(), b"world");
-        let pack = export(&paths, &profile, vec!["config".into()]).unwrap();
+        let pack = export(&paths, &profile, vec!["config".into()], &reqwest::Client::new()).unwrap();
         let bytes = fs::read(pack).unwrap();
         let imported = crate::modrinth::import_archive(&reqwest::Client::new(), &paths, bytes, None, None, 4096).await.unwrap();
         let imported_dir = paths.profile_dir(&imported.id).unwrap();

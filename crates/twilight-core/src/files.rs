@@ -96,10 +96,10 @@ pub fn write_uploaded_bytes_into_profile(
     let safe_name = Path::new(file_name)
         .file_name()
         .context("Invalid file name")?;
-    let dest_dir = paths.resolve_inside_profile(profile_id, target_relative_dir)?;
-    std::fs::create_dir_all(&dest_dir)?;
-    std::fs::write(dest_dir.join(safe_name), bytes)?;
-    Ok(())
+    let root = paths.checked_profile_dir(profile_id)?;
+    let parent = LauncherPaths::resolve_inside_dir(&root, Path::new(target_relative_dir.trim_start_matches(['/', '\\'])))?;
+    std::fs::create_dir_all(&parent)?;
+    replace_file(&parent.join(safe_name), bytes)
 }
 
 /// Extracts a `.zip` archive directly inside the profile's File Explorer,
@@ -127,7 +127,7 @@ pub fn extract_archive_inside_profile(
     // Files and folders this extraction created, so a refusal halfway through can
     // put the destination back the way it found it instead of leaving a partial
     // install that the next attempt trips over.
-    let mut written: Vec<PathBuf> = Vec::new();
+    let mut written: Vec<(PathBuf, Option<tempfile::TempDir>)> = Vec::new();
     let mut created_dirs: Vec<PathBuf> = Vec::new();
 
     let outcome = (|| -> Result<usize> {
@@ -156,38 +156,44 @@ pub fn extract_archive_inside_profile(
                 }
                 std::fs::create_dir_all(&out_path)?;
             } else {
-                if let Some(p) = out_path.parent() {
-                    if !p.exists() {
-                        created_dirs.push(p.to_path_buf());
-                    }
-                    std::fs::create_dir_all(p)?;
+                let parent = out_path.parent().context("Missing archive entry parent")?;
+                if !parent.exists() {
+                    created_dirs.push(parent.to_path_buf());
+                    std::fs::create_dir_all(parent)?;
                 }
                 let size = entry.size();
                 expanded = expanded.saturating_add(size);
                 anyhow::ensure!(expanded <= crate::library::MAX_EXPANDED_BYTES, "Archive expands beyond 8 GiB");
-                // `File::create` truncates whatever is already there, and what is
-                // there can be a link: a symlink writes to its target, and a hard
-                // link truncates a file whose other name is outside the profile.
-                // Dropping the entry first and then refusing to reuse an existing
-                // path keeps both from being written through.
-                match std::fs::symlink_metadata(&out_path) {
+                // Finish decoding before touching the old file, including any hard links.
+                let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+                anyhow::ensure!(
+                    std::io::copy(&mut entry.take(size + 1), &mut staged)? == size,
+                    "Invalid archive entry size"
+                );
+                let backup = match std::fs::symlink_metadata(&out_path) {
                     Ok(metadata) if metadata.is_dir() => anyhow::bail!(
                         "Archive entry {} would replace a folder",
                         enclosed.display()
                     ),
-                    Ok(_) => std::fs::remove_file(&out_path)?,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Ok(_) => {
+                        let dir = tempfile::tempdir_in(parent)?;
+                        std::fs::rename(&out_path, dir.path().join("original"))?;
+                        Some(dir)
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error.into()),
+                };
+                if let Err(error) = staged.persist_noclobber(&out_path) {
+                    if let Some(dir) = backup {
+                        let original = dir.path().join("original");
+                        if out_path.exists() || std::fs::rename(&original, &out_path).is_err() {
+                            let _ = dir.keep();
+                            anyhow::bail!("Could not install {}: {error}. Original saved at {}", out_path.display(), original.display());
+                        }
+                    }
+                    return Err(error.into());
                 }
-                let mut out = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&out_path)?;
-                written.push(out_path.clone());
-                anyhow::ensure!(
-                    std::io::copy(&mut entry.take(size + 1), &mut out)? == size,
-                    "Invalid archive entry size"
-                );
+                written.push((out_path, backup));
                 extracted_count += 1;
             }
         }
@@ -197,13 +203,25 @@ pub fn extract_archive_inside_profile(
     match outcome {
         Ok(count) => Ok(count),
         Err(error) => {
-            for file in written.iter().rev() {
-                let _ = std::fs::remove_file(file);
+            let mut failures = Vec::new();
+            for (file, backup) in written.into_iter().rev() {
+                if let Some(dir) = backup {
+                    let original = dir.path().join("original");
+                    if let Err(cause) = std::fs::rename(&original, &file) {
+                        let _ = dir.keep();
+                        failures.push(format!("Restore {} from {}: {cause}", file.display(), original.display()));
+                    }
+                } else if let Err(cause) = std::fs::remove_file(&file) {
+                    if cause.kind() != std::io::ErrorKind::NotFound {
+                        failures.push(format!("Remove {}: {cause}", file.display()));
+                    }
+                }
             }
             for dir in created_dirs.iter().rev() {
                 let _ = std::fs::remove_dir(dir);
             }
-            Err(error)
+            if failures.is_empty() { Err(error) }
+            else { Err(error.context(format!("Incomplete rollback: {}", failures.join("; ")))) }
         }
     }
 }
@@ -231,13 +249,6 @@ pub fn delete_profile_entry(
 ) -> Result<()> {
     // Deleting removes the entry, not the target of a link inside the profile.
     let target = paths.resolve_entry_inside_profile(profile_id, relative_path)?;
-    // Both paths are lexical here, so this comparison needs no filesystem and cannot
-    // be skipped when the profile has not been created yet.
-    anyhow::ensure!(
-        target != paths.profile_dir(profile_id)?,
-        "Cannot delete profile root via file explorer"
-    );
-
     // `remove_dir_all` on a link to a directory fails, and `is_dir` follows the link,
     // so ask the entry what it is before choosing how to remove it.
     match target.symlink_metadata() {
@@ -301,6 +312,11 @@ pub fn write_profile_text_file(
         }
         anyhow::ensure!(dir.canonicalize()? == dir && dir.is_dir(), "Linked directory unavailable");
     }
+    replace_file(&target, content.as_bytes())
+}
+
+fn replace_file(target: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = target.parent().context("Missing parent")?;
     use std::io::Write;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     match target.symlink_metadata() {
@@ -311,7 +327,7 @@ pub fn write_profile_text_file(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    tmp.write_all(content.as_bytes())?;
+    tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
     tmp.persist(target)?;
     Ok(())
@@ -405,4 +421,24 @@ fn mixed_case_crash_reports_are_read_only() -> Result<()> {
     assert!(write_profile_text_file(&paths, "demo", &entries[0].relative_path, "edit").is_err());
     assert_eq!(std::fs::read_to_string(dir.join("report.txt"))?, "original");
     write_profile_text_file(&paths, "demo", "config/crash-reports.txt", "allowed")
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn explorer_leaves_link_targets_alone() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let paths = LauncherPaths::from_root(temp.path().to_owned())?;
+    let root = paths.ensure_profile_layout("demo")?;
+    let file = temp.path().join("keep.txt");
+    std::fs::write(&file, "original")?;
+    symlink(temp.path(), root.join("outside"))?;
+    symlink(&file, root.join("link"))?;
+    assert!(write_uploaded_bytes_into_profile(&paths, "demo", "", "link", b"oops").is_err());
+    assert!(delete_profile_entry(&paths, "demo", "outside/keep.txt").is_err());
+    assert!(rename_or_move_profile_entry(&paths, "demo", "outside/keep.txt", "move").is_err());
+    assert!(rename_or_move_profile_entry(&paths, "demo", ".", "move").is_err());
+    delete_profile_entry(&paths, "demo", "link")?;
+    assert_eq!(std::fs::read_to_string(file)?, "original");
+    write_uploaded_bytes_into_profile(&paths, "demo", "mods", "valid.jar", b"ok")
 }
