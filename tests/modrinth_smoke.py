@@ -136,19 +136,12 @@ with browser_page() as page:
     expect(dialog).to_have_count(0)
     page.evaluate("finish({id:'created',name:'Test'})")
     page.wait_for_function("window.opened === null")
-    # Abort after the preview save queues but before it acquires its lock.
+    # Cancellation before native registration must never start an install.
     assert page.evaluate("""async () => {
-        delete window.__TAURI_INTERNALS__;
-        const controller = new AbortController();
-        let queued = false;
-        Object.defineProperty(navigator, 'locks', {value: {request: async (_, save) => {
-            queued = true;
-            controller.abort();
-            return save();
-        }}});
+        const previous = window.pack;
         const result = await bridge.installModpackNewProfile(
-            'pack', 'release', 'Cancelled', null, controller.signal, () => {}, () => {});
-        return queued && result === null;
+            "pack", "release", "Cancelled", null, AbortSignal.abort(), () => {}, () => {});
+        return window.pack === previous && result === null;
     }""")
     assert not errors, errors
     print("PASS Modrinth profile isolation, installs, disabled mods, updates, removal, retry, modpack release selection, background progress and cancellation")

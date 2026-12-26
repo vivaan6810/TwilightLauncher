@@ -406,6 +406,7 @@ try {
     await img.decode();
     return img.width === 512 && img.height === 256;
   }));
+  await page.addScriptTag({ path: "tests/fixtures/desktop.js" });
   await page.evaluate(() => window.launchWardrobe());
   for (const kind of ["skin","cape"]) {
     await click("Create "+kind);

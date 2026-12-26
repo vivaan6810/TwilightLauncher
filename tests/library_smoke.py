@@ -33,7 +33,7 @@ with preview() as (page, base_url):
     expect(page.get_by_role("button", name="Mods", exact=True)).to_be_visible()
     page.get_by_role("button", name="Profiles", exact=True).click()
     picker = page.get_by_role('button', name='Choose Minecraft account')
-    # Hold the preview write while the original picker is closed and reopened.
+    # Hold the desktop response while the original picker is closed and reopened.
     page.evaluate("""() => new Promise(ready => {
         navigator.locks.request('twilight_launcher_web_state_v1', () =>
             new Promise(release => { window.releaseSwitch = release; ready(); }));
@@ -223,14 +223,11 @@ with preview() as (page, base_url):
     page.get_by_label("Save a backup first").uncheck()
     click("Delete permanently")
     expect(page.get_by_text("Deleted Island 2.", exact=True)).to_be_visible()
-    page.route("https://api.modrinth.com/**", lambda route: route.fulfill(json={
-        "hits": [dict(project_id="old123", project_type="mod", title="Legacy", slug="old-example",
-                      categories=["fabric"], versions=["1.21.4"], downloads=1234)], "total_hits": 1}))
     page.get_by_role("button", name="Modrinth", exact=True).last.click()
     expect(page.get_by_role("button", name="Installed", exact=True)).to_be_disabled()
     assert page.evaluate("""JSON.parse(localStorage.getItem('twilight_launcher_web_vfs_v1'))
-        .Fresh['mods/old-example.jar.disabled'].modrinthId""") == "old123"
-    print("PASS legacy preview migration and non-world filtering")
+        .Fresh['mods/old-example.jar.disabled'].size""") == 842000
+    print("PASS disabled mod remains installed and unchanged")
     print("PASS Worlds tab, manual and bulk backups, cancel, delete and restore")
     settings = page.get_by_role('button', name='Profile settings')
     settings.hover()
