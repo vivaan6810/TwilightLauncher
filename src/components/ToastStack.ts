@@ -1,4 +1,4 @@
-import { runAction, type Action, type Tone, type ToastPatch } from "../lib/notifications";
+import { runAction, type Action, type Tone } from "../lib/notifications";
 
 /** What a toast can carry beyond its message. */
 export interface ToastOptions {
@@ -10,8 +10,6 @@ export interface ToastOptions {
   /** Keeps the toast until it is dismissed. */
   sticky?: boolean;
 }
-
-export type { ToastPatch };
 
 const ICONS: Record<Tone, string> = {
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
@@ -65,36 +63,13 @@ export class ToastStack extends HTMLElement {
     }
   }
 
-  /** Patch a card that is already on screen, e.g. as a download advances. */
-  patch(row: HTMLElement, patch: ToastPatch) {
-    const parts = this.cards.get(row);
-    if (!parts) return;
-    if (patch.title) parts.title.textContent = patch.title;
-    if (patch.text) parts.title.textContent = patch.text;
-    if (patch.detail !== undefined) {
-      parts.detail.textContent = patch.detail;
-      parts.detail.hidden = !patch.detail;
-    }
-    if (patch.progress !== undefined) {
-      if (!parts.fill) {
-        // The bar can arrive late: a download that only just reported progress.
-        const track = document.createElement("div");
-        track.className = "toast-track";
-        parts.fill = document.createElement("i");
-        parts.fill.className = "toast-fill";
-        track.append(parts.fill);
-        parts.body.append(track);
-      }
-      parts.fill.style.width = `${Math.max(0, Math.min(100, patch.progress))}%`;
-    }
-  }
 
   push(
     message: string,
     action?: Action,
     tone: Tone = "info",
     options: ToastOptions = {}
-  ): ((patch: ToastPatch) => boolean) | undefined {
+  ): void {
     const previous = this.positions();
     const row = document.createElement("div");
     row.className = "toast-row";
@@ -227,19 +202,6 @@ export class ToastStack extends HTMLElement {
     }
     resume();
 
-    return (patch: ToastPatch) => {
-      if (!this.cards.has(row)) return false;
-      this.patch(row, patch);
-      if (patch.sticky === true) {
-        // Pinning a live card stops its clock where it stands.
-        pause();
-        remaining = 0;
-      } else if (patch.sticky === false && !remaining) {
-        remaining = lifetime || 4500;
-        resume();
-      }
-      return true;
-    };
   }
 }
 

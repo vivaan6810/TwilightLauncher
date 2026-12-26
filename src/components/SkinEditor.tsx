@@ -1202,7 +1202,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
           applySelectionMask(mask);
         }
       }
-      setNotice("Selection made. Fill, clear or move it, or press Escape to drop it.");
+      // A two- or three-point freehand paints nothing, so it must not claim a selection.
+      if (mask.some((value) => value)) setNotice("Selection made. Fill, clear or move it, or press Escape to drop it.");
       drawDecorations();
       return;
     } else if (tool === "move" && floatRef.current) {

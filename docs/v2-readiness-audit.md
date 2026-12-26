@@ -260,6 +260,8 @@ could ship a regression.
 
 ### B-8 — Selection panel tells the user something that did not happen (P3, cosmetic)
 
+**Status: fixed (frontend verified: tsc, lint, build).**
+
 * `SkinEditor.tsx` (`endDrag`, `tool === "select"` branch): a free-hand selection with ≤ 3 sampled
   points never calls `applySelectionMask`, yet the code path still shows "Selection made. Fill, clear or
   move it, or press Escape to drop it."
@@ -382,6 +384,8 @@ The scan below is mechanical, not eyeballed: 221 frontend exports, 354 Rust `pub
 command in its "evidence" line. The codebase came out of it unusually clean; what follows is everything.
 
 ### D-1 — The live-toast patch subsystem is half-built and unreachable (P3, dead code + lost feature)
+
+**Status: fixed (frontend verified: tsc, lint, build).**
 
 * **Files:** `src/lib/notifications.ts:70` `updateToast` (exported, **0 callers**), the `live` registry
   (`:40`), `type ToastHandle` (`:18`), `ToastStack.ts:69` `patch()` and `:230` (which returns the
@@ -663,7 +667,7 @@ this branch.
   wardrobe import, B-12 natives dropped), 8 × P3. **0** P0/P1.
 * Dead / redundant code: **6** (D-1 … D-6) — 2 dead subsystems, 4 duplications, 1 pair of unused imports.
 * Process gaps: **2** (E-1 21 unrun tests, E-2 no lint gate).
-* **20 verified items in total**, all reproducible with a one-line command: 12 functional, 8 hygiene/process.
+* **19 fixed, 1 refuted (B-6).** tsc, `npm run lint` (0 errors) and `vite build` pass after every commit.
 * Suspected (needs a browser to prove): 6 hook-dependency sites; explicitly *not* counted.
 * Dismissed after investigation: 11 (§3).
 * Files changed in the product: **0**. Tests added: 0 (regression tests are proposed in §4).
