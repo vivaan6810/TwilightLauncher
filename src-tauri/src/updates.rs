@@ -700,9 +700,9 @@ pub async fn install_update(
         }
         Package::Nsis | Package::Portable => unreachable!(),
     };
-    if handoff.is_ok() {
-        // msiexec has exited, so its copy is safe to drop. The recorded Debian or
-        // RPM copy is kept for the package manager and swept after its grace period.
+    // msiexec has exited, so its copy is safe to drop. The Debian or RPM copy is
+    // kept for the package manager and swept once it is an hour old.
+    if handoff.is_ok() && matches!(kind, Package::Deb | Package::Rpm) {
         if let Some(private) = download_dir { let _ = private.keep(); }
     }
     handoff.map(|_| if matches!(kind, Package::Deb | Package::Rpm) { "handoff" } else { "installed" })
