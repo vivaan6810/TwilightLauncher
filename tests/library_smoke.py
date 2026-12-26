@@ -19,6 +19,12 @@ with preview() as (page, base_url):
     expect(page.get_by_role("heading", name="Jump back in")).to_be_visible()
     expect(page.get_by_role("button", name="Play Played", exact=True)).to_be_visible()
     page.get_by_role("button", name="Profiles", exact=True).click()
+    page.get_by_role("button", name="Import from launcher").click()
+    expect(page.get_by_text("/example/Prism")).to_be_visible()
+    page.get_by_role("button", name="Choose folder", exact=True).click()
+    page.get_by_role("button", name="Copy into Twilight").click()
+    expect(page.get_by_text("Imported Adventure")).to_be_visible()
+    assert page.evaluate("window.lastImport") == {"id": "test-source"}
     page.get_by_role("button", name="Export .mrpack", exact=True).click()
     choose(page, "Profile to export", "Played")
     expect(page.get_by_role("checkbox", name="saves", exact=True)).not_to_be_checked()

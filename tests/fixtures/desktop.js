@@ -27,6 +27,13 @@
       return copy;
     };
     switch (cmd) {
+      case "scan_launchers":
+        return args.browse ? null : [{ launcher: "Prism Launcher", path: "/example/Prism",
+          profile: { id: "test-source", name: "Adventure", mc_version: "1.21", loader: "fabric" } }];
+      case "copy_launcher_profile":
+        if (args.id !== "test-source") throw Error("Unknown source");
+        window.lastImport = args;
+        return { name: "Adventure" };
       case "export_pack":
         window.lastExport = args;
         return "test.mrpack";
