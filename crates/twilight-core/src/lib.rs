@@ -621,4 +621,5 @@ mod tests {
 }
 
 pub mod library;
+pub mod launcher_import;
 pub mod horizon;
