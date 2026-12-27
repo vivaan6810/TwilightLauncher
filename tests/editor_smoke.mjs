@@ -90,6 +90,47 @@ try {
   };
   const check = (label, ok) => { console.log(ok ? "PASS" : "FAIL", label); if (!ok) errors.push(label); };
   const recovered = () => page.evaluate(() => localStorage.getItem("twilight.recovery.cape.account-a"));
+  {
+    await open("skin", 64, 64, "classic", "brush-tests");
+    const pixel = (x, y) => sheet.evaluate((c, [x, y]) =>
+      Array.from(c.getContext("2d").getImageData(x, y, 1, 1).data), [x, y]);
+    // One pointer move across eight pixels simulates a fast brush stroke.
+    const swipe = async y => {
+      const box = await sheet.boundingBox();
+      const move = x => page.mouse.move(box.x + (x + .5) * box.width / 64, box.y + (y + .5) * box.height / 64);
+      await move(8);
+      await page.mouse.down();
+      await move(15);
+      await page.mouse.up();
+    };
+    const rowAlpha = y => Promise.all(Array.from({length: 8}, (_, i) => alpha(8 + i, y)));
+    await click("Stamp (T)");
+    await dot(12, 12);
+    check("empty stamp explains how to sample", await page.getByText(/Empty patch/).isVisible());
+    await swipe(8);
+    check("sampling never paints during drag", await alpha(15, 8) === 0);
+    await swipe(10);
+    check("stamp fills fast strokes", (await rowAlpha(10)).every(a => a === 255));
+    await click("Noise (N)");
+    await swipe(11);
+    check("noise fills fast strokes", (await rowAlpha(11)).every(a => a === 255));
+    await click("Shade (H)");
+    await swipe(10);
+    const red = (await pixel(8, 10))[0];
+    check("shade covers the stroke evenly", red < 255 && (await pixel(12, 10))[0] === red);
+    await page.keyboard.down("Shift");
+    await dot(8, 10);
+    await page.keyboard.up("Shift");
+    check("shift shade lightens zero channels", (await pixel(8, 10))[1] > 0);
+    await click("Fade (D)");
+    await swipe(10);
+    const faded = await pixel(15, 10);
+    check("fade lowers existing alpha and preserves colour", await alpha(8, 10) === 255 &&
+      faded[3] > 0 && faded[3] < 255 && Math.abs(faded[0] - red) <= 2 && faded[1] === 0);
+    await page.waitForFunction(a => window.previewSkin?.skinCanvas.getContext("2d").getImageData(15,10,1,1).data[3] === a, faded[3]);
+    await click("Undo");
+    check("undo restores the faded row", (await rowAlpha(10)).every(a => a === 255));
+  }
   await open("cape",0,0,"classic","account-a");
   await dot(4,5);
   await page.waitForFunction(() => localStorage.getItem("twilight.recovery.cape.account-a"));

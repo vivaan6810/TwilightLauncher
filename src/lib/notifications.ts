@@ -5,6 +5,8 @@ export type Tone = "info" | "success" | "error" | "warning";
 /** Extra lines a toast can show: a bold title, a muted detail, a progress bar. */
 export type ToastOptions = {
   id?: string;
+  /** Retire a matching toast without displaying a replacement. */
+  quiet?: boolean;
   title?: string;
   detail?: string;
   /** 0-100 draws the bar; leave it out for a plain card. */
@@ -46,7 +48,7 @@ function save(history: Notice[]) {
   listeners.forEach(fn => fn());
 }
 export function notify(text: string, action?: Action, options: ToastOptions & {
-  persistent?: boolean; quiet?: boolean;
+  persistent?: boolean;
 } = {}) {
   const recent = snapshot.history[0];
   const plain = !action && !Object.keys(options).length;
@@ -54,8 +56,7 @@ export function notify(text: string, action?: Action, options: ToastOptions & {
   const id = options.id ?? uniqueId();
   const entry = { id, text, action, plain, time: Date.now(), unread: true, persistent: options.persistent };
   save([entry, ...snapshot.history.filter(n => n.id !== id)].slice(0, 100));
-  if (options.quiet) return;
-  const shown = { id, title: options.title, detail: options.detail, progress: options.progress, sticky: options.sticky };
+  const shown = { id, quiet: options.quiet, title: options.title, detail: options.detail, progress: options.progress, sticky: options.sticky };
   toasts.forEach(fn => fn(text, action, options.tone, shown));
 }
 

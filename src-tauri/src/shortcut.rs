@@ -73,12 +73,46 @@ $link.Save()
     .map_err(|e| e.to_string())?
 }
 
+// Shortcuts have no live log window. Keep only a bounded tail until exit.
+type LogTail = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
+
+fn capture_output(tail: LogTail) -> tauri::ipc::Channel<String> {
+    tauri::ipc::Channel::new(move |body| {
+        if let tauri::ipc::InvokeResponseBody::Json(json) = body {
+            let line: String = serde_json::from_str(&json)?;
+            let mut lines = tail.lock().unwrap_or_else(|e| e.into_inner());
+            if lines.len() == 300 {
+                lines.pop_front();
+            }
+            lines.push_back(line[..line.floor_char_boundary(8192)].to_owned());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn shortcut_keeps_recent_game_output() {
+    let tail = LogTail::default();
+    let output = capture_output(tail.clone());
+    for i in 0..300 {
+        output.send(format!("line {i}")).unwrap();
+    }
+    output.send("界".repeat(3000)).unwrap();
+    output.send("Invalid JVM option".into()).unwrap();
+    let lines = tail.lock().unwrap();
+    assert_eq!(lines.len(), 300);
+    assert_eq!(lines[0], "line 2");
+    assert_eq!(lines[298].len(), 8190);
+    assert_eq!(lines[299], "Invalid JVM option");
+}
+
 pub async fn play(app: AppHandle, id: String) {
+    let tail = LogTail::default();
     let result = launch_profile_cmd(
         app.clone(),
         app.state(),
         id,
-        tauri::ipc::Channel::new(|_| Ok(())),
+        capture_output(tail.clone()),
         tauri::ipc::Channel::new(|_| Ok(())),
         LaunchOptions {
             world: None,
@@ -92,14 +126,26 @@ pub async fn play(app: AppHandle, id: String) {
             app.exit(0);
             return;
         }
-        Ok(_) => {
-            "Minecraft stopped unexpectedly. Open TwilightLauncher to review the logs.".to_string()
-        }
+        Ok(Some(code)) => format!("Minecraft exited with code {code}."),
+        Ok(None) => "Minecraft stopped unexpectedly.".to_string(),
         Err(error) => error,
+    };
+    let mut log = String::new();
+    for line in tail.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        log.push_str(line);
+        log.push('\n');
+    }
+    log.push_str(&message[..message.floor_char_boundary(8192)]);
+    let detail = match crate::failure_logs::save_failure_log(app.state(), log) {
+        Ok(id) => {
+            let path = app.state::<AppContext>().paths.root.join("launch-failures").join(format!("{id}.txt"));
+            format!("Launch log saved to {}", path.display())
+        }
+        Err(reason) => format!("Could not save the launch log: {reason}"),
     };
     rfd::MessageDialog::new()
         .set_title("TwilightLauncher")
-        .set_description(message)
+        .set_description(format!("{message}\n\n{detail}"))
         .show();
     app.exit(1);
 }

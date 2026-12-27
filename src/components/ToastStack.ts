@@ -1,16 +1,6 @@
-import { runAction, type Action, type Tone } from "../lib/notifications";
+import { runAction, type Action, type Tone, type ToastOptions } from "../lib/notifications";
 
-/** What a toast can carry beyond its message. */
-export interface ToastOptions {
-  id?: string;
-  /** Bold first line. The message becomes the muted line under it. */
-  title?: string;
-  detail?: string;
-  /** 0–100 puts a bar across the bottom of the card. */
-  progress?: number;
-  /** Keeps the toast until it is dismissed. */
-  sticky?: boolean;
-}
+export type { ToastOptions } from "../lib/notifications";
 
 const ICONS: Record<Tone, string> = {
   info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
@@ -76,6 +66,10 @@ export class ToastStack extends HTMLElement {
       this.cleanups.delete(old);
       this.cards.delete(old);
       old.remove();
+    }
+    if (options.quiet) {
+      this.glide(previous);
+      return;
     }
     const row = document.createElement("div");
     if (options.id) row.dataset.notice = options.id;

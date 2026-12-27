@@ -294,8 +294,8 @@ with preview() as (page, base_url):
     page.get_by_role('button', name='Profiles', exact=True).click()
     # The message is raised as a persistent notification, so it is in the alerts
     # history rather than only in a toast that times out.
-    assert page.evaluate("""JSON.parse(localStorage.getItem('twilight.alerts.v1') || '[]')
-        .some(n => /library layout could not be read/.test(n.text))"""), "the fault is reported"
+    page.wait_for_function("""JSON.parse(localStorage.getItem('twilight.alerts.v1') || '[]')
+        .some(n => /library layout could not be read/.test(n.text))""")
     kept = page.evaluate(
         "Object.keys(localStorage).filter(k => k.startsWith('twilight.library.organization.v1.unreadable.'))")
     assert kept, "the unreadable layout is kept beside the key"
