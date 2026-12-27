@@ -140,7 +140,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
       setSources(found);
       setSourceId(found[0]?.profile.id ?? "");
     }
-    return "";
+    return found && browse ? (found.length ? "Selected " + found[0].profile.name + ". Choose Copy into Twilight to import." : "No supported instance metadata in this folder.") : "";
   }
   const [exportId, setExportId] = useState("");
   const [included, setIncluded] = useState(folders.filter(f => f !== "saves"));
@@ -270,7 +270,7 @@ export function InstanceLibrary({ profiles, refresh, children }: {
           await refresh();
           return "Imported " + profile.name;
         })}>Copy into Twilight</button>
-      </> : <p>No instances found. Choose a Prism, CurseForge, GDLauncher or Minecraft folder.</p>}
+      </> : <p>No supported instances found. Close the other launcher and choose its data folder (OneClient, Modrinth, Prism, CurseForge, GDLauncher or Minecraft).</p>}
     </fieldset>}
     {selecting && <fieldset disabled={busy} className="flex flex-wrap items-center gap-2">
       <button className={button} onClick={() => setSelection(visible.map(p => p.id))}>Select all</button>

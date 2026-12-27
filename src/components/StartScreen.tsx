@@ -239,7 +239,7 @@ export const StartScreen: React.FC<Props> = ({
                 <ProfileIcon icon={prof.icon} />
                 <div className="min-w-0">
                   <div className="flex items-baseline gap-2"><h3 className="min-w-0 text-sm font-semibold text-white"><button className="block max-w-full truncate" type="button" onClick={event => { event.stopPropagation(); onSelectProfile(prof, "overview"); }}>{prof.name}</button></h3>
-                    {!prof.last_played && <span className="shrink-0 text-xs text-accent">New Instance</span>}</div>
+                    </div>
                   <div className="text-[11px] font-mono text-white/80">
                     {prof.mc_version} •{" "}
                     {prof.horizon ? "Rust Edition" : prof.loader === "none" ? "Vanilla" : prof.loader}

@@ -36,6 +36,9 @@ with preview() as (page, base_url):
     for menu, role in [(page.locator("nav"), "button"), (dialog, "option")]:
         profiles = menu.get_by_role(role, name="Profiles")
         expect(profiles.locator("svg.lucide-box")).to_be_visible()
+        if role == "button":
+            expect(menu.get_by_text("Statistics")).to_have_count(0)
+            continue
         chart = menu.get_by_role(role, name="Statistics").locator('[style*="chart-column-big.svg"]')
         expect(chart).to_be_visible()
         assert chart.evaluate("""async icon => {

@@ -37,6 +37,7 @@ pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
     copy.id = uuid::Uuid::new_v4().to_string();
     copy.name = format!("{} (copy)", source.name);
     copy.last_played = None;
+    copy.imported_seconds = 0;
     copy.created_at = chrono::Utc::now().to_rfc3339();
     let stage = tempfile::tempdir_in(paths.instances_dir())?;
     for item in WalkDir::new(&root).min_depth(1) {
@@ -235,12 +236,13 @@ mod tests {
     async fn duplicate_and_local_pack_round_trip() {
         let temp = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::from_root(temp.path().to_owned()).unwrap();
-        let profile = Profile::default();
+        let profile = Profile { imported_seconds: 3600, ..Profile::default() };
         let dir = paths.ensure_profile_layout(&profile.id).unwrap();
         fs::write(dir.join("config/options.txt"), b"example").unwrap();
         fs::create_dir(dir.join("saves/World")).unwrap();
         fs::write(dir.join("saves/World/level.dat"), b"world").unwrap();
         let copy = duplicate(&paths, &profile).unwrap();
+        assert_eq!(copy.imported_seconds, 0);
         let copy_dir = paths.profile_dir(&copy.id).unwrap();
         fs::write(copy_dir.join("config/options.txt"), b"changed").unwrap();
         assert_eq!(fs::read(dir.join("config/options.txt")).unwrap(), b"example");

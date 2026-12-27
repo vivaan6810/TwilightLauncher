@@ -1,3 +1,4 @@
+import { MinecraftNotice } from "./MinecraftNotice";
 import { profileBanner } from "../lib/profileBanner";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -29,16 +30,26 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
     if (!isTauriDesktop()) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let busy = false;
     async function refresh() {
+      clearTimeout(timer);
+      if (document.hidden || busy) return;
+      busy = true;
       try {
         const items = await invoke<Destination[]>("recent_destinations", { visibleProfileIds: visible.map(profile => profile.id) });
         if (active) { setDestinations(items); setError(""); }
       } catch (cause) { if (active) setError(String(cause)); }
       if (active) setPending(false);
-      if (active && playing) timer = setTimeout(refresh, 15000);
+      busy = false;
+      if (active && playing && !document.hidden) timer = setTimeout(refresh, 15000);
     }
     void refresh();
-    return () => { active = false; clearTimeout(timer); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [profiles, playing, visible.map(profile => profile.id).join("\0")]);
   // Restored snapshots are library copies, not somewhere the player was, so they
   // never take a "Jump back in" slot; `target` is the save folder name.
@@ -97,5 +108,6 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
         </article>)}
       </div>
     </section>
+    <MinecraftNotice />
   </div>;
 }

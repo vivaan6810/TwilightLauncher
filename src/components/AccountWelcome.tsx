@@ -1,3 +1,4 @@
+import { MinecraftNotice } from "./MinecraftNotice";
 import { TwilightSignIn } from "./TwilightSignIn";
 import { Weather } from "./Weather";
 import { useState } from "react";
@@ -64,6 +65,7 @@ export function AccountWelcome({ settings, onAccount, onSkip }: {
         )}
         <button type="button" disabled={busy} className="text-[11px] text-muted hover:text-fg" onClick={onSkip}>Skip for now</button>
         </section>
+    <MinecraftNotice />
       </div>
     </div>
   );

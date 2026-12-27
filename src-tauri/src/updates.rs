@@ -3,7 +3,7 @@ mod nsis;
 pub(crate) mod signed;
 
 use crate::AppContext;
-use twilight_core::update_download::{download, Progress};
+use twilight_core::update_download::{download, release_response, Progress};
 use tokio::sync::oneshot;
 use reqwest::Client;
 use semver::Version;
@@ -326,17 +326,8 @@ async fn latest(http: &Client, running: &Version) -> Result<Option<Found>, Strin
     let Some(package) = installed() else {
         return Ok(None);
     };
-    let release: Release = http
-        .get(LATEST)
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(err)?
-        .error_for_status()
-        .map_err(err)?
-        .json()
-        .await
-        .map_err(err)?;
+    let release: Release = release_response(http, LATEST, Duration::from_secs(12))
+        .await?.json().await.map_err(|error| error.without_url().to_string())?;
     let version = Version::parse(release.tag_name.trim_start_matches('v')).map_err(err)?;
     // Compare against the version the bundle reports, not the crate version: a Cargo
     // version left behind by a release bump offered its own release as an update forever.

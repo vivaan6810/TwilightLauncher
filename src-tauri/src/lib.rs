@@ -305,10 +305,11 @@ fn public_snapshot(mut snapshot: LauncherStateSnapshot) -> LauncherStateSnapshot
 }
 
 #[tauri::command]
-async fn play_history(ctx: State<'_, AppContext>) -> Result<Vec<twilight_core::activity::Visit>, String> {
+async fn play_history(ctx: State<'_, AppContext>, profile_id: String) -> Result<Vec<twilight_core::activity::Visit>, String> {
     let root = ctx.paths.root.clone();
     tokio::task::spawn_blocking(move || {
         let mut visits = twilight_core::activity::history(&root).map_err(|error| error.to_string())?;
+        visits.retain(|visit| visit.profile == profile_id);
         for visit in visits.iter_mut().filter(|visit| visit.kind == "server") {
             if let Some(address) = twilight_core::recent::logged_address(&visit.name) {
                 visit.name = address;
@@ -927,9 +928,16 @@ async fn launch_profile_cmd(
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+mod shortcut;
+
 pub fn run() {
+    let requested = shortcut::requested();
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
     let Some(_data_lock) = paths.lock_data_dir().expect("Failed locking TwilightLauncher data") else {
+        if requested.is_some() {
+            rfd::MessageDialog::new().set_title("TwilightLauncher")
+                .set_description("TwilightLauncher is already open. Start the instance from your library.").show();
+        }
         eprintln!("TwilightLauncher is already using this data directory.");
         return;
     };
@@ -960,6 +968,10 @@ pub fn run() {
         .build()
         .expect("Failed building HTTP client");
 
+    let mut context = tauri::generate_context!();
+    if requested.is_some() {
+        context.config_mut().app.windows.clear();
+    }
     tauri::Builder::default()
         .manage(worldmap::Maps::default())
         .manage(updates::signed::Pending::default())
@@ -986,13 +998,14 @@ pub fn run() {
             state_recovery: Mutex::new(state_recovery),
             app: std::sync::OnceLock::new(),
         })
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(accounts::reconcile_pending_horizon_sign_out(handle.clone()));
             let _ = app.state::<AppContext>().app.set(handle.clone());
             tauri::async_runtime::spawn(async move {
                 let ctx = handle.state::<AppContext>();
                 for notice in secrets::startup(&ctx).await { notify(&ctx, notice); }
+                if let Some(id) = requested { shortcut::play(handle, id).await; }
             });
             Ok(())
         })
@@ -1036,6 +1049,7 @@ pub fn run() {
             uninstall_launcher,
             system_memory_mb,
             launcher_platform,
+            shortcut::create_shortcut,
             linux_gaming_status,
             profile_worlds,
             worldmap::world_map_open,
@@ -1091,7 +1105,7 @@ pub fn run() {
             stop_profile,
             launch_profile_cmd,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building TwilightLauncher")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) { updates::signed::on_exit(app); }

@@ -104,7 +104,7 @@ export const SkinViewer3D: React.FC<Props> = ({
 
     let viewer: SkinViewer;
     try {
-      viewer = new SkinViewer({ canvas, width: initW, height: initH });
+      viewer = new SkinViewer({ canvas, width: initW, height: initH, pixelRatio: Math.min(devicePixelRatio, compact ? 1.5 : 2) });
     } catch {
       setUnavailable(true);
       return;
@@ -127,12 +127,23 @@ export const SkinViewer3D: React.FC<Props> = ({
       viewerRef.current.setSize(w, h);
     });
     observer.observe(container);
+    let onscreen = true;
+    const updateRendering = () => { viewer.renderPaused = document.hidden || !onscreen; };
+    const visibility = new IntersectionObserver(([entry]) => {
+      onscreen = entry.isIntersecting;
+      updateRendering();
+    });
+    visibility.observe(container);
+    document.addEventListener("visibilitychange", updateRendering);
+    updateRendering();
 
     return () => {
       mountedRef.current = false;
       skinGenRef.current += 1;
       capeGenRef.current += 1;
       observer.disconnect();
+      visibility.disconnect();
+      document.removeEventListener("visibilitychange", updateRendering);
       viewer.dispose();
       viewerRef.current = null;
     };
@@ -166,16 +177,11 @@ export const SkinViewer3D: React.FC<Props> = ({
     }
   }, [mode]);
 
-  // The outer meshes are hidden from the *raycast* while the body layer is being
-  // painted, never from the screen: the model keeps its hat, jacket and sleeves.
   useEffect(() => {
-    const viewer = viewerRef.current;
-    if (!viewer) return;
-    viewer.playerObject.traverse((object) => {
-      if (object.name === "outer") object.visible = showOuter;
-      if (object.name === "inner") object.visible = showBase;
-    });
-  }, [paintBaseOnly, showBase, showOuter, skinUrl, capeUrl]);
+    const skin = viewerRef.current?.playerObject.skin;
+    skin?.setInnerLayerVisible(showBase);
+    skin?.setOuterLayerVisible(showOuter);
+  }, [compact, showBase, showOuter]);
 
   // The diagram's switches hide whole limbs, so they are keyed by part name:
   // skinview3d gives each group the same name the editor uses (head, leftArm…).

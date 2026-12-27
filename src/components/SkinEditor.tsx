@@ -63,6 +63,7 @@ const TOOLS: ToolSpec[] = [
 ];
 
 /** Tools that need a flat surface to drag across, so they force the texture view. */
+const isBrush = (tool: Tool) => ["pencil", "eraser", "stamp", "shade", "noise"].includes(tool);
 const FLAT_TOOLS: Tool[] = ["line", "box", "circle", "select", "move", "fade"];
 
 /** One line per tool, shown under its own settings so nothing is a mystery. */
@@ -76,10 +77,10 @@ const TOOL_HINTS: Partial<Record<Tool, string>> = {
   circle: "Drag an ellipse. Fill the shape, or leave it hollow.",
   select: "Drag to select. Copy or cut, select the destination, then paste. Arrow keys move painted pixels.",
   move: "Drag the selected pixels to another place on the sheet.",
-  shade: "Darkens what you brush. Hold Shift to lighten instead.",
+  shade: "Brush painted pixels to darken them. Hold Shift to lighten.",
   noise: "Scatters both colours in the brush, mixed by the slider below.",
-  fade: "Drag across an area to fade it out towards the far edge.",
-  stamp: "Click once to lift a patch, then click to stamp it.",
+  fade: "Drag to fade painted pixels toward transparency. On an empty area, draw a colour gradient.",
+  stamp: "Click painted pixels to sample from the top left. Click or drag to stamp. Press T to resample.",
   mirror: "Mirrors the part under the pointer, left to right.",
 };
 
@@ -184,6 +185,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const historyRef = useRef<Snapshot[]>([]);
   const cursorRef = useRef(0);
   const dragRef = useRef<DragState>({ start: { x: 0, y: 0 }, last: { x: 0, y: 0 }, points: [], active: false });
+  const samplingStamp = useRef(false);
   const stampRef = useRef<HTMLCanvasElement | null>(null);
   const [clipboard, setClipboard] = useState<PixelPatch | null>(null);
   const touched = useRef(new Set<number>());
@@ -233,7 +235,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [wingPose, setWingPose] = useState<"folded" | "gliding">("folded");
   const [layer, setLayer] = useState<Layer>("base");
   const [hiddenParts, setHiddenParts] = useState<PartId[]>([]);
-  const [show, setShow] = useState({ base: true, overlay: true });
+  const [show, setShow] = useState({ base: true, overlay: kind === "cape" });
   const [locked, setLocked] = useState(true);
   const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
   const mirrorOn = symmetry.x || symmetry.y;
@@ -413,9 +415,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [flattenedContext, tex.w, tex.h]);
 
   // The 3D card reloads its texture on every new preview, so a drag asks for one
-  // at most every 140 ms instead of once per painted pixel.
+  // at most every 40 ms instead of once per painted pixel.
   const schedulePreview = useCallback(() => {
-    previewTimer.current ??= window.setTimeout(refreshPreview, 140);
+    previewTimer.current ??= window.setTimeout(refreshPreview, 40);
   }, [refreshPreview]);
   useEffect(() => () => window.clearTimeout(previewTimer.current), []);
 
@@ -759,7 +761,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const otherLayer = (id: Layer): Layer => (id === "base" ? "overlay" : "base");
   const chooseLayer = useCallback((id: Layer) => {
     setLayer(id);
-    setShow((current) => (current[id] ? current : { ...current, [id]: true }));
+    setShow({ base: true, overlay: id === "overlay" });
   }, []);
   const toggleLayerVisible = useCallback((id: Layer, visible: boolean) => {
     setShow((current) => {
@@ -802,11 +804,16 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     for (const point of mirrorPoints(x, y, brush)) {
       for (let py = point.y; py < point.y + brush; py++) {
         for (let px = point.x; px < point.x + brush; px++) {
-          if (pixelAllowed(px, py)) visit(px, py);
+          if (!pixelAllowed(px, py)) continue;
+          // Overlapping brush footprints and reflections apply only once per stroke.
+          const index = py * tex.w + px;
+          if (touched.current.has(index)) continue;
+          touched.current.add(index);
+          visit(px, py);
         }
       }
     }
-  }, [brush, mirrorPoints, pixelAllowed]);
+  }, [brush, mirrorPoints, pixelAllowed, tex.w]);
 
   const paintDot = useCallback((x: number, y: number, erase: boolean) => {
     const ctx = target();
@@ -816,25 +823,19 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     ctx.globalAlpha = Math.max(0, Math.min(1, opacity / 100));
     ctx.fillStyle = erase ? "#000" : colour;
     brushPixels(x, y, (px, py) => {
-      // Apply opacity once even when the stroke overlaps its own reflection.
-      const index = py * ctx.canvas.width + px;
-      if (touched.current.has(index)) return;
-      touched.current.add(index);
       ctx.fillRect(px, py, 1, 1);
     });
     ctx.restore();
   }, [brushPixels, colour, opacity, target]);
 
-  const strokeLine = useCallback((from: { x: number; y: number }, to: { x: number; y: number }, erase = false, continuing = false) => {
+  const strokeLine = useCallback((from: { x: number; y: number }, to: { x: number; y: number },
+    apply: (x: number, y: number) => void, continuing = false) => {
     const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
-    if (!steps) {
-      if (!continuing) paintDot(from.x, from.y, erase);
-      return;
+    if (!continuing) apply(from.x, from.y);
+    for (let step = 1; step <= steps; step++) {
+      apply(Math.round(from.x + (to.x - from.x) * step / steps), Math.round(from.y + (to.y - from.y) * step / steps));
     }
-    for (let step = continuing ? 1 : 0; step <= steps; step += 1) {
-      paintDot(Math.round(from.x + (to.x - from.x) * step / steps), Math.round(from.y + (to.y - from.y) * step / steps), erase);
-    }
-  }, [paintDot]);
+  }, []);
 
   const floodFill = useCallback((start: { x: number; y: number }) => {
     const ctx = target();
@@ -878,11 +879,11 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const shadeAt = useCallback((x: number, y: number, lighten: boolean) => {
     const ctx = target();
     if (!ctx) return;
-    const factor = 1 + (lighten ? shadeBy : -shadeBy) / 100;
+    const goal = lighten ? 255 : 0;
     brushPixels(x, y, (px, py) => {
       const pixel = ctx.getImageData(px, py, 1, 1);
       if (!pixel.data[3]) return;
-      for (let i = 0; i < 3; i++) pixel.data[i] *= factor;
+      for (let i = 0; i < 3; i++) pixel.data[i] += (goal - pixel.data[i]) * shadeBy / 100;
       ctx.putImageData(pixel, px, py);
     });
   }, [brushPixels, shadeBy, target]);
@@ -907,6 +908,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       canvas.height = size;
       const pctx = canvas.getContext("2d");
       pctx?.drawImage(ctx.canvas, x, y, size, size, 0, 0, size, size);
+      if (!pctx?.getImageData(0, 0, size, size).data.some((v, i) => i % 4 === 3 && v > 0)) {
+        setNotice("Empty patch. Click painted pixels on the active layer.");
+        return;
+      }
       stampRef.current = canvas;
       setNotice(`Picked up a ${size}×${size} patch. Click again to stamp it.`);
       return;
@@ -980,7 +985,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (toolId === "line") {
       ctx.globalAlpha = 1;
       ctx.restore();
-      strokeLine(start, end);
+      strokeLine(start, end, (x, y) => paintDot(x, y, false));
       return;
     }
     if (toolId === "box") {
@@ -1030,31 +1035,22 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       return;
     }
     if (toolId === "fade") {
-      ctx.globalAlpha = 1;
-      ctx.restore();
-      // `fadeBy` is how much of the far edge disappears; 0 would be a flat block.
-      const floor = 1 - fadeBy / 100;
-      const horizontal = width >= height;
-      if (horizontal) {
-        for (let x = left; x < left + width; x += 1) {
-          const t = 1 - Math.abs(x - start.x) / Math.max(1, width - 1);
-          ctx.globalAlpha = (opacity / 100) * (floor + (1 - floor) * t);
-          ctx.fillStyle = `rgb(${r} ${g} ${b})`;
-          for (let y = top; y < top + height; y += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
-        }
-      } else {
-        for (let y = top; y < top + height; y += 1) {
-          const t = 1 - Math.abs(y - start.y) / Math.max(1, height - 1);
-          ctx.globalAlpha = (opacity / 100) * (floor + (1 - floor) * t);
-          ctx.fillStyle = `rgb(${r} ${g} ${b})`;
-          for (let x = left; x < left + width; x += 1) if (pixelAllowed(x, y)) ctx.fillRect(x, y, 1, 1);
+      const pixels = ctx.getImageData(left, top, width, height).data;
+      const painted = pixels.some((v, i) => i % 4 === 3 && v > 0 &&
+        pixelAllowed(left + ((i >> 2) % width), top + Math.floor((i >> 2) / width)));
+      if (painted) ctx.globalCompositeOperation = "destination-out";
+      for (let y = top; y < top + height; y++) {
+        for (let x = left; x < left + width; x++) {
+          if (!pixelAllowed(x, y)) continue;
+          const distance = width >= height ? Math.abs(x - start.x) : Math.abs(y - start.y);
+          const amount = fadeBy / 100 * distance / Math.max(1, width - 1, height - 1);
+          ctx.globalAlpha = opacity / 100 * (painted ? amount : 1 - amount);
+          ctx.fillRect(x, y, 1, 1);
         }
       }
-      ctx.globalAlpha = 1;
-      return;
     }
     ctx.restore();
-  }, [brush, colour, fadeBy, filled, opacity, pixelAllowed, strokeLine, target]);
+  }, [brush, colour, fadeBy, filled, opacity, paintDot, pixelAllowed, strokeLine, target]);
 
   const mirrorPart = useCallback((at: { x: number; y: number }) => {
     const ctx = target();
@@ -1106,16 +1102,24 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     return { x, y };
   }, [tex.w, tex.h]);
 
-  const startTool = useCallback((x: number, y: number, shift: boolean) => {
-    touched.current.clear();
+  const applyBrush = useCallback((x: number, y: number, shift: boolean) => {
     if (tool === "pencil" || tool === "eraser") paintDot(x, y, tool === "eraser");
     else if (tool === "shade") shadeAt(x, y, shift);
     else if (tool === "noise") noiseAt(x, y);
     else if (tool === "stamp") stampAt(x, y);
+  }, [noiseAt, paintDot, shadeAt, stampAt, tool]);
+
+  const startTool = useCallback((x: number, y: number, shift: boolean) => {
+    touched.current.clear();
+    samplingStamp.current = tool === "stamp" && !stampRef.current;
+    if (tool === "shade" && pixelAllowed(x, y) && !target()?.getImageData(x, y, 1, 1).data[3]) {
+      setNotice("Shade needs painted pixels on the active layer.");
+    }
+    if (isBrush(tool)) applyBrush(x, y, shift);
     else if (tool === "fill") floodFill({ x, y });
     else if (tool === "picker") pickAt(x, y, shift);
     else if (tool === "mirror") mirrorPart({ x, y });
-  }, [floodFill, mirrorPart, noiseAt, paintDot, pickAt, shadeAt, stampAt, tool]);
+  }, [applyBrush, floodFill, mirrorPart, pickAt, pixelAllowed, target, tool]);
 
   const beginDrag = useCallback((point: { x: number; y: number }, event: React.PointerEvent<HTMLCanvasElement>) => {
     dragRef.current = { start: point, last: point, points: [point], active: true };
@@ -1195,12 +1199,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
 
   const moveDrag = useCallback((point: { x: number; y: number }, lighten: boolean) => {
     const drag = dragRef.current;
-    if (tool === "pencil" || tool === "eraser") {
-      strokeLine(drag.last, point, tool === "eraser", true);
-    } else if (tool === "shade") {
-      shadeAt(point.x, point.y, lighten);
-    } else if (tool === "noise") {
-      noiseAt(point.x, point.y);
+    if (isBrush(tool)) {
+      if (samplingStamp.current) return;
+      strokeLine(drag.last, point, (x, y) => applyBrush(x, y, lighten), true);
     } else if (tool === "select") {
       drag.points.push(point);
     } else if (tool === "move" && floatRef.current) {
@@ -1211,7 +1212,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     composite();
     drawDecorations();
     schedulePreview();
-  }, [composite, drawDecorations, noiseAt, schedulePreview, shadeAt, strokeLine, tool]);
+  }, [applyBrush, composite, drawDecorations, schedulePreview, strokeLine, tool]);
 
   const endDrag = useCallback((label: string) => {
     const drag = dragRef.current;
@@ -1266,8 +1267,16 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (!event.isPrimary || dragRef.current.active || (event.button !== 0 && !(tool === "picker" && event.button === 2))) return;
     const point = pixelOf(event);
     if (!point) return;
+    if (!["select", "move", "picker", "rotate"].includes(tool)) {
+      const index = point.y * tex.w + point.x;
+      if (!selectionAllows(index)) setNotice("Outside the selection. Press Escape to clear it.");
+      else if (!layerAllows(index)) setNotice("Switch to " + LAYER_NAMES[otherLayer(layer)] + " to edit this part.");
+      else if (kind === "skin" && !maskRef.current?.[index]) setNotice("This area of the sheet is unused on the model.");
+      else setNotice("");
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     beginDrag(point, event);
+    schedulePreview();
     composite();
     drawDecorations();
   };
@@ -1336,22 +1345,16 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     }
     const last = modelLast.current;
     if (!last || (last.x === x && last.y === y && last.surface === surface)) return;
-    if (tool === "pencil" || tool === "eraser") {
-      // The same face and a short hop: everything else is a seam, where a line
-      // would paint the texture between two unrelated surfaces.
-      const near = last.surface === surface
-        && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
-      if (near) strokeLine(last, { x, y }, tool === "eraser", true);
-      else paintDot(x, y, tool === "eraser");
-    } else if (tool === "shade") shadeAt(x, y, shift);
-    else if (tool === "noise") noiseAt(x, y);
-    else if (tool === "stamp") stampAt(x, y);
-    else return;
+    if (!isBrush(tool) || samplingStamp.current) return;
+    // Never interpolate through unrelated faces on the texture sheet.
+    const near = last.surface === surface && Math.abs(last.x - x) <= 24 && Math.abs(last.y - y) <= 24;
+    if (near) strokeLine(last, { x, y }, (px, py) => applyBrush(px, py, shift), true);
+    else applyBrush(x, y, shift);
     modelLast.current = { x, y, surface };
     composite();
     schedulePreview();
-  }, [cancelDrag, composite, noiseAt, paintDot, startTool, pushSnapshot,
-    comparing, saving, schedulePreview, shadeAt, stampAt, status, strokeLine, tool]);
+  }, [applyBrush, cancelDrag, composite, startTool, pushSnapshot,
+    comparing, saving, schedulePreview, status, strokeLine, tool]);
 
   // --- files, palettes, sizes ---------------------------------------------
 
@@ -2194,7 +2197,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       generic "brush": an eraser has no colour, a rectangle has a
                       fill switch, and the shade tool has a strength. */}
                   <PanelSection title={TOOLS.find((entry) => entry.id === tool)?.name ?? "Tool"}>
-                    {["pencil", "eraser", "stamp", "shade", "noise"].includes(tool) && (
+                    {isBrush(tool) && (
                       <Range label="Size" value={brush} min={1} max={16} onChange={setBrush} suffix="px" />
                     )}
                     {["line", "box", "circle"].includes(tool) && (
@@ -2216,7 +2219,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
                       <Range label="Second colour" value={noiseMix} min={0} max={100} onChange={setNoiseMix} suffix="%" />
                     )}
                     {tool === "fade" && (
-                      <Range label="Fade to" value={fadeBy} min={0} max={100} onChange={setFadeBy} suffix="%" />
+                      <Range label="Fade amount" value={fadeBy} min={0} max={100} onChange={setFadeBy} suffix="%" />
                     )}
                     <p className="text-[10px] leading-snug text-muted">{TOOL_HINTS[tool]}</p>
                   </PanelSection>

@@ -1,5 +1,8 @@
 # TwilightLauncher
 
+TwilightLauncher is published by TwilightLaunchr. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft. Minecraft is a trademark of Mojang AB. See the [Minecraft Usage Guidelines](https://www.minecraft.net/usage-guidelines).
+
+
 A Minecraft launcher for Windows and Linux. Play vanilla, build your own modded setup, or install a Modrinth modpack in a separate profile.
 
 **[Download TwilightLauncher](https://github.com/vivaan6810/TwilightLauncher/releases/latest)** · [What's new](./CHANGELOG.md)

@@ -149,6 +149,8 @@ pub struct Profile {
     pub custom_jvm_args: Vec<String>,
     pub created_at: String,
     pub last_played: Option<String>,
+    #[serde(default)]
+    pub imported_seconds: u64,
     pub horizon: bool,
     pub horizon_native: bool,
     pub linked_modpack_id: Option<String>,
@@ -173,6 +175,7 @@ impl Default for Profile {
             custom_jvm_args: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             last_played: None,
+            imported_seconds: 0,
             horizon: false,
             horizon_native: false,
             linked_modpack_id: None,

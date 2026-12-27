@@ -203,16 +203,11 @@ async fn run(auto: bool) -> Result<()> {
     let http = reqwest::Client::builder()
         .user_agent("TwilightUpdater")
         .build()?;
-    let release: Release = http
-        .get(format!(
-            "https://api.github.com/repos/{REPO}/releases/latest"
-        ))
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let release: Release = transfer::release_response(
+        &http,
+        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+        Duration::from_secs(20),
+    ).await.map_err(anyhow::Error::msg)?.json().await?;
     ensure!(
         release.tag_name == format!("v{VERSION}"),
         "Release changed. Download the latest TwilightUpdater.exe."

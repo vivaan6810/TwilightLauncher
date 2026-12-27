@@ -65,7 +65,7 @@ export function ProfileIcon({ icon }: { icon: string }) {
   return (
     <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-elevated">
       {LegacySymbol ? <LegacySymbol size={23} aria-hidden="true" /> : <img
-        src={custom ? icon : builtin ? `/profile-icons/${icon}.png` : "/grass-block.png"}
+        src={custom ? icon : builtin ? `/profile-icons/${icon}.webp` : "/grass-block.png"}
         alt=""
         loading={custom ? "eager" : "lazy"}
         decoding="async"

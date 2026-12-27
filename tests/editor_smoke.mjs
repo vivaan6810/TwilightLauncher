@@ -8,6 +8,13 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const { outputFiles } = await build({
   stdin: { loader: "jsx", resolveDir: process.cwd(), contents: `
     import React from "react";
+    import {SkinViewer} from "skinview3d";
+    const loadSkin = SkinViewer.prototype.loadSkin;
+    SkinViewer.prototype.loadSkin = function(source, options) {
+      const result = loadSkin.call(this, source, options);
+      window.previewSkin = this;
+      return result;
+    };
     import {createRoot} from "react-dom/client";
     import {WardrobeView} from "./src/components/WardrobeView";
     import {LauncherBridge} from "./src/lib/bridge";
@@ -83,6 +90,47 @@ try {
   };
   const check = (label, ok) => { console.log(ok ? "PASS" : "FAIL", label); if (!ok) errors.push(label); };
   const recovered = () => page.evaluate(() => localStorage.getItem("twilight.recovery.cape.account-a"));
+  {
+    await open("skin", 64, 64, "classic", "brush-tests");
+    const pixel = (x, y) => sheet.evaluate((c, [x, y]) =>
+      Array.from(c.getContext("2d").getImageData(x, y, 1, 1).data), [x, y]);
+    // One pointer move across eight pixels simulates a fast brush stroke.
+    const swipe = async y => {
+      const box = await sheet.boundingBox();
+      const move = x => page.mouse.move(box.x + (x + .5) * box.width / 64, box.y + (y + .5) * box.height / 64);
+      await move(8);
+      await page.mouse.down();
+      await move(15);
+      await page.mouse.up();
+    };
+    const rowAlpha = y => Promise.all(Array.from({length: 8}, (_, i) => alpha(8 + i, y)));
+    await click("Stamp (T)");
+    await dot(12, 12);
+    check("empty stamp explains how to sample", await page.getByText(/Empty patch/).isVisible());
+    await swipe(8);
+    check("sampling never paints during drag", await alpha(15, 8) === 0);
+    await swipe(10);
+    check("stamp fills fast strokes", (await rowAlpha(10)).every(a => a === 255));
+    await click("Noise (N)");
+    await swipe(11);
+    check("noise fills fast strokes", (await rowAlpha(11)).every(a => a === 255));
+    await click("Shade (H)");
+    await swipe(10);
+    const red = (await pixel(8, 10))[0];
+    check("shade covers the stroke evenly", red < 255 && (await pixel(12, 10))[0] === red);
+    await page.keyboard.down("Shift");
+    await dot(8, 10);
+    await page.keyboard.up("Shift");
+    check("shift shade lightens zero channels", (await pixel(8, 10))[1] > 0);
+    await click("Fade (D)");
+    await swipe(10);
+    const faded = await pixel(15, 10);
+    check("fade lowers existing alpha and preserves colour", await alpha(8, 10) === 255 &&
+      faded[3] > 0 && faded[3] < 255 && Math.abs(faded[0] - red) <= 2 && faded[1] === 0);
+    await page.waitForFunction(a => window.previewSkin?.skinCanvas.getContext("2d").getImageData(15,10,1,1).data[3] === a, faded[3]);
+    await click("Undo");
+    check("undo restores the faded row", (await rowAlpha(10)).every(a => a === 255));
+  }
   await open("cape",0,0,"classic","account-a");
   await dot(4,5);
   await page.waitForFunction(() => localStorage.getItem("twilight.recovery.cape.account-a"));
@@ -258,12 +306,16 @@ try {
   await open("skin", 64, 64);
   await click("Mirror (F)");
   await dot(8,8);
-  check("head front reflected in place",await alpha(8,8)===0 && await alpha(15,8)===255 && await alpha(40,8)===255);
+  check("head front reflected in place",await alpha(8,8)===0 && await alpha(15,8)===255 && await alpha(40,8)===0);
   await click("Undo");
   await click("Body parts");
   await click("Outer layer");
+  check("outer layer preserves body", await alpha(8,8)===255 && await alpha(40,8)===255);
+  await page.waitForFunction(() => window.previewSkin?.playerObject.skin.head.outerLayer.visible &&
+    window.previewSkin.skinCanvas.getContext("2d").getImageData(40,8,1,1).data[3] === 255);
   await click("Eraser (E)");
   await dot(40, 8);
+  await page.waitForFunction(() => window.previewSkin.skinCanvas.getContext("2d").getImageData(40,8,1,1).data[3] === 0);
   check("erase imported hat", await alpha(40, 8) === 0);
   await click("Undo");
   check("restore hat", await alpha(40, 8) === 255);
@@ -271,6 +323,8 @@ try {
   check("redo erase", await alpha(40, 8) === 0);
   await click("Body parts");
   await click("Body");
+  await page.waitForFunction(() => !window.previewSkin.playerObject.skin.head.outerLayer.visible &&
+    window.previewSkin.playerObject.skin.head.innerLayer.visible);
   await click("Symmetry");
   await click("Arm → other arm");
   check("arm front mirrors onto front", await alpha(39, 52) === 255);

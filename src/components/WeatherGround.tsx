@@ -39,6 +39,33 @@ const darkOak = sprite(cottage, {
   "#": "#241c21", r: "#4c322a", t: "#724630", w: "#99623d", s: "#777884", g: "#ffc564",
 }, '<path fill="#e2edf3" d="M22 0h3v1h-3zM13 3h4v1h2v1h2v1h5v1h2v1h2v1h1v1h-3V9h-2V8h-5V7h-2V6h-2V5h-4v1h-2v1H9v1H7v1H5v2H3v-1H1V9h2V8h2V7h2V6h2V5h2V4h2zM4 18h6v1H4zM18 18h6v1h-6zM0 22h4v-1h3v1h2v1H0zM24 22h4v-1h4v2h-8z"/>');
 
+const resident = sprite([
+  "..hhhhh.", ".hhhhhhh", ".hfffffh", ".hf#ff#f", "..fffff.", "...fff..",
+  ".gggggg.", "fggggggf", "fggbbggf", ".gggggg.", "..b..b..", ".bb..bb.",
+], { h: "#70432b", f: "#eeb27b", "#": "#28272b", g: "#679575", b: "#473730" });
+
+function Cottage({ snow, interactive }: { snow: boolean; interactive: boolean }) {
+  const house = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = house.current;
+    if (!node || !interactive) return;
+    // Scenery sits behind the main pane. Ignore clicks on launcher controls.
+    function visit(event: MouseEvent) {
+      if (!node || node.dataset.visit || event.defaultPrevented || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (event.target instanceof Element && event.target.closest("button,a,input,label,textarea,select,[role=button],dialog,canvas")) return;
+      const box = node.getBoundingClientRect();
+      if (event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom)
+        node.dataset.visit = "active";
+    }
+    window.addEventListener("click", visit);
+    return () => window.removeEventListener("click", visit);
+  }, [interactive]);
+  return <div ref={house} className="weather-cottage" style={{ backgroundImage: snow ? darkOak : oak }}
+    onAnimationEnd={event => { if (event.animationName === "cottage-visit") delete event.currentTarget.dataset.visit; }}>
+    <span style={{ backgroundImage: resident }} />
+  </div>;
+}
+
 // Watch the blade crossing on the animation timeline without capturing clicks.
 function useSweeper(enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);
@@ -128,7 +155,7 @@ export function WeatherGround({ snow, kind, phase, pile, settings, pieces }: {
     style={{ "--phase": phase + "s" } as CSSProperties}>
     {tree && <div className="weather-tree" style={{ backgroundImage: trees[kind] }}
       data-bloom={(kind === "petals" && settings?.weather_particles !== false) || undefined} />}
-    {house && <div className="weather-cottage" style={{ backgroundImage: kind === "snow" ? darkOak : oak }} />}
+    {house && <Cottage snow={kind === "snow"} interactive={settings?.weather_interactions ?? true} />}
     {settings?.weather_ground !== false && sweep && <SweepGround kind={kind} bot={bot} pieces={pieces} />}
     {settings?.weather_ground !== false && !sweep && <div className="weather-pile"
       ref={pile} onAnimationIteration={event => {

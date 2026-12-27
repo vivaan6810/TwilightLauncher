@@ -1,7 +1,7 @@
 import { inkOrigin, revealTheme } from "./lib/ink";
 import { randomId } from "./lib/randomId";
 import manifest from "../package.json";
-import { Changelog } from "./components/Changelog";
+const Changelog = React.lazy(() => import("./components/Changelog").then(m => ({default: m.Changelog})));
 import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
 import { BackgroundMedia } from "./components/BackgroundMedia";
 import { Weather } from "./components/Weather";
@@ -20,7 +20,7 @@ import { navigationHeld } from "./lib/navigationLock";
 /** Every screen the launcher's router can show. */
 type Screen =
   | "home" | "profiles" | "profile" | "modpacks" | "modrinth"
-  | "accounts" | "settings" | "saves" | "statistics" | "map";
+  | "accounts" | "settings" | "saves" | "map";
 import { Command } from "lucide-react";
 import { RepoIcon, type RepoIconName } from "./components/RepoIcon";
 import { accentRgb, readableAccentText } from "./lib/accent";
@@ -32,20 +32,19 @@ import {
   type MinecraftVersionEntry,
   type Profile,
 } from "./types/launcher";
-import { SavesView } from "./components/WorldSaves";
+const SavesView = React.lazy(() => import("./components/WorldSaves").then(m => ({default: m.SavesView})));
 import { takeShelvesFault } from "./components/InstanceLibrary";
 import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { HomeScreen } from "./components/HomeScreen";
-import { StartScreen } from "./components/StartScreen";
+const StartScreen = React.lazy(() => import("./components/StartScreen").then(m => ({default: m.StartScreen})));
 import { StopButton } from "./components/StopButton";
 const WorldMapView = React.lazy(() => import("./views/WorldMapView"));
 const ProfileWorkspace = React.lazy(() => import("./components/ProfileWorkspace").then(m => ({default:m.ProfileWorkspace})));
 const ModrinthBrowser = React.lazy(() => import("./components/ModrinthBrowser").then(m => ({default:m.ModrinthBrowser})));
 const SettingsView = React.lazy(() => import("./components/SettingsView").then(m => ({default:m.SettingsView})));
 
-const Statistics = React.lazy(() => import("./components/Statistics").then(m=>({default:m.Statistics})));
 const WardrobeView = React.lazy(() => import("./components/WardrobeView"));
 
 export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
@@ -87,6 +86,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   // disappear while the process it describes is alive.
   const gameRunning = Object.values(phases).some(phase => phase === "running" || phase === "stopping");
   const idleWhilePlaying = gameRunning && !browsingWhilePlaying;
+  const stopping = useRef(new Set<symbol>());
   const launchingProfiles = useRef(new Map<string, symbol>());
   const profileSaveQueue = useRef(Promise.resolve());
   const latestProfiles = useRef(state?.profiles);
@@ -120,6 +120,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     setVersionsError(null);
     try {
       const m = await LauncherBridge.fetchMcVersions();
+      if (!m.versions.length) throw Error("Minecraft versions unavailable. Try again.");
       setMcVersions(m.versions);
     } catch (err) {
       setVersionsError(String(err));
@@ -130,8 +131,12 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
 
   useEffect(() => {
     void loadLauncherState();
-    void loadMcVersions();
   }, []);
+
+  const needsVersions = screen === "profiles" || screen === "profile";
+  useEffect(() => {
+    if (needsVersions && !loadingVersions && !versionsError && !mcVersions.length) void loadMcVersions();
+  }, [needsVersions, loadingVersions, versionsError, mcVersions.length]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -281,7 +286,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       setLaunchSequence(n => n + 1);
       setScreen("profile");
     }};
-    if (!trial) logs.run();
+    if (trial) setProfileInitialTab("settings");
+    else logs.run();
     setProfileLogs(previous => ({ ...previous, [profile.id]: [`Preparing ${profile.name}…`] }));
     const tail: string[] = [`Preparing ${profile.name}…`];
     const appendLog = (line: string) => {
@@ -291,6 +297,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       // A launch can print hundreds of lines in a burst; each one used to
       // re-render the whole window. Collect them and flush in frames instead.
       const pending = pendingLogs.current.get(profile.id) ?? [];
+      if (pending.length === 1500) pending.shift();
       pending.push(line.slice(0, 8192));
       pendingLogs.current.set(profile.id, pending);
       if (logFlush.current === null) {
@@ -312,7 +319,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       const desktop = isTauriDesktop();
       notify(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`, logs);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
-        if (launchingProfiles.current.get(profile.id) === session) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
+        if (launchingProfiles.current.get(profile.id) === session && !stopping.current.has(session)) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
       }, world, server, trial);
       appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
@@ -330,6 +337,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       if (isTauriDesktop()) await report(profile.horizon ? "Rust Edition failed to launch" : "Minecraft failed to launch", String(err));
       else notify(String(err), undefined, {tone: "error"});
     } finally {
+      stopping.current.delete(session);
       launchingProfiles.current.delete(profile.id);
       setPhases(previous => { const next = { ...previous }; delete next[profile.id]; return next; });
       if (logFlush.current !== null) { clearTimeout(logFlush.current); logFlush.current = null; }
@@ -371,6 +379,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   // goes back to `running` only if the stop did not reach the process.
   const stopProfile = async (profile: Profile) => {
     const session = launchingProfiles.current.get(profile.id);
+    if (!session || stopping.current.has(session)) return;
+    stopping.current.add(session);
     setPhases(previous => ({ ...previous, [profile.id]: "stopping" }));
     try {
       // The id alone is not enough: if the game already exited and the profile was
@@ -379,7 +389,8 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       if (session && launchingProfiles.current.get(profile.id) !== session) return;
       await invoke("stop_profile", { profileId: profile.id });
     } catch (err) {
-      if (session && launchingProfiles.current.get(profile.id) === session) {
+      stopping.current.delete(session);
+      if (launchingProfiles.current.get(profile.id) === session) {
         setPhases(previous => ({ ...previous, [profile.id]: "running" }));
       }
       notify(String(err), undefined, {tone: "error"});
@@ -424,13 +435,12 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const selectedProfile =
     state.profiles.find((p) => p.id === selectedProfileId) ?? state.profiles[0];
 
-  const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "statistics" | "saves"; label: string; icon: RepoIconName }[] = [
+  const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "saves"; label: string; icon: RepoIconName }[] = [
     { id: "home", label: "Home", icon: "home" },
     { id: "profiles", label: "Profiles", icon: "box" },
     { id: "modrinth", label: "Modrinth", icon: "compass" },
     { id: "accounts", label: "Wardrobe", icon: "user" },
     { id: "settings", label: "Settings", icon: "settings" },
-    { id: "statistics", label: "Statistics", icon: "chart-column-big" },
     { id: "saves", label: "Saves", icon: "archive" },
   ];
 
@@ -654,7 +664,6 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                 />
               )}
 
-              {screen === "statistics" && <Statistics profiles={state.profiles} />}
               {screen === "saves" && <SavesView profiles={state.profiles} />}
               {screen === "settings" && (
                 <SettingsView
@@ -679,7 +688,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         </div>
       </div>
 
-      {notesOpen && <Changelog onClose={() => setNotesOpen(false)} />}
+      {notesOpen && <Suspense fallback={null}><Changelog onClose={() => setNotesOpen(false)} /></Suspense>}
       {failures[0] && <CrashDialog key={failures[0].id}
         failure={failures[0]} dismiss={() => setFailures(previous => previous.slice(1))}/>}
       {/* Command Palette */}
@@ -701,7 +710,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         }}
         onNavigate={(target) =>
           setScreen(
-            target as "home" | "profiles" | "profile" | "modpacks" | "modrinth" | "accounts" | "settings" | "saves" | "statistics"
+            target as "home" | "profiles" | "profile" | "modpacks" | "modrinth" | "accounts" | "settings" | "saves"
           )
         }
         onSwitchAccount={async (id) => {

@@ -104,6 +104,75 @@ pub async fn download(
     Ok(())
 }
 
+/// Retry transient metadata failures once, before verification or installation.
+pub async fn release_response(
+    http: &Client,
+    url: &str,
+    timeout: Duration,
+) -> Result<reqwest::Response, String> {
+    let request = || async {
+        http.get(url)
+            .timeout(timeout)
+            .send()
+            .await?
+            .error_for_status()
+    };
+    let first = request().await;
+    let retry = first.as_ref().is_err_and(|e| {
+        e.is_connect()
+            || e.is_timeout()
+            || matches!(e.status().map(|s| s.as_u16()), Some(502..=504))
+    });
+    let result = if retry {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        request().await
+    } else {
+        first
+    };
+    result.map_err(|error| error.without_url().to_string())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn release_retry_is_bounded_and_skips_permanent_failures() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let client = Client::builder().no_proxy().build().unwrap();
+    for (codes, success) in [
+        (vec![503, 200], true),
+        (vec![502, 502], false),
+        (vec![403], false),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/private", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for code in codes {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut lines = BufReader::new(&mut stream).lines();
+                while !lines.next_line().await.unwrap().unwrap().is_empty() {}
+                let reply = format!(
+                    "HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+            listener
+        });
+        let result = release_response(&client, &url, Duration::from_secs(2)).await;
+        let listener = tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.is_ok(), success);
+        if let Err(error) = result {
+            assert!(!error.contains("private"));
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

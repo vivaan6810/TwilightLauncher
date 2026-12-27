@@ -34,8 +34,129 @@ fn version(raw: &str) -> Result<String> {
     Ok(raw.to_owned())
 }
 
+fn external_profile(
+    name: String,
+    game: &str,
+    loader: &str,
+    build: Option<String>,
+) -> Result<Profile> {
+    let loader = match loader.to_lowercase().as_str() {
+        "0" | "vanilla" | "minecraft" | "none" => ModLoaderKind::None,
+        "1" | "forge" => ModLoaderKind::Forge,
+        "2" | "neoforge" => ModLoaderKind::Neoforge,
+        "3" | "quilt" => ModLoaderKind::Quilt,
+        "4" | "fabric" => ModLoaderKind::Fabric,
+        _ => anyhow::bail!("Unsupported mod loader"),
+    };
+    let build = build.filter(|v| !v.is_empty());
+    Ok(Profile {
+        name,
+        mc_version: version(game)?,
+        loader,
+        auto_update_loader: build.is_none(),
+        loader_version: version(build.as_deref().unwrap_or("latest"))?,
+        ..Profile::default()
+    })
+}
+
+fn database(root: &Path, chosen: &Path, one: bool, out: &mut Vec<Source>) -> Result<()> {
+    use rusqlite::{limits::Limit, Connection, OpenFlags};
+    let (file, folder, launcher) = if one {
+        ("user_data.db", "clusters", "OneClient")
+    } else {
+        ("app.db", "profiles", "Modrinth")
+    };
+    let file = root.join(file);
+    ensure!(
+        file.symlink_metadata()?.is_file(),
+        "Expected a launcher database"
+    );
+    let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(std::time::Duration::from_millis(300))?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 4_194_304)?;
+    let custom = if one {
+        None
+    } else {
+        db.query_row("SELECT custom_dir FROM settings LIMIT 1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .ok()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    };
+    let parent = custom.as_deref().unwrap_or(root).join(folder);
+    ensure!(
+        is_plain_dir(&parent.symlink_metadata()?),
+        "Missing instances directory"
+    );
+    let sql = if one {
+        "SELECT folder_name,name,mc_version,CAST(mc_loader AS TEXT),mc_loader_version,overall_played,last_played FROM clusters LIMIT 4096"
+    } else if db.table_exists(None, "instances")? {
+        "SELECT i.path,i.name,c.game_version,c.loader,c.loader_version,
+         max(0,coalesce(i.submitted_time_played,0))+max(0,coalesce(i.recent_time_played,0)),datetime(i.last_played,'unixepoch')
+         FROM instances i JOIN instance_content_sets c ON c.id=i.applied_content_set_id LIMIT 4096"
+    } else {
+        "SELECT path,name,game_version,mod_loader,mod_loader_version,
+         max(0,coalesce(submitted_time_played,0))+max(0,coalesce(recent_time_played,0)),datetime(last_played,'unixepoch') FROM profiles LIMIT 4096"
+    };
+    let mut statement = db.prepare(sql)?;
+    let rows = statement.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get(4)?,
+            r.get::<_, Option<i64>>(5)?,
+            r.get::<_, Option<String>>(6)?,
+        ))
+    })?;
+    for (dir, name, game, kind, build, seconds, last) in rows.flatten() {
+        if Path::new(&dir).file_name() != Some(dir.as_ref()) || dir.contains(['/', '\\']) {
+            continue;
+        }
+        let path = parent.join(&dir);
+        if chosen != root && chosen != parent && chosen != path {
+            continue;
+        }
+        if !path.symlink_metadata().is_ok_and(|m| is_plain_dir(&m)) {
+            continue;
+        }
+        let Ok(mut profile) = external_profile(name, &game, &kind, build) else {
+            continue;
+        };
+        profile.imported_seconds = seconds.unwrap_or_default().max(0) as u64;
+        profile.last_played = last.and_then(|s| {
+            chrono::DateTime::parse_from_rfc3339(&s)
+                .map(|d| d.to_rfc3339())
+                .ok()
+                .or_else(|| {
+                    chrono::NaiveDateTime::parse_from_str(&s, "%Y-%m-%d %H:%M:%S")
+                        .ok()
+                        .map(|d| d.and_utc().to_rfc3339())
+                })
+        });
+        if let Ok(path) = path.canonicalize() {
+            out.push(Source {
+                launcher,
+                path,
+                profile,
+            });
+        }
+    }
+    Ok(())
+}
+
 fn detect(dir: &Path) -> Result<Source> {
     ensure!(is_plain_dir(&dir.symlink_metadata()?), "Linked instance");
+    if dir.join(".instance.json").is_file() {
+        let m = json(&dir.join(".instance.json"))?;
+        let profile = external_profile(m["name"].as_str().context("Missing name")?.into(),
+            m["mc_version"].as_str().context("Missing version")?, m["mc_loader"].as_str().context("Missing loader")?,
+            m["mc_loader_version"].as_str().map(str::to_owned))?;
+        return Ok(Source { launcher: "OneClient", path: dir.canonicalize()?, profile });
+    }
     let mut path = dir.to_path_buf();
     let mut profile = Profile { auto_update_loader: false, ..Profile::default() };
     let (launcher, name) = if dir.join("mmc-pack.json").is_file() {
@@ -107,6 +228,16 @@ fn minecraft_profile(id: &str) -> Option<Profile> {
 
 fn scan(root: &Path, out: &mut Vec<Source>) {
     if !root.symlink_metadata().is_ok_and(|m| is_plain_dir(&m)) { return; }
+    let before = out.len();
+    for parent in root.ancestors().take(3) {
+        for one in [false, true] { let _ = database(parent, root, one, out); }
+    }
+    if out.len() != before { return; }
+    if let Some(parent) = root.parent().filter(|p| p.join("mmc-pack.json").is_file()) {
+        if let Ok(source) = detect(parent) {
+            if root.canonicalize().ok().as_ref() == Some(&source.path) { out.push(source); return; }
+        }
+    }
     if let Ok(source) = detect(root) {
         out.push(source);
         return;
@@ -126,11 +257,11 @@ fn scan(root: &Path, out: &mut Vec<Source>) {
         }
         return;
     }
-    let mut containers = vec![root.join("instances"), root.join("Instances")];
+    let mut containers = vec![root.join("clusters"), root.join("instances"), root.join("Instances")];
     if let Some(location) = setting(&root.join("prismlauncher.cfg"), "InstanceDir") {
         containers.push(root.join(location));
     }
-    if root.file_name().is_some_and(|s| s.eq_ignore_ascii_case("instances")) {
+    if root.file_name().is_some_and(|s| s.eq_ignore_ascii_case("instances") || s == "clusters") {
         containers.push(root.to_path_buf());
     }
     for parent in containers {
@@ -149,7 +280,12 @@ pub fn discover(chosen: Option<PathBuf>) -> Vec<Source> {
     } else if let Some(base) = directories::BaseDirs::new() {
         let home = base.home_dir();
         let data = base.data_dir();
+        if let Some(old) = directories::ProjectDirs::from("org", "Polyfrost", "OneClient") {
+            scan(old.data_local_dir(), &mut sources);
+        }
         for path in [
+            data.join("Polyfrost/OneClient"), data.join("OneClient"), data.join("oneclient"), data.join("ModrinthApp"),
+            data.join("com.modrinth.theseus"), home.join(".var/app/com.modrinth.ModrinthApp/data/ModrinthApp"),
             data.join("PrismLauncher"), home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"),
             data.join("gdlauncher_next"), home.join("curseforge/minecraft"), home.join("Documents/curseforge/minecraft"),
             home.join(".minecraft"), data.join(".minecraft"),
@@ -204,6 +340,32 @@ pub fn copy(paths: &LauncherPaths, source: Source) -> Result<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn database_imports_scope_playtime_to_the_selected_folder() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        for folder in ["clusters/Test", "profiles/Pack"] { fs::create_dir_all(root.join(folder))?; }
+        rusqlite::Connection::open(root.join("user_data.db"))?.execute_batch(
+            "CREATE TABLE clusters(folder_name,name,mc_version,mc_loader,mc_loader_version,overall_played,last_played);
+             INSERT INTO clusters VALUES('Test','Test','1.21',4,'0.16',123,'2025-01-02T00:00:00Z');")?;
+        let db = rusqlite::Connection::open(root.join("app.db"))?;
+        db.execute_batch("CREATE TABLE profiles(path,name,game_version,mod_loader,mod_loader_version,submitted_time_played,recent_time_played,last_played);
+            INSERT INTO profiles VALUES('Pack','Pack','1.21','vanilla',NULL,70,30,1700000000),
+            ('../clusters/Test','Escape','1.21','forge','51',0,0,NULL);")?;
+        assert_eq!(discover(Some(root.into())).len(), 2);
+        let selected = discover(Some(root.join("profiles/Pack")));
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].profile.imported_seconds, 100);
+        assert!(selected[0].profile.last_played.is_some());
+        let one = discover(Some(root.join("clusters")));
+        assert_eq!(one[0].profile.loader, ModLoaderKind::Fabric);
+        assert_eq!(one[0].profile.imported_seconds, 123);
+        db.execute_batch("CREATE TABLE instances AS SELECT *,1 AS applied_content_set_id FROM profiles WHERE path='Pack';
+            CREATE TABLE instance_content_sets AS SELECT 1 AS id,'1.21' AS game_version,'quilt' AS loader,'1' AS loader_version;")?;
+        assert_eq!(discover(Some(root.join("profiles")))[0].profile.loader, ModLoaderKind::Quilt);
+        Ok(())
+    }
+
     #[test]
     fn detects_four_layouts_and_copies_only_game_data() -> Result<()> {
         let temp = tempfile::tempdir()?;

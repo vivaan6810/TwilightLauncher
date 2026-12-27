@@ -27,6 +27,7 @@
       return copy;
     };
     switch (cmd) {
+      case "play_history": window.lastStatistics = profileId; return window.visits ?? [];
       case "scan_launchers":
         return args.browse ? null : [{ launcher: "Prism Launcher", path: "/example/Prism",
           profile: { id: "test-source", name: "Adventure", mc_version: "1.21", loader: "fabric" } }];
@@ -110,7 +111,8 @@
       case "list_profile_screenshots_cmd":
       case "explorer_list_dir": return [];
       case "list_profile_worlds_cmd": return [];
-      case "launcher_platform": return "linux";
+      case "launcher_platform": return window.testPlatform ?? "linux";
+      case "create_shortcut": window.shortcut = profileId; return;
       case "can_restore_appimage":
       case "can_uninstall_launcher": return false;
       case "plugin:event|listen": return 1;

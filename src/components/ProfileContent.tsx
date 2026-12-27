@@ -1,5 +1,5 @@
 import { ModTools } from "./ModTools";
-import type { ModReport, Trial } from "../lib/modTrials";
+import type { ModReport } from "../lib/modTrials";
 import { beginActivity } from "../lib/notifications";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -29,7 +29,6 @@ function remember(key: string, rows: Rows, fingerprint: string) {
 type Target = Choice & { name: string };
 type Props = {
   profile: Profile;
-  onTrial: (trial: Trial) => Promise<boolean | undefined>;
   openBrowser: () => void;
   running: boolean;
   changed: (profiles: Profile[], selected: Profile) => void;
@@ -40,8 +39,9 @@ const icon = "inline-grid size-8 place-items-center rounded-lg text-muted hover:
 const grid = "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 px-2 sm:grid-cols-[1rem_minmax(0,1fr)_minmax(0,0.85fr)_11rem]";
 const disabled = (name: string) => name.endsWith(".disabled");
 
-export function ProfileContent({ profile, onTrial, openBrowser, running, changed, notify }: Props) {
-  const [kind, setKind] = useState<(typeof categories)[number]>(categories[0]);
+export function ProfileContent({ profile, openBrowser, running, changed, notify }: Props) {
+  const available = profile.loader === "none" ? categories.filter(c => c.folder === "resourcepacks" || c.folder === "datapacks_global") : categories;
+  const [kind, setKind] = useState<(typeof categories)[number]>(available[0]);
   const [report, setReport] = useState<ModReport>();
   const [scanError, setScanError] = useState("");
   const [entries, setEntries] = useState<FileNode[]>([]);
@@ -268,13 +268,13 @@ export function ProfileContent({ profile, onTrial, openBrowser, running, changed
       <LinkedPackControl profile={profile} changed={changed} notify={notify} running={locked} />
     </div>}
     <div className="flex flex-wrap gap-2">
-      {categories.map(item => <button key={item.folder} disabled={busy || !!pending} aria-pressed={kind === item}
+      {available.map(item => <button key={item.folder} disabled={busy || !!pending} aria-pressed={kind === item}
         onClick={() => setKind(item)} className={`rounded-lg px-3 py-2 text-xs ${kind === item ? "bg-accent text-accent-fg" : "bg-elevated text-muted"}`}>{item.title}</button>)}
       {kind.folder === "datapacks_global" && <Select disabled={busy || !!pending} label="World for data packs" className={button} value={world} onChange={setWorld}
         items={[{ value: "", label: "All-worlds packs" }, ...worlds.map(name => ({ value: name, label: name }))]} />}
     </div>
     {folder === "mods" && report && !!report.mods.length && <ModTools id={profile.id} report={report} locked={locked}
-      launch={onTrial} disable={file => edit("disable", [file])} />}
+      disable={file => edit("disable", [file])} />}
     {scanError && <p className="text-xs text-amber-400">Mod inspection unavailable · {scanError}</p>}
     {status && <p role="status" className="text-xs text-muted">{status}</p>}
     {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}

@@ -12,6 +12,7 @@ description = "UI-independent Rust engine for TwilightLauncher"
 publish = false
 
 [dependencies]
+rusqlite = { version = "0.38", features = ["bundled", "limits"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

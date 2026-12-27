@@ -145,3 +145,44 @@ with browser_page() as page:
             expect(page.get_by_text('paused on this connection', exact=False)).to_be_visible()
             assert page.evaluate("attempts.length === 0")
         expect(dialog).to_have_count(0)
+
+    page.reload()
+    page.evaluate("window.slow=true")
+    page.add_script_tag(content=script)
+    page.wait_for_function("window.finishCheck !== undefined")
+    page.evaluate("window.slow=false; release.signed=true; release.automatic=true; finishCheck()")
+    page.wait_for_function("attempts.length === 1")
+    page.evaluate("attempts[0].reject('Release metadata temporarily unavailable')")
+    click('Notifications')
+    click('Details')
+    expect(dialog).to_contain_text("Release metadata temporarily unavailable")
+    click('Retry')
+    page.wait_for_function("attempts.length === 2")
+    page.evaluate("attempts[1].send('signature')")
+    expect(dialog).to_contain_text("Checking installer signature")
+    page.evaluate("attempts[1].reject('Invalid installer signature')")
+    expect(dialog).to_contain_text("Invalid installer signature")
+    assert "Invalid installer signature" not in page.evaluate("localStorage.getItem('twilight.alerts.v1')")
+
+with browser_page() as page:
+    page.route("http://localhost/**", lambda route: route.fulfill(content_type="text/html", body="<body></body>"))
+    page.goto("http://localhost/")
+    page.add_script_tag(content=bundle("""
+        import './src/components/ToastStack';
+        import {notify, notifications} from './src/lib/notifications';
+        const stack = document.createElement('twilight-toasts');
+        document.body.append(stack);
+        notifications.onToast((...args) => stack.push(...args));
+        notify('Failed', {label:'Retry',run:()=>{}}, {id:'updater',tone:'error'});
+        notify('Ready', undefined, {id:'updater',tone:'success'});
+        notify('Restart now', {label:'Restart',run:()=>{}}, {id:'installer',sticky:true});
+        notify('Install failed', undefined, {id:'installer',quiet:true,persistent:true});
+        notify('Saved');
+        notify('Saved');
+    """))
+    expect(page.locator('.toast-row')).to_have_count(2)
+    expect(page.get_by_text('Ready')).to_be_visible()
+    expect(page.get_by_role('button', name='Retry')).to_have_count(0)
+    expect(page.get_by_role('button', name='Restart')).to_have_count(0)
+    expect(page.get_by_text('Install failed')).to_have_count(0)
+    assert page.evaluate("JSON.parse(localStorage.getItem('twilight.alerts.v1')).some(n => n.id === 'installer' && n.text === 'Install failed')")

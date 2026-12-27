@@ -152,7 +152,6 @@ export const CommandPalette: React.FC<Props> = ({
         run: () => onNavigate("home"),
       },
       { id: "nav-profiles", label: "Profiles", hint: "Full library", icon: <RepoIcon name="box" className="w-4 h-4" />, run: () => onNavigate("profiles") },
-      { id: "nav-statistics", label: "Statistics", hint: "Playtime", icon: <RepoIcon name="chart-column-big" className="w-4 h-4" />, run: () => onNavigate("statistics") },
       { id: "nav-saves", label: "Saves", hint: "World backups", icon: <Archive className="w-4 h-4" />, run: () => onNavigate("saves") },
       {
         id: "nav-modrinth",
@@ -196,6 +195,8 @@ export const CommandPalette: React.FC<Props> = ({
     }
 
     for (const p of profiles) {
+      items.push({ id: "stats-" + p.id, label: p.name + " Statistics", hint: "Playtime",
+        icon: <RepoIcon name="chart-column-big" className="size-4" />, run: () => onOpenProfileTab(p, "statistics") });
       items.push({
         id: `launch-${p.id}`,
         label: `Play ${p.name}`,
@@ -235,8 +236,16 @@ export const CommandPalette: React.FC<Props> = ({
       const rank = (id: string) => recent.includes(id) ? recent.indexOf(id) : 4;
       return rank(a.id) - rank(b.id);
     });
-    const exact = items.filter(i => i.label.toLowerCase().includes(q) || i.hint.toLowerCase().includes(q));
-    return exact.length ? exact : items.filter(i => i.label.toLowerCase().split(/\s+/).some(word => near(q, word)));
+    const rank = (item: CommandItem) => {
+      const label = item.label.toLowerCase();
+      if (label === q) return 0;
+      if (label.startsWith(q)) return 1;
+      if (label.includes(q)) return 2;
+      if (item.hint.toLowerCase().includes(q)) return 3;
+      return q.split(/\s+/).every(part => label.split(/\s+/).some(word => word.startsWith(part) || near(part, word))) ? 4 : 5;
+    };
+    return items.map(item => ({item, score: rank(item)})).filter(row => row.score < 5)
+      .sort((a,b) => a.score - b.score).map(row => row.item);
   }, [
     query, worlds, onWorld, recent,
     profiles,
@@ -377,12 +386,12 @@ export const CommandPalette: React.FC<Props> = ({
                         onClose();
                       }}
                       className={`w-full flex items-center justify-between gap-3 px-3 py-3 rounded-xl text-sm transition-colors duration-100 ${
-                        active ? "bg-elevated text-fg" : "text-fg hover:bg-elevated"
+                        active ? "bg-elevated text-fg ring-1 ring-inset ring-accent" : "text-fg hover:bg-elevated"
                       }`}
                     >
                       <span className="flex items-center gap-2.5 font-medium">
                         {cmd.icon}
-                        <span>{cmd.label}</span>
+                        <span className="break-all text-left">{cmd.label}</span>
                       </span>
                       <span
                         className={`text-[10px] font-mono ${
