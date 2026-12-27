@@ -1,3 +1,4 @@
+import { profileBanner } from "../lib/profileBanner";
 import { LauncherBridge } from "../lib/bridge";
 import { InstanceLibrary } from "./InstanceLibrary";
 import { ProfileIcon } from "./ProfileIcon";
@@ -230,16 +231,16 @@ export const StartScreen: React.FC<Props> = ({
               layout
               whileHover={{ y: -2 }}
               transition={PRESS_TRANSITION}
-              style={prof.banner_screenshot ? { backgroundImage: `linear-gradient(#101113b8, #101113df), url("${prof.banner_screenshot}")`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}
+              style={{ backgroundImage: `linear-gradient(#1011138c, #101113df), url("${profileBanner(prof)}")`, backgroundSize: "cover", backgroundPosition: "center" }}
               onClick={() => onSelectProfile(prof, "overview")}
               className="cursor-pointer rounded-2xl bg-surface hover:bg-elevated p-4 flex flex-col justify-between gap-4 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <ProfileIcon icon={prof.icon} />
                 <div className="min-w-0">
-                  <div className="flex items-baseline gap-2"><h3 className="min-w-0 text-sm font-semibold"><button className="block max-w-full truncate" type="button" onClick={event => { event.stopPropagation(); onSelectProfile(prof, "overview"); }}>{prof.name}</button></h3>
+                  <div className="flex items-baseline gap-2"><h3 className="min-w-0 text-sm font-semibold text-white"><button className="block max-w-full truncate" type="button" onClick={event => { event.stopPropagation(); onSelectProfile(prof, "overview"); }}>{prof.name}</button></h3>
                     {!prof.last_played && <span className="shrink-0 text-xs text-accent">New Instance</span>}</div>
-                  <div className="text-[11px] font-mono text-muted">
+                  <div className="text-[11px] font-mono text-white/80">
                     {prof.mc_version} •{" "}
                     {prof.horizon ? "Rust Edition" : prof.loader === "none" ? "Vanilla" : prof.loader}
                   </div>

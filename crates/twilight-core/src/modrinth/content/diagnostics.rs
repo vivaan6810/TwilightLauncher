@@ -45,6 +45,62 @@ impl ModInfo {
         }
     }
 
+    // Nested Fabric libraries travel with their outer JAR. Treat them as
+    // providers, never as independently installed duplicate candidates.
+    fn bundled<R: Read + std::io::Seek>(
+        &mut self,
+        archive: &mut zip::ZipArchive<R>,
+        doc: &Value,
+        depth: usize,
+        budget: &mut u64,
+    ) {
+        if depth == 0 {
+            return;
+        }
+        for jar in items(&doc["jars"]).take(256) {
+            let Some(path) = jar["file"].as_str() else {
+                continue;
+            };
+            let Ok(entry) = archive.by_name(path) else {
+                continue;
+            };
+            if entry.size() > *budget {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            let read = entry.take(*budget + 1).read_to_end(&mut bytes);
+            *budget = budget.saturating_sub(bytes.len() as u64);
+            if *budget == 0 {
+                return;
+            }
+            if read.is_err() {
+                continue;
+            }
+            let Ok(mut nested) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+                continue;
+            };
+            let Ok(meta) = nested.by_name("fabric.mod.json") else {
+                continue;
+            };
+            let Ok(child) = serde_json::from_reader::<_, Value>(meta.take(1024 * 1024)) else {
+                continue;
+            };
+            if let Some(id) = child["id"].as_str() {
+                self.provides.push(id.to_ascii_lowercase());
+                self.fabric_dependencies(&child);
+                self.bundled(&mut nested, &child, depth - 1, budget);
+            }
+        }
+    }
+
+    fn fabric_dependencies(&mut self, doc: &Value) {
+        self.provides.extend(ids(&doc["provides"]));
+        if let Some(map) = doc["depends"].as_object() {
+            self.requires
+                .extend(map.keys().map(|s| s.to_ascii_lowercase()));
+        }
+    }
+
     fn parse(&mut self, path: &Path, loader: &str) -> Result<()> {
         let mut archive = zip::ZipArchive::new(fs::File::open(path)?)?;
         let mut files = [
@@ -105,10 +161,8 @@ impl ModInfo {
                     }
                     _ => {
                         self.add(&doc["id"], &doc["version"]);
-                        self.provides = ids(&doc["provides"]);
-                        if let Some(map) = doc["depends"].as_object() {
-                            self.requires = map.keys().map(|s| s.to_ascii_lowercase()).collect();
-                        }
+                        self.fabric_dependencies(&doc);
+                        self.bundled(&mut archive, &doc, 4, &mut (32 * 1024 * 1024));
                     }
                 }
             }
@@ -288,6 +342,31 @@ mod tests {
         zip.start_file(entry, zip::write::SimpleFileOptions::default())?;
         zip.write_all(bytes.as_bytes())?;
         zip.finish()?;
+        Ok(())
+    }
+
+    #[test]
+    fn fabric_bundle_provides_nested_ids_and_requires_their_dependencies() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let child = tmp.path().join("lib.jar");
+        jar(
+            &child,
+            "fabric.mod.json",
+            r#"{"id":"lib","provides":["alias"],"depends":{"helper":"*"},"jars":[{"file":"missing.jar"}]}"#,
+        )?;
+        let path = tmp.path().join("bundle.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path)?);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("fabric.mod.json", options)?;
+        zip.write_all(br#"{"id":"outer","jars":[{"file":"META-INF/lib.jar"}]}"#)?;
+        zip.start_file("META-INF/lib.jar", options)?;
+        zip.write_all(&fs::read(child)?)?;
+        zip.finish()?;
+        let mut info = ModInfo::default();
+        info.parse(&path, "fabric")?;
+        assert_eq!(info.ids, ["outer"]);
+        assert_eq!(info.provides, ["lib", "alias"]);
+        assert_eq!(info.requires, ["helper"]);
         Ok(())
     }
 

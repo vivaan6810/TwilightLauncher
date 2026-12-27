@@ -73,3 +73,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Minecraft profile banners
+
+The offline WebP thumbnails in `public/profile-banners` use the [Polyfrost OneClient version artwork catalog](https://data-v2.polyfrost.org/oneclient/versions/arts.json). Minecraft artwork belongs to its respective owners and is separate from the launcher code license.
