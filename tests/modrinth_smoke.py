@@ -19,6 +19,18 @@ window.files={Alpha:current,Beta:old};
 window.mutations=[];
 window.cancelled=[];
 window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke: async (cmd,args={})=>{
+  if(cmd==='modrinth_details'){
+    const {resource,id} = args;
+    if(window.failDetails) throw Error('Offline');
+    if(resource==='project') return { ...hit, id, project_type:'mod', title:id==='dep'?'Library':hit.title,
+      body:'# Overview\\n\\n[Docs](https://example.com) <script>window.injection=true</script><img src=x onerror=alert(1)>',
+      license:{id:'MIT'}, loaders:['fabric'],game_versions:['26.3'],followers:5,
+      gallery:id==='dep'?[]:[{url:'https://twilight.test/example.png',title:'Demo'}]};
+    if(resource==='versions') return [{project_id:id, id:'exact',version_number:'2.0',name:'Stable build',
+      loaders:['fabric'],game_versions:['26.3'],date_published:'2026-01-01',version_type:'release',
+      changelog:'Fixes',dependencies:id==='dep'?[]:[{dependency_type:'required',project_id:'dep',version_id:'exact'}]}];
+  }
+  if(cmd==='open_project_link'){window.openedUrl=args.url;return;}
   if(cmd==='modpack_versions') return [{id:'current',label:'Latest'}, {id:'old',label:'Previous'}];
   if(cmd==='install_modpack_new_profile_cmd') {
     window.pack=args;
@@ -39,9 +51,11 @@ window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke: async (cmd,args={})=
     return files[id]?{[hit.project_id]:files[id]}:{};
   }
   if(cmd==='install_modrinth_to_profile_cmd'||cmd==='apply_content_updates'){
+    if(window.replace && !args.request?.approved.length)
+      return [{id:'exact',name:'old.jar',version:'2.0',hash:'original'}];
     mutations.push([cmd,args]);
     files[id]=current;
-    return cmd==='apply_content_updates'?1:['fabric-api.jar'];
+    return cmd==='apply_content_updates'?1:[];
   }
   throw Error(cmd);
 }};
@@ -143,5 +157,47 @@ with browser_page() as page:
             "pack", "release", "Cancelled", null, AbortSignal.abort(), () => {}, () => {});
         return window.pack === previous && result === null;
     }""")
+    page.evaluate("window.failDetails=true; show('Gamma')")
+    button("View Fabric API").click()
+    expect(page.get_by_role("alert")).to_contain_text("Offline")
+    page.evaluate("window.failDetails=false")
+    button("Retry").click()
+    expect(page.get_by_role("heading", name="Overview")).to_be_visible()
+    assert not page.evaluate("window.injection || !!document.querySelector('[onerror]')")
+    button("Docs").click()
+    assert page.evaluate("window.openedUrl") == "https://example.com"
+    button("Gallery").click()
+    page.get_by_alt_text("Demo").click()
+    button("Close screenshot").click()
+    button("Versions").click()
+    button("Install 2.0").wait_for()
+    choose(page, "channels", "release")
+    page.get_by_role("button", name="Stable build").click()
+    page.get_by_role("button", name="Library").click()
+    expect(button("Gallery")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Library")).to_be_visible()
+    expect(page.get_by_text("Pinned version", exact=False).last).to_be_visible()
+    button("Back").click()
+    expect(page.get_by_text("Fixes", exact=True)).to_be_visible()
+    page.evaluate("window.replace=true")
+    before = page.evaluate("mutations.length")
+    button("Install 2.0").click()
+    expect(dialog).to_contain_text("old.jar")
+    button("Cancel", dialog).click()
+    assert page.evaluate("mutations.length") == before
+    button("Install 2.0").click()
+    button("Replace and install").click()
+    page.wait_for_function("n => mutations.length > n", arg=before)
+    request = page.evaluate("mutations.at(-1)[1].request")
+    assert request["versionId"] == "exact" and request["approved"][0]["hash"] == "original"
+    button("Back").click()
+    expect(button("View Fabric API")).to_be_visible()
+    print("PASS project details, safe Markdown, gallery, nested dependency, exact version and replacement approval")
+    for category in ["Shaders", "Resource Packs", "Data Packs", "Modpacks"]:
+        button(category).click()
+        button("View Fabric API").click()
+        expect(page.get_by_role("heading", name="Overview")).to_be_visible()
+        button("Back").click()
+        expect(button(category)).to_have_attribute("aria-pressed", "true")
     assert not errors, errors
     print("PASS Modrinth profile isolation, installs, disabled mods, updates, removal, retry, modpack release selection, background progress and cancellation")

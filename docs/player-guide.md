@@ -4,13 +4,13 @@
 
 ## Linux AppImage
 
-The Slim AppImage needs WebKitGTK 4.1 and GTK 3. If a library is missing, Twilight shows the installation command for your distribution. On Ubuntu, Debian or Fedora, the DEB or RPM package handles these dependencies for you.
+The AppImage needs WebKitGTK 4.1 and GTK 3. If a library is missing, Twilight shows the installation command for your distribution. On Ubuntu, Debian or Fedora, the DEB or RPM package handles these dependencies for you.
 
 In your download folder, make the AppImage executable and run it.
 
 ```bash
-chmod +x TwilightLauncher_*_amd64-Slim.AppImage
-./TwilightLauncher_*_amd64-Slim.AppImage
+chmod +x TwilightLauncher-x86_64.AppImage
+./TwilightLauncher-x86_64.AppImage
 ```
 
 ## Windows updates

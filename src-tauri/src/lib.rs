@@ -476,28 +476,79 @@ async fn search_modrinth_cmd(
 }
 
 #[tauri::command]
-async fn install_modrinth_to_profile_cmd(
-    ctx: State<'_, AppContext>,
-    profile_id: String,
+async fn modrinth_details(
+    ctx: State<'_, AppContext>, resource: String, id: String,
+) -> Result<serde_json::Value, String> {
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Invalid Modrinth ID".into());
+    }
+    let path = match resource.as_str() {
+        "project" => format!("project/{id}"),
+        "versions" => format!("project/{id}/version"),
+        "version" => format!("version/{id}"),
+        _ => return Err("Unknown Modrinth resource".into()),
+    };
+    let mut response = ctx.http.get(format!("https://api.modrinth.com/v2/{path}"))
+        .timeout(std::time::Duration::from_secs(25)).send().await
+        .and_then(reqwest::Response::error_for_status).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if bytes.len() + chunk.len() > 32 << 20 { return Err("Modrinth response too large".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_project_link(url: String) -> Result<(), String> {
+    let link = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
+    if link.scheme() != "https" || !link.username().is_empty() || link.password().is_some() {
+        return Err("Only HTTPS links can be opened.".into());
+    }
+    let mut child = microsoft::open_browser(link.as_str())?;
+    tokio::spawn(async move { let _ = child.wait().await; });
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallRequest {
     project_id: String,
     kind: ModrinthContentKind,
+    version_id: Option<String>,
     datapack_target: Option<DatapackInstallTarget>,
-) -> Result<Vec<String>, String> {
+    #[serde(default)]
+    approved: Vec<twilight_core::modrinth::content::Replacement>,
+}
+
+#[tauri::command]
+async fn install_modrinth_to_profile_cmd(
+    ctx: State<'_, AppContext>, profile_id: String, request: InstallRequest,
+    progress: tauri::ipc::Channel<(usize, usize, String)>,
+) -> Result<Vec<twilight_core::modrinth::content::Replacement>, String> {
+    use ModrinthContentKind::*;
     let _guards = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     if profile.horizon { return Err("Use Add content in the Rust Edition profile".into()); }
     content::recover(&ctx, &profile_id)?;
-
-    twilight_core::modrinth::install_content_into_profile(
-        &ctx.http,
-        &ctx.paths,
-        &profile,
-        &project_id,
-        kind,
-        datapack_target,
-    )
-    .await
-    .map_err(|e| e.to_string())
+    let version = request.version_id.as_deref();
+    let folder = match request.kind {
+        Mod => "mods",
+        Resourcepack => "resourcepacks",
+        Shader => "shaderpacks",
+        Modpack => return Err("Install modpacks in a new profile".into()),
+        Datapack => {
+            twilight_core::modrinth::install_datapack(&ctx.http, &ctx.paths, &profile,
+                &request.project_id, version, request.datapack_target).await.map_err(|e| e.to_string())?;
+            return Ok(Vec::new());
+        }
+    };
+    let root = ctx.paths.ensure_profile_layout(&profile_id).map_err(|e| e.to_string())?;
+    twilight_core::modrinth::content::Folder::open(&root, &profile, folder)
+        .map_err(|e| e.to_string())?
+        .install(&ctx.http, &request.project_id, version, &request.approved,
+            |done, total, file| { let _ = progress.send((done, total, file)); })
+        .await.map_err(|e| e.to_string())
 }
 
 const BUILTIN_PROFILE_ICONS: &[&str] = &[
@@ -999,6 +1050,8 @@ pub fn run() {
             wardrobe::select_official_cape_cmd,
             wardrobe::fetch_player_textures,
             search_modrinth_cmd,
+            modrinth_details,
+            open_project_link,
             install_modrinth_to_profile_cmd,
             library::modpack_versions,
             cancel_modpack,

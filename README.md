@@ -6,11 +6,12 @@ A Minecraft launcher for Windows and Linux. Play vanilla, build your own modded 
 
 | Your system | File to download |
 | --- | --- |
-| Windows | `*-setup.exe` |
-| Windows, no installation | `TwilightLauncher-portable-x64.exe` |
-| Ubuntu or Debian | `.deb` |
-| Fedora | `.rpm` |
-| Other Linux distributions | [Slim AppImage](./docs/player-guide.md#linux-appimage) |
+| Windows setup | [TwilightLauncher-x64-setup.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-x64-setup.exe) |
+| Windows MSI | [TwilightLauncher-x64.msi](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-x64.msi) |
+| Windows portable | [TwilightLauncher-portable-x64.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-portable-x64.exe) |
+| Ubuntu or Debian | [TwilightLauncher-amd64.deb](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-amd64.deb) |
+| Fedora | [TwilightLauncher-x86_64.rpm](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-x86_64.rpm) |
+| [Other Linux distributions](./docs/player-guide.md#linux-appimage) | [TwilightLauncher-x86_64.AppImage](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-x86_64.AppImage) |
 
 ## Start playing
 

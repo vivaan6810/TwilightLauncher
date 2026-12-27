@@ -180,7 +180,7 @@ impl Folder {
 
     fn compatible(&self, v: &Version) -> bool {
         v.game_versions.contains(&self.game)
-            && v.loaders.contains(&self.loader)
+            && (v.loaders.contains(&self.loader) || (self.loader == "iris" && v.loaders.iter().any(|l| l == "optifine")))
             && self.file(v).is_some()
     }
 
@@ -190,7 +190,7 @@ impl Folder {
             .get(format!("{MODRINTH_API_V2}/project/{project}/version"))
             .query(&[
                 ("game_versions", serde_json::json!([self.game]).to_string()),
-                ("loaders", serde_json::json!([self.loader]).to_string()),
+                ("loaders", if self.loader == "iris" { r#"["iris","optifine"]"#.into() } else { serde_json::json!([self.loader]).to_string() }),
             ])
             .timeout(TIMEOUT)
             .send()
@@ -475,7 +475,7 @@ async fn lookup(client: &Client, url: &str, hashes: &[&str]) -> Result<HashMap<S
         .await?)
 }
 
-fn valid_id(id: &str) -> Result<()> {
+pub(super) fn valid_id(id: &str) -> Result<()> {
     ensure!(
         !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()),
         "Invalid Modrinth ID"
@@ -621,6 +621,31 @@ fn check_conflicts(plan: &Plan, installed: &Inventory) -> Result<()> {
     Ok(())
 }
 
+// Releases are already ordered by publication date within each channel.
+fn preferred(versions: &[Release]) -> Option<&Version> {
+    versions.iter().min_by_key(|r| match r.version_type.as_str() {
+        "release" => 0, "beta" => 1, _ => 2,
+    }).map(|r| &r.version)
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Replacement {
+    name: String,
+    hash: String,
+    version: String,
+    id: String,
+}
+
+fn replacements(plan: &Plan, installed: &Inventory) -> Vec<Replacement> {
+    plan.iter().filter_map(|(project, target)| {
+        let current = installed.get(project)?;
+        (current.release.version.id != target.id).then(|| Replacement {
+            name: current.name.clone(), hash: current.hash.clone(),
+            version: target.version_number.clone(), id: target.id.clone(),
+        })
+    }).collect()
+}
+
 impl Folder {
     async fn resolve(
         &self,
@@ -660,17 +685,13 @@ impl Folder {
                         i.release.version.clone()
                     } else {
                         let versions = self.releases(client, project).await?;
-                        versions
-                            .iter()
-                            .find(|v| v.version_type == "release")
-                            .or(versions.first())
+                        preferred(&versions)
                             .with_context(|| {
                                 format!(
                                     "Missing required dependency {project} for {} on {}",
                                     self.loader, self.game
                                 )
                             })?
-                            .version
                             .clone()
                     }
                 };
@@ -699,8 +720,7 @@ impl Folder {
         Ok(plan)
     }
 
-    pub async fn apply(&self, client: &Client, selections: Vec<Selection>) -> Result<usize> {
-        ensure!(!selections.is_empty(), "Select a version");
+    async fn inventory(&self, client: &Client) -> Result<Inventory> {
         let mut installed = Inventory::new();
         for item in self.scan(client).await? {
             let id = item.release.version.project_id.clone();
@@ -709,6 +729,40 @@ impl Folder {
                 "Duplicate copies of one project. Remove duplicates first."
             );
         }
+        Ok(installed)
+    }
+
+    /// Recompute the entire plan after confirmation, including current file hashes.
+    pub async fn install(
+        &self, client: &Client, project: &str, requested: Option<&str>,
+        approved: &[Replacement], progress: impl FnMut(usize, usize, String) + Send,
+    ) -> Result<Vec<Replacement>> {
+        valid_id(project)?;
+        let installed = self.inventory(client).await?;
+        ensure!(!installed.get(project).is_some_and(|item| item.name.ends_with(".disabled")),
+            "This project is disabled. Enable it in Content before installing another version.");
+        let root = match requested {
+            Some(id) => version(client, id).await?,
+            None => preferred(&self.releases(client, project).await?)
+                .context("No compatible version for this profile")?.clone(),
+        };
+        ensure!(root.project_id == project && self.compatible(&root),
+            "Selected version does not match this project, Minecraft version or loader");
+        let roots = Plan::from([(project.to_owned(), root)]);
+        let plan = if self.extension == ".jar" {
+            self.resolve(client, &installed, roots).await?
+        } else { roots };
+        let changes = replacements(&plan, &installed);
+        if !changes.is_empty() && changes != approved {
+            return Ok(changes);
+        }
+        self.commit_plan(plan, installed, progress).await?;
+        Ok(Vec::new())
+    }
+
+    pub async fn apply(&self, client: &Client, selections: Vec<Selection>) -> Result<usize> {
+        ensure!(!selections.is_empty(), "Select a version");
+        let installed = self.inventory(client).await?;
         let mut roots = Plan::new();
         for batch in selections.chunks(100) {
             let mut ids = Vec::new();
@@ -744,6 +798,12 @@ impl Folder {
             }
         }
         let plan = self.resolve(client, &installed, roots).await?;
+        self.commit_plan(plan, installed, |_, _, _| {}).await
+    }
+
+    async fn commit_plan(
+        &self, plan: Plan, installed: Inventory, progress: impl FnMut(usize, usize, String) + Send,
+    ) -> Result<usize> {
         ensure!(
             self.dir.canonicalize()? == self.dir,
             "Content directory moved"
@@ -789,7 +849,7 @@ impl Folder {
         }
         let count = tasks.len();
         let budget = std::sync::atomic::AtomicU64::new(crate::library::MAX_LOCAL_PACK_BYTES);
-        download_batch(&pack_client()?, tasks, 4, Some(&budget), None, |_, _, _| {}).await?;
+        download_batch(&pack_client()?, tasks, 4, Some(&budget), None, progress).await?;
         let dir = self.dir.clone();
         tokio::task::spawn_blocking(move || -> Result<usize> {
             ensure!(dir.canonicalize()? == dir, "Content directory moved");
@@ -1030,6 +1090,48 @@ mod tests {
         let mut wrong = release("b", "p", 3);
         wrong.version.loaders = vec!["forge".into()];
         assert!(!f.newer(&item, &wrong));
+        Ok(())
+    }
+
+    #[test]
+    fn install_prefers_stable_and_requests_approval_only_for_changes() {
+        let mut beta = release("beta", "lib", 3);
+        beta.version_type = "beta".into();
+        let versions = [beta, release("stable", "lib", 2), release("old", "lib", 1)];
+        let selected = preferred(&versions).unwrap().clone();
+        assert_eq!(selected.id, "stable");
+        let mut inventory = Inventory::from([("lib".into(), Installed {
+            name: "lib.jar".into(), hash: "original".into(), release: versions[2].clone(),
+        })]);
+        let plan = Plan::from([("lib".into(), selected)]);
+        let approval = replacements(&plan, &inventory);
+        assert_eq!(approval[0].id, "stable");
+        inventory.get_mut("lib").unwrap().hash = "edited".into();
+        assert_ne!(approval, replacements(&plan, &inventory));
+        inventory.get_mut("lib").unwrap().release = versions[1].clone();
+        assert!(replacements(&plan, &inventory).is_empty());
+    }
+
+    #[tokio::test]
+    async fn version_only_dependency_reuses_pin_and_ignores_non_required_files() -> Result<()> {
+        let (_root, folder) = fixture()?;
+        let mut root = release("main", "root", 2).version;
+        for (kind, id) in [(DependencyType::Required, "pin"), (DependencyType::Optional, "extra"),
+            (DependencyType::Embedded, "inside")] {
+            root.dependencies.push(crate::modrinth::ModrinthDependency {
+                project_id: None, version_id: Some(id.into()), dependency_type: kind,
+            });
+        }
+        let mut installed = Inventory::from([("lib".into(), Installed {
+            name: "lib.jar".into(), hash: "old".into(), release: release("pin", "lib", 1),
+        })]);
+        let roots = Plan::from([("root".into(), root)]);
+        let client = Client::new();
+        let plan = folder.resolve(&client, &installed, roots.clone()).await?;
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan["lib"].id, "pin");
+        installed.get_mut("lib").unwrap().release.version.loaders = vec!["forge".into()];
+        assert!(folder.resolve(&client, &installed, roots).await.is_err());
         Ok(())
     }
 

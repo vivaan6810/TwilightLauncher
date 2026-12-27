@@ -644,7 +644,7 @@ pub async fn install_update(
         temp.as_file().set_permissions(permissions.clone()).map_err(err)?;
         // Linux refuses to execute a file while any handle still has it open for writing.
         let staged = temp.into_temp_path();
-        if asset.name.ends_with("-Slim.AppImage") {
+        if asset.name == "TwilightLauncher-x86_64.AppImage" || asset.name.ends_with("-Slim.AppImage") {
             stage("dependencies");
             let check = tokio::time::timeout(Duration::from_secs(30),
                 tokio::process::Command::new(&*staged)
@@ -833,6 +833,16 @@ test ! -f fail
             "TwilightLauncher_1.9.8_x64_en-US.msi",
             "TwilightUpdater.exe",
         ];
+        check_packages(&names);
+        check_packages(&[
+            "TwilightLauncher-x86_64.AppImage", "TwilightLauncher-amd64.deb",
+            "TwilightLauncher-x86_64.rpm", "TwilightLauncher-x64.msi",
+            "TwilightLauncher-x64-setup.exe", "TwilightLauncher-x64-setup.exe.sig",
+            "TwilightLauncher-portable-x64.exe", "TwilightUpdater.exe", "SHA256SUMS.txt",
+        ]);
+    }
+
+    fn check_packages(names: &[&str]) {
         let assets: Vec<Asset> = names
             .iter()
             .map(|name| Asset {
@@ -857,7 +867,6 @@ test ! -f fail
             assert!(matches_asset(&asset.name, package, "x86_64"), "{package:?} picked {}", asset.name);
         }
         assert!(pick(&assets, &[Package::Image], "aarch64").unwrap().is_none());
-        assert!(pick(&assets, &[Package::Image], "x86_64").unwrap().unwrap().1.name.ends_with("-Slim.AppImage"));
     }
 
     /// A copy the launcher wrote more than an hour ago; `discard` will not spare it.

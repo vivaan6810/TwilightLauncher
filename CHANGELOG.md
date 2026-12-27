@@ -2,6 +2,13 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 2.0.0
+
+- Open project details from Modrinth search, filter releases and install a specific version.
+- Resolve required mod dependencies before committing verified downloads together.
+- Share stable download names between releases while retaining architecture and package identifiers.
+- Includes profile transfers, wardrobe deduplication, editor recovery and updater handoff checks from the V2 foundations work.
+
 ## 1.9.9
 
 - **Every Debian, RPM and MSI update leaked its installer.** `install_update` staged the package in `updates/<version>/installer-*` and called `keep()` after a successful handoff, and nothing in the tree ever removes those directories: a Debian user accumulated a full ~11 MB installer per update. The MSI copy now drops when the awaited `msiexec` exits. The Debian/RPM copy is recorded in `updates/cleanup` and swept at startup once the file is an hour old, because `xdg-open` returns while the package manager is still showing its confirmation dialog and deleting the package then breaks the install.
