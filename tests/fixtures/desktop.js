@@ -47,6 +47,7 @@
       case "export_pack":
         window.lastExport = args;
         return "test.mrpack";
+      case "refresh_wardrobe":
       case "get_launcher_state": break;
       case "update_launcher_settings":
         write(key, { ...state, settings: args.settings });

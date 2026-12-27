@@ -1,3 +1,4 @@
+import { CloudControls, cloudPreview } from "./CloudControls";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, ChevronLeft, ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -417,6 +418,8 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     <div className="h-11 shrink-0 px-4 flex items-center justify-between gap-2">
       <span className="text-xs font-semibold tracking-tight">{kind === "skin" ? "Skins" : "Capes"}</span>
       <div className="flex items-center gap-1.5">
+        {cloudPreview && activeAccount && <CloudControls key={activeAccount.id + kind} account={activeAccount}
+          wardrobe={{kind, items: state.wardrobe, onChange: onStateChange}}/>}
         <input ref={input} type="file" accept="image/png" className="hidden" onChange={e => handleUploadPng(e, kind)} />
         <button type="button" onClick={() => setEditor({ kind, initial: kind === "skin" ? steveDataUrl : null, accountId })}
           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold">

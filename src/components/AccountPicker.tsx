@@ -1,3 +1,4 @@
+import { CloudControls, cloudPreview } from "./CloudControls";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, User } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -35,7 +36,7 @@ export function AccountPicker({ state, onChange }: {
   useEffect(() => {
     if (!open) return;
     const dismiss = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); trigger.current?.focus(); } };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape" && !root.current?.querySelector("dialog[open]")) { setOpen(false); trigger.current?.focus(); } };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
@@ -84,6 +85,7 @@ export function AccountPicker({ state, onChange }: {
         className="flex items-center gap-2 rounded-lg p-2 text-left text-sm hover:bg-elevated" onClick={() => void select(a.id)}>
         {avatar(a)}<span className="flex-1 truncate">{a.username}</span>{a.active && <Check size={14}/>}
       </button>)}
+      {cloudPreview && active && <CloudControls key={active.id} account={active} pickerOpen={open}/>}
       <TwilightSignIn label="Add Minecraft account" onAccount={finish}/>
       {error && <p role="alert" className="text-xs">{error}</p>}
     </section>
