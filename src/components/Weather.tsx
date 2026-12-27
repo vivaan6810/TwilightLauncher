@@ -124,9 +124,19 @@ function snowRidge(random: () => number) {
     };
   }
   const drift = noise(14), ripple = noise(43), dust = noise(160);
-  const edge = Array.from({ length: 321 }, (_, i) => {
+  // Settle steep slopes by transferring loose snow into the adjacent trough.
+  const depths = Float32Array.from({ length: 321 }, (_, i) => {
     const x = i / 320;
-    const depth = 22 + drift(x) * 56 + ripple(x) * 17 + dust(x) * 5;
+    return 22 + drift(x) * 56 + ripple(x) * 17 + dust(x) * 5;
+  });
+  for (let i = 1; i < depths.length; i++) {
+    const slope = depths[i] - depths[i - 1];
+    const spill = Math.sign(slope) * Math.max(0, Math.abs(slope) - 4) / 2;
+    depths[i] -= spill;
+    depths[i - 1] += spill;
+  }
+  const edge = Array.from(depths, (depth, i) => {
+    const x = i / 320;
     return `${round(x * 100)}% ${round(100 - depth)}%`;
   });
   return `polygon(0 100%, ${edge.join(",")}, 100% 100%)`;
@@ -156,6 +166,8 @@ function drops(random: () => number, limit: number, row: RainDrop["row"]): RainD
   return out;
 }
 
+const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+
 function particles(kind: WeatherKind, day: number): Particle[] {
   const random = seeded(day);
   const between = (min: number, max: number) => min + random() * (max - min);
@@ -163,14 +175,14 @@ function particles(kind: WeatherKind, day: number): Particle[] {
   if (kind === "rain") {
     // Same two-layer structure as the original: a full front row and a dimmer,
     // slightly higher back row for depth.
-    const fronts = drops(random, 26, "front");
-    const backs = drops(random, 22, "back");
+    const fronts = drops(random, lowMemory ? 15 : 26, "front");
+    const backs = drops(random, lowMemory ? 10 : 22, "back");
     return [...fronts, ...backs.map(drop => ({ ...drop, id: drop.id + fronts.length }))];
   }
 
   if (kind !== "snow") return [];
 
-  return Array.from({ length: 34 }, (_, id) => ({
+  return Array.from({ length: lowMemory ? 20 : 34 }, (_, id) => ({
     id,
     kind: "snow" as const,
     left: between(0, 100),
@@ -205,7 +217,7 @@ function foliage(spring: boolean, day: number) {
   const art = colors.map(fill => texture(20, 14, spring
     ? `<path fill="${fill}" d="M1 8Q8 -3 19 2L16 6L19 9Q11 18 1 8"/><path fill="#fff6" d="M2 8Q9 1 15 3Z"/>`
     : `<path fill="${fill}" d="M3 8L2 4L6 5L5 1L11 4L13 1L20 6L14 12L11 10L6 14L6 11L2 12Z"/><path stroke="#813817" fill="none" d="M0 9L17 6M8 8L6 4M11 7L14 10"/>`));
-  return Array.from({ length: spring ? 26 : 21 }, (_, id) => {
+  return Array.from({ length: lowMemory ? 14 : spring ? 26 : 21 }, (_, id) => {
     const duration = spring ? range(10, 18) : range(7, 14);
     return {
       "--art": art[id % art.length],

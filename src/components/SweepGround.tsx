@@ -210,12 +210,14 @@ export function SweepGround({ kind, bot, pieces }: Props) {
         ctx.restore();
       }
     }
+    let depths = new Float32Array(0);
     function rain(t: number, x: number) {
       const fill = 6.5 * Math.min(t / 202.8, 1),
         p = clamp(x / width, 0, 1),
         wave = Math.sqrt(p);
       const run = 50 + wave * Math.min(330, width * 0.36),
-        h = wave * 11;
+        // A quadratic wave has area h * run / 3. Excess spills off the edge.
+        h = Math.min(13, 3 * fill * Math.max(0, x) / run);
       if (x >= width || !fill) return;
       function height(d: number) {
         const f = clamp(d / run, 0, 1);
@@ -227,10 +229,16 @@ export function SweepGround({ kind, bot, pieces }: Props) {
         );
       }
       const start = Math.max(x, 0);
+      const samples = Math.ceil((width - start) / 2) + 1;
+      if (depths.length < samples) depths = new Float32Array(samples);
+      for (let i = 0; i < samples; i++) depths[i] = height(start + i * 2 - x);
+      function surface() {
+        for (let i = 0; i < samples; i++) ctx.lineTo(start + i * 2, depths[i]);
+      }
       ctx.beginPath();
       ctx.moveTo(start, 0);
       if (x > 0) ctx.bezierCurveTo(start + 2, 4, start - 2, height(0) - 3, start, height(0));
-      for (let i = start; i <= width + 2; i += 2) ctx.lineTo(i, height(i - x));
+      surface();
       ctx.lineTo(width, 0);
       ctx.closePath();
       const grad = ctx.createLinearGradient(0, 0, 0, fill + h);
@@ -240,7 +248,7 @@ export function SweepGround({ kind, bot, pieces }: Props) {
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.beginPath();
-      for (let i = start; i <= width + 2; i += 2) ctx.lineTo(i, height(i - x));
+      surface();
       ctx.strokeStyle = "rgba(197,240,255,.72)";
       ctx.lineWidth = 1.2;
       ctx.stroke();

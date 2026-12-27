@@ -233,7 +233,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const [wingPose, setWingPose] = useState<"folded" | "gliding">("folded");
   const [layer, setLayer] = useState<Layer>("base");
   const [hiddenParts, setHiddenParts] = useState<PartId[]>([]);
-  const [show, setShow] = useState({ base: true, overlay: true });
+  const [show, setShow] = useState({ base: true, overlay: kind === "cape" });
   const [locked, setLocked] = useState(true);
   const [symmetry, setSymmetry] = useState({ x: false, y: false, scope: "both" as "base" | "sleeves" | "both" });
   const mirrorOn = symmetry.x || symmetry.y;
@@ -413,9 +413,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   }, [flattenedContext, tex.w, tex.h]);
 
   // The 3D card reloads its texture on every new preview, so a drag asks for one
-  // at most every 140 ms instead of once per painted pixel.
+  // at most every 40 ms instead of once per painted pixel.
   const schedulePreview = useCallback(() => {
-    previewTimer.current ??= window.setTimeout(refreshPreview, 140);
+    previewTimer.current ??= window.setTimeout(refreshPreview, 40);
   }, [refreshPreview]);
   useEffect(() => () => window.clearTimeout(previewTimer.current), []);
 
@@ -759,7 +759,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   const otherLayer = (id: Layer): Layer => (id === "base" ? "overlay" : "base");
   const chooseLayer = useCallback((id: Layer) => {
     setLayer(id);
-    setShow((current) => (current[id] ? current : { ...current, [id]: true }));
+    setShow({ base: true, overlay: id === "overlay" });
   }, []);
   const toggleLayerVisible = useCallback((id: Layer, visible: boolean) => {
     setShow((current) => {
@@ -1201,6 +1201,8 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       shadeAt(point.x, point.y, lighten);
     } else if (tool === "noise") {
       noiseAt(point.x, point.y);
+    } else if (tool === "stamp") {
+      if (point.x !== drag.last.x || point.y !== drag.last.y) stampAt(point.x, point.y);
     } else if (tool === "select") {
       drag.points.push(point);
     } else if (tool === "move" && floatRef.current) {
@@ -1211,7 +1213,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     composite();
     drawDecorations();
     schedulePreview();
-  }, [composite, drawDecorations, noiseAt, schedulePreview, shadeAt, strokeLine, tool]);
+  }, [composite, drawDecorations, noiseAt, schedulePreview, shadeAt, stampAt, strokeLine, tool]);
 
   const endDrag = useCallback((label: string) => {
     const drag = dragRef.current;
@@ -1266,8 +1268,16 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     if (!event.isPrimary || dragRef.current.active || (event.button !== 0 && !(tool === "picker" && event.button === 2))) return;
     const point = pixelOf(event);
     if (!point) return;
+    if (!["select", "move", "picker", "rotate"].includes(tool)) {
+      const index = point.y * tex.w + point.x;
+      if (!selectionAllows(index)) setNotice("Outside the selection. Press Escape to clear it.");
+      else if (!layerAllows(index)) setNotice("Switch to " + LAYER_NAMES[otherLayer(layer)] + " to edit this part.");
+      else if (kind === "skin" && !maskRef.current?.[index]) setNotice("This area of the sheet is unused on the model.");
+      else setNotice("");
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     beginDrag(point, event);
+    schedulePreview();
     composite();
     drawDecorations();
   };

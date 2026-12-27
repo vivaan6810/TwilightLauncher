@@ -4,6 +4,7 @@ export type Action = { label: string; run: () => unknown };
 export type Tone = "info" | "success" | "error" | "warning";
 /** Extra lines a toast can show: a bold title, a muted detail, a progress bar. */
 export type ToastOptions = {
+  id?: string;
   title?: string;
   detail?: string;
   /** 0-100 draws the bar; leave it out for a plain card. */
@@ -14,7 +15,7 @@ export type ToastOptions = {
   tone?: Tone;
 };
 type ToastFn = (text: string, action: Action | undefined, tone: Tone | undefined, options?: ToastOptions) => void;
-type Notice = { id: string; text: string; time: number; unread: boolean; action?: Action; persistent?: boolean };
+type Notice = { plain?: boolean; id: string; text: string; time: number; unread: boolean; action?: Action; persistent?: boolean };
 type Activity = { text: string; detail?: string; percent?: number; action?: Action };
 const key = "twilight.alerts.v1";
 function restore(): Notice[] {
@@ -45,13 +46,16 @@ function save(history: Notice[]) {
   listeners.forEach(fn => fn());
 }
 export function notify(text: string, action?: Action, options: ToastOptions & {
-  id?: string; persistent?: boolean; quiet?: boolean;
+  persistent?: boolean; quiet?: boolean;
 } = {}) {
+  const recent = snapshot.history[0];
+  const plain = !action && !Object.keys(options).length;
+  if (plain && recent?.plain && recent.text === text && Date.now() - recent.time < 1500) return;
   const id = options.id ?? uniqueId();
-  const entry = { id, text, action, time: Date.now(), unread: true, persistent: options.persistent };
+  const entry = { id, text, action, plain, time: Date.now(), unread: true, persistent: options.persistent };
   save([entry, ...snapshot.history.filter(n => n.id !== id)].slice(0, 100));
   if (options.quiet) return;
-  const shown = { title: options.title, detail: options.detail, progress: options.progress, sticky: options.sticky };
+  const shown = { id, title: options.title, detail: options.detail, progress: options.progress, sticky: options.sticky };
   toasts.forEach(fn => fn(text, action, options.tone, shown));
 }
 

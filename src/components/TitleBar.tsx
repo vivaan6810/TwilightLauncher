@@ -9,7 +9,7 @@ export const TitleBar: React.FC<React.PropsWithChildren> = ({children}) => {
     const target = e.target as HTMLElement;
     if (target.closest("button")) return;
     if (e.detail === 2) {
-      void getCurrentWindow().toggleMaximize();
+      void handleToggleMaximize();
     } else {
       void getCurrentWindow().startDragging();
     }
@@ -21,10 +21,11 @@ export const TitleBar: React.FC<React.PropsWithChildren> = ({children}) => {
     }
   };
 
-  const handleToggleMaximize = () => {
-    if (isTauriDesktop()) {
-      void getCurrentWindow().toggleMaximize();
-    }
+  const handleToggleMaximize = async () => {
+    if (!isTauriDesktop()) return;
+    const win = getCurrentWindow();
+    if (await win.isFullscreen()) await win.setFullscreen(false);
+    else await win.toggleMaximize();
   };
 
   const handleClose = () => {

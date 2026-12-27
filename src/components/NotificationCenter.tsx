@@ -7,7 +7,8 @@ export function ProgressBar({ percent, label }: { percent?: number; label: strin
   return <div role="progressbar" aria-label={label} aria-valuenow={percent}
     className="h-1.5 overflow-hidden rounded-full bg-fg/10">
     <div className={percent === undefined ? "h-full bg-accent/50 motion-safe:animate-pulse" :
-      "h-full rounded-full bg-accent motion-safe:transition-[width]"} style={{ width: percent === undefined ? undefined : percent + "%" }}/>
+      "h-full origin-left rounded-full bg-accent motion-safe:transition-transform"}
+      style={{ transform: percent === undefined ? undefined : "scaleX(" + Math.max(0, Math.min(100, percent)) / 100 + ")" }}/>
   </div>;
 }
 

@@ -11,6 +11,13 @@ const manifest = read("../package.json");
 const workspace = /^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/m.exec(text("../Cargo.toml"))?.[1]
   ?? /^version\s*=\s*"([^"]+)"/m.exec(text("../Cargo.toml"))?.[1];
 const lock = /name = "twilight-launcher"\s+version = "([^"]+)"/.exec(text("../Cargo.lock"))?.[1];
+const npmLock = read("../package-lock.json");
+if (npmLock.version !== version || npmLock.packages[""].version !== version) {
+  throw new Error("Update both root versions in package-lock.json.");
+}
+for (const name of ["twilight-core", "twilight-launcher", "twilight-updater"]) {
+  if (!text("../Cargo.lock").includes('name = "' + name + '"\nversion = "' + version + '"')) throw new Error("Check Cargo.lock for " + name);
+}
 const categories = [["added", "Added"], ["changed", "Changed"], ["removed", "Removed"]];
 
 if (manifest.version !== version || workspace !== version || lock !== version) {
@@ -37,6 +44,7 @@ for (const [release, entry] of Object.entries(history)) {
 }
 
 const entry = history[version];
+console.log("TwilightLauncher is published by TwilightLaunchr. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.\n");
 console.log(categories.map(([key, label]) => {
   const notes = entry[key].map(note => `- ${note}`).join("\n");
   return `## ${label}\n\n${notes || `No ${label.toLowerCase() === "removed" ? "removals" : label.toLowerCase() === "added" ? "additions" : "changes"} recorded.`}`;

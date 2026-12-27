@@ -2,6 +2,17 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 2.0.1
+
+- Import OneClient and Modrinth instances with recorded playtime and last played dates.
+- Move statistics into profiles and mod diagnostics into Repair. Filter vanilla content by compatibility.
+- Show dependencies and version chips in project details. Improve Ctrl+K ranking and tab icons.
+- Update skin layer visibility, live previews, seasonal ground depth and sweeper tools.
+- Start fullscreen and support direct launch shortcuts on Windows.
+- Defer startup work, bound log bursts, pause hidden rendering and compress profile icons losslessly.
+- Retry transient release lookups once and surface failed update details. Keep signature and checksum verification.
+- Document publisher, design and development standards.
+
 ## 2.0.0
 
 - Open project details from Modrinth search, filter releases and install a specific version.

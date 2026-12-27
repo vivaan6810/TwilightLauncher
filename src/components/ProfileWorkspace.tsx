@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { HorizonPanel } from "./HorizonPanel";
+import { ModDiagnostics } from "./ModTools";
 import { ProfileContent } from "./ProfileContent";
 import { InstanceTools } from "./InstanceTools";
 import { SquishSwitch } from "./SquishSwitch";
@@ -71,13 +72,16 @@ interface Props {
 
 const gb = (mb: number) => (mb / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
+import { Boxes, Compass, Terminal, FolderOpen, Globe, Image as Picture, ChartColumnBig } from "lucide-react";
+const Statistics = React.lazy(() => import("./Statistics"));
 const TABS = [
-  { id: "overview", label: "Content", icon: "boxes" },
-  { id: "modrinth", label: "Modrinth", icon: "compass" },
-  { id: "logs", label: "Live Logs", icon: "terminal" },
-  { id: "files", label: "Files", icon: "folder-open" },
-  { id: "worlds", label: "Worlds", icon: "world" },
-  { id: "screenshots", label: "Screenshots", icon: "image" },
+  { id: "overview", label: "Content", icon: Boxes },
+  { id: "modrinth", label: "Modrinth", icon: Compass },
+  { id: "logs", label: "Live Logs", icon: Terminal },
+  { id: "files", label: "Files", icon: FolderOpen },
+  { id: "worlds", label: "Worlds", icon: Globe },
+  { id: "screenshots", label: "Screenshots", icon: Picture },
+  { id: "statistics", label: "Statistics", icon: ChartColumnBig },
 ] as const;
 
 export const ProfileWorkspace: React.FC<Props> = ({
@@ -100,9 +104,12 @@ export const ProfileWorkspace: React.FC<Props> = ({
   const [saveState, setSaveState] = useState("");
   const saving = useRef(0);
   const [checkingRam, setCheckingRam] = useState(isTauriDesktop);
+  const [windows, setWindows] = useState(false);
   const [systemRam, setSystemRam] = useState<number | null>(null);
   useEffect(() => {
     let active = true;
+    if (isTauriDesktop()) void invoke<string>("launcher_platform")
+      .then(os => { if (active) setWindows(os === "windows"); }).catch(() => {});
     if (isTauriDesktop()) void invoke<number | null>("system_memory_mb")
       .then(total => { if (active) setSystemRam(total); }).catch(() => {}).finally(() => { if (active) setCheckingRam(false); });
     return () => { active = false; };
@@ -385,7 +392,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                     className="absolute inset-0 bg-elevated rounded-xl"
                   />
                 )}
-                <RepoIcon name={t.icon} className="w-3.5 h-3.5 relative z-10" />
+                <t.icon size={16} strokeWidth={2} className="relative z-10" />
                 <span className="relative z-10">{profile.horizon && t.id === "modrinth" ? "Add content" : t.label}</span>
               </button>
             );
@@ -394,6 +401,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
       </div>
 
       <div key={tab} className="launcher-tab-content">
+      {tab === "statistics" && <Statistics key={profile.id} profile={profile} />}
       {tab === "logs" && <LiveLogs lines={logLines} onOpenFolder={() => {
         setCurrentDir("logs");
         setTab("files");
@@ -553,6 +561,22 @@ export const ProfileWorkspace: React.FC<Props> = ({
             </SettingsGroup>
           )}
 
+          {!profile.horizon && profile.loader !== "none" && isTauriDesktop() &&
+            <SettingsGroup title="Repair">
+              <SettingsCard index={3}>
+                <ModDiagnostics key={profile.id} id={profile.id} running={running} launch={onTrial} />
+              </SettingsCard>
+            </SettingsGroup>}
+          {windows && <SettingsGroup title="Shortcut">
+            <SettingsCard index={3}>
+              <SettingsRow label="Desktop shortcut" hint="Start this instance directly from your desktop."
+                control={<button type="button" className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-elevated"
+                  onClick={() => void invoke("create_shortcut", { profileId: profile.id })
+                    .then(() => onToast("Desktop shortcut created")).catch(error => onToast(String(error)))}>
+                  Create shortcut
+                </button>} />
+            </SettingsCard>
+          </SettingsGroup>}
           <SettingsGroup title="Danger zone">
             <fieldset disabled={running} className="m-0 min-w-0 border-0 p-0">
               <SettingsCard index={3}>
@@ -583,11 +607,11 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </SettingsGroup>
       )}
 
-      {tab === "overview" && !profile.horizon && <ProfileContent onTrial={onTrial} changed={onProfilesChanged} notify={onToast} key={profile.id} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
+      {tab === "overview" && !profile.horizon && <ProfileContent changed={onProfilesChanged} notify={onToast} key={profile.id + profile.loader} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
 
       {/* MODRINTH */}
       {tab === "modrinth" && !profile.horizon && (
-        <ModrinthBrowser
+        <ModrinthBrowser key={profile.id + profile.loader}
           scopedProfile={profile}
           profiles={allProfiles}
           onProfilesChanged={onProfilesChanged}

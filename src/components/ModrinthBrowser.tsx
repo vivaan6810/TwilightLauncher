@@ -137,7 +137,8 @@ export const ModrinthBrowser: React.FC<Props> = ({
   onToast,
 }) => {
   const profiles = allProfiles.filter(p => !p.horizon);
-  const [searchKind, setKind] = useState<ModrinthContentKind>(modpacksOnly ? "modpack" : "mod");
+  const vanilla = scopedProfile?.loader === "none";
+  const [searchKind, setKind] = useState<ModrinthContentKind>(modpacksOnly ? "modpack" : vanilla ? "resourcepack" : "mod");
   const [trail, setTrail] = useState<Page[]>([]);
   const kind = trail[trail.length - 1]?.kind ?? searchKind;
   const [requested, setRequested] = useState<string>();
@@ -151,7 +152,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
   }, [trail]);
   function visit(hit: ModrinthSearchHit, pin?: string) {
     const type = trail.length ? CONTENT_TABS.find(t => t.id === hit.project_type)?.id : searchKind;
-    if (!type) return onToast("This project type cannot be installed in Twilight.");
+    if (!type || (vanilla && type !== "resourcepack" && type !== "datapack")) return onToast("This project type cannot be installed in Twilight.");
     scrollTo.current = 0;
     setTrail([...trail, {hit, kind:type, pin, scroll:container.current?.closest("main")?.scrollTop ?? 0}]);
   }
@@ -500,7 +501,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
       {/* Category Tabs + Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex max-w-full flex-wrap gap-1 rounded-2xl bg-surface p-1">
-          {CONTENT_TABS.filter(tab => !modpacksOnly || tab.id === "modpack").map((tab) => {
+          {CONTENT_TABS.filter(tab => modpacksOnly ? tab.id === "modpack" : !vanilla || tab.id === "resourcepack" || tab.id === "datapack").map((tab) => {
             const active = kind === tab.id;
             return (
               <button

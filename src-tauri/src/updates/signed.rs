@@ -49,8 +49,8 @@ pub(super) async fn stage(
         !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c)) {
         return Err("Signed updates unavailable. Download the installer from GitHub.".into());
     }
-    let mut response = ctx.http.get(format!("{url}.sig")).timeout(Duration::from_secs(15))
-        .send().await.map_err(err)?.error_for_status().map_err(err)?;
+    let _ = progress.send(Progress::stage("signature", 0, asset.size));
+    let mut response = release_response(&ctx.http, &format!("{url}.sig"), Duration::from_secs(15)).await?;
     let mut signature = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(err)? {
         if signature.len() + chunk.len() > 64 { return Err("Invalid signature length.".into()); }

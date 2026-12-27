@@ -15,7 +15,7 @@ def check_tool(page):
     }""")
     box = bot.bounding_box()
     head = bot.locator(".tool .head")
-    rest = head.bounding_box()["y"]
+    rest = head.evaluate("node => node.getBoundingClientRect().y")
     page.mouse.move(box["x"] + 15, box["y"] + 12)
     page.wait_for_function("""y =>
         document.querySelector('.weather-sweeper .head').getBoundingClientRect().y < y - 3
@@ -65,6 +65,12 @@ with preview(viewport={"width": 1100, "height": 700}) as (page, base_url):
     page.goto(url + "snow")
     expect(page.get_by_role("heading", name="Welcome to Twilight Launcher")).to_be_visible()
     expect(page.locator(".ploughed-snow")).to_have_count(1)
+    cottage = page.locator(".weather-cottage")
+    box = cottage.bounding_box()
+    page.mouse.click(box["x"] + box["width"] * .42, box["y"] + box["height"] * .73)
+    expect(cottage).to_have_attribute("data-visit", "active")
+    cottage.locator("span").evaluate("node => node.getAnimations()[0].finish()")
+    expect(cottage.locator("span")).to_be_hidden()
     # Isolate the ground so flakes, scenery and the blade cannot count as snow.
     style = page.add_style_tag(content="""
         .launcher-shell > :not(.weather), .weather > :not(.weather-cycle),

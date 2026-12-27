@@ -35,7 +35,7 @@ const details = LauncherBridge.projectDetails;
 function Link({ url, children }: { url?: string; children: React.ReactNode }) {
   const [failed, setFailed] = useState(false);
   if (!url?.startsWith("https://")) return <>{children}</>;
-  return <button type="button" title={url} className="text-accent hover:underline break-words"
+  return <button type="button" title={url} className="text-fg text-sm font-medium hover:underline break-words"
     onClick={() => {
       void LauncherBridge.openProjectLink(url).catch(() => setFailed(true));
     }}>{children}{failed && " (could not open)"}</button>;
@@ -103,7 +103,8 @@ function Requirement({ dep, visit }: { dep: Dependency; visit: Props["visit"] })
       project_id: project.id, author: "", latest_version: null,
       versions: project.game_versions, categories: [...project.loaders, ...project.categories],
     }, pin)}>
-    <span>{project?.title ?? dep.file_name ?? id ?? pin ?? "Unknown file"}{error && " · unavailable"}</span>
+    {project?.icon_url && <img loading="lazy" className="size-6 rounded-md" alt="" src={project.icon_url}/>}
+    <span className="min-w-0 flex-1 break-words">{project?.title ?? dep.file_name ?? id ?? pin ?? "Unknown file"}{error && " · unavailable"}</span>
     <span className="flex items-center gap-2 text-muted capitalize">{dep.dependency_type}{pin && " · pinned"}{project && <ChevronRight size={14}/>}</span>
   </button>;
 }
@@ -127,26 +128,14 @@ function versionHit(hit: Hit, v: Version) {
   return {...hit, versions: v.game_versions, categories: v.loaders};
 }
 
-function Versions({ hit, profile, busy, visit, install, pin, onPin }: Props & { onPin: (v?: Version) => void }) {
-  const [versions, setVersions] = useState<Version[]>();
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
+function Versions({ hit, profile, busy, install, pin, versions, error, retry, select }: Props & {
+  versions?: Version[]; error: string; retry: () => void; select: (version?: Version) => void;
+}) {
   const [game, setGame] = useState(pin ? "" : profile?.mc_version ?? "");
   const [loader, setLoader] = useState(pin || hit.project_type !== "mod" || profile?.loader === "none" ? "" : profile?.loader ?? "");
   const [channel, setChannel] = useState("");
   const [expanded, setExpanded] = useState(pin ?? "");
-  useEffect(() => {
-    let active = true;
-    setError("");
-    details<Version[]>("versions", hit.project_id).then(data => {
-      if (!active) return;
-      const releases = data.filter(v => v.project_id === hit.project_id);
-      if (pin) onPin(releases.find(v => v.id === pin));
-      setVersions(releases.sort((a,b) => Number(b.id === pin) - Number(a.id === pin) || b.date_published.localeCompare(a.date_published)));
-    }).catch(e => { if (active) setError(String(e)); });
-    return () => { active = false; };
-  }, [hit.project_id, pin, retry, onPin]);
-  if (error) return <button className={control} onClick={() => setRetry(n => n+1)}>{error} · Retry</button>;
+  if (error) return <button className={control} onClick={retry}>{error} · Retry</button>;
   if (!versions) return <p role="status">Loading versions…</p>;
   const filter = (label: string, values: string[], value: string, change: (v: string) => void) =>
     <Select label={label} className={control} value={value} onChange={change}
@@ -166,7 +155,7 @@ function Versions({ hit, profile, busy, visit, install, pin, onPin }: Props & { 
       return <article key={v.id} className="bg-surface border border-border p-4 rounded-2xl">
         <div className="flex gap-3 items-center">
           <button type="button" aria-expanded={expanded === v.id} className="flex-1 text-left min-w-0"
-            onClick={() => setExpanded(expanded === v.id ? "" : v.id)}>
+            onClick={() => { select(expanded === v.id ? undefined : v); setExpanded(expanded === v.id ? "" : v.id); }}>
             <span className="block text-sm font-semibold break-words">{v.name} {v.id === pin && "· Pinned version"}</span>
             <span className="block text-xs text-muted mt-1">{v.version_type} · {v.loaders.join(", ")} · {v.date_published.slice(0,10)}</span>
             <span className="block truncate text-xs text-muted" title={v.game_versions.join(", ")}>{v.game_versions.join(", ")}</span>
@@ -177,7 +166,7 @@ function Versions({ hit, profile, busy, visit, install, pin, onPin }: Props & { 
           </button>
         </div>
         {expanded === v.id && <div className="border-t border-border mt-4 pt-4 space-y-3">
-          {!!v.dependencies.length && <Dependencies list={v.dependencies} visit={visit}/>}
+
           <h3 className="font-semibold text-sm">Changelog</h3>
           <Body text={v.changelog || "No changelog provided."}/>
         </div>}
@@ -188,8 +177,11 @@ function Versions({ hit, profile, busy, visit, install, pin, onPin }: Props & { 
 
 export default function ModrinthProject(props: Props) {
   const {hit, back, action, install, busy, pin} = props;
-  const [release, setRelease] = useState<Version>();
-  const pinned = pin && release?.id === pin && release.project_id === hit.project_id ? release : undefined;
+  const [versions, setVersions] = useState<Version[]>();
+  const [versionError, setVersionError] = useState("");
+  const [selected, setSelected] = useState<Version>();
+  const pinned = pin ? versions?.find(v => v.id === pin) : undefined;
+  const release = selected ?? (pin ? pinned : versions?.find(v => supports(hit, props.profile, v)));
   const [tab, setTab] = useState(pin ? "Versions" : "Description");
   const [project, setProject] = useState<Project>();
   const [retry, setRetry] = useState(0);
@@ -204,6 +196,15 @@ export default function ModrinthProject(props: Props) {
     }).catch(e => { if (active) setError(String(e)); });
     return () => { active = false; };
   }, [hit.project_id, retry]);
+  useEffect(() => {
+    let active = true;
+    setVersionError("");
+    void details<Version[]>("versions", hit.project_id).then(rows => {
+      if (active) setVersions(rows.filter(v => v.project_id === hit.project_id)
+        .sort((a,b) => Number(b.id === pin) - Number(a.id === pin) || b.date_published.localeCompare(a.date_published)));
+    }).catch(e => { if (active) setVersionError(String(e)); });
+    return () => { active = false; };
+  }, [hit.project_id, pin, retry]);
   const links = project && Object.entries({
     Modrinth: "https://modrinth.com/" + project.project_type + "/" + project.slug,
     Source:project.source_url, Issues:project.issues_url, Wiki:project.wiki_url, Discord:project.discord_url,
@@ -222,10 +223,10 @@ export default function ModrinthProject(props: Props) {
       <button className={primary} disabled={busy || (pin ? !pinned || !supports(hit, props.profile, pinned) : action.disabled)} title={action.hint}
         onClick={() => install(pinned ? versionHit(hit, pinned) : hit, pin)}>{pin ? "Install pinned version" : action.label}</button>
     </header>
-    <p className="text-sm text-muted">{hit.description}</p>
+    <p className="max-w-prose rounded-xl bg-surface/90 p-3 text-sm leading-relaxed text-fg">{hit.description}</p>
     {error && <p role="alert">{error} <button className={control} onClick={() => setRetry(n=>n+1)}>Retry</button></p>}
     {!error && !project && <p role="status">Loading project…</p>}
-    {project && <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_14rem]">
+    {project && <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="space-y-4 min-w-0">
         <nav className="flex flex-wrap gap-2" aria-label="Project sections">
           {["Description","Versions",...(project.gallery.length ? ["Gallery"] : [])].map(name =>
@@ -233,7 +234,7 @@ export default function ModrinthProject(props: Props) {
               onClick={() => setTab(name)}>{name}</button>)}
         </nav>
         {tab==="Description" && <Body text={project.body || hit.description}/>}
-        {tab==="Versions" && <Versions {...props} onPin={setRelease}/>}
+        {tab==="Versions" && <Versions {...props} versions={versions} select={setSelected} error={versionError} retry={() => setRetry(n => n+1)}/>}
         {tab==="Gallery" && <div className="grid sm:grid-cols-2 gap-3">
           {project.gallery.map(img => <button key={img.url} className="text-left text-xs" onClick={() => setImage(img)}>
             <img className="rounded-xl mb-2 aspect-video w-full object-cover" loading="lazy" src={img.url} alt={img.title || "View screenshot"}/>
@@ -249,12 +250,18 @@ export default function ModrinthProject(props: Props) {
       <aside className="space-y-3 self-start rounded-2xl bg-surface p-4 text-xs text-muted break-words">
         <h3 className="text-fg font-semibold">Compatibility</h3>
         <p>{project.loaders.join(", ")}</p>
-        <p className="max-h-28 overflow-auto">{project.game_versions.join(", ")}</p>
+        <ul className="flex max-h-40 flex-wrap gap-1.5 overflow-auto" aria-label="Supported Minecraft versions">
+          {[...new Set(project.game_versions)].reverse().map(game => <li key={game} className="rounded-md bg-elevated px-2 py-1 text-fg">{game}</li>)}
+        </ul>
         <p>Client · {project.client_side}<br/>Server · {project.server_side}</p>
         <h3 className="text-fg font-semibold">License</h3>
         <Link url={project.license.url}>{project.license.name || project.license.id}</Link>
         <div className="flex flex-wrap gap-2">{project.categories.map(c => <span className="bg-elevated px-2 py-1 rounded-md" key={c}>{c}</span>)}</div>
-        {links?.map(([name,url]) => url && <div key={name}><Link url={url}>{name} <ExternalLink className="inline" size={12}/></Link></div>)}
+        {!!release?.dependencies.length && <div className="border-y border-border py-3">
+          <p className="mb-1 break-all text-xs">{release.version_number}</p>
+          <Dependencies key={release.id} list={release.dependencies} visit={props.visit}/>
+        </div>}
+        {links?.map(([name,url]) => url && <div key={name}><Link url={url}>{name} <ExternalLink className="inline" size={15}/></Link></div>)}
       </aside>
     </div>}
   </div>;

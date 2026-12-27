@@ -340,7 +340,10 @@
   height: 100%;
   border-radius: inherit;
   background: var(--tw-accent);
-  transition: width 180ms linear;
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toast-fill { transition: transform var(--dur-2) linear; }
 }
 .toast-actions { display: flex; align-items: center; gap: .25rem; }
 .launcher-toast button {
@@ -592,6 +595,39 @@
   background-size: 100% 100%;
 }
 .weather-cottage { aspect-ratio: 32 / 23; }
+.weather-cottage[data-visit]::before {
+  content: "";
+  position: absolute;
+  left: 37.5%;
+  bottom: 9%;
+  width: 10%;
+  height: 30%;
+  background: #402f22;
+  box-shadow: inset 3px 0 #ffcb73;
+  transform-origin: left;
+  animation: cottage-door 5s both;
+}
+.weather-cottage span { display: none; }
+.weather-cottage[data-visit] span {
+  display: block;
+  position: absolute;
+  left: 36%;
+  bottom: 2%;
+  width: 14%;
+  aspect-ratio: 2 / 3;
+  background-size: contain;
+  image-rendering: pixelated;
+  animation: cottage-visit 5s steps(28) both;
+}
+@keyframes cottage-door {
+  0%, 100% { transform: scaleX(0); }
+  9%, 91% { transform: scaleX(1); }
+}
+@keyframes cottage-visit {
+  0%, 8%, 92%, 100% { transform: translateY(-15%) scale(.7); opacity: 0; }
+  15%, 85% { transform: translateY(0); opacity: 1; }
+  40%, 60% { transform: translateX(-180%); opacity: 1; }
+}
 .weather-cycle[data-tree] .weather-cottage { right: calc(var(--edge) + var(--house) * .8); }
 .weather-tree { aspect-ratio: 1; }
 .weather-tree[data-bloom]::before, .weather-tree[data-bloom]::after {
@@ -761,9 +797,17 @@
   height: 24px;
   border-radius: 30% 70% 0 12% / 63% 100% 0 37%;
   background: linear-gradient(155deg, #ecf5fb 4%, #b7ccde 33%, #91a6ba 66%, #bbcad4);
+  transform-origin: bottom left;
+  animation: snow-pack 260s linear var(--phase) infinite;
   mask-image: linear-gradient(to right, black 18%, transparent 94%);
   z-index: -1;
 }
+@keyframes snow-pack {
+  0%, 82% { transform: scale(.38, .45); }
+  90% { transform: scale(.83, .88); }
+  96%, 100% { transform: scale(1.15, 1.05); }
+}
+.weather-cycle[data-crash] .ploughed-snow { animation-play-state: paused; }
 .ploughed-snow::before {
   content: "";
   position: absolute;

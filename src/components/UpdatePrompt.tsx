@@ -7,7 +7,7 @@ import { ProgressBar } from "./NotificationCenter";
 
 type Update = { automatic?: boolean; signed?: boolean; manual_only?: boolean; native: boolean; version: string; package: string; previous_failure: boolean; pending: boolean; size: number; changelog: string };
 const stages = {
-  preparing: "Confirming release", connecting: "Connecting to GitHub", downloading: "Downloading update",
+  preparing: "Confirming release", signature: "Checking installer signature", connecting: "Connecting to GitHub", downloading: "Downloading update",
   verifying: "Verifying SHA-256 checksum", dependencies: "Checking system dependencies",
   backup: "Backing up current AppImage", installing: "Installing update", staging: "Starting Twilight Updater",
   installer: "Waiting for the system installer", restoring: "Restoring previous version",
@@ -249,7 +249,7 @@ function UpdatePrompt() {
       }
       const summary = release ? "Update failed · " + stages[stage] : "Could not restore the previous version.";
       setError(summary + "\n" + String(cause));
-      notify(summary, { label: "Retry", run: () => check(!release, true, release?.version) },
+      notify(summary, { label: "Details", run: () => show(true) },
         { id: "updater", tone: "error", persistent: true, quiet: !!dialog.current?.open });
     } finally {
       request.current = "";

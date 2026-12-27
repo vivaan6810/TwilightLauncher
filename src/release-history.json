@@ -1,4 +1,20 @@
 {
+  "2.0.1": {
+    "added": [
+      "Copy OneClient and Modrinth instances with their recorded playtime.",
+      "Create a desktop shortcut from profile settings on Windows.",
+      "Click the seasonal cottage to greet its resident.",
+      "Open Details on a failed background update to see the cause before retrying."
+    ],
+    "changed": [
+      "Find Statistics inside each profile and Mod Diagnostics in Repair.",
+      "Browse supported versions and dependencies in the Modrinth sidebar.",
+      "Edit the body without the outer layer covering your work.",
+      "Open fullscreen and use the title bar to return to a window.",
+      "Load profile tools, saves and release notes when opened."
+    ],
+    "removed": ["Hide incompatible content categories inside vanilla profiles."]
+  },
   "2.0.0": {
     "added": [
       "Open a Modrinth project to read its description, browse screenshots, compare versions and inspect dependencies.",

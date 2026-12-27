@@ -5,6 +5,7 @@ from fixtures.browser import browser_page, bundle
 script = bundle("""
 import React from "react";
 import {createRoot} from "react-dom/client";
+import {ModDiagnostics} from "./src/components/ModTools";
 import {ProfileContent} from "./src/components/ProfileContent";
 import {nextTrial} from "./src/lib/modTrials";
 const mods = ["litematica","malilib","other","other"].map((id,i)=>({
@@ -35,13 +36,15 @@ window.__TAURI_INTERNALS__ = {invoke:async(cmd,args)=>{
 }};
 function Fixture(){
   const [running, setRunning]=React.useState(false);
-  return <ProfileContent running={running} onTrial={async trial=>{
+  const [repair, setRepair]=React.useState(false);
+  return <><button onClick={()=>setRepair(!repair)}>Repair</button>
+    {repair ? <ModDiagnostics running={running} id="sample" launch={async trial=>{
     window.tests.push(trial);
     setRunning(true);
     await new Promise(resolve=>setTimeout(resolve,60));
     setRunning(false);
     return true;
-  }} profile={{id:"sample",name:"test",loader:"fabric"}}/>;
+  }}/> : <ProfileContent running={running} profile={{id:"sample",name:"test",loader:"fabric"}}/>}</>;
 }
 createRoot(document.body).render(<Fixture/>);
 """)
@@ -55,7 +58,7 @@ with browser_page() as page:
 
     expect(page.get_by_text("Duplicate mod · other")).to_be_visible()
     button("Disable").first.click()
-    expect(button("Find mod conflict")).to_be_visible()
+    expect(button("Start the process")).to_have_count(0)
     button("Schematics").click()
     expect(page.get_by_text("No schematics yet.")).to_be_visible()
     page.locator('input[type=file]').set_input_files(
@@ -64,7 +67,8 @@ with browser_page() as page:
     button("Delete").click()
     button("Confirm deletion").click()
     expect(page.get_by_text("No schematics yet.")).to_be_visible()
-    button("Find mod conflict").click()
+    button("Repair").click()
+    button("Start the process").click()
     button("Launch test").click()
     button("No, it worked").click()
     button("Launch test").click()
@@ -73,6 +77,7 @@ with browser_page() as page:
     assert page.evaluate("tests.map(t=>t.exclude)") == [["0.jar","1.jar","3.jar"],["0.jar","1.jar"]]
     button("Undo answer").click()
     button("End search").click()
+    button("Repair").click()
     page.get_by_role("switch").first.click()
     expect(button("Schematics")).to_have_count(0)
     assert page.evaluate("""() => {

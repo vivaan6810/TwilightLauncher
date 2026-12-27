@@ -12,22 +12,13 @@ type Props = {
   id: string;
   report: ModReport;
   locked: boolean;
-  launch: (trial: Trial) => Promise<boolean | undefined>;
   disable: (file: string) => void;
 };
 
-export function ModTools({ id, report, locked, launch, disable }: Props) {
-  const { mods, fingerprint } = report;
+export function ModTools({ id, report, locked, disable }: Props) {
+  const { mods } = report;
   const groups = duplicates(mods);
-  const [, refresh] = useState(0);
-  const session = sessions.get(id);
-  const save = (value?: Session) => {
-    if (value) sessions.set(id, value);
-    else sessions.delete(id);
-    refresh(n => n + 1);
-  };
   const litematica = mods.find(m => m.ids.includes("litematica"));
-  const plan = session && session.fingerprint === fingerprint && nextTrial(mods, session.answers);
   return <div className="space-y-2 text-xs">
     {litematica && <Schematics provider={litematica.file} id={id} locked={locked} />}
     {groups.map(([key, copies]) => <div key={key} className="rounded-xl border border-amber-500/40 p-3">
@@ -38,9 +29,45 @@ export function ModTools({ id, report, locked, launch, disable }: Props) {
         <button className={button} disabled={locked} onClick={() => disable(m.file)}>Disable</button>
       </div>)}
     </div>)}
-    {!session && !groups.length && <button className={button} disabled={locked}
-      onClick={() => save({ fingerprint, answers: [], tested: false })}>Find mod conflict</button>}
-    {session && <div className="space-y-2 rounded-xl border border-border p-3">
+  </div>;
+}
+
+export function ModDiagnostics({ id, running, launch }: {
+  id: string; running: boolean; launch: (trial: Trial) => Promise<boolean | undefined>;
+}) {
+  const [report, setReport] = useState<ModReport>();
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [, refresh] = useState(0);
+  const session = sessions.get(id);
+  const save = (value?: Session) => {
+    if (value) sessions.set(id, value);
+    else sessions.delete(id);
+    refresh(n => n + 1);
+  };
+  useEffect(() => {
+    let active = true;
+    setReport(undefined);
+    setError("");
+    if (running) return;
+    void invoke<ModReport>("inspect_mods", {profileId:id})
+      .then(result => { if (active) setReport(result); })
+      .catch(e => { if (active) setError(String(e)); });
+    return () => { active = false; };
+  }, [id, running, retry]);
+  const { mods = [], fingerprint = "" } = report ?? {};
+  const locked = running || !report;
+  const plan = session && report && session.fingerprint === fingerprint && nextTrial(mods, session.answers);
+  const hint = running ? "Close the game to continue." : error || (!report ? "Checking enabled mods…" :
+    duplicates(mods).length ? "Resolve duplicate mods in Content first." : mods.length < 2 ?
+    "Enable at least two mods to start." : "Test groups of mods across launches to isolate a crash or bug.");
+  return <div className="space-y-3 p-4 text-sm">
+    <h3 className="font-semibold">Mod Diagnostics</h3>
+    <p className="text-muted">{hint}</p>
+    {error && <button className={button} onClick={() => setRetry(n => n+1)}>Retry</button>}
+    {!session && !error && <button className={button} disabled={locked || mods.length < 2 || !!duplicates(mods).length}
+      onClick={() => save({ fingerprint, answers: [], tested: false })}>Start the process</button>}
+    {!locked && session && <div className="space-y-2 rounded-xl border border-border p-3">
       <strong>Mod conflict finder · {session.answers.length} completed tests</strong>
       {!plan ? <p>Mods changed. End this search and start again.</p> : plan.exclude ? <>
         <p className="text-muted">Test the same issue each time. Mods are restored after exit. Stay on the title screen or use a disposable world. Opening a real save with mods missing can damage it.</p>

@@ -2,6 +2,7 @@ import { runAction, type Action, type Tone } from "../lib/notifications";
 
 /** What a toast can carry beyond its message. */
 export interface ToastOptions {
+  id?: string;
   /** Bold first line. The message becomes the muted line under it. */
   title?: string;
   detail?: string;
@@ -69,7 +70,15 @@ export class ToastStack extends HTMLElement {
     options: ToastOptions = {}
   ): void {
     const previous = this.positions();
+    for (const [old, cleanup] of this.cleanups) {
+      if (!options.id || old.dataset.notice !== options.id) continue;
+      cleanup();
+      this.cleanups.delete(old);
+      this.cards.delete(old);
+      old.remove();
+    }
     const row = document.createElement("div");
+    if (options.id) row.dataset.notice = options.id;
     row.className = "toast-row";
     const card = document.createElement("div");
     card.className = "launcher-toast";
@@ -98,7 +107,7 @@ export class ToastStack extends HTMLElement {
       track.className = "toast-track";
       fill = document.createElement("i");
       fill.className = "toast-fill";
-      fill.style.width = `${Math.max(0, Math.min(100, options.progress))}%`;
+      fill.style.transform = "scaleX(" + Math.max(0, Math.min(100, options.progress)) / 100 + ")";
       track.append(fill);
       body.append(track);
     }

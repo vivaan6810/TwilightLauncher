@@ -1,5 +1,8 @@
 # TwilightLauncher player guide
 
+TwilightLauncher is published by TwilightLaunchr. It is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft. Minecraft is a trademark of Mojang AB. See the [Minecraft Usage Guidelines](https://www.minecraft.net/usage-guidelines).
+
+
 [Download the latest release](https://github.com/vivaan6810/TwilightLauncher/releases/latest) · [Back to the README](../README.md)
 
 ## Linux AppImage
@@ -25,7 +28,7 @@ If Twilight offers **Restart to update**, close Minecraft first. Restart now or 
 
 For a fresh modpack, use **Profiles → Modrinth**. To add mods to an existing profile, open Modrinth inside that profile. Twilight filters results by game version and loader. The sidebar opens the full catalogue.
 
-Java profiles support vanilla, Fabric, Quilt, NeoForge and Forge. Open **Content** to manage installed mods, resource packs, shaders and data packs.
+Java profiles support vanilla, Fabric, Quilt, NeoForge and Forge. Vanilla profiles show resource packs and data packs in **Content**. Modded profiles also show mods and shaders.
 
 ### Export a Java profile
 
@@ -35,7 +38,7 @@ Twilight sends project file hashes to Modrinth. Recognized files become download
 
 ### Copy an instance from another launcher
 
-Close Minecraft, then choose **Profiles → Import from launcher**. Twilight scans common locations for Prism Launcher, CurseForge, GDLauncher and the vanilla Minecraft launcher. For a custom installation, use **Choose folder** and select the launcher directory or a supported instance. For vanilla, select the Minecraft directory containing the launcher profiles file.
+Close Minecraft, then choose **Profiles → Import from launcher**. Twilight scans common locations for OneClient, Modrinth, Prism Launcher, CurseForge, GDLauncher and the vanilla Minecraft launcher. For a custom installation, use **Choose folder** and select the launcher directory or a supported instance. For vanilla, select the Minecraft directory containing the launcher profiles file.
 
 Check the source path, Minecraft version and loader before choosing **Copy into Twilight**. Only copy trusted instances. The new profile gets its own game files, including saves, mods, settings and scripts. Sign in separately in Twilight. Later changes in either launcher stay separate. Linked game files are refused.
 
@@ -72,3 +75,11 @@ If the original folders still exist, open **Profiles → Unlisted profile folder
 If Twilight reports an unreadable index, close the launcher and keep a copy of the whole data directory. Restore a known-good index from your private backup before restarting. Index files can contain account credentials. Do not share them.
 
 Choose **Dismiss** beside an unlisted folder to hide it without changing its contents. To bring it back, expand **Dismissed folders** and choose **Show again**.
+
+## Profile tools
+
+Close the source launcher before importing. Choose its data directory containing `app.db` (Modrinth) or `user_data.db` (OneClient). Select a detected profile and choose **Copy into Twilight**. Shared folders outside the instance are excluded. The **Statistics** tab adds imported totals to Twilight playtime. Daily and destination charts use recorded Twilight sessions.
+
+Open a modded profile and choose **Profile settings → Repair → Mod Diagnostics → Start the process**. Launch a trial and answer whether the issue occurred. Twilight restores the temporarily disabled mods after each trial.
+
+On Windows, **Profile settings → Desktop shortcut** starts the saved profile without showing the launcher first. Close Twilight before using the shortcut. Use the title bar's window button to leave fullscreen.

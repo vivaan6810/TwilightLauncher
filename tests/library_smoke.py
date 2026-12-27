@@ -11,7 +11,7 @@ with preview() as (page, base_url):
  const key='twilight_launcher_web_state_v1', s=JSON.parse(localStorage.getItem(key));
  s.accounts=['TestOne','TestTwo'].map((username,i)=>({id:username,username,uuid:username,active:i===0,account_type:'offline',official_capes:[]}));
  s.accounts.push({...s.accounts[1],id:'Fallback',username:'Fallback',account_type:'microsoft',secrets_in_file:true});
- s.profiles=['Fresh','Played'].map((name,i)=>({id:name,name,mc_version:'1.21.4',loader:'none',icon:'cube',last_played:i?'2026-01-01':null,custom_jvm_args:[],allocated_ram_mb:4096}));
+ s.profiles=['Fresh','Played'].map((name,i)=>({id:name,name,imported_seconds:i?0:3600,mc_version:'1.21.4',loader:'none',icon:'cube',last_played:i?'2026-01-01':null,custom_jvm_args:[],allocated_ram_mb:4096}));
  localStorage.setItem(key, JSON.stringify(s));
  }""")
     page.reload()
@@ -65,7 +65,7 @@ with preview() as (page, base_url):
     expect(picker).to_contain_text('TestTwo')
     expect(picker).to_have_attribute('aria-expanded', 'true')
     page.keyboard.press('Escape')
-    expect(page.get_by_text('New Instance', exact=True)).to_have_count(2)
+    expect(page.get_by_text('New Instance', exact=True)).to_have_count(0)
     page.get_by_role('button', name='Select profiles').click()
     page.get_by_label('Select Fresh', exact=True).check()
     page.get_by_role('button', name='Favorite', exact=True).click()
@@ -169,6 +169,25 @@ with preview() as (page, base_url):
     page.get_by_role('button', name='Profiles', exact=True).click()
     page.get_by_role('button', name='Fresh', exact=True).click()
     expect(page.get_by_role('heading', name='Installed content')).to_be_visible()
+    expect(page.locator("nav").get_by_text("Statistics")).to_have_count(0)
+    page.evaluate('''window.visits = [
+        {profile:"Fresh",kind:"world",name:"Meadow",start:100,end:220},
+        {profile:"Played",kind:"world",name:"Other world",start:100,end:500}]''')
+    page.get_by_role("button", name="Statistics", exact=True).click()
+    expect(page.get_by_text("1h 2m", exact=True)).to_be_visible()
+    assert page.evaluate("window.lastStatistics") == "Fresh"
+    expect(page.get_by_role("listitem").filter(has_text="Meadow")).to_be_visible()
+    expect(page.get_by_role("listitem").filter(has_text="Other world")).to_have_count(0)
+    page.get_by_role("button", name="Profile settings").click()
+    expect(page.get_by_text("Create shortcut")).to_have_count(0)
+    page.get_by_role("button", name="Back to profiles").click()
+    page.evaluate('window.testPlatform = "windows"')
+    page.get_by_role("button", name="Fresh", exact=True).click()
+    page.get_by_role("button", name="Profile settings").click()
+    page.get_by_role("button", name="Create shortcut").click()
+    assert page.evaluate("window.shortcut") == "Fresh"
+    page.evaluate("delete window.testPlatform")
+    page.get_by_role("button", name="Content", exact=True).click()
     page.evaluate("""() => {
       const key = "twilight_launcher_web_vfs_v1";
       const files = JSON.parse(localStorage.getItem(key) || "{}");
@@ -244,7 +263,8 @@ with preview() as (page, base_url):
     click("Delete permanently")
     expect(page.get_by_text("Deleted Island 2.", exact=True)).to_be_visible()
     page.get_by_role("button", name="Modrinth", exact=True).last.click()
-    expect(page.get_by_role("button", name="Installed", exact=True)).to_be_disabled()
+    for name in ["Mods", "Shaders", "Modpacks"]:
+        expect(page.get_by_role("button", name=name, exact=True)).to_have_count(0)
     assert page.evaluate("""JSON.parse(localStorage.getItem('twilight_launcher_web_vfs_v1'))
         .Fresh['mods/old-example.jar.disabled'].size""") == 842000
     print("PASS disabled mod remains installed and unchanged")

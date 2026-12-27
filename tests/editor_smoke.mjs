@@ -8,6 +8,13 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const { outputFiles } = await build({
   stdin: { loader: "jsx", resolveDir: process.cwd(), contents: `
     import React from "react";
+    import {SkinViewer} from "skinview3d";
+    const loadSkin = SkinViewer.prototype.loadSkin;
+    SkinViewer.prototype.loadSkin = function(source, options) {
+      const result = loadSkin.call(this, source, options);
+      window.previewSkin = this;
+      return result;
+    };
     import {createRoot} from "react-dom/client";
     import {WardrobeView} from "./src/components/WardrobeView";
     import {LauncherBridge} from "./src/lib/bridge";
@@ -258,12 +265,16 @@ try {
   await open("skin", 64, 64);
   await click("Mirror (F)");
   await dot(8,8);
-  check("head front reflected in place",await alpha(8,8)===0 && await alpha(15,8)===255 && await alpha(40,8)===255);
+  check("head front reflected in place",await alpha(8,8)===0 && await alpha(15,8)===255 && await alpha(40,8)===0);
   await click("Undo");
   await click("Body parts");
   await click("Outer layer");
+  check("outer layer preserves body", await alpha(8,8)===255 && await alpha(40,8)===255);
+  await page.waitForFunction(() => window.previewSkin?.playerObject.skin.head.outerLayer.visible &&
+    window.previewSkin.skinCanvas.getContext("2d").getImageData(40,8,1,1).data[3] === 255);
   await click("Eraser (E)");
   await dot(40, 8);
+  await page.waitForFunction(() => window.previewSkin.skinCanvas.getContext("2d").getImageData(40,8,1,1).data[3] === 0);
   check("erase imported hat", await alpha(40, 8) === 0);
   await click("Undo");
   check("restore hat", await alpha(40, 8) === 255);
@@ -271,6 +282,8 @@ try {
   check("redo erase", await alpha(40, 8) === 0);
   await click("Body parts");
   await click("Body");
+  await page.waitForFunction(() => !window.previewSkin.playerObject.skin.head.outerLayer.visible &&
+    window.previewSkin.playerObject.skin.head.innerLayer.visible);
   await click("Symmetry");
   await click("Arm → other arm");
   check("arm front mirrors onto front", await alpha(39, 52) === 255);

@@ -540,6 +540,7 @@ async fn import_with_progress(
         custom_jvm_args: Vec::new(),
         created_at: chrono::Utc::now().to_rfc3339(),
         last_played: None,
+        imported_seconds: 0,
         horizon: false,
         horizon_native: false,
         linked_modpack_id: project_id.map(str::to_owned),
