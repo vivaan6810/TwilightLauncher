@@ -204,9 +204,10 @@ jobs:
           appimages=(target/release/bundle/appimage/*.AppImage)
           test "${#appimages[@]}" -eq 1
           appimage="${appimages[0]}"
-          bash .github/build-slim-appimage.sh "$appimage" "$appimagetool" "release-staging/$(basename "$appimage" .AppImage)-Slim.AppImage"
-          cp target/release/bundle/deb/*.deb release-staging/
-          cp target/release/bundle/rpm/*.rpm release-staging/
+          # Older clients run the dependency preflight only for this suffix. Publish one image.
+          bash .github/build-slim-appimage.sh "$appimage" "$appimagetool" "release-staging/TwilightLauncher-x86_64-Slim.AppImage"
+          cp target/release/bundle/deb/*.deb release-staging/TwilightLauncher-amd64.deb
+          cp target/release/bundle/rpm/*.rpm release-staging/TwilightLauncher-x86_64.rpm
           ls -lh release-staging/
 
       - name: Test and build native Windows updater
@@ -223,8 +224,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path release-staging | Out-Null
           Copy-Item "target/release/twilight-updater.exe" "release-staging/TwilightUpdater.exe" -ErrorAction Stop
           Copy-Item "target/release/twilight-launcher.exe" "release-staging/TwilightLauncher-portable-x64.exe" -Force
-          Copy-Item "target/release/bundle/nsis/*.exe" "release-staging/" -Force
-          Copy-Item "target/release/bundle/msi/*.msi" "release-staging/" -Force
+          Copy-Item "target/release/bundle/nsis/*.exe" "release-staging/TwilightLauncher-x64-setup.exe" -Force -ErrorAction Stop
+          Copy-Item "target/release/bundle/msi/*.msi" "release-staging/TwilightLauncher-x64.msi" -Force -ErrorAction Stop
           Get-ChildItem release-staging | Format-Table Name, Length
 
       - name: Upload built bundles artifact
@@ -303,13 +304,6 @@ jobs:
               if [[ "$REPAIR_RELEASE" == true ]]; then
                 verify_tag
                 gh release upload "${TAG}" --clobber -- "${files[@]}" SHA256SUMS.txt
-                obsolete="TwilightLauncher_${VERSION}_amd64.AppImage"
-                if [[ -f "TwilightLauncher_${VERSION}_amd64-Slim.AppImage" ]]; then
-                  asset_list=$(gh release view "${TAG}" --json assets --jq '.assets[].name')
-                  if grep -Fxq -- "$obsolete" <<<"$asset_list"; then
-                    gh release delete-asset "${TAG}" "$obsolete" --yes
-                  fi
-                fi
                 exit 0
               elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
                 echo "::notice::Release ${TAG} already exists. Skipping publication and keeping its assets unchanged."

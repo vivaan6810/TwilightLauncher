@@ -1,4 +1,17 @@
 {
+  "2.0.0": {
+    "added": [
+      "Open a Modrinth project to read its description, browse screenshots, compare versions and inspect dependencies.",
+      "Install required mod dependencies automatically for the selected Minecraft version and loader.",
+      "Copy profiles from other launchers and export Modrinth packs.",
+      "Recover unsaved skin and cape edits after an interruption."
+    ],
+    "changed": [
+      "Official capes and their cached copies share one wardrobe card.",
+      "Installer and Linux package filenames now stay the same between releases."
+    ],
+    "removed": []
+  },
   "1.9.9": {
     "added": [],
     "changed": [

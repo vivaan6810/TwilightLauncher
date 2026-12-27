@@ -183,6 +183,15 @@ fn prepare(stage: &TempDir, moves: &[(PathBuf, PathBuf)]) -> Result<Vec<Change>>
 }
 
 pub(super) fn commit(stage: TempDir, moves: Vec<(PathBuf, PathBuf)>) -> Result<()> {
+    apply(stage, moves, false)
+}
+
+// Leave the journal live for the duration of a diagnostic launch.
+pub(super) fn temporary(stage: TempDir, moves: Vec<(PathBuf, PathBuf)>) -> Result<()> {
+    apply(stage, moves, true)
+}
+
+fn apply(stage: TempDir, moves: Vec<(PathBuf, PathBuf)>, temporary: bool) -> Result<()> {
     let changes = prepare(&stage, &moves)?;
     // A panic or failed rollback must not drop the only remaining originals.
     let path = stage.keep();
@@ -193,8 +202,11 @@ pub(super) fn commit(stage: TempDir, moves: Vec<(PathBuf, PathBuf)>) -> Result<(
             sync_dir(&path)?;
             sync_dir(path.parent().context("Missing content folder")?)?;
         }
-        finish(&path)
+        if temporary { Ok(()) } else { finish(&path) }
     })();
+    if temporary && result.is_ok() {
+        return Ok(());
+    }
     if let Err(error) = &result {
         rollback(&path, &changes)
             .with_context(|| format!("{error}. Failed to recover batch in {}", path.display()))

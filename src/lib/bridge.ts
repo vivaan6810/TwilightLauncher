@@ -235,19 +235,21 @@ export const LauncherBridge = {
     return invoke<number>("apply_content_updates", { profileId, folder, selections: [selection] });
   },
 
-  installModrinthToProfile: (
+  projectDetails: <T>(resource: "project" | "version" | "versions", id: string) =>
+    invoke<T>("modrinth_details", {resource, id}),
+
+  openProjectLink: (url: string) => invoke<void>("open_project_link", {url}),
+
+  installModrinthToProfile(
     profileId: string,
-    projectId: string,
-    _titleSlug: string,
-    kind: ModrinthContentKind,
-    datapackTarget?: DatapackInstallTarget
-  ) =>
-    invoke<string[]>("install_modrinth_to_profile_cmd", {
-      profileId,
-      projectId,
-      kind,
-      datapackTarget: datapackTarget ?? null,
-    }),
+    request: { projectId: string; kind: ModrinthContentKind; versionId?: string;
+      datapackTarget?: DatapackInstallTarget; approved?: Replacement[] },
+    report: (event: [number, number, string]) => void,
+  ) {
+    const progress = new Channel<[number, number, string]>();
+    progress.onmessage = report;
+    return invoke<Replacement[]>("install_modrinth_to_profile_cmd", {profileId, request, progress});
+  },
 
   modpackVersions: (projectId: string) => invoke<PackRelease[]>("modpack_versions", { projectId }),
 
@@ -359,11 +361,13 @@ export const LauncherBridge = {
   installPortableJava: (majorVersion: number) =>
     invoke<JavaRuntimeInfo>("install_portable_java_cmd", { majorVersion }),
 
-  async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string, server?: string): Promise<number | null> {
+  async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string, server?: string, trial?: import("./modTrials").Trial): Promise<number | null> {
     const output = new Channel<string>();
     output.onmessage = onLog;
     const started = new Channel<boolean>();
     started.onmessage = onStarted;
-    return invoke<number | null>("launch_profile_cmd", { profileId, output, started, world, server });
+    return invoke<number | null>("launch_profile_cmd", { profileId, output, started, options: { world, server, trial } });
   },
 };
+
+export type Replacement = { name: string; hash: string; version: string; id: string };

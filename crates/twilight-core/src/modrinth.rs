@@ -255,106 +255,59 @@ fn recommends_only_newer_pack_archives_on_the_installed_channel() {
     assert_eq!(recommended_pack_release(&candidates, &installed).unwrap().id, "newer");
 }
 
-/// Installs a Mod, Resource Pack, Shader Pack, or Data Pack into the target profile.
-/// - Mods recursively resolve `required` Modrinth dependencies into `<profile>/mods/`.
-/// - Only AllWorlds packs are staged in datapacks_global for future worlds.
-pub async fn install_content_into_profile(
-    client: &reqwest::Client,
-    paths: &LauncherPaths,
-    profile: &Profile,
-    project_id: &str,
-    kind: ModrinthContentKind,
-    datapack_target: Option<DatapackInstallTarget>,
-) -> Result<Vec<String>> {
-    use ModrinthContentKind::{Datapack, Mod, Modpack, Resourcepack, Shader};
+pub async fn install_datapack(
+    client: &reqwest::Client, paths: &LauncherPaths, profile: &Profile, project_id: &str,
+    requested: Option<&str>, datapack_target: Option<DatapackInstallTarget>,
+) -> Result<()> {
+    content::valid_id(project_id)?;
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
     let target = datapack_target.unwrap_or(DatapackInstallTarget::AllWorlds);
     // A rejected per-world install must never enable the pack globally.
-    let staging = match (&kind, &target) {
-        (Datapack, DatapackInstallTarget::SpecificWorlds(worlds)) => {
+    let staging = match &target {
+        DatapackInstallTarget::SpecificWorlds(worlds) => {
             anyhow::ensure!(!worlds.is_empty(), "Choose at least one world for this data pack");
             Some(tempfile::tempdir_in(&profile_dir)?)
         }
         _ => None,
     };
-    let folder = match kind {
-        Mod => profile_dir.join("mods"),
-        Resourcepack => profile_dir.join("resourcepacks"),
-        Shader => profile_dir.join("shaderpacks"),
-        Datapack => staging.as_ref().map_or_else(|| profile_dir.join("datapacks_global"), |d| d.path().to_owned()),
-        Modpack => anyhow::bail!("Use install_modpack_as_new_profile for .mrpack modpacks"),
-    };
-    let loader_filter = (kind == Mod).then_some(profile.loader);
-    let mut installed_files = Vec::new();
-    let mut visited = HashSet::new();
-    let mut stack = vec![project_id.to_string()];
-
-    while let Some(current_proj) = stack.pop() {
-        if !visited.insert(current_proj.clone()) {
-            continue;
+    let folder = staging.as_ref().map_or_else(|| profile_dir.join("datapacks_global"), |d| d.path().to_owned());
+    anyhow::ensure!(crate::paths::plain_directory(&folder)?, "Invalid data pack directory");
+    let versions = fetch_compatible_versions(client, project_id, Some(&profile.mc_version), None).await?;
+    let chosen = versions.iter().find(|v| v.project_id == project_id
+        && requested.is_none_or(|id| id == v.id)
+        && v.game_versions.contains(&profile.mc_version)
+        && v.loaders.iter().any(|l| l == "datapack"))
+        .context("No compatible data pack version found")?;
+    let file = chosen.files.iter().filter(|f| f.filename.ends_with(".zip")
+        && !f.filename.contains(['/', '\\', ':']) && !f.filename.starts_with('.'))
+        .max_by_key(|f| f.primary).context("No data pack archive")?;
+    let safe_filename = &file.filename;
+    let destination = folder.join(safe_filename);
+    anyhow::ensure!(supported_pack_url(&reqwest::Url::parse(&file.url)?), "Unsupported archive URL");
+    let hash = file.hashes.sha1.as_ref().context("Missing data pack checksum")?;
+    let staged = tempfile::NamedTempFile::new_in(&folder)?.into_temp_path();
+    download_single_verified(&pack_client()?, &DownloadTask {
+        url: file.url.clone(), destination: staged.to_path_buf(),
+        expected_sha1: Some(hash.clone()), label: safe_filename.clone(),
+    }).await?;
+    staged.persist(&destination)?;
+    match &target {
+        DatapackInstallTarget::AllWorlds => {
+            sync_global_datapacks_to_worlds(&profile_dir, &paths.checked_saves_dir(&profile.id)?)?;
         }
-
-        let versions = fetch_compatible_versions(
-            client,
-            &current_proj,
-            Some(&profile.mc_version),
-            loader_filter,
-        )
-        .await?;
-
-        let chosen = versions.first().with_context(|| {
-            format!(
-                "No compatible Modrinth version found for project {current_proj} on MC {}",
-                profile.mc_version
-            )
-        })?;
-
-        let file = chosen
-            .files
-            .iter()
-            .find(|f| f.primary)
-            .or_else(|| chosen.files.first())
-            .context("Modrinth version has no downloadable files")?;
-
-        let safe_filename = std::path::Path::new(&file.filename)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .context("Invalid Modrinth filename")?
-            .to_string();
-
-        let destination = folder.join(&safe_filename);
-        download_single_verified(client, &DownloadTask {
-            url: file.url.clone(),
-            destination: destination.clone(),
-            expected_sha1: file.hashes.sha1.clone(),
-            label: safe_filename.clone(),
-        }).await?;
-
-        if kind == Mod {
-            stack.extend(chosen.dependencies.iter()
-                .filter(|dep| dep.dependency_type == DependencyType::Required)
-                .filter_map(|dep| dep.project_id.clone()));
-        } else if kind == Datapack {
-            match &target {
-                DatapackInstallTarget::AllWorlds => {
-                    sync_global_datapacks_to_worlds(&profile_dir, &paths.checked_saves_dir(&profile.id)?)?;
+        DatapackInstallTarget::SpecificWorlds(worlds) => {
+            for world in worlds {
+                let dir = crate::snapshots::world_path(paths, &profile.id, world)?.join("datapacks");
+                if !crate::paths::plain_directory(&dir)? {
+                    std::fs::create_dir(&dir)?;
                 }
-                DatapackInstallTarget::SpecificWorlds(worlds) => {
-                    for world in worlds {
-                        let dir = crate::snapshots::world_path(paths, &profile.id, world)?.join("datapacks");
-                        if !crate::paths::plain_directory(&dir)? {
-                            std::fs::create_dir(&dir)?;
-                        }
-                        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-                        std::io::copy(&mut std::fs::File::open(&destination)?, &mut temp)?;
-                        temp.persist(dir.join(&safe_filename))?;
-                    }
-                }
+                let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+                std::io::copy(&mut std::fs::File::open(&destination)?, &mut temp)?;
+                temp.persist(dir.join(safe_filename))?;
             }
         }
-        installed_files.push(safe_filename);
     }
-    Ok(installed_files)
+    Ok(())
 }
 
 /// Syncs staged `"All Worlds"` Data Packs from `<profile>/datapacks_global/` into every

@@ -139,3 +139,39 @@ pub async fn edit_content(
     .await
     .map_err(|e| e.to_string())?
 }
+
+use twilight_core::modrinth::content::diagnostics::{Report, Trial};
+
+#[tauri::command]
+pub async fn inspect_mods(ctx: State<'_, AppContext>, profile_id: String) -> Result<Report, String> {
+    let _guards = crate::profile_guards(&ctx, &profile_id)?;
+    let inventory = open(&ctx, &profile_id, "mods")?.browser_inventory().await.map_err(|e| e.to_string())?;
+    let root = ctx.paths.profile_dir(&profile_id).map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let report = inventory.diagnostics();
+        if report.litematica() {
+            // Report a folder error on opening the manager without hiding other mod tools.
+            let _ = twilight_core::modrinth::content::diagnostics::ensure_schematics(&root);
+        }
+        report
+    }).await.map_err(|e| e.to_string())
+}
+
+pub(crate) async fn begin_trial(ctx: &AppContext, id: &str, trial: Trial) -> Result<(), String> {
+    let inventory = open(ctx, id, "mods")?.browser_inventory().await.map_err(|e| e.to_string())?;
+    inventory.begin_trial(trial).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn manage_schematics(
+    ctx: State<'_, AppContext>,
+    profile_id: String,
+    provider: String,
+    action: twilight_core::modrinth::content::diagnostics::SchematicAction,
+) -> Result<Vec<String>, String> {
+    let _guards = crate::profile_guards(&ctx, &profile_id)?;
+    let folder = open(&ctx, &profile_id, "mods")?;
+    tokio::task::spawn_blocking(move || {
+        folder.schematics(&provider, action).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}

@@ -2,7 +2,7 @@ import { transferRate } from "../lib/transfer";
 import { Skeleton } from "./Skeleton";
 import { randomId } from "../lib/randomId";
 import { ProgressBar } from "./NotificationCenter";
-import { activity, beginActivity } from "../lib/notifications";
+import { activity } from "../lib/notifications";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -21,7 +21,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { LauncherBridge, MODRINTH_PAGE_SIZE, type PackProgress, type PackRelease } from "../lib/bridge";
+import { LauncherBridge, MODRINTH_PAGE_SIZE, type PackProgress, type PackRelease, type Replacement } from "../lib/bridge";
 import { Select } from "./Select";
 import {
   PRESS_TAP,
@@ -37,6 +37,9 @@ import {
   type ModrinthSearchHit,
   type Profile,
 } from "../types/launcher";
+
+const ModrinthProject = React.lazy(() => import("./ModrinthProject"));
+type Page = {hit: ModrinthSearchHit; kind: ModrinthContentKind; pin?: string; scroll: number};
 
 interface Props {
   modpacksOnly?: boolean;
@@ -134,7 +137,28 @@ export const ModrinthBrowser: React.FC<Props> = ({
   onToast,
 }) => {
   const profiles = allProfiles.filter(p => !p.horizon);
-  const [kind, setKind] = useState<ModrinthContentKind>(modpacksOnly ? "modpack" : "mod");
+  const [searchKind, setKind] = useState<ModrinthContentKind>(modpacksOnly ? "modpack" : "mod");
+  const [trail, setTrail] = useState<Page[]>([]);
+  const kind = trail[trail.length - 1]?.kind ?? searchKind;
+  const [requested, setRequested] = useState<string>();
+  const [confirmation, setConfirmation] = useState<{changes: Replacement[]; accept: () => void}>();
+  const container = useRef<HTMLDivElement>(null);
+  const scrollTo = useRef<number>();
+  React.useLayoutEffect(() => {
+    const main = container.current?.closest("main");
+    if (main && scrollTo.current !== undefined) main.scrollTop = scrollTo.current;
+    scrollTo.current = undefined;
+  }, [trail]);
+  function visit(hit: ModrinthSearchHit, pin?: string) {
+    const type = trail.length ? CONTENT_TABS.find(t => t.id === hit.project_type)?.id : searchKind;
+    if (!type) return onToast("This project type cannot be installed in Twilight.");
+    scrollTo.current = 0;
+    setTrail([...trail, {hit, kind:type, pin, scroll:container.current?.closest("main")?.scrollTop ?? 0}]);
+  }
+  function back() {
+    scrollTo.current = trail[trail.length - 1]?.scroll;
+    setTrail(trail.slice(0,-1));
+  }
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [totalHits, setTotalHits] = useState(0);
@@ -164,7 +188,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
     setPendingItem(null);
   }
 
-  async function loadReleases(hit: ModrinthSearchHit) {
+  async function loadReleases(hit: ModrinthSearchHit, pin?: string) {
     const generation = ++packDialog.current;
     setReleaseError("");
     setReleases([]);
@@ -173,8 +197,9 @@ export const ModrinthBrowser: React.FC<Props> = ({
       const list = await LauncherBridge.modpackVersions(hit.project_id);
       if (generation !== packDialog.current) return;
       if (!list.length) throw new Error("No installable modpack versions found.");
+      if (pin && !list.some(v => v.id === pin)) throw new Error("Selected modpack version is unavailable.");
       setReleases(list);
-      setVersionId(list[0].id);
+      setVersionId(pin ?? list[0].id);
     } catch (error) {
       if (generation === packDialog.current) setReleaseError(String(error));
     }
@@ -190,10 +215,10 @@ export const ModrinthBrowser: React.FC<Props> = ({
     setSearchError(null);
     const run = async () => {
       try {
-        const mcVer = scopedProfile && kind !== "modpack" ? scopedProfile.mc_version : null;
+        const mcVer = scopedProfile && searchKind !== "modpack" ? scopedProfile.mc_version : null;
         const ldr: ModLoaderKind | null =
-          scopedProfile && kind === "mod" ? scopedProfile.loader : null;
-        const results = await LauncherBridge.searchModrinth(query, kind, mcVer, ldr, page * MODRINTH_PAGE_SIZE);
+          scopedProfile && searchKind === "mod" ? scopedProfile.loader : null;
+        const results = await LauncherBridge.searchModrinth(query, searchKind, mcVer, ldr, page * MODRINTH_PAGE_SIZE);
         if (cancelled) return;
         setHits(results.hits);
         setTotalHits(results.total_hits);
@@ -213,7 +238,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, kind, page, scopedProfile]);
+  }, [query, searchKind, page, scopedProfile]);
 
   const loadWorldsForProfile = async (profId: string) => {
     const request = ++worldRequest.current;
@@ -245,11 +270,12 @@ export const ModrinthBrowser: React.FC<Props> = ({
     return verOk;
   };
 
-  const handleClickInstall = async (hit: ModrinthSearchHit) => {
+  const handleClickInstall = async (hit: ModrinthSearchHit, pin?: string) => {
+    setRequested(pin);
     if (kind === "modpack") {
       setPendingItem(hit);
       setNewModpackName(hit.title);
-      void loadReleases(hit);
+      void loadReleases(hit, pin);
       return;
     }
 
@@ -260,7 +286,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
         await loadWorldsForProfile(scopedProfile.id);
         return;
       }
-      await executeInstallToProfile(scopedProfile, hit);
+      await executeInstallToProfile(scopedProfile, hit, undefined, pin);
       return;
     }
 
@@ -281,34 +307,39 @@ export const ModrinthBrowser: React.FC<Props> = ({
   const executeInstallToProfile = async (
     targetProf: Profile,
     hit: ModrinthSearchHit,
-    dpTarget?: DatapackInstallTarget
+    dpTarget?: DatapackInstallTarget, pin?: string, approved: Replacement[] = []
   ) => {
     const action = inventory.action(targetProf.id, hit.project_id);
-    if (installingId || action.disabled) return;
+    if (installingId || (action.disabled && !pin)) return;
     if (action.label === "Retry") {
       inventory.refresh();
       return;
     }
     setInstallingId(hit.project_id);
-    const finish = beginActivity(`${action.selection ? "Updating" : "Installing"} ${hit.title} · ${targetProf.name}`);
+    const id = randomId();
+    const update = pin ? undefined : action.selection;
+    const text = (update ? "Updating " : "Installing ") + hit.title + " · " + targetProf.name;
+    let tracking = true;
+    activity(id, {text, detail: "Checking compatibility and dependencies…"});
     try {
-      if (action.selection && inventory.folder) {
-        await LauncherBridge.updateModrinthProject(targetProf.id, inventory.folder, action.selection);
+      if (update && inventory.folder) {
+        await LauncherBridge.updateModrinthProject(targetProf.id, inventory.folder, update);
       } else {
-        await LauncherBridge.installModrinthToProfile(
-          targetProf.id,
-          hit.project_id,
-          hit.slug || hit.title,
-          kind,
-          dpTarget
-        );
+        const changes = await LauncherBridge.installModrinthToProfile(targetProf.id,
+          { projectId:hit.project_id, kind, versionId:pin, datapackTarget:dpTarget, approved },
+          ([done,total,file]) => tracking && activity(id, {text, detail:done + "/" + total + " · " + file, percent:100*done/total}));
+        if (changes.length) {
+          setConfirmation({changes, accept: () => void executeInstallToProfile(targetProf, hit, dpTarget, pin, changes)});
+          return;
+        }
       }
-      onToast(`${action.selection ? "Updated" : "Installed"} ${hit.title} → ${targetProf.name}`);
+      onToast((update ? "Updated " : "Installed ") + hit.title + " → " + targetProf.name);
       setPendingItem(null);
     } catch (err) {
       onToast(String(err));
     } finally {
-      finish();
+      tracking = false;
+      activity(id);
       inventory.refresh();
       setInstallingId(null);
     }
@@ -377,7 +408,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
           : { mode: "specific_worlds", worlds: chosenWorlds }
         : undefined;
 
-    await executeInstallToProfile(target, pendingItem, dpTarget);
+    await executeInstallToProfile(target, pendingItem, dpTarget, requested);
   };
 
   const handleCreateQuickCompatibleProfile = async () => {
@@ -417,6 +448,9 @@ export const ModrinthBrowser: React.FC<Props> = ({
     }
   };
 
+  const exact = requested && kind !== "modpack";
+  const canSwitch = exact && selectedAction?.label === "Installed";
+  const submitLabel = exact && selectedAction?.label !== "Retry" ? "Install version" : selectedAction?.label ?? "Install";
   const pageCount = Math.max(1, Math.ceil(totalHits / MODRINTH_PAGE_SIZE));
   const changePage = (next: number) => {
     setLoading(true);
@@ -438,8 +472,15 @@ export const ModrinthBrowser: React.FC<Props> = ({
   );
 
   return (
-    <div className="space-y-5">
-      {/* Header: ONLY "Modrinth" */}
+    <div ref={container}>
+      {trail.map(({hit, pin}, i) => <div key={i} hidden={i !== trail.length - 1}>
+        <React.Suspense fallback={<p role="status">Loading project…</p>}>
+          <ModrinthProject hit={hit} pin={pin} profile={scopedProfile} busy={!!installingId}
+            back={back} visit={visit} install={handleClickInstall}
+            action={scopedProfile ? inventory.action(scopedProfile.id, hit.project_id) : {label:"Install"}}/>
+        </React.Suspense>
+      </div>)}
+      <div hidden={!!trail.length} className="space-y-5">
       <div className="flex items-center gap-3">
         {onBack && (
           <motion.button
@@ -527,9 +568,11 @@ export const ModrinthBrowser: React.FC<Props> = ({
             const action = scopedProfile ? inventory.action(scopedProfile.id, hit.project_id) : { label: "Install" };
             return <div
               key={hit.project_id}
-              className="p-4 rounded-2xl bg-surface hover:bg-elevated flex items-start justify-between gap-4"
+              className="relative p-4 rounded-2xl bg-surface hover:bg-elevated flex items-start justify-between gap-4"
             >
-              <div className="flex items-start gap-3.5 min-w-0">
+              <button type="button" className="absolute inset-0 rounded-2xl focus-visible:ring-2 focus-visible:ring-accent"
+                aria-label={"View " + hit.title} onClick={() => visit(hit)}/>
+              <div className="pointer-events-none flex items-start gap-3.5 min-w-0">
                 {hit.icon_url ? (
                   <img
                     src={hit.icon_url}
@@ -572,7 +615,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                 disabled={!!installingId || action.disabled}
                 title={action.hint}
                 onClick={() => void handleClickInstall(hit)}
-                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium disabled:opacity-50"
+                className="relative shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-fg text-bg text-xs font-medium disabled:opacity-50"
               >
                 {installingId === hit.project_id || action.label === "Checking…" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -590,6 +633,21 @@ export const ModrinthBrowser: React.FC<Props> = ({
 
       {!loading && hits.length > 0 && pageCount > 1 && pagination("Modrinth result pages bottom")}
 
+      </div>
+      {confirmation && <dialog ref={el => { if (el && !el.open) el.showModal(); }}
+        onClose={() => setConfirmation(undefined)}
+        className="m-auto bg-surface border border-border p-5 rounded-2xl max-w-md text-fg backdrop:bg-black/70">
+        <h3 className="font-semibold">Replace installed versions?</h3>
+        <ul className="my-4 max-h-60 overflow-auto text-sm space-y-1">{confirmation.changes.map(change =>
+          <li key={change.id} className="break-words">{change.name} → {change.version}</li>)}</ul>
+        <div className="flex gap-3 justify-end text-sm">
+          <button autoFocus onClick={() => setConfirmation(undefined)}>Cancel</button>
+          <button className="rounded-xl px-4 py-2 bg-fg text-bg" onClick={() => {
+            setConfirmation(undefined);
+            confirmation.accept();
+          }}>Replace and install</button>
+        </div>
+      </dialog>}
       {/* Full-Viewport Portal Modal with Full-Screen Blur */}
       {typeof document !== "undefined" &&
         createPortal(
@@ -658,7 +716,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                           ? releases.map(v => ({ value: v.id, label: v.label }))
                           : [{ value: "", label: releaseError ? "No versions available" : "Loading versions…" }]} />
                       {releaseError && <p role="alert" className="text-xs text-muted">{releaseError}{" "}
-                        <button type="button" className="underline" onClick={() => void loadReleases(pendingItem)}>Retry</button>
+                        <button type="button" className="underline" onClick={() => void loadReleases(pendingItem, requested)}>Retry</button>
                       </p>}
                       {packStatus && <div className="space-y-2 pt-3 text-xs tabular-nums">
                         <div className="flex justify-between"><span>{packStatus.detail}</span>
@@ -706,7 +764,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                                   <button
                                     key={p.id}
                                     type="button"
-                                    disabled={!!installingId}
+                                    disabled={!!installingId || (!!exact && !compat)}
                                     aria-pressed={selected}
                                     title={action.hint}
                                     onClick={async () => {
@@ -828,7 +886,8 @@ export const ModrinthBrowser: React.FC<Props> = ({
                       whileTap={PRESS_TAP}
                       transition={PRESS_TRANSITION}
                       disabled={
-                        Boolean(installingId) || selectedAction?.disabled ||
+                        Boolean(installingId) || (selectedAction?.disabled && !canSwitch) ||
+                        (exact && !profiles.some(p => p.id === selectedProfileId && isProfileCompatible(p, pendingItem, kind))) ||
                         (kind === "modpack" && (!versionId || !!packStatus)) ||
                         (kind !== "modpack" && !selectedProfileId) ||
                         (kind === "datapack" && datapackMode === "specific" && chosenWorlds.length === 0)
@@ -836,7 +895,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                       onClick={() => void handleConfirmModal()}
                       className="px-4 py-2 rounded-xl text-xs font-semibold bg-fg text-bg disabled:opacity-45"
                     >
-                      {packStatus ? "Installing…" : installingId ? (selectedAction?.selection ? "Updating…" : "Installing…") : selectedAction?.label ?? "Install"}
+                      {packStatus || installingId ? "Installing…" : submitLabel}
                     </motion.button>
                   </div>
                 </motion.div>

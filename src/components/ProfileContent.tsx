@@ -1,3 +1,5 @@
+import { ModTools } from "./ModTools";
+import type { ModReport, Trial } from "../lib/modTrials";
 import { beginActivity } from "../lib/notifications";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -27,6 +29,7 @@ function remember(key: string, rows: Rows, fingerprint: string) {
 type Target = Choice & { name: string };
 type Props = {
   profile: Profile;
+  onTrial: (trial: Trial) => Promise<boolean | undefined>;
   openBrowser: () => void;
   running: boolean;
   changed: (profiles: Profile[], selected: Profile) => void;
@@ -37,8 +40,10 @@ const icon = "inline-grid size-8 place-items-center rounded-lg text-muted hover:
 const grid = "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 px-2 sm:grid-cols-[1rem_minmax(0,1fr)_minmax(0,0.85fr)_11rem]";
 const disabled = (name: string) => name.endsWith(".disabled");
 
-export function ProfileContent({ profile, openBrowser, running, changed, notify }: Props) {
+export function ProfileContent({ profile, onTrial, openBrowser, running, changed, notify }: Props) {
   const [kind, setKind] = useState<(typeof categories)[number]>(categories[0]);
+  const [report, setReport] = useState<ModReport>();
+  const [scanError, setScanError] = useState("");
   const [entries, setEntries] = useState<FileNode[]>([]);
   const [worlds, setWorlds] = useState<string[]>([]);
   const [world, setWorld] = useState("");
@@ -72,6 +77,18 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
 
   async function read() {
     return (await LauncherBridge.listDir(profile.id, folder)).filter(item => !item.name.startsWith("."));
+  }
+
+  async function inspect(items: FileNode[], id: number) {
+    setReport(undefined);
+    setScanError("");
+    if (!desktop || running || folder !== "mods" || !items.some(f => manageable(f) && !disabled(f.name))) return;
+    try {
+      const next = await invoke<ModReport>("inspect_mods", {profileId: profile.id});
+      if (id === revision.current) setReport(next);
+    } catch (e) {
+      if (id === revision.current) setScanError(String(e));
+    }
   }
 
   function inventoryKey(items: FileNode[]) {
@@ -115,6 +132,8 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
     setLoading(true);
     setError("");
     setEntries([]);
+    setReport(undefined);
+    setScanError("");
     setRows({});
     setStatus("");
     select([]);
@@ -123,6 +142,8 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
     // Keep local files accessible when Modrinth is slow or unreachable.
     let fallback: number | undefined;
     void read().then(async items => {
+      if (id !== revision.current) return;
+      await inspect(items, id);
       if (id !== revision.current) return;
       setEntries(items);
       fallback = window.setTimeout(() => {
@@ -193,6 +214,7 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
         select([]);
         const items = await read();
         setEntries(items);
+        await inspect(items, revision.current);
         const done = `Updated ${count} file${count === 1 ? "" : "s"}.`;
         try { await check(items); return done; }
         catch { return done + " Check again to refresh version details."; }
@@ -208,6 +230,7 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       showDetails("");
       const items = await read();
       setEntries(items);
+      await inspect(items, id);
       if (online && !Object.keys(rows).length && items.some(manageable))
         void identify(items, id).catch(cause => {
           if (id === revision.current) setError("Could not check Modrinth for updates. Local files are still available. " + String(cause));
@@ -250,6 +273,9 @@ export function ProfileContent({ profile, openBrowser, running, changed, notify 
       {kind.folder === "datapacks_global" && <Select disabled={busy || !!pending} label="World for data packs" className={button} value={world} onChange={setWorld}
         items={[{ value: "", label: "All-worlds packs" }, ...worlds.map(name => ({ value: name, label: name }))]} />}
     </div>
+    {folder === "mods" && report && !!report.mods.length && <ModTools id={profile.id} report={report} locked={locked}
+      launch={onTrial} disable={file => edit("disable", [file])} />}
+    {scanError && <p className="text-xs text-amber-400">Mod inspection unavailable · {scanError}</p>}
     {status && <p role="status" className="text-xs text-muted">{status}</p>}
     {error && <p role="alert" className="break-words text-sm text-red-400">{error}</p>}
     {pending && <div role="alertdialog" aria-label={pending.title} className="space-y-2 rounded-xl border border-border p-3 text-sm">

@@ -1,3 +1,5 @@
+import { RotateCcw } from "lucide-react";
+import { profileBanner } from "../lib/profileBanner";
 import { useRef, useState } from "react";
 import { readProfileImage } from "../lib/profileImage";
 import type { Profile } from "../types/launcher";
@@ -28,6 +30,7 @@ export function ProfileArtwork({ profile, onSave }: {
       onSave({ ...latest.current, icon }).catch(e => setError(String(e)));
     }} />
     <div className="flex flex-wrap items-center gap-3">
+        <img src={profileBanner(profile)} alt="Current profile banner" className="h-16 w-36 rounded-lg object-cover" />
         <button type="button" disabled={busy} onClick={() => banner.current?.click()}
           className="pressable inline-flex items-center gap-2 rounded-lg bg-elevated px-3 py-1.5 text-xs text-muted hover:text-fg disabled:opacity-60">
           Profile banner
@@ -37,11 +40,12 @@ export function ProfileArtwork({ profile, onSave }: {
           onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void update(file); }} />
         {profile.banner_screenshot && (
           <button type="button" disabled={busy} onClick={() => void update()}
-            className="pressable rounded-lg px-3 py-1.5 text-xs text-muted hover:bg-elevated hover:text-fg">
-            Reset banner
+            className="pressable inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted hover:bg-elevated hover:text-fg">
+            <RotateCcw size={15} aria-hidden="true" className={busy ? "motion-safe:animate-spin" : ""} />
+            Reset to default
           </button>
         )}
-        <span className="settings-hint">PNG, JPEG or WebP · shown behind the profile header</span>
+        <span className="settings-hint">{profile.banner_screenshot ? "Custom banner" : "Default · " + profile.mc_version} · PNG, JPEG or WebP</span>
     </div>
     {error && <p role="alert" className="text-xs">{error}</p>}
   </div>;

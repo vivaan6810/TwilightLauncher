@@ -59,7 +59,7 @@ if [ -n "$missing" ]; then
         *) install_command='Install WebKitGTK 4.1 and GTK 3 through your distro, or use the DEB/RPM.' ;;
     esac
     message=$(printf '%s\n\n%s\n\n%s\n' \
-        'Twilight Launcher Slim needs compatible system libraries.' \
+        'Twilight Launcher needs compatible system libraries.' \
         "$missing" \
         "$install_command")
     if ! "$check_only" && [ -n "${APPIMAGE:-}" ] && [ -f "$APPIMAGE.previous" ]; then

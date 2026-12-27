@@ -1,3 +1,4 @@
+import { profileBanner } from "../lib/profileBanner";
 import { ProfileIcon } from "./ProfileIcon";
 import { RepoIcon, type RepoIconName } from "./RepoIcon";
 import React, { useEffect, useRef, useState } from "react";
@@ -57,6 +58,7 @@ interface Props {
   returnWorld: React.MutableRefObject<string | null>;
   onBack: () => void;
   onLaunch: (profile: Profile) => void;
+  onTrial: (trial: import("../lib/modTrials").Trial) => Promise<boolean | undefined>;
   running: boolean;
   phase?: "preparing" | "running" | "stopping";
   onStop: () => void;
@@ -85,7 +87,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   initialTab = "overview",
   mcVersions,
   onBack,
-  onLaunch,
+  onLaunch, onTrial,
   running, phase, onStop,
   onSaveProfile,
   onDeleteProfile,
@@ -291,15 +293,11 @@ export const ProfileWorkspace: React.FC<Props> = ({
       {/* Profile Header */}
       <div
         className="relative rounded-2xl border border-border bg-surface p-5 overflow-hidden"
-        style={
-          profile.banner_screenshot
-            ? {
-                backgroundImage: `linear-gradient(to right, rgba(9,9,11,0.9), rgba(9,9,11,0.72)), url(${profile.banner_screenshot})`,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
-              }
-            : undefined
-        }
+        style={{
+          backgroundImage: `linear-gradient(100deg, #090909d9, #09090975), url("${profileBanner(profile)}")`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+        }}
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -315,7 +313,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
             </motion.button>
             <div className="flex items-center gap-2.5 flex-wrap">
               <ProfileIcon icon={profile.icon} />
-              <h1 className="text-lg font-bold tracking-tight">{profile.name}</h1>
+              <h1 className="text-lg font-bold tracking-tight text-white">{profile.name}</h1>
               <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-elevated border border-border text-muted">
                 {profile.mc_version}
               </span>
@@ -377,7 +375,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 onClick={() => setTab(t.id)}
                 aria-pressed={active}
                 className={`relative px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors ${
-                  active ? "text-fg" : "text-muted hover:text-fg"
+                  active ? "text-fg" : "text-white/85 hover:text-white"
                 }`}
               >
                 {active && (
@@ -585,7 +583,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </SettingsGroup>
       )}
 
-      {tab === "overview" && !profile.horizon && <ProfileContent changed={onProfilesChanged} notify={onToast} key={profile.id} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
+      {tab === "overview" && !profile.horizon && <ProfileContent onTrial={onTrial} changed={onProfilesChanged} notify={onToast} key={profile.id} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
 
       {/* MODRINTH */}
       {tab === "modrinth" && !profile.horizon && (

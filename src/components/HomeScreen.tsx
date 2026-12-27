@@ -1,3 +1,4 @@
+import { profileBanner } from "../lib/profileBanner";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Globe, Play, Server } from "lucide-react";
@@ -76,17 +77,17 @@ export function HomeScreen({ profiles, playing, play, openProfiles, openProfile 
       {!recent.length && <p className="text-sm text-muted">Profiles you play will appear here.</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {recent.map(profile => <article key={profile.id} className="relative isolate overflow-hidden rounded-xl border border-border bg-surface p-4 hover:bg-elevated">
-          {profile.banner_screenshot && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-xl">
-            <img src={profile.banner_screenshot} alt="" className="absolute inset-0 size-full object-cover object-center" />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#101113b8] to-[#101113df]" />
-          </div>}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-xl">
+            <img src={profileBanner(profile)} alt="" className="absolute inset-0 size-full object-cover object-center" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#1011138c] to-[#101113df]" />
+          </div>
           <button type="button" aria-label={`Open ${profile.name}`} onClick={() => openProfile(profile)}
             className="absolute inset-0 z-10 rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
           <div className="pointer-events-none relative z-10 flex items-center gap-2">
             <ProfileIcon icon={profile.icon} />
             <span className="min-w-0 flex-1">
-              <h3 className={`truncate text-sm font-semibold ${profile.banner_screenshot ? "text-white" : "text-fg"}`}>{profile.name}</h3>
-              <span className={`block truncate text-xs capitalize ${profile.banner_screenshot ? "text-white/80" : "text-muted"}`}>
+              <h3 className={`truncate text-sm font-semibold text-white`}>{profile.name}</h3>
+              <span className={`block truncate text-xs capitalize text-white/80`}>
                 {profile.mc_version} · {profile.horizon ? "Rust Edition" : profile.loader === "none" ? "Vanilla" : profile.loader}
               </span>
             </span>
