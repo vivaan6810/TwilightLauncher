@@ -764,7 +764,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
                                   <button
                                     key={p.id}
                                     type="button"
-                                    disabled={!!installingId}
+                                    disabled={!!installingId || (!!exact && !compat)}
                                     aria-pressed={selected}
                                     title={action.hint}
                                     onClick={async () => {

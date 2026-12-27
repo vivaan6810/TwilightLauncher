@@ -260,7 +260,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     });
   };
 
-  const handleLaunch = async (profile: Profile, world?: string, server?: string) => {
+  const handleLaunch = async (profile: Profile, world?: string, server?: string, trial?: import("./lib/modTrials").Trial) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
     if (profile.horizon && !state.accounts.some(account => account.id.startsWith("horizon:"))) {
       setScreen("settings");
@@ -281,7 +281,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       setLaunchSequence(n => n + 1);
       setScreen("profile");
     }};
-    logs.run();
+    if (!trial) logs.run();
     setProfileLogs(previous => ({ ...previous, [profile.id]: [`Preparing ${profile.name}…`] }));
     const tail: string[] = [`Preparing ${profile.name}…`];
     const appendLog = (line: string) => {
@@ -313,7 +313,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       notify(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`, logs);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
         if (launchingProfiles.current.get(profile.id) === session) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
-      }, world, server);
+      }, world, server, trial);
       appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
         if (exitCode === null) showToast(`${profile.name} stopped`);
@@ -324,6 +324,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
           setState(previous => previous && { ...previous, profiles: latest.profiles });
         } catch (err) { showToast("Could not refresh profiles: " + String(err)); }
       }
+      return true;
     } catch (err) {
       appendLog(`Launch failed: ${err}`);
       if (isTauriDesktop()) await report(profile.horizon ? "Rust Edition failed to launch" : "Minecraft failed to launch", String(err));
@@ -602,6 +603,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                   mcVersions={mcVersions}
                   onBack={() => setScreen("profiles")}
                   onLaunch={(p) => void handleLaunch(p)}
+                  onTrial={trial => handleLaunch(selectedProfile, undefined, undefined, trial)}
                   onSaveProfile={(updated) => {
                     // A second control may still be rendering the profile from before a pending save.
                     const changes = Object.entries(updated).filter(([key, value]) =>

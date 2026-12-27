@@ -27,7 +27,7 @@ window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke: async (cmd,args={})=
       license:{id:'MIT'}, loaders:['fabric'],game_versions:['26.3'],followers:5,
       gallery:id==='dep'?[]:[{url:'https://twilight.test/example.png',title:'Demo'}]};
     if(resource==='versions') return [{project_id:id, id:'exact',version_number:'2.0',name:'Stable build',
-      loaders:['fabric'],game_versions:['26.3'],date_published:'2026-01-01',version_type:'release',
+      loaders:id==='dep'?['forge']:['fabric'],game_versions:['26.3'],date_published:'2026-01-01',version_type:'release',
       changelog:'Fixes',dependencies:id==='dep'?[]:[{dependency_type:'required',project_id:'dep',version_id:'exact'}]}];
   }
   if(cmd==='open_project_link'){window.openedUrl=args.url;return;}
@@ -177,6 +177,7 @@ with browser_page() as page:
     expect(button("Gallery")).to_have_count(0)
     expect(page.get_by_role("heading", name="Library")).to_be_visible()
     expect(page.get_by_text("Pinned version", exact=False).last).to_be_visible()
+    expect(button("Install pinned version")).to_be_disabled()
     button("Back").click()
     expect(page.get_by_text("Fixes", exact=True)).to_be_visible()
     page.evaluate("window.replace=true")
@@ -199,5 +200,13 @@ with browser_page() as page:
         expect(page.get_by_role("heading", name="Overview")).to_be_visible()
         button("Back").click()
         expect(button(category)).to_have_attribute("aria-pressed", "true")
+    page.evaluate("show('main')")
+    button("View Fabric API").click()
+    button("Versions").click()
+    page.get_by_role("button", name="Stable build").click()
+    page.get_by_role("button", name="Library").click()
+    button("Install pinned version").click()
+    expect(dialog.get_by_role("button").filter(has_text="Alpha")).to_be_disabled()
+    expect(dialog.get_by_role("button").filter(has_text="Gamma")).to_be_disabled()
     assert not errors, errors
     print("PASS Modrinth profile isolation, installs, disabled mods, updates, removal, retry, modpack release selection, background progress and cancellation")

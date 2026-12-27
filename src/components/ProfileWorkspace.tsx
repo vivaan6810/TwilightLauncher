@@ -57,6 +57,7 @@ interface Props {
   returnWorld: React.MutableRefObject<string | null>;
   onBack: () => void;
   onLaunch: (profile: Profile) => void;
+  onTrial: (trial: import("../lib/modTrials").Trial) => Promise<boolean | undefined>;
   running: boolean;
   phase?: "preparing" | "running" | "stopping";
   onStop: () => void;
@@ -85,7 +86,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
   initialTab = "overview",
   mcVersions,
   onBack,
-  onLaunch,
+  onLaunch, onTrial,
   running, phase, onStop,
   onSaveProfile,
   onDeleteProfile,
@@ -585,7 +586,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
         </SettingsGroup>
       )}
 
-      {tab === "overview" && !profile.horizon && <ProfileContent changed={onProfilesChanged} notify={onToast} key={profile.id} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
+      {tab === "overview" && !profile.horizon && <ProfileContent onTrial={onTrial} changed={onProfilesChanged} notify={onToast} key={profile.id} profile={profile} running={running} openBrowser={() => setTab("modrinth")} />}
 
       {/* MODRINTH */}
       {tab === "modrinth" && !profile.horizon && (

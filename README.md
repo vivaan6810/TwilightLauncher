@@ -11,7 +11,7 @@ A Minecraft launcher for Windows and Linux. Play vanilla, build your own modded 
 | Windows portable | [TwilightLauncher-portable-x64.exe](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-portable-x64.exe) |
 | Ubuntu or Debian | [TwilightLauncher-amd64.deb](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-amd64.deb) |
 | Fedora | [TwilightLauncher-x86_64.rpm](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-x86_64.rpm) |
-| [Other Linux distributions](./docs/player-guide.md#linux-appimage) | [TwilightLauncher-x86_64.AppImage](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-x86_64.AppImage) |
+| [Other Linux distributions](./docs/player-guide.md#linux-appimage) | [TwilightLauncher-x86_64-Slim.AppImage](https://github.com/vivaan6810/TwilightLauncher/releases/latest/download/TwilightLauncher-x86_64-Slim.AppImage) |
 
 ## Start playing
 

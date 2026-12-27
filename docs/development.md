@@ -81,7 +81,7 @@ The CI/CD workflow (`.github/workflows/build.yml`) builds Windows and Linux inst
 Published assets per release:
 
 - **Windows (`windows-latest`):** portable `TwilightLauncher-portable-x64.exe`, `TwilightUpdater.exe`, NSIS `TwilightLauncher-x64-setup.exe` and WiX `TwilightLauncher-x64.msi`
-- **Linux (`ubuntu-22.04`):** `TwilightLauncher-x86_64.AppImage`, `TwilightLauncher-amd64.deb` and `TwilightLauncher-x86_64.rpm`
+- **Linux (`ubuntu-22.04`):** `TwilightLauncher-x86_64-Slim.AppImage`, `TwilightLauncher-amd64.deb` and `TwilightLauncher-x86_64.rpm`
 - **Checksums:** `SHA256SUMS.txt` is attached to every release
 
 Release notes come from `src/release-history.json` and are shown inside the app's changelog. The newest version must be the first key in that file, and patch numbers stay single digit: after `1.8.9` the next release is `1.9.0`, never `1.8.10`. `release-notes.mjs` refuses to publish otherwise.
@@ -91,7 +91,7 @@ Release notes come from `src/release-history.json` and are shown inside the app'
 Twilight starts Minecraft sign-in through Xbox SISU and opens the returned Microsoft page in the default browser with PKCE. Configure the decimal Xbox title ID for the same registration in `TWILIGHT_XBOX_TITLE_ID` at build time or runtime. Register a public client for personal Microsoft accounts, register `http://localhost` as a Mobile and desktop redirect URI, and obtain Minecraft Java API approval for the application's client ID. Set `TWILIGHT_MICROSOFT_CLIENT_ID` when building the desktop launcher, or in its environment when running it. For example, on Linux:
 
 ```sh
-TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher-x86_64.AppImage
+TWILIGHT_MICROSOFT_CLIENT_ID="your-public-client-id" ./TwilightLauncher-x86_64-Slim.AppImage
 ```
 
 The launcher opens Microsoft's account chooser in the default browser and receives the result on a temporary loopback port. Sign in with the account that has Java Edition access. Twilight renews the session before launching or syncing wardrobe changes. Accounts added before renewal support need one new sign-in to enable it. The client ID is public, and a client secret is unnecessary for this flow.

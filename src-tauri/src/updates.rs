@@ -835,7 +835,7 @@ test ! -f fail
         ];
         check_packages(&names);
         check_packages(&[
-            "TwilightLauncher-x86_64.AppImage", "TwilightLauncher-amd64.deb",
+            "TwilightLauncher-x86_64-Slim.AppImage", "TwilightLauncher-amd64.deb",
             "TwilightLauncher-x86_64.rpm", "TwilightLauncher-x64.msi",
             "TwilightLauncher-x64-setup.exe", "TwilightLauncher-x64-setup.exe.sig",
             "TwilightLauncher-portable-x64.exe", "TwilightUpdater.exe", "SHA256SUMS.txt",

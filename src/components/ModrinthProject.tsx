@@ -118,7 +118,16 @@ function Dependencies({list, visit}: {list: Dependency[]; visit: Props["visit"]}
   </section>;
 }
 
-function Versions({ hit, profile, busy, visit, install, pin }: Props) {
+function supports(hit: Hit, profile: Profile | null, v: Version) {
+  return !profile || hit.project_type === "modpack" || (v.game_versions.includes(profile.mc_version)
+    && (hit.project_type !== "mod" || v.loaders.includes(profile.loader)));
+}
+
+function versionHit(hit: Hit, v: Version) {
+  return {...hit, versions: v.game_versions, categories: v.loaders};
+}
+
+function Versions({ hit, profile, busy, visit, install, pin, onPin }: Props & { onPin: (v?: Version) => void }) {
   const [versions, setVersions] = useState<Version[]>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -130,11 +139,13 @@ function Versions({ hit, profile, busy, visit, install, pin }: Props) {
     let active = true;
     setError("");
     details<Version[]>("versions", hit.project_id).then(data => {
-      if (active) setVersions(data.filter(v => v.project_id === hit.project_id)
-        .sort((a,b) => Number(b.id === pin) - Number(a.id === pin) || b.date_published.localeCompare(a.date_published)));
+      if (!active) return;
+      const releases = data.filter(v => v.project_id === hit.project_id);
+      if (pin) onPin(releases.find(v => v.id === pin));
+      setVersions(releases.sort((a,b) => Number(b.id === pin) - Number(a.id === pin) || b.date_published.localeCompare(a.date_published)));
     }).catch(e => { if (active) setError(String(e)); });
     return () => { active = false; };
-  }, [hit.project_id, pin, retry]);
+  }, [hit.project_id, pin, retry, onPin]);
   if (error) return <button className={control} onClick={() => setRetry(n => n+1)}>{error} · Retry</button>;
   if (!versions) return <p role="status">Loading versions…</p>;
   const filter = (label: string, values: string[], value: string, change: (v: string) => void) =>
@@ -151,8 +162,7 @@ function Versions({ hit, profile, busy, visit, install, pin }: Props) {
     {pin && !versions.some(v => v.id === pin) && <p role="alert">The pinned version is unavailable.</p>}
     {!visible.length && <p className="text-sm text-muted">No versions match these filters.</p>}
     {visible.map(v => {
-      const compatible = !profile || hit.project_type === "modpack" || (v.game_versions.includes(profile.mc_version)
-        && (hit.project_type !== "mod" || v.loaders.includes(profile.loader)));
+      const compatible = supports(hit, profile, v);
       return <article key={v.id} className="bg-surface border border-border p-4 rounded-2xl">
         <div className="flex gap-3 items-center">
           <button type="button" aria-expanded={expanded === v.id} className="flex-1 text-left min-w-0"
@@ -162,7 +172,7 @@ function Versions({ hit, profile, busy, visit, install, pin }: Props) {
             <span className="block truncate text-xs text-muted" title={v.game_versions.join(", ")}>{v.game_versions.join(", ")}</span>
           </button>
           <button type="button" className={primary} disabled={busy || !compatible}
-            onClick={() => install({...hit, versions:v.game_versions, categories:v.loaders}, v.id)}>
+            onClick={() => install(versionHit(hit, v), v.id)}>
             {compatible ? "Install " + v.version_number : "Incompatible"}
           </button>
         </div>
@@ -178,6 +188,8 @@ function Versions({ hit, profile, busy, visit, install, pin }: Props) {
 
 export default function ModrinthProject(props: Props) {
   const {hit, back, action, install, busy, pin} = props;
+  const [release, setRelease] = useState<Version>();
+  const pinned = pin && release?.id === pin && release.project_id === hit.project_id ? release : undefined;
   const [tab, setTab] = useState(pin ? "Versions" : "Description");
   const [project, setProject] = useState<Project>();
   const [retry, setRetry] = useState(0);
@@ -207,8 +219,8 @@ export default function ModrinthProject(props: Props) {
           {project && <><Heart size={13}/>{project.followers.toLocaleString()}</>}
         </div>
       </div>
-      <button className={primary} disabled={busy || (!pin && action.disabled)} title={action.hint}
-        onClick={() => install(hit,pin)}>{pin ? "Install pinned version" : action.label}</button>
+      <button className={primary} disabled={busy || (pin ? !pinned || !supports(hit, props.profile, pinned) : action.disabled)} title={action.hint}
+        onClick={() => install(pinned ? versionHit(hit, pinned) : hit, pin)}>{pin ? "Install pinned version" : action.label}</button>
     </header>
     <p className="text-sm text-muted">{hit.description}</p>
     {error && <p role="alert">{error} <button className={control} onClick={() => setRetry(n=>n+1)}>Retry</button></p>}
@@ -221,7 +233,7 @@ export default function ModrinthProject(props: Props) {
               onClick={() => setTab(name)}>{name}</button>)}
         </nav>
         {tab==="Description" && <Body text={project.body || hit.description}/>}
-        {tab==="Versions" && <Versions {...props}/>}
+        {tab==="Versions" && <Versions {...props} onPin={setRelease}/>}
         {tab==="Gallery" && <div className="grid sm:grid-cols-2 gap-3">
           {project.gallery.map(img => <button key={img.url} className="text-left text-xs" onClick={() => setImage(img)}>
             <img className="rounded-xl mb-2 aspect-video w-full object-cover" loading="lazy" src={img.url} alt={img.title || "View screenshot"}/>

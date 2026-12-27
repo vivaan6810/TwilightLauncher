@@ -204,7 +204,8 @@ jobs:
           appimages=(target/release/bundle/appimage/*.AppImage)
           test "${#appimages[@]}" -eq 1
           appimage="${appimages[0]}"
-          bash .github/build-slim-appimage.sh "$appimage" "$appimagetool" "release-staging/TwilightLauncher-x86_64.AppImage"
+          # Older clients run the dependency preflight only for this suffix. Publish one image.
+          bash .github/build-slim-appimage.sh "$appimage" "$appimagetool" "release-staging/TwilightLauncher-x86_64-Slim.AppImage"
           cp target/release/bundle/deb/*.deb release-staging/TwilightLauncher-amd64.deb
           cp target/release/bundle/rpm/*.rpm release-staging/TwilightLauncher-x86_64.rpm
           ls -lh release-staging/

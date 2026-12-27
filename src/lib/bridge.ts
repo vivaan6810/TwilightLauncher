@@ -361,12 +361,12 @@ export const LauncherBridge = {
   installPortableJava: (majorVersion: number) =>
     invoke<JavaRuntimeInfo>("install_portable_java_cmd", { majorVersion }),
 
-  async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string, server?: string): Promise<number | null> {
+  async launchProfile(profileId: string, onLog: (line: string) => void, onStarted: () => void, world?: string, server?: string, trial?: import("./modTrials").Trial): Promise<number | null> {
     const output = new Channel<string>();
     output.onmessage = onLog;
     const started = new Channel<boolean>();
     started.onmessage = onStarted;
-    return invoke<number | null>("launch_profile_cmd", { profileId, output, started, world, server });
+    return invoke<number | null>("launch_profile_cmd", { profileId, output, started, options: { world, server, trial } });
   },
 };
 

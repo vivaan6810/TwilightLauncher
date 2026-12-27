@@ -791,6 +791,13 @@ fn stop_profile(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), St
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct LaunchOptions {
+    world: Option<String>,
+    server: Option<String>,
+    trial: Option<twilight_core::modrinth::content::diagnostics::Trial>,
+}
+
 #[tauri::command]
 async fn launch_profile_cmd(
     app: AppHandle,
@@ -798,9 +805,12 @@ async fn launch_profile_cmd(
     profile_id: String,
     output: tauri::ipc::Channel<String>,
     started: tauri::ipc::Channel<bool>,
-    world: Option<String>,
-    server: Option<String>,
+    options: LaunchOptions,
 ) -> Result<Option<i32>, String> {
+    let LaunchOptions { world, server, trial } = options;
+    if trial.is_some() && (world.is_some() || server.is_some()) {
+        return Err("Mod tests must start at the title screen".into());
+    }
     let _guards = profile_guards(&ctx, &profile_id)?;
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -837,12 +847,16 @@ async fn launch_profile_cmd(
 
     // Execute user's configured WindowLaunchAction when game starts
     let app_for_prog = app.clone();
-    let window_action = settings.window_launch_action;
+    let testing = trial.is_some();
+    let window_action = if testing { WindowLaunchAction::KeepOpen } else { settings.window_launch_action };
+    if let Some(trial) = trial {
+        content::begin_trial(&ctx, &profile_id, trial).await?;
+    }
 
     let progress_output = output.clone();
     let mut last_percent = None;
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
-    ctx.active_games.lock().map_err(|e| e.to_string())?.insert(profile_id.clone(), stop_tx);
+    ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).insert(profile_id.clone(), stop_tx);
     let mut game_started = false;
     let started_flag = &mut game_started;
     let exit_code = twilight_core::launch::launch_destination(
@@ -882,7 +896,10 @@ async fn launch_profile_cmd(
         },
     )
     .await;
-    ctx.active_games.lock().map_err(|e| e.to_string())?.remove(&profile_id);
+    ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).remove(&profile_id);
+    if testing {
+        content::recover(&ctx, &profile_id).map_err(|e| format!("Test ended. Mod restoration needs attention: {e}"))?;
+    }
     if !matches!(&exit_code, Ok(Some(0))) || settings.restore_on_game_close {
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.show();
@@ -995,6 +1012,8 @@ pub fn run() {
             content::apply_content_updates,
             content::content_versions,
             content::edit_content,
+            content::inspect_mods,
+            content::manage_schematics,
             library::switch_version,
             library::duplicate_profile,
             library::import_pack,

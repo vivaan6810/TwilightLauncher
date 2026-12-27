@@ -9,8 +9,8 @@ The AppImage needs WebKitGTK 4.1 and GTK 3. If a library is missing, Twilight sh
 In your download folder, make the AppImage executable and run it.
 
 ```bash
-chmod +x TwilightLauncher-x86_64.AppImage
-./TwilightLauncher-x86_64.AppImage
+chmod +x TwilightLauncher-x86_64-Slim.AppImage
+./TwilightLauncher-x86_64-Slim.AppImage
 ```
 
 ## Windows updates

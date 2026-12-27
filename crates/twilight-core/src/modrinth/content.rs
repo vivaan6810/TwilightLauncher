@@ -1,5 +1,6 @@
 //! Java profile content. The UI supplies filenames and version IDs, never URLs.
 mod transaction;
+pub mod diagnostics;
 use super::{
     content_sha1, pack_client, supported_pack_url, DependencyType,
     ModrinthProjectVersion as Version, ModrinthVersionFile, PackReleaseMetadata as Release,
@@ -651,73 +652,87 @@ impl Folder {
         &self,
         client: &Client,
         installed: &Inventory,
-        mut plan: Plan,
+        roots: Plan,
     ) -> Result<Plan> {
-        let mut stack: Vec<_> = plan.keys().cloned().collect();
-        while let Some(id) = stack.pop() {
-            let mut dependencies = plan[&id].dependencies.clone();
-            dependencies.sort_by_key(|d| d.version_id.is_none());
-            for dep in dependencies
-                .into_iter()
-                .filter(|d| d.dependency_type == DependencyType::Required)
-            {
-                let next = if let Some(pin) = dep.version_id {
-                    if let Some(existing) = plan.values().find(|v| v.id == pin) {
-                        existing.clone()
-                    } else if let Some(existing) =
-                        installed.values().find(|i| i.release.version.id == pin)
-                    {
-                        existing.release.version.clone()
+        self.resolve_cached(client, installed, roots, HashMap::new()).await
+    }
+
+    async fn resolve_cached(
+        &self,
+        client: &Client,
+        installed: &Inventory,
+        roots: Plan,
+        mut versions: HashMap<String, Version>,
+    ) -> Result<Plan> {
+        // Only roots and explicit pins are binding. Rebuild from the roots if a
+        // later pin changes a tentative choice, dropping its obsolete children.
+        let mut hints = Plan::new();
+        let mut defaults = Plan::new();
+        let mut seen = HashSet::new();
+        'resolve: loop {
+            let key: Vec<_> = hints.values().map(|v| v.id.clone()).collect();
+            ensure!(seen.insert(key), "Conflicting versions requested by dependencies");
+            let mut plan = roots.clone();
+            let mut pins = roots.clone();
+            let mut queue: std::collections::VecDeque<_> = roots.keys().cloned().collect();
+            while let Some(id) = queue.pop_front() {
+                let mut dependencies = plan[&id].dependencies.clone();
+                dependencies.sort_by_key(|d| d.version_id.is_none());
+                for dep in dependencies.into_iter().filter(|d| d.dependency_type == DependencyType::Required) {
+                    let next = if let Some(pin) = &dep.version_id {
+                        if let Some(v) = versions.get(pin)
+                            .or_else(|| plan.values().find(|v| &v.id == pin))
+                            .or_else(|| installed.values().map(|i| &i.release.version).find(|v| &v.id == pin))
+                        {
+                            v.clone()
+                        } else {
+                            let v = version(client, pin).await?;
+                            versions.insert(pin.clone(), v.clone());
+                            v
+                        }
                     } else {
-                        version(client, &pin).await?
-                    }
-                } else {
-                    let project = dep
-                        .project_id
-                        .as_ref()
-                        .context("Required dependency has no Modrinth ID")?;
-                    if let Some(planned) = plan.get(project) {
-                        planned.clone()
-                    } else if let Some(i) = installed
-                        .get(project)
-                        .filter(|i| self.compatible(&i.release.version))
-                    {
-                        i.release.version.clone()
-                    } else {
-                        let versions = self.releases(client, project).await?;
-                        preferred(&versions)
-                            .with_context(|| {
-                                format!(
-                                    "Missing required dependency {project} for {} on {}",
-                                    self.loader, self.game
-                                )
-                            })?
-                            .clone()
-                    }
-                };
-                ensure!(
-                    dep.project_id
-                        .as_ref()
-                        .is_none_or(|p| p == &next.project_id)
-                        && self.compatible(&next),
-                    "Incompatible required dependency: {}",
-                    next.name
-                );
-                if let Some(i) = installed.get(&next.project_id) {
+                        let project = dep.project_id.as_ref().context("Required dependency has no Modrinth ID")?;
+                        if let Some(v) = plan.get(project).or_else(|| hints.get(project)).or_else(|| defaults.get(project)) {
+                            v.clone()
+                        } else if let Some(i) = installed.get(project).filter(|i| self.compatible(&i.release.version)) {
+                            i.release.version.clone()
+                        } else {
+                            let releases = self.releases(client, project).await?;
+                            let v = preferred(&releases).with_context(|| format!(
+                                "Missing required dependency {project} for {} on {}", self.loader, self.game
+                            ))?.clone();
+                            defaults.insert(project.clone(), v.clone());
+                            v
+                        }
+                    };
                     ensure!(
-                        !i.name.ends_with(".disabled"),
-                        "Enable {} before updating",
-                        i.name
+                        dep.project_id.as_ref().is_none_or(|p| p == &next.project_id) && self.compatible(&next),
+                        "Incompatible required dependency: {}", next.name
                     );
-                }
-                let key = next.project_id.clone();
-                if schedule(&mut plan, next)? {
-                    stack.push(key)
+                    if let Some(i) = installed.get(&next.project_id) {
+                        ensure!(!i.name.ends_with(".disabled"), "Enable {} before updating", i.name);
+                    }
+                    if dep.version_id.is_some() {
+                        schedule(&mut pins, next.clone())?;
+                        if plan.get(&next.project_id).is_some_and(|selected| selected.id != next.id) {
+                            hints.insert(next.project_id.clone(), next);
+                            continue 'resolve;
+                        }
+                    }
+                    if !plan.contains_key(&next.project_id) {
+                        queue.push_back(next.project_id.clone());
+                        plan.insert(next.project_id.clone(), next);
+                    }
                 }
             }
+            // A previous pin may itself have come from a now discarded version.
+            if hints.keys().all(|project| pins.contains_key(project) || !plan.contains_key(project))
+            {
+                check_conflicts(&plan, installed)?;
+                return Ok(plan);
+            }
+            hints.retain(|project, _| pins.contains_key(project));
         }
-        check_conflicts(&plan, installed)?;
-        Ok(plan)
     }
 
     async fn inventory(&self, client: &Client) -> Result<Inventory> {
@@ -1132,6 +1147,38 @@ mod tests {
         assert_eq!(plan["lib"].id, "pin");
         installed.get_mut("lib").unwrap().release.version.loaders = vec!["forge".into()];
         assert!(folder.resolve(&client, &installed, roots).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn late_pin_replaces_tentative_library_and_prunes_its_children() -> Result<()> {
+        let (_root, folder) = fixture()?;
+        let required = |project: &str, version: Option<&str>| crate::modrinth::ModrinthDependency {
+            dependency_type: DependencyType::Required,
+            project_id: Some(project.into()),
+            version_id: version.map(str::to_owned),
+        };
+        let mut root = release("root", "root", 1).version;
+        root.dependencies = vec![required("lib", None), required("branch", None)];
+        let mut branch = release("branch", "branch", 1);
+        branch.version.dependencies.push(required("lib", Some("v1")));
+        let mut newer = release("v2", "lib", 2);
+        newer.version.dependencies.push(required("obsolete", None));
+        let installed = [branch, newer, release("obsolete", "obsolete", 1)].into_iter().map(|release| {
+            let id = release.version.project_id.clone();
+            (id.clone(), Installed {name: format!("{id}.jar"), hash: id, release})
+        }).collect();
+        let cache = HashMap::from([("v1".into(), release("v1", "lib", 1).version)]);
+        for _ in 0..2 {
+            let roots = Plan::from([("root".into(), root.clone())]);
+            let result = folder.resolve_cached(&Client::new(), &installed, roots, cache.clone()).await?;
+            assert_eq!(result["lib"].id, "v1");
+            assert!(!result.contains_key("obsolete"));
+            root.dependencies.reverse();
+        }
+        root.dependencies[0].version_id = Some("v2".into());
+        let roots = Plan::from([("root".into(), root)]);
+        assert!(folder.resolve_cached(&Client::new(), &installed, roots, cache).await.is_err());
         Ok(())
     }
 
