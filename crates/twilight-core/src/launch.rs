@@ -620,7 +620,7 @@ fn should_harvest(
 }
 
 fn owner_stamp(dest: &Path) -> Option<(u64, u64, u32)> {
-    dest.symlink_metadata().ok().filter(|m| m.is_file()).map(|m| file_stamp(m))
+    dest.symlink_metadata().ok().filter(|m| m.is_file()).map(|m| file_stamp(&m))
 }
 
 fn read_shared_manifest(game_dir: &Path) -> Option<SharedManifest> {
