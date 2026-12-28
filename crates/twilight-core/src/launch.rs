@@ -32,6 +32,15 @@ where
     L: Fn(String) + Send + Sync + 'static,
 {
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
+    // The flag is canonical; sync the marker first so saves resolution
+    // below already sees the shared folder for shared profiles.
+    paths.sync_shared_marker(profile)?;
+    let shared_game_dir = if profile.isolated_game_dir || profile.horizon {
+        None
+    } else {
+        Some(paths.ensure_shared_layout()?)
+    };
+    let game_dir = shared_game_dir.clone().unwrap_or_else(|| profile_dir.clone());
     let saves = paths.checked_saves_dir(&profile.id);
 
     if let Some(world) = world {
@@ -250,7 +259,7 @@ where
         "--version".to_string(),
         profile.mc_version.clone(),
         "--gameDir".to_string(),
-        profile_dir.to_string_lossy().to_string(),
+        game_dir.to_string_lossy().to_string(),
         "--assetsDir".to_string(),
         paths.shared_assets_dir().to_string_lossy().to_string(),
         "--assetIndex".to_string(),
@@ -299,7 +308,7 @@ where
         cmd.stdin(std::process::Stdio::piped());
     }
     cmd.args(&final_args)
-        .current_dir(&profile_dir)
+        .current_dir(&game_dir)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
@@ -311,6 +320,15 @@ where
     }
     for note in &gaming.notes {
         on_log_line(note.clone());
+    }
+
+    // Shared profiles launch in the common game folder: mirror this
+    // profile's content into it last, right before the process starts, so
+    // the previous shared profile's mods/config cannot leak into this run.
+    // Saves/screenshots/options the game writes stay in the shared folder.
+    if shared_game_dir.is_some() {
+        on_progress("Preparing shared game folder...".to_string(), 0.99);
+        sync_shared_content(&profile_dir, &game_dir)?;
     }
 
     let mut child = cmd
@@ -512,6 +530,82 @@ pub(crate) async fn track_game(
         eprintln!("Could not save final playtime: {error}");
     }
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
+}
+
+/// Mirror a shared profile's own content into the shared game folder.
+/// Saves, screenshots and logs are never touched: they belong to the
+/// shared folder. Mods/config/packs are replaced wholesale (hardlinked
+/// where possible, so in-game edits to config files still land in the
+/// profile's copy); `options.txt` is copied over.
+fn sync_shared_content(instance_dir: &Path, game_dir: &Path) -> Result<()> {
+    for name in ["mods", "config", "resourcepacks", "shaderpacks"] {
+        mirror_shared_dir(&instance_dir.join(name), &game_dir.join(name))
+            .with_context(|| format!("Could not prepare the shared {name} folder"))?;
+    }
+    let options = instance_dir.join("options.txt");
+    if options.is_file() {
+        std::fs::copy(&options, game_dir.join("options.txt"))
+            .context("Could not copy options.txt into the shared game folder")?;
+    }
+    Ok(())
+}
+
+fn mirror_shared_dir(src: &Path, dst: &Path) -> Result<()> {
+    match dst.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => remove_link_path(dst)?,
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(dst)?,
+        Ok(_) => std::fs::remove_file(dst)?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+    std::fs::create_dir_all(dst)?;
+    if !src.is_dir() {
+        return Ok(());
+    }
+    for entry in walkdir::WalkDir::new(src).follow_links(false) {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(src)?;
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let dest = dst.join(relative);
+        let meta = path.symlink_metadata()?;
+        if meta.is_dir() {
+            std::fs::create_dir_all(&dest)?;
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if meta.file_type().is_symlink() {
+            // A linked file (e.g. a mod from a package cache) is copied as a
+            // real file; a linked folder stays unsupported, as everywhere.
+            let target = path.canonicalize()?;
+            anyhow::ensure!(target.is_file(), "Linked folder in shared content: {}", path.display());
+            std::fs::copy(&target, &dest)
+                .with_context(|| format!("Could not copy {}", path.display()))?;
+        } else {
+            anyhow::ensure!(meta.is_file(), "Special file in shared content: {}", path.display());
+            if std::fs::hard_link(path, &dest).is_err() {
+                std::fs::copy(path, &dest)
+                    .with_context(|| format!("Could not copy {}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_link_path(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path))?;
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 /// The game's own log for a profile: `latest.log` next to the saves in Horizon's
@@ -874,6 +968,35 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn shared_sync_mirrors_content_and_drops_the_previous_profile() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let instance = root.path().join("instance");
+        let game = root.path().join("shared-game");
+        std::fs::create_dir_all(instance.join("mods/sub"))?;
+        std::fs::write(instance.join("mods/a.jar"), b"mod-a")?;
+        std::fs::write(instance.join("mods/sub/b.jar"), b"mod-b")?;
+        std::fs::create_dir_all(instance.join("config"))?;
+        std::fs::write(instance.join("config/x.toml"), b"cfg")?;
+        std::fs::write(instance.join("options.txt"), b"opts")?;
+        // Leftovers from whichever shared profile ran before.
+        std::fs::create_dir_all(game.join("mods"))?;
+        std::fs::write(game.join("mods/stale.jar"), b"stale")?;
+        std::fs::create_dir_all(game.join("saves/World"))?;
+        std::fs::write(game.join("saves/World/level.dat"), b"world")?;
+
+        sync_shared_content(&instance, &game)?;
+
+        assert_eq!(std::fs::read(game.join("mods/a.jar"))?, b"mod-a");
+        assert_eq!(std::fs::read(game.join("mods/sub/b.jar"))?, b"mod-b");
+        assert!(!game.join("mods/stale.jar").exists());
+        assert_eq!(std::fs::read(game.join("config/x.toml"))?, b"cfg");
+        assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts");
+        // Saves belong to the shared folder and survive the mirror.
+        assert_eq!(std::fs::read(game.join("saves/World/level.dat"))?, b"world");
+        Ok(())
+    }
 
     #[test]
     fn offline_entry_point_does_not_use_a_stored_session() -> Result<()> {

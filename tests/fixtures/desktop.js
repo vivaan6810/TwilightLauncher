@@ -49,13 +49,20 @@
       case "play_history": window.lastStatistics = profileId; return window.visits ?? [];
       case "scan_launchers":
         return args.browse ? null : [{ launcher: "Prism Launcher", path: "/example/Prism",
+          isolated: true, shared_game_dir: null, shared_group: null,
           profile: { id: "test-source", name: "Adventure", mc_version: "1.21", loader: "fabric" } }];
+      case "upsert_profile": {
+        const i = state.profiles.findIndex(p => p.id === args.profile.id);
+        if (i >= 0) state.profiles[i] = args.profile; else state.profiles.push(args.profile);
+        write(key, state);
+        return state.profiles;
+      }
       case "copy_launcher_profile": {
         if (args.id !== "test-source") throw Error("Unknown source");
         window.lastImport = args;
         const imported = {
           id: crypto.randomUUID(), name: "Adventure", mc_version: "1.21", loader: "fabric",
-          loader_version: "0.16.9", auto_update_loader: false, allocated_ram_mb: 4096,
+          loader_version: "0.16.9", auto_update_loader: false, allocated_ram_mb: 4096, isolated_game_dir: true,
           icon: "cube", banner_screenshot: null, custom_jvm_args: [], fullscreen_override: null,
           created_at: new Date().toISOString(), last_played: null, linked_modpack_id: null,
         };

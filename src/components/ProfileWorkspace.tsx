@@ -509,6 +509,18 @@ export const ProfileWorkspace: React.FC<Props> = ({
                         />
                       </>
                     )}
+
+                    <SettingsRow
+                      label="Share game folder"
+                      hint="Saves live in the one folder every sharing profile uses; this profile's mods, config and packs are copied in at launch. Worlds already saved in this profile's own folder are not moved — switch back to a private folder to keep playing them there."
+                      control={
+                        <SquishSwitch
+                          label="Share game folder"
+                          checked={profile.isolated_game_dir === false}
+                          onChange={(checked) => void saveGeneral({ ...profile, isolated_game_dir: !checked })}
+                        />
+                      }
+                    />
                   </>
                 )}
               </SettingsCard>

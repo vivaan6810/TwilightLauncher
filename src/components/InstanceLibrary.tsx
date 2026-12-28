@@ -8,7 +8,8 @@ import { withStorageLock } from "../lib/lock";
 import type { Profile } from "../types/launcher";
 import { Select } from "./Select";
 
-type ImportSource = { launcher: string; path: string; profile: Profile };
+type ImportSource = { launcher: string; path: string; profile: Profile;
+  isolated: boolean; shared_game_dir: string | null; shared_group: string | null };
 type Shelf = { favorite?: boolean; hidden?: boolean; group?: string };
 type Shelves = Record<string, Shelf>;
 const key = "twilight.library.organization.v1";
@@ -254,13 +255,15 @@ export function InstanceLibrary({ profiles, refresh, children }: {
       <legend>Copy a Java instance</legend>
       <div className="flex flex-wrap items-center gap-2">
         {source && <Select label="Instance to copy" value={sourceId} className={button} onChange={setSourceId}
-          items={sources.map(({ launcher, profile }) => ({ value: profile.id,
-            label: launcher + " · " + profile.name + " · " + profile.mc_version + " · " + profile.loader }))}/>}
+          items={sources.map(({ launcher, profile, isolated }) => ({ value: profile.id,
+            label: launcher + " · " + profile.name + " · " + profile.mc_version + " · " + profile.loader
+              + (isolated === false ? " · Shared folder" : " · Own folder") }))}/>}
         <button className={button} onClick={() => void run(() => scan(true))}>Choose folder</button>
         <button className={button} onClick={() => void run(() => scan(false))}>Rescan</button>
       </div>
       {source ? <>
         <p className="select-text break-all text-muted">{source.path}</p>
+        {source.isolated === false && <p>This instance launches in a <strong>shared game folder</strong>{source.shared_group ? <> (<span className="select-text">{source.shared_group}</span>)</> : null} inside {source.launcher}, so its saves, config and settings live outside its own folder. Twilight copies its current mods, that shared saves/config state and settings into a new standalone profile — later changes in {source.launcher} won't be followed.</p>}
         <p>Close Minecraft first. Only import trusted mods and scripts. Twilight copies game files into a new profile and leaves the original untouched.</p>
         <button className={button} onClick={() => void run(async () => {
           setSources(sources.filter(item => item !== source));

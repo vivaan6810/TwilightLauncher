@@ -379,6 +379,9 @@ impl LauncherPaths {
             let _ = dir.keep();
         }
         *state = next;
+        // Best effort: the launch path re-syncs the marker from the flag, so
+        // a failure here self-heals instead of failing the save.
+        let _ = self.sync_shared_marker(&state.profiles[i]);
         Ok(state.profiles[i].clone())
     }
 
@@ -471,6 +474,9 @@ mod tests {
         Profile {
             id: id.into(),
             name: name.into(),
+            // Fixture profiles keep the legacy private-folder layout unless
+            // a test opts into sharing.
+            isolated_game_dir: true,
             ..Profile::default()
         }
     }
@@ -637,6 +643,27 @@ mod tests {
         assert_eq!(fs::read(paths.profile_dir("one")?.join("keep"))?, b"world");
         assert!(paths.profile_dir("two")?.join("logs").is_dir());
         assert!(!paths.journal("one").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn shared_profile_resolves_saves_in_the_shared_folder() -> Result<()> {
+        let (_tmp, paths, mut state) = fixture()?;
+        let mut p = profile("shared-1", "Shared One");
+        p.isolated_game_dir = false;
+        paths.save_profile(&mut state, p.clone(), false)?;
+        assert!(paths.uses_shared_game_dir(&p.id));
+        let shared = paths.ensure_shared_layout()?;
+        fs::create_dir_all(shared.join("saves/Home"))?;
+        fs::write(shared.join("saves/Home/level.dat"), "world")?;
+        assert_eq!(
+            paths.existing_saves_dir(&p.id)?,
+            Some(shared.join("saves").canonicalize()?)
+        );
+        // Switching back to a private folder removes the marker.
+        p.isolated_game_dir = true;
+        paths.save_profile(&mut state, p.clone(), false)?;
+        assert!(!paths.uses_shared_game_dir(&p.id));
         Ok(())
     }
 

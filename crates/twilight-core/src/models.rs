@@ -161,6 +161,20 @@ pub struct Profile {
     pub linked_modpack_id: Option<String>,
     pub linked_version_id: Option<String>,
     pub settings_source: Option<String>,
+    /// True: the profile launches in its own folder. False (what newly
+    /// created profiles get): it launches in the single shared game folder,
+    /// mirroring OneClient's default shared clusters — saves live in the
+    /// shared folder while mods/config stay per-profile and are mirrored in
+    /// at launch. Profiles saved before this field existed keep their
+    /// private folder (see `legacy_isolated_game_dir`).
+    #[serde(default = "legacy_isolated_game_dir")]
+    pub isolated_game_dir: bool,
+}
+
+/// Profiles from state files that predate `isolated_game_dir` have their
+/// worlds in their own folder; flipping them to shared would hide them.
+fn legacy_isolated_game_dir() -> bool {
+    true
 }
 
 impl Default for Profile {
@@ -186,6 +200,7 @@ impl Default for Profile {
             linked_modpack_id: None,
             linked_version_id: None,
             settings_source: None,
+            isolated_game_dir: false,
         }
     }
 }

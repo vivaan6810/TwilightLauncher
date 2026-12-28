@@ -77,6 +77,9 @@ export interface Profile {
   linked_modpack_id: string | null;
   linked_version_id?: string | null;
   settings_source?: string | null;
+  /** True: launches in its own folder. False: launches in the shared game
+      folder (saves shared; mods/config mirrored in per launch). */
+  isolated_game_dir: boolean;
 }
 
 export interface WardrobeItem {
