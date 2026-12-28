@@ -1126,7 +1126,7 @@ mod tests {
         std::fs::write(game.join("saves/World/level.dat"), b"world")?;
 
         let alpha = Profile { id: "alpha".into(), ..Default::default() };
-        sync_shared_content(&paths, &alpha).?;
+        sync_shared_content(&paths, &alpha)?;
 
         assert_eq!(std::fs::read(game.join("mods/a.jar"))?, b"mod-a");
         assert_eq!(std::fs::read(game.join("mods/sub/b.jar"))?, b"mod-b");
@@ -1152,7 +1152,7 @@ mod tests {
         std::fs::write(beta_dir.join("mods/beta.jar"), b"mod-beta")?;
         std::fs::write(beta_dir.join("options.txt"), b"beta-opts")?;
         let beta = Profile { id: "beta".into(), ..Default::default() };
-        sync_shared_content(&paths, &beta).?;
+        sync_shared_content(&paths, &beta)?;
 
         assert_eq!(std::fs::read(alpha_dir.join("config/generated.toml"))?, b"generated");
         assert_eq!(std::fs::read(alpha_dir.join("mods/a.jar"))?, b"mod-a2");
@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(std::fs::read(game.join("options.txt"))?, b"beta-opts");
 
         // Alpha relaunches: its harvested files mirror back in.
-        sync_shared_content(&paths, &alpha).?;
+        sync_shared_content(&paths, &alpha)?;
         assert_eq!(std::fs::read(game.join("config/generated.toml"))?, b"generated");
         assert_eq!(std::fs::read(game.join("mods/a.jar"))?, b"mod-a2");
         assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts-in-game");
