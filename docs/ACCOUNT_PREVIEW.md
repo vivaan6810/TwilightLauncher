@@ -49,7 +49,9 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
   (`src-tauri/src/secrets.rs`), keyed per local account and bound to the
   configured API endpoint, so switching endpoints requires a fresh sign-in
   there. A 401 triggers one
-  refresh-and-retry; a rejected spent refresh token clears the session locally
+  refresh-and-retry. Fresh tokens are only cached after the server confirms
+  the account username; an unverifiable response leaves them uncached for
+  the next attempt. A rejected spent refresh token clears the session locally
   and returns to the signed-out state. Tokens never enter React, launcher
   state JSON, URLs, logs or diagnostics. `unlink_account` logs out
   (`POST /auth/logout`), cancels any pending link, and wipes the keychain

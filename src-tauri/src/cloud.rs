@@ -619,19 +619,26 @@ fn cached_access(account_id: &str, endpoint: &str) -> Option<String> {
         .map(|session| session.access_token.clone())
 }
 
+/// Persist a fresh refresh token and return the session *uncached*. Callers
+/// must confirm the account username (`verify_username`) and only then
+/// `cache_session`: an unverified token must never reach the shared cache,
+/// where the fast path in `ensure_access` would use it without identifying
+/// whose account it belongs to.
 async fn save_session(ctx: &AppContext, api: &CloudApi, account_id: &str, tokens: &TokenResponse) -> ApiResult<Session> {
     let Some(refresh) = tokens.refresh_token.as_deref().filter(|v| !v.is_empty()) else {
         return Err(ApiError::new("session_expired", "session_expired", 401,
             "The server did not return a refresh token. Sign in again.".into()));
     };
     keychain_set(ctx, account_id, &api.base, refresh).await?;
-    let session = Session {
+    Ok(Session {
         access_token: tokens.access_token.clone(),
         expires_at: parse_expiry(tokens.expires_at.as_deref()),
         endpoint: api.base.clone(),
-    };
+    })
+}
+
+fn cache_session(account_id: &str, session: &Session) {
     lock_runtime().sessions.insert(account_id.to_string(), session.clone());
-    Ok(session)
 }
 
 async fn clear_session(ctx: &AppContext, account_id: &str, endpoint: &str, forget_refresh: bool) {
@@ -679,9 +686,17 @@ async fn ensure_access(ctx: &AppContext, api: &CloudApi, account_id: &str, expec
         .map_err(|_| ApiError::new("cloud_error", "cloud_error", 502, "Invalid token response from the server.".into()))?;
     let session = save_session(ctx, api, account_id, &tokens).await?;
     if let Err(error) = verify_username(api, &session.access_token, expected).await {
-        if error.code == "username_mismatch" { clear_session(ctx, account_id, &api.base, true).await; }
+        if error.code == "username_mismatch" {
+            clear_session(ctx, account_id, &api.base, true).await;
+        } else {
+            // Identity not confirmed: keep the new tokens out of the cache and
+            // drop any stale memory session, so the next attempt refreshes
+            // and verifies again. The keychain credential stays for that retry.
+            lock_runtime().sessions.remove(account_id);
+        }
         return Err(error);
     }
+    cache_session(account_id, &session);
     Ok(session.access_token)
 }
 
@@ -901,6 +916,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             }
             return Err(error.into());
         }
+        cache_session(&account_id, &session);
         Ok(summary(&fetch_sync(&ctx, &api, &account_id, &account.username).await?))
     }.await;
 
@@ -1054,6 +1070,7 @@ pub async fn restore_cloud_item(ctx: State<'_, AppContext>, account_id: String, 
         let _serial = ctx.skin_sync_lock.lock().await;
         eligible_account(&ctx, &account_id)?;
         let upload = crate::wardrobe::equip(&ctx, &account_id, &slot.sha256, kind, variant, None, true)?;
+        eligible_account(&ctx, &account_id)?;
         return crate::wardrobe::finish_selection(&ctx, &account_id, &slot.sha256, variant, upload).await;
     }
 
@@ -1082,6 +1099,7 @@ pub async fn restore_cloud_item(ctx: State<'_, AppContext>, account_id: String, 
         let upload = crate::wardrobe::equip(&ctx, &account_id, &hash, kind, variant, Some(item), false)?;
         (hash, upload)
     };
+    eligible_account(&ctx, &account_id)?;
     crate::wardrobe::finish_selection(&ctx, &account_id, &hash, variant, upload).await
 }
 
@@ -1132,7 +1150,11 @@ pub async fn resolve_public_cosmetics(ctx: State<'_, AppContext>, usernames: Vec
 #[tauri::command]
 pub async fn download_public_cosmetic(ctx: State<'_, AppContext>, username: String, kind: String) -> Result<Option<String>, CommandError> {
     let kind = parse_kind(&kind)?;
-    let api = configured_api(&ctx)?;
+    download_public_cosmetic_for(&ctx, &username, kind).await
+}
+
+async fn download_public_cosmetic_for(ctx: &AppContext, username: &str, kind: WardrobeAssetKind) -> Result<Option<String>, CommandError> {
+    let api = configured_api(ctx)?;
     let username = username.trim();
     if username.is_empty() {
         return Err(CommandError::new("validation_error", "Enter a username to look up."));
@@ -1140,8 +1162,9 @@ pub async fn download_public_cosmetic(ctx: State<'_, AppContext>, username: Stri
     let mut url = reqwest::Url::parse(&api.url("/api/v1/cosmetics/resolve"))
         .map_err(|_| CommandError::new("cloud_error", "Invalid cloud API endpoint."))?;
     url.query_pairs_mut().append_pair("username", username).append_pair("kind", kind_str(kind));
-    let data = api.send("GET", &format!("{}{}", url.path(), url.query().map(|q| format!("?{q}")).unwrap_or_default()), None, None, &[])
-        .await?;
+    // Completed URL (path prefix and query included): `send` would prepend
+    // the base a second time for endpoints mounted under a subpath.
+    let data = api.send_url("GET", &url.to_string(), None, None, &[]).await?;
     let cosmetic: Option<PublicCosmetic> = data.get("cosmetic").and_then(|v| serde_json::from_value(v.clone()).ok());
     let Some(cosmetic) = cosmetic else { return Ok(None) };
     if !valid_sha256(&cosmetic.sha256) {
@@ -1391,5 +1414,73 @@ mod tests {
         let (bytes, _) = api.send_bytes_url(&format!("{}/cosmetic.bin", server.base), None,
             &[("If-None-Match".to_string(), "\"abc\"".to_string())]).await.unwrap();
         assert_eq!(bytes, b"PNGDATA");
+    }
+
+    fn test_context() -> (tempfile::TempDir, AppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = twilight_core::paths::LauncherPaths::from_root(root.path().into()).unwrap();
+        let state = twilight_core::load_or_init_state(&paths).unwrap();
+        let ctx = AppContext {
+            paths,
+            http: reqwest::Client::new(),
+            state: std::sync::Mutex::new(state),
+            updating: Default::default(),
+            lifecycle: Default::default(),
+            uninstalling: std::sync::atomic::AtomicBool::new(false),
+            microsoft: std::sync::Mutex::new(None),
+            renewal: tokio::sync::Mutex::new(()),
+            active_games: std::sync::Mutex::new(HashMap::new()),
+            profile_activity: std::sync::Mutex::new(HashMap::new()),
+            wardrobe_fs_lock: tokio::sync::Mutex::new(()),
+            skin_sync_lock: tokio::sync::Mutex::new(()),
+            java_sessions: std::sync::Mutex::new(HashMap::new()),
+            secrets: Box::new(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
+            keychain_lock: tokio::sync::Mutex::new(()),
+            notices: std::sync::Mutex::new(Vec::new()),
+            app: std::sync::OnceLock::new(),
+            state_recovery: std::sync::Mutex::new(None),
+        };
+        (root, ctx)
+    }
+
+    #[tokio::test]
+    async fn unverified_session_stays_out_of_the_cache() {
+        let (_root, ctx) = test_context();
+        let api = api_for("https://cloud.example");
+        let tokens = TokenResponse {
+            access_token: "at".to_string(),
+            refresh_token: Some("rt".to_string()),
+            expires_at: None,
+        };
+        let session = save_session(&ctx, &api, "acct-verify", &tokens).await.unwrap();
+        // Persisted for the next attempt, but nothing may use it until the
+        // username check has passed and the caller caches it explicitly.
+        assert_eq!(cached_access("acct-verify", "https://cloud.example"), None);
+        cache_session("acct-verify", &session);
+        assert_eq!(cached_access("acct-verify", "https://cloud.example").as_deref(), Some("at"));
+        assert_eq!(cached_access("acct-verify", "https://other.example"), None);
+        lock_runtime().sessions.remove("acct-verify");
+    }
+
+    #[tokio::test]
+    async fn cosmetic_resolve_respects_the_endpoint_path_prefix_once() {
+        let digest = hex::encode(Sha256::digest(b"PNGDATA"));
+        let body = json!({"ok": true, "data": {"cosmetic": {
+            "username": "Steve", "kind": "skin", "sha256": digest, "variant": "classic",
+            "revision": "r1", "etag": "e1",
+            "download_url": "/cloud/api/v1/cosmetics/public/Steve/skin",
+            "width": 64, "height": 64,
+        }}}).to_string();
+        let server = mock_server(vec![
+            ("cosmetics/resolve", "200 OK", Box::leak(body.into_boxed_str()) as &str),
+            ("cosmetics/public", "200 OK", "PNGDATA"),
+        ]);
+        let (_root, ctx) = test_context();
+        ctx.state.lock().unwrap().settings.cloud_api_base_url = Some(format!("{}/cloud", server.base));
+        let result = download_public_cosmetic_for(&ctx, "Steve", WardrobeAssetKind::Skin).await.unwrap();
+        assert_eq!(result.as_deref(), Some("data:image/png;base64,UE5HREFUQQ=="));
+        let seen = server.requests.lock().unwrap().clone();
+        assert!(seen.iter().any(|line| line.contains("GET /cloud/api/v1/cosmetics/resolve?username=Steve&kind=skin")), "{seen:?}");
+        assert!(seen.iter().all(|line| !line.contains("/cloud/cloud/")), "{seen:?}");
     }
 }

@@ -115,9 +115,17 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     reader.onload = reader.onerror = null;
     reader.abort();
   };
+  // Leaving the wardrobe unmounts this view, but must not discard writes the
+  // backend already saved: their late snapshots still land in App state.
+  // Only an account switch (separate cleanup below, while still mounted)
+  // invalidates in-flight results, since a previous player's snapshot
+  // carries their old active-account flags.
+  const mountedRef = useRef(true);
   useEffect(() => () => {
-    // A response from the previous player includes their old active-account flags.
-    ++wardrobeReqSeqRef.current;
+    mountedRef.current = false;
+  }, []);
+  useEffect(() => () => {
+    if (mountedRef.current) ++wardrobeReqSeqRef.current;
     cancelRead("skin");
     cancelRead("cape");
   }, [accountId]);
@@ -199,7 +207,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot, skinOwner?: string) => {
     if (wardrobeReqSeqRef.current !== reqId) return;
     onStateChange(next);
-    if (skinOwner) {
+    if (skinOwner && mountedRef.current) {
       setWave({ accountId: skinOwner, request: reqId });
       setReconnectFor(id => id === skinOwner ? null : id);
     }
@@ -525,13 +533,17 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                 // make the equip's result stale); merge only the renamed
                 // field into the latest snapshot and let the equip land on
                 // top of it. The sequence check still drops the merge after
-                // an account switch, unmount, or any newer wardrobe action.
+                // an account switch or any newer wardrobe action; after
+                // unmount there is no newer local snapshot, so the backend's
+                // renamed snapshot lands as-is.
                 if (renamedName && wardrobeReqSeqRef.current === seqAtSubmit) {
-                  const latest = latestState.current;
-                  onStateChange({
-                    ...latest,
-                    wardrobe: latest.wardrobe.map(w => w.kind === "skin" && w.sha256 === item.sha256 ? {...w, name: renamedName} : w),
-                  });
+                  if (mountedRef.current) {
+                    const latest = latestState.current;
+                    onStateChange({
+                      ...latest,
+                      wardrobe: latest.wardrobe.map(w => w.kind === "skin" && w.sha256 === item.sha256 ? {...w, name: renamedName} : w),
+                    });
+                  } else onStateChange(renamed);
                 }
                 setRename(null);
               } catch (error) { onToast(String(error), { tone: "error" }); }
@@ -611,6 +623,9 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                   <button
                     type="button"
                     onClick={() => {
+                      // Even when no cape is equipped (so no write follows),
+                      // a pending cape read must not land after this choice.
+                      cancelRead("cape");
                       // The official command clears both selections in one write.
                       if (isMicrosoft && activeAccount.official_cape_id) void selectOfficial(null);
                       else if (activeAccount?.custom_cape_sha256) void handleEquipCape("");

@@ -94,6 +94,17 @@ with preview() as (page, url):
     page.wait_for_timeout(750)
     assert active()["skin_sha256"] == before
 
+    # Choosing None cancels a pending cape read even when no cape is
+    # equipped, so the delayed file cannot equip a cape afterwards.
+    assert active()["custom_cape_sha256"] is None
+    page.locator('.wardrobe-frame input[type=file]').nth(1).set_input_files(
+        {"name": "slow.png", "mimeType": "image/png", "buffer": b64decode(red)}
+    )
+    page.get_by_role("button", name="None", exact=True).click()
+    page.evaluate("window.finishRead()")
+    page.wait_for_timeout(750)
+    assert active()["custom_cape_sha256"] is None
+
     # A native write can complete before a switch but deliver its snapshot afterwards.
     picker = page.get_by_role("button", name="Choose Minecraft account")
     for command, player in [("equip_existing_wardrobe_item", "Second"), ("rename_wardrobe_skin", "First")]:
@@ -153,5 +164,28 @@ with preview() as (page, url):
     })""")
     expect(page.locator('.wardrobe-frame div[aria-pressed="true"]')).to_contain_text("Navy")
     expect(page.get_by_text("Scarlet", exact=True)).to_be_visible()
+
+    # Leaving Wardrobe while an equip's snapshot is still in flight must not
+    # drop the completed write: the backend already saved it, and reopening
+    # the wardrobe (which never reloads offline state) shows the selection.
+    page.evaluate("""command => {
+      const ipc = window.__TAURI_INTERNALS__, invoke = ipc.invoke;
+      window.release = null;
+      ipc.invoke = async (cmd, args) => {
+        const result = await invoke(cmd, args);
+        if (cmd === command) {
+          ipc.invoke = invoke;
+          await new Promise(resolve => { window.release = resolve; });
+        }
+        return result;
+      };
+    }""", "equip_existing_wardrobe_item")
+    page.get_by_text("Scarlet", exact=True).click()
+    page.wait_for_function("window.release !== null")
+    click("Home")
+    page.evaluate("window.release()")
+    page.wait_for_timeout(300)
+    click("Wardrobe")
+    expect(page.locator('.wardrobe-frame div[aria-pressed="true"]')).to_contain_text("Scarlet")
     assert not errors, errors
-    print("PASS guest imports, shared models, upload errors, rejected replacements, late reads, stale account snapshots and rename during a queued equip")
+    print("PASS guest imports, shared models, upload errors, rejected replacements, late reads, stale account snapshots, rename during a queued equip, a None click during a cape read and leaving during an equip")
