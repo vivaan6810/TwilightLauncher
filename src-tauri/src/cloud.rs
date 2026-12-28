@@ -249,7 +249,7 @@ struct AuthorizationCreated {
     expires_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct PublicCosmetic {
     #[serde(default)]
     pub username: String,
@@ -278,7 +278,7 @@ pub struct CosmeticResult {
     pub cape: Option<PublicCosmetic>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct CloudServer {
     #[serde(default)]
     pub id: String,
@@ -294,7 +294,7 @@ pub struct CloudServer {
     pub supported_protocol_versions: Value,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ConnectTicket {
     #[serde(default)]
     pub ticket: String,
@@ -467,7 +467,7 @@ fn refresh_key(account_id: &str) -> String {
 
 async fn keychain_get(ctx: &AppContext, account_id: &str) -> Option<String> {
     let key = refresh_key(account_id);
-    tokio::time::timeout(KEYCHAIN_TIMEOUT, ctx.secrets.get(&key)).await.ok().flatten().ok().flatten()
+    tokio::time::timeout(KEYCHAIN_TIMEOUT, ctx.secrets.get(&key)).await.ok().and_then(|value| value.ok()).flatten()
 }
 
 async fn keychain_set(ctx: &AppContext, account_id: &str, value: &str) -> Result<(), ApiError> {
@@ -563,7 +563,7 @@ impl CloudApi {
         let base_url = reqwest::Url::parse(&self.base).map_err(|_| invalid())?;
         let same = target.scheme() == base_url.scheme()
             && target.host_str() == base_url.host_str()
-            && target.port_or_known_port() == base_url.port_or_known_port()
+            && target.port_or_known_default() == base_url.port_or_known_default()
             && target.path().starts_with("/api/v1/");
         if !same { return Err(invalid()); }
         Ok(download_url.to_string())
@@ -726,7 +726,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
         .map_err(|_| CommandError::new("cloud_error", "Invalid cloud API endpoint."))?;
     let same_origin = authorize_url.scheme() == base_url.scheme()
         && authorize_url.host_str() == base_url.host_str()
-        && authorize_url.port_or_known_port() == base_url.port_or_known_port()
+        && authorize_url.port_or_known_default() == base_url.port_or_known_default()
         && (authorize_url.scheme() == "https" || authorize_url.host_str() == Some("localhost") || authorize_url.host_str() == Some("127.0.0.1"));
     if !same_origin || created.device_code.is_empty() {
         return Err(CommandError::new("cloud_error", "Invalid authorization link from the server."));
@@ -1196,7 +1196,7 @@ mod tests {
 
     struct MockServer { base: String, requests: Arc<StdMutex<Vec<String>>> }
 
-    fn mock_server(routes: Vec<(&str, &str, &str)>) -> MockServer {
+    fn mock_server(routes: Vec<(&'static str, &'static str, &'static str)>) -> MockServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(StdMutex::new(Vec::new()));
