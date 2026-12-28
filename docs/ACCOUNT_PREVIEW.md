@@ -46,7 +46,9 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
   around every async boundary. Passwords stay on the website.
 - **Credentials:** access tokens (short-lived) live in memory only. Rotating
   refresh tokens live in the OS keychain next to the Microsoft tokens
-  (`src-tauri/src/secrets.rs`), keyed per local account. A 401 triggers one
+  (`src-tauri/src/secrets.rs`), keyed per local account and bound to the
+  configured API endpoint, so switching endpoints requires a fresh sign-in
+  there. A 401 triggers one
   refresh-and-retry; a rejected spent refresh token clears the session locally
   and returns to the signed-out state. Tokens never enter React, launcher
   state JSON, URLs, logs or diagnostics. `unlink_account` logs out
@@ -98,7 +100,7 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
 Summaries carry a username and optional per-kind `{ name, revision,
 is_public_equipped }`. A null expected revision means create-only; revisions
 are compared atomically on the server and stale writes fail without
-overwriting. The browser simulation implements the first six rows in memory
+overwriting. The browser simulation implements the first seven rows in memory
 for interaction tests; the rest are native-only today.
 
 The previous notes about a pending website contract are resolved: the API

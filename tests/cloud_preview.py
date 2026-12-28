@@ -128,6 +128,11 @@ try:
         click("Cloud skin")
         click("Save to cloud")
         expect(page.get_by_text("Cloud skin · Red")).to_be_visible()
+        page.get_by_label("Show equipped skin to other launcher players").check()
+        expect(page.get_by_role("dialog").get_by_text("Other launcher players can see this equipped item.")).to_be_visible()
+        expect(page.get_by_label("Show equipped skin to other launcher players")).to_be_checked()
+        page.get_by_label("Show equipped skin to other launcher players").uncheck()
+        expect(page.get_by_role("dialog").get_by_text("This item is private again.")).to_be_visible()
         page.get_by_label("Local skin", exact=True).select_option("Blue")
         click("Replace cloud skin")
         expect(page.get_by_text("Cloud skin · Blue")).to_be_visible()
@@ -227,6 +232,9 @@ try:
                 .then(() => '', String)""", [command, dict(**skin, sha256="Blue", expectedRevision=None)])
             assert "Cloud copy changed" in error
         assert invoke("linked_account", accountId=owner) == saved
+        shown = invoke("set_cloud_public", **skin, expectedRevision=revision, isPublicEquipped=True)
+        assert shown["slots"]["skin"]["is_public_equipped"] is True
+        assert shown["slots"]["skin"]["revision"] == revision
         invoke("remove_wardrobe_item", sha256="Red", kind="skin")
         invoke("import_and_equip_wardrobe_png", **skin, base64Png=png, variant="classic")
         local_id = active()["skin_sha256"]

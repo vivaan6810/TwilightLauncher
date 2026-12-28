@@ -10,7 +10,7 @@
   const owner = (state, id) => state?.accounts?.find(a => a.active && a.id === id &&
     a.account_type === "offline" && !a.external_yggdrasil_url);
   const commands = new Set(["linked_account", "link_account", "cancel_account_link",
-    "unlink_account", "save_cloud_item", "restore_cloud_item"]);
+    "unlink_account", "save_cloud_item", "restore_cloud_item", "set_cloud_public"]);
 
   function approve(accountId, username, requestId) {
     return new Promise((resolve, reject) => {
@@ -108,7 +108,8 @@
     const username = account.username;
     const slots = accounts.get(accountId) ?? {};
     const summary = () => ({ username, slots: Object.fromEntries(Object.entries(slots)
-      .map(([key, {name, revision}]) => [key, {name, revision}])) });
+      .map(([key, {name, revision, is_public_equipped}]) =>
+        [key, {name, revision, is_public_equipped: Boolean(is_public_equipped)}])) });
     if (command === "linked_account") return sessions.has(accountId) ? summary() : null;
     if (command === "link_account") {
       if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) throw Error("Use a Minecraft username with 3–16 letters, digits or underscores.");
@@ -132,6 +133,12 @@
       const variant = kind === "skin" && account.skin_sha256 === sha256
         ? account.skin_variant ?? item.variant : item.variant;
       slots[kind] = {...item, variant, revision: crypto.randomUUID()};
+      accounts.set(accountId, slots);
+      return summary();
+    }
+    if (command === "set_cloud_public") {
+      if (!previous) throw Error("Cloud copy unavailable.");
+      previous.is_public_equipped = Boolean(args.isPublicEquipped);
       accounts.set(accountId, slots);
       return summary();
     }

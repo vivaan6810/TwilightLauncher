@@ -370,6 +370,9 @@ fn variant_str(variant: SkinVariant) -> &'static str {
 struct Session {
     access_token: String,
     expires_at: Option<i64>,
+    /// Normalized API base the tokens were issued by. Credentials are never
+    /// replayed to a different endpoint (see `refresh_key`).
+    endpoint: String,
 }
 
 impl Session {
@@ -383,12 +386,31 @@ impl Session {
 
 struct PendingLink {
     account_id: String,
-    device_code: String,
+    /// Filled in once the authorization request returns; registered first so
+    /// a cancel during that request is honored.
+    device_code: StdMutex<String>,
     verifier: String,
     username: String,
     cancelled: std::sync::atomic::AtomicBool,
     exchanged: std::sync::atomic::AtomicBool,
     code: StdMutex<Option<String>>,
+}
+
+impl PendingLink {
+    fn device_code(&self) -> String {
+        self.device_code.lock().map(|slot| slot.clone()).unwrap_or_default()
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn remove_pending(request_id: &str, pending: &Arc<PendingLink>) {
+    let mut runtime = lock_runtime();
+    if matches!(runtime.pending.get(request_id), Some(stored) if Arc::ptr_eq(stored, pending)) {
+        runtime.pending.remove(request_id);
+    }
 }
 
 #[derive(Default)]
@@ -461,25 +483,32 @@ pub(crate) fn store_auth_code_from_args(args: impl IntoIterator<Item = String>) 
 
 // ---------- keychain ----------
 
-fn refresh_key(account_id: &str) -> String {
-    format!("twilight-cloud-{account_id}")
+fn endpoint_tag(endpoint: &str) -> String {
+    hex::encode(Sha256::digest(endpoint.as_bytes()))[..16].to_string()
 }
 
-async fn keychain_get(ctx: &AppContext, account_id: &str) -> Option<String> {
-    let key = refresh_key(account_id);
+/// Refresh tokens are bound to the endpoint that issued them: switching
+/// `cloud_api_base_url` looks up a different keychain entry, so another
+/// server's credentials are never sent to the new endpoint.
+fn refresh_key(account_id: &str, endpoint: &str) -> String {
+    format!("twilight-cloud-{account_id}-{}", endpoint_tag(endpoint))
+}
+
+async fn keychain_get(ctx: &AppContext, account_id: &str, endpoint: &str) -> Option<String> {
+    let key = refresh_key(account_id, endpoint);
     tokio::time::timeout(KEYCHAIN_TIMEOUT, ctx.secrets.get(&key)).await.ok().and_then(|value| value.ok()).flatten()
 }
 
-async fn keychain_set(ctx: &AppContext, account_id: &str, value: &str) -> Result<(), ApiError> {
-    let key = refresh_key(account_id);
+async fn keychain_set(ctx: &AppContext, account_id: &str, endpoint: &str, value: &str) -> Result<(), ApiError> {
+    let key = refresh_key(account_id, endpoint);
     let _guard = ctx.keychain_lock.lock().await;
     tokio::time::timeout(KEYCHAIN_TIMEOUT, ctx.secrets.set(&key, value)).await
         .map_err(|_| ApiError::new("storage", "storage", 0, "The system keychain did not answer.".into()))?
         .map_err(|_| ApiError::new("storage", "storage", 0, "Could not store the cloud sign-in in the system keychain.".into()))
 }
 
-async fn keychain_delete(ctx: &AppContext, account_id: &str) {
-    let key = refresh_key(account_id);
+async fn keychain_delete(ctx: &AppContext, account_id: &str, endpoint: &str) {
+    let key = refresh_key(account_id, endpoint);
     let _guard = ctx.keychain_lock.lock().await;
     let _ = tokio::time::timeout(KEYCHAIN_TIMEOUT, ctx.secrets.delete(&key)).await;
 }
@@ -536,20 +565,32 @@ impl CloudApi {
     }
 
     async fn send_bytes_url(&self, url: &str, access: Option<&str>, headers: &[(String, String)]) -> ApiResult<(Vec<u8>, Option<String>)> {
-        let mut request = self.http.get(url);
-        if let Some(token) = access { request = request.bearer_auth(token); }
-        for (name, value) in headers { request = request.header(name.as_str(), value.as_str()); }
-        let response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
-        let status = response.status().as_u16();
-        let header_map = response.headers().clone();
-        let etag = header_map.get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(ToString::to_string);
-        let bytes = response.bytes().await.map_err(|_| ApiError::transport())?;
-        if status == 304 { return Ok((Vec::new(), etag)); }
-        if status >= 400 {
-            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-            return Err(api_error_from(status, &header_map, &parsed));
+        let mut current: Vec<(String, String)> = headers.to_vec();
+        loop {
+            let mut request = self.http.get(url);
+            if let Some(token) = access { request = request.bearer_auth(token); }
+            for (name, value) in &current { request = request.header(name.as_str(), value.as_str()); }
+            let response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
+            let status = response.status().as_u16();
+            let header_map = response.headers().clone();
+            let etag = header_map.get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(ToString::to_string);
+            let bytes = response.bytes().await.map_err(|_| ApiError::transport())?;
+            if status == 304 {
+                // A 304 only helps a caller holding cached bytes. When the
+                // conditional header earned one anyway, retry unconditionally
+                // instead of returning no data.
+                if current.iter().any(|(name, _)| name.eq_ignore_ascii_case("If-None-Match")) {
+                    current.retain(|(name, _)| !name.eq_ignore_ascii_case("If-None-Match"));
+                    continue;
+                }
+                return Ok((Vec::new(), etag));
+            }
+            if status >= 400 {
+                let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                return Err(api_error_from(status, &header_map, &parsed));
+            }
+            return Ok((bytes.to_vec(), etag));
         }
-        Ok((bytes.to_vec(), etag))
     }
 
     fn same_origin_path(&self, download_url: &str) -> ApiResult<String> {
@@ -572,20 +613,30 @@ impl CloudApi {
 
 // ---------- sessions ----------
 
-async fn save_session(ctx: &AppContext, account_id: &str, tokens: &TokenResponse) -> ApiResult<Session> {
+fn cached_access(account_id: &str, endpoint: &str) -> Option<String> {
+    lock_runtime().sessions.get(account_id)
+        .filter(|session| session.endpoint == endpoint && session.valid())
+        .map(|session| session.access_token.clone())
+}
+
+async fn save_session(ctx: &AppContext, api: &CloudApi, account_id: &str, tokens: &TokenResponse) -> ApiResult<Session> {
     let Some(refresh) = tokens.refresh_token.as_deref().filter(|v| !v.is_empty()) else {
         return Err(ApiError::new("session_expired", "session_expired", 401,
             "The server did not return a refresh token. Sign in again.".into()));
     };
-    keychain_set(ctx, account_id, refresh).await?;
-    let session = Session { access_token: tokens.access_token.clone(), expires_at: parse_expiry(tokens.expires_at.as_deref()) };
+    keychain_set(ctx, account_id, &api.base, refresh).await?;
+    let session = Session {
+        access_token: tokens.access_token.clone(),
+        expires_at: parse_expiry(tokens.expires_at.as_deref()),
+        endpoint: api.base.clone(),
+    };
     lock_runtime().sessions.insert(account_id.to_string(), session.clone());
     Ok(session)
 }
 
-async fn clear_session(ctx: &AppContext, account_id: &str, forget_refresh: bool) {
+async fn clear_session(ctx: &AppContext, account_id: &str, endpoint: &str, forget_refresh: bool) {
     lock_runtime().sessions.remove(account_id);
-    if forget_refresh { keychain_delete(ctx, account_id).await; }
+    if forget_refresh { keychain_delete(ctx, account_id, endpoint).await; }
 }
 
 async fn verify_username(api: &CloudApi, access: &str, expected: &str) -> ApiResult<()> {
@@ -600,15 +651,13 @@ async fn verify_username(api: &CloudApi, access: &str, expected: &str) -> ApiRes
 
 async fn ensure_access(ctx: &AppContext, api: &CloudApi, account_id: &str, expected: &str, force: bool) -> ApiResult<String> {
     if !force {
-        let valid = lock_runtime().sessions.get(account_id).filter(|s| s.valid()).map(|s| s.access_token.clone());
-        if let Some(access) = valid { return Ok(access); }
+        if let Some(access) = cached_access(account_id, &api.base) { return Ok(access); }
     }
     let _serial = refresh_lock().lock().await;
     if !force {
-        let valid = lock_runtime().sessions.get(account_id).filter(|s| s.valid()).map(|s| s.access_token.clone());
-        if let Some(access) = valid { return Ok(access); }
+        if let Some(access) = cached_access(account_id, &api.base) { return Ok(access); }
     }
-    let Some(refresh) = keychain_get(ctx, account_id).await else {
+    let Some(refresh) = keychain_get(ctx, account_id, &api.base).await else {
         lock_runtime().sessions.remove(account_id);
         return Err(ApiError::new("session_expired", "session_expired", 401,
             "Your cloud session expired. Sign in again.".into()));
@@ -619,7 +668,7 @@ async fn ensure_access(ctx: &AppContext, api: &CloudApi, account_id: &str, expec
         Err(error) => {
             if error.status == 401 {
                 // A spent refresh token revokes the whole session family.
-                clear_session(ctx, account_id, true).await;
+                clear_session(ctx, account_id, &api.base, true).await;
                 return Err(ApiError::new("session_expired", "session_expired", 401,
                     "Your cloud session expired. Sign in again.".into()));
             }
@@ -628,9 +677,9 @@ async fn ensure_access(ctx: &AppContext, api: &CloudApi, account_id: &str, expec
     };
     let tokens: TokenResponse = serde_json::from_value(data)
         .map_err(|_| ApiError::new("cloud_error", "cloud_error", 502, "Invalid token response from the server.".into()))?;
-    let session = save_session(ctx, account_id, &tokens).await?;
+    let session = save_session(ctx, api, account_id, &tokens).await?;
     if let Err(error) = verify_username(api, &session.access_token, expected).await {
-        if error.code == "username_mismatch" { clear_session(ctx, account_id, true).await; }
+        if error.code == "username_mismatch" { clear_session(ctx, account_id, &api.base, true).await; }
         return Err(error);
     }
     Ok(session.access_token)
@@ -712,29 +761,11 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
     // single-instance forwarding) is a follow-up, and polling below is the
     // complete contract flow on its own. A stored deep-link code is still
     // preferred at exchange time when one arrives.
-    let created_data = api.send("POST", "/api/v1/authorization/request", None, Some(&json!({
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
-        "username_hint": account.username,
-        "device_name": device.clone(),
-    })), &[]).await?;
-    let created: AuthorizationCreated = serde_json::from_value(created_data)
-        .map_err(|_| CommandError::new("cloud_error", "Invalid authorization response from the server."))?;
-    let authorize_url = reqwest::Url::parse(&created.authorize_url)
-        .map_err(|_| CommandError::new("cloud_error", "Invalid authorization link from the server."))?;
-    let base_url = reqwest::Url::parse(&api.base)
-        .map_err(|_| CommandError::new("cloud_error", "Invalid cloud API endpoint."))?;
-    let same_origin = authorize_url.scheme() == base_url.scheme()
-        && authorize_url.host_str() == base_url.host_str()
-        && authorize_url.port_or_known_default() == base_url.port_or_known_default()
-        && (authorize_url.scheme() == "https" || authorize_url.host_str() == Some("localhost") || authorize_url.host_str() == Some("127.0.0.1"));
-    if !same_origin || created.device_code.is_empty() {
-        return Err(CommandError::new("cloud_error", "Invalid authorization link from the server."));
-    }
-
+    // Register the pending attempt before the first request so cancelling
+    // during it is honored instead of racing this registration.
     let pending = Arc::new(PendingLink {
         account_id: account_id.clone(),
-        device_code: created.device_code.clone(),
+        device_code: StdMutex::new(String::new()),
         verifier: verifier.clone(),
         username: account.username.clone(),
         cancelled: std::sync::atomic::AtomicBool::new(false),
@@ -747,6 +778,54 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             return Err(CommandError::new("validation_error", "This sign-in was already started."));
         }
         runtime.pending.insert(request_id.clone(), pending.clone());
+    }
+
+    let created_data = match api.send("POST", "/api/v1/authorization/request", None, Some(&json!({
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "username_hint": account.username,
+        "device_name": device.clone(),
+    })), &[]).await {
+        Ok(data) => data,
+        Err(error) => { remove_pending(&request_id, &pending); return Err(error.into()); }
+    };
+    let created: AuthorizationCreated = match serde_json::from_value(created_data) {
+        Ok(created) => created,
+        Err(_) => {
+            remove_pending(&request_id, &pending);
+            return Err(CommandError::new("cloud_error", "Invalid authorization response from the server."));
+        }
+    };
+    let authorize_url = match reqwest::Url::parse(&created.authorize_url) {
+        Ok(url) => url,
+        Err(_) => {
+            remove_pending(&request_id, &pending);
+            return Err(CommandError::new("cloud_error", "Invalid authorization link from the server."));
+        }
+    };
+    let base_url = match reqwest::Url::parse(&api.base) {
+        Ok(url) => url,
+        Err(_) => {
+            remove_pending(&request_id, &pending);
+            return Err(CommandError::new("cloud_error", "Invalid cloud API endpoint."));
+        }
+    };
+    let same_origin = authorize_url.scheme() == base_url.scheme()
+        && authorize_url.host_str() == base_url.host_str()
+        && authorize_url.port_or_known_default() == base_url.port_or_known_default()
+        && (authorize_url.scheme() == "https" || authorize_url.host_str() == Some("localhost") || authorize_url.host_str() == Some("127.0.0.1"));
+    if !same_origin || created.device_code.is_empty() {
+        remove_pending(&request_id, &pending);
+        return Err(CommandError::new("cloud_error", "Invalid authorization link from the server."));
+    }
+    if let Ok(mut slot) = pending.device_code.lock() { *slot = created.device_code.clone(); }
+    if pending.cancelled() {
+        // Cancelled while the request was in flight (so the cancel command
+        // had no device code yet): stop the request server-side now.
+        let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                         Some(&json!({"device_code": pending.device_code()})), &[]).await;
+        remove_pending(&request_id, &pending);
+        return Err(CommandError::new("cancelled", "Approval cancelled."));
     }
 
     let result: Result<LinkSummary, CommandError> = async {
@@ -769,7 +848,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
                 return Err(CommandError::new("request_expired", "Approval expired. Try again."));
             }
             match api.send("POST", "/api/v1/authorization/status", None,
-                           Some(&json!({"device_code": pending.device_code})), &[]).await {
+                           Some(&json!({"device_code": pending.device_code()})), &[]).await {
                 Ok(data) => {
                     match data.get("status").and_then(Value::as_str).unwrap_or("") {
                         "approved" => break,
@@ -795,33 +874,37 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             }
         }
 
+        if pending.cancelled() {
+            return Err(CommandError::new("cancelled", "Approval cancelled."));
+        }
         if pending.exchanged.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Err(CommandError::new("request_not_pending", "This approval was already used. Try again."));
         }
         let deep_code = pending.code.lock().ok().and_then(|slot| slot.clone());
         let exchange_body = match deep_code {
             Some(code) => json!({"code": code, "code_verifier": verifier.clone(), "device_name": device.clone()}),
-            None => json!({"device_code": pending.device_code.clone(), "code_verifier": verifier.clone(), "device_name": device.clone()}),
+            None => json!({"device_code": pending.device_code(), "code_verifier": verifier.clone(), "device_name": device.clone()}),
         };
         let token_data = api.send("POST", "/api/v1/authorization/token", None, Some(&exchange_body), &[]).await?;
         let tokens: TokenResponse = serde_json::from_value(token_data)
             .map_err(|_| CommandError::new("cloud_error", "Invalid token response from the server."))?;
-        let session = save_session(&ctx, &account_id, &tokens).await?;
+        // Closing the dialog or switching accounts during approval must not
+        // leave saved credentials behind for an attempt nobody is watching.
+        if pending.cancelled() {
+            return Err(CommandError::new("cancelled", "Approval cancelled."));
+        }
+        eligible_account(&ctx, &account_id)?;
+        let session = save_session(&ctx, &api, &account_id, &tokens).await?;
         if let Err(error) = verify_username(&api, &session.access_token, &account.username).await {
             if error.code == "username_mismatch" {
-                clear_session(&ctx, &account_id, true).await;
+                clear_session(&ctx, &account_id, &api.base, true).await;
             }
             return Err(error.into());
         }
         Ok(summary(&fetch_sync(&ctx, &api, &account_id, &account.username).await?))
     }.await;
 
-    {
-        let mut runtime = lock_runtime();
-        if matches!(runtime.pending.get(&request_id), Some(stored) if Arc::ptr_eq(stored, &pending)) {
-            runtime.pending.remove(&request_id);
-        }
-    }
+    remove_pending(&request_id, &pending);
     result
 }
 
@@ -835,21 +918,22 @@ pub async fn cancel_account_link(ctx: State<'_, AppContext>, account_id: String,
     };
     if let Some(pending) = pending {
         pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Ok(api) = configured_api(&ctx) {
-            let _ = api.send("POST", "/api/v1/authorization/cancel", None,
-                             Some(&json!({"device_code": pending.device_code})), &[]).await;
+        let device_code = pending.device_code();
+        if !device_code.is_empty() {
+            if let Ok(api) = configured_api(&ctx) {
+                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                                 Some(&json!({"device_code": device_code})), &[]).await;
+            }
         }
-        let mut runtime = lock_runtime();
-        if matches!(runtime.pending.get(&request_id), Some(stored) if Arc::ptr_eq(stored, &pending)) {
-            runtime.pending.remove(&request_id);
-        }
+        remove_pending(&request_id, &pending);
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn unlink_account(ctx: State<'_, AppContext>, account_id: String) -> Result<bool, CommandError> {
-    let had_session = lock_runtime().sessions.remove(&account_id).is_some();
+    let removed = lock_runtime().sessions.remove(&account_id);
+    let had_session = removed.is_some();
     let pendings: Vec<Arc<PendingLink>> = {
         let mut runtime = lock_runtime();
         let mut taken = Vec::new();
@@ -859,11 +943,22 @@ pub async fn unlink_account(ctx: State<'_, AppContext>, account_id: String) -> R
         taken
     };
     for pending in &pendings { pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst); }
-    let refresh = keychain_get(&ctx, &account_id).await;
-    if let Ok(api) = configured_api(&ctx) {
+    let configured = configured_api(&ctx).ok();
+    // Credentials are bound to the endpoint that issued them; forget the
+    // removed session's endpoint, falling back to the configured one.
+    let endpoint = removed.as_ref().map(|session| session.endpoint.clone())
+        .or_else(|| configured.as_ref().map(|api| api.base.clone()));
+    let refresh = match endpoint.as_deref() {
+        Some(endpoint) => keychain_get(&ctx, &account_id, endpoint).await,
+        None => None,
+    };
+    if let Some(api) = &configured {
         for pending in &pendings {
-            let _ = api.send("POST", "/api/v1/authorization/cancel", None,
-                             Some(&json!({"device_code": pending.device_code})), &[]).await;
+            let device_code = pending.device_code();
+            if !device_code.is_empty() {
+                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                                 Some(&json!({"device_code": device_code})), &[]).await;
+            }
         }
         if let Some(refresh) = refresh.as_deref() {
             // Preferred logout form: works with an expired access token.
@@ -871,7 +966,9 @@ pub async fn unlink_account(ctx: State<'_, AppContext>, account_id: String) -> R
                              Some(&json!({"refresh_token": refresh})), &[]).await;
         }
     }
-    keychain_delete(&ctx, &account_id).await;
+    if let Some(endpoint) = endpoint.as_deref() {
+        keychain_delete(&ctx, &account_id, endpoint).await;
+    }
     Ok(had_session || refresh.is_some())
 }
 
@@ -955,6 +1052,7 @@ pub async fn restore_cloud_item(ctx: State<'_, AppContext>, account_id: String, 
     };
     if already_local {
         let _serial = ctx.skin_sync_lock.lock().await;
+        eligible_account(&ctx, &account_id)?;
         let upload = crate::wardrobe::equip(&ctx, &account_id, &slot.sha256, kind, variant, None, true)?;
         return crate::wardrobe::finish_selection(&ctx, &account_id, &slot.sha256, variant, upload).await;
     }
@@ -974,15 +1072,13 @@ pub async fn restore_cloud_item(ctx: State<'_, AppContext>, account_id: String, 
     let _serial = ctx.skin_sync_lock.lock().await;
     let (hash, upload) = {
         let _fs = ctx.wardrobe_fs_lock.lock().await;
-        {
-            let state = ctx.state.lock().map_err(|_| CommandError::new("other", "Accounts unavailable."))?;
-            if !state.accounts.iter().any(|a| a.id == account_id) {
-                return Err(CommandError::account_removed());
-            }
-        }
+        // Re-check right before committing: eligibility was verified before
+        // the download, but the account may have changed since.
+        eligible_account(&ctx, &account_id)?;
         let item = twilight_core::auth::import_png_to_wardrobe(&ctx.paths, &bytes, &slot.name, kind, variant)
             .map_err(|e| CommandError::new("invalid_image", e.to_string()))?;
         let hash = item.sha256.clone();
+        eligible_account(&ctx, &account_id)?;
         let upload = crate::wardrobe::equip(&ctx, &account_id, &hash, kind, variant, Some(item), false)?;
         (hash, upload)
     };
@@ -1055,11 +1151,9 @@ pub async fn download_public_cosmetic(ctx: State<'_, AppContext>, username: Stri
         return Ok(Some(format!("data:image/png;base64,{}", STANDARD.encode(cached))));
     }
     let download_url = api.same_origin_path(&cosmetic.download_url)?;
-    let mut headers = Vec::new();
-    if !cosmetic.etag.is_empty() && cosmetic.etag.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
-        headers.push(("If-None-Match".to_string(), cosmetic.etag.clone()));
-    }
-    let (bytes, _) = api.send_bytes_url(&download_url, None, &headers).await?;
+    // Unconditional fetch: cached bytes returned above, so on a miss a
+    // conditional request could only earn a bodyless 304.
+    let (bytes, _) = api.send_bytes_url(&download_url, None, &[]).await?;
     if bytes.is_empty() {
         return Err(CommandError::new("cloud_error", "Cosmetic download returned no data."));
     }
@@ -1183,7 +1277,7 @@ mod tests {
     #[test]
     fn deep_link_code_is_stored_not_exchanged() {
         let pending = Arc::new(PendingLink {
-            account_id: "a1".to_string(), device_code: "dev".to_string(), verifier: "v".to_string(),
+            account_id: "a1".to_string(), device_code: StdMutex::new("dev".to_string()), verifier: "v".to_string(),
             username: "Steve".to_string(), cancelled: std::sync::atomic::AtomicBool::new(false),
             exchanged: std::sync::atomic::AtomicBool::new(false), code: StdMutex::new(None),
         });
@@ -1278,5 +1372,24 @@ mod tests {
         assert_eq!(link.slots["skin"].revision, "r1");
         assert!(link.slots["skin"].is_public_equipped);
         assert_eq!(sync.wardrobe.skin.unwrap().variant(), SkinVariant::Slim);
+    }
+
+    #[test]
+    fn refresh_keys_are_bound_to_the_endpoint() {
+        assert_ne!(refresh_key("acct", "https://a.example"), refresh_key("acct", "https://b.example"));
+        assert_eq!(refresh_key("acct", "https://a.example"), refresh_key("acct", "https://a.example"));
+        assert!(refresh_key("acct", "https://a.example").starts_with("twilight-cloud-acct-"));
+    }
+
+    #[tokio::test]
+    async fn bytes_fetch_retries_without_conditional_header_on_304() {
+        let server = mock_server(vec![
+            ("none-match", "304 Not Modified", ""),
+            ("/cosmetic.bin", "200 OK", "PNGDATA"),
+        ]);
+        let api = api_for(&server.base);
+        let (bytes, _) = api.send_bytes_url(&format!("{}/cosmetic.bin", server.base), None,
+            &[("If-None-Match".to_string(), "\"abc\"".to_string())]).await.unwrap();
+        assert_eq!(bytes, b"PNGDATA");
     }
 }
