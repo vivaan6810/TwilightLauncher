@@ -52,6 +52,8 @@ export function ServersView({ state, selectedProfile, playing, onJoin }: Props) 
   const [servers, setServers] = useState<CloudServer[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // Join state is keyed by profile (profileId + server id): another
+  // profile has its own ticket file and stays joinable meanwhile.
   const [joining, setJoining] = useState("");
 
   const load = useCallback(async () => {
@@ -100,19 +102,21 @@ export function ServersView({ state, selectedProfile, playing, onJoin }: Props) 
         const address = cloudServerAddress(server);
         const platform = typeof server.platform === "string" ? server.platform : "";
         const mode = typeof server.online_mode === "boolean" ? (server.online_mode ? "Premium" : "Cracked/offline") : "";
+        const joinKey = selectedProfile ? `${selectedProfile.id}\u0000${server.id}` : "";
+        const joiningThisProfile = !!selectedProfile && joining.startsWith(`${selectedProfile.id}\u0000`);
         return <div key={server.id} className="grid gap-3 rounded-xl border border-border bg-surface p-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-semibold">{server.name || server.id}</h3>
             {maintenance && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-400">Maintenance</span>}
           </div>
           <p className="text-xs text-muted">{[platform, mode, address ?? ""].filter(Boolean).join(" · ") || "Community server"}</p>
-          <button type="button" disabled={maintenance || playing || !selectedProfile || joining !== ""}
+          <button type="button" disabled={maintenance || playing || !selectedProfile || joiningThisProfile}
             className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-fg disabled:opacity-50"
             onClick={async () => {
-              setJoining(server.id);
+              setJoining(joinKey);
               try { await onJoin(server, address); } finally { setJoining(""); }
             }}>
-            {maintenance ? "Under maintenance" : playing ? "Profile running" : joining === server.id ? "Joining…" : "Join server"}
+            {maintenance ? "Under maintenance" : playing ? "Profile running" : joining === joinKey ? "Joining…" : "Join server"}
           </button>
         </div>;
       })}

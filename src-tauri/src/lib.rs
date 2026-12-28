@@ -830,11 +830,11 @@ async fn launch_profile_cmd(
             .find(|p| p.id == profile_id)
             .cloned()
             .ok_or_else(|| "Profile not found".to_string())?;
-        let acct = if let Some(id) = &account_id {
-            guard.accounts.iter().find(|a| &a.id == id).cloned()
-        } else if prof.horizon {
+        let acct = if prof.horizon {
             guard.accounts.iter().find(|a| a.active && a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
                 .or_else(|| guard.accounts.iter().find(|a| a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))).cloned()
+        } else if let Some(id) = &account_id {
+            guard.accounts.iter().find(|a| &a.id == id).cloned()
         } else {
             guard.accounts.iter().find(|a| a.active).or_else(|| guard.accounts.first()).cloned()
         };
@@ -850,7 +850,7 @@ async fn launch_profile_cmd(
         drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
-    if account_id.is_some() && account.is_none() {
+    if !profile.horizon && account_id.is_some() && account.is_none() {
         return Err("That account is no longer available".into());
     }
     let account = if profile.horizon {
@@ -874,22 +874,46 @@ async fn launch_profile_cmd(
     ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).insert(profile_id.clone(), stop_tx);
     let game_started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let started_flag = game_started.clone();
-    // Server joins fetch their ticket inside the launch and keep it fresh
-    // while downloads run, so the game process always starts with a
-    // seconds-old ticket. The task stops once the process has started.
-    let ticket_refresh = match (&account_id, &cloud_server_id) {
+    // Server joins await their first ticket attempt before anything
+    // launches (an installed profile could otherwise start before the
+    // ticket lands), then keep it fresh while downloads run. The refresh
+    // task stops once the game process has started, so startup always
+    // sees a seconds-old ticket. A failed ticket never blocks the launch.
+    let join_intent = match (&account_id, &cloud_server_id) {
         (Some(join_account), Some(join_server)) if !profile.horizon => {
+            Some((join_account.clone(), join_server.clone()))
+        }
+        _ => None,
+    };
+    let mut ticket_refresh: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, tokio::task::JoinHandle<()>)> = None;
+    if let Some((join_account, join_server)) = join_intent {
+        let _ = output.send("Preparing verified server ticket…".into());
+        let mut warned = false;
+        let mut terminal = false;
+        match cloud::prepare_cloud_join_for(&ctx, &join_account, &join_server, &profile_id).await {
+            Ok(()) => {}
+            Err(error) => {
+                warned = true;
+                let _ = output.send(format!("Joining without a verified ticket: {}", error.message));
+                terminal = matches!(error.code, "session_expired" | "cloud_not_configured" | "cloud_not_eligible" | "validation_error" | "account_removed");
+            }
+        }
+        if !terminal {
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let stop_flag = stop.clone();
             let ticket_started = game_started.clone();
             let handle = app.clone();
             let log_output = output.clone();
-            let join_account = join_account.clone();
-            let join_server = join_server.clone();
             let join_profile = profile_id.clone();
-            Some((stop, tauri::async_runtime::spawn(async move {
-                let mut warned = false;
+            ticket_refresh = Some((stop, tauri::async_runtime::spawn(async move {
                 loop {
+                    // Refresh well inside the 60s ticket lifetime; the
+                    // first attempt already landed above.
+                    for _ in 0..60 {
+                        if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
+                            || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    }
                     if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
                         || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
                     let ctx = handle.state::<AppContext>();
@@ -900,21 +924,13 @@ async fn launch_profile_cmd(
                                 warned = true;
                                 let _ = log_output.send(format!("Joining without a verified ticket: {}", error.message));
                             }
-                            // Terminal failures will not succeed on retry;
-                            // transient ones keep refreshing until startup.
                             if matches!(error.code, "session_expired" | "cloud_not_configured" | "cloud_not_eligible" | "validation_error" | "account_removed") { break; }
                         }
                     }
-                    for _ in 0..60 {
-                        if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
-                            || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                    }
                 }
-            })))
+            })));
         }
-        _ => None,
-    };
+    }
     let exit_code = twilight_core::launch::launch_destination(
         &ctx.http,
         &ctx.paths,

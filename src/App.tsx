@@ -90,7 +90,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const idleWhilePlaying = gameRunning && !browsingWhilePlaying;
   const stopping = useRef(new Set<symbol>());
   const launchingProfiles = useRef(new Map<string, symbol>());
-  const serverJoinInFlight = useRef(false);
+  const serverJoinsInFlight = useRef(new Set<string>());
   const profileSaveQueue = useRef(Promise.resolve());
   const latestProfiles = useRef(state?.profiles);
   latestProfiles.current = state?.profiles;
@@ -449,8 +449,11 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       notify("Create a profile before joining a server.", undefined, { tone: "warning" });
       return;
     }
-    if (serverJoinInFlight.current) return;
-    serverJoinInFlight.current = true;
+    if (serverJoinsInFlight.current.has(profile.id)) {
+      notify("That profile is already joining a server.", undefined, { tone: "warning" });
+      return;
+    }
+    serverJoinsInFlight.current.add(profile.id);
     try {
       const account = state.accounts.find(a => a.active && a.account_type === "offline" && !a.external_yggdrasil_url);
       if (!account) {
@@ -459,7 +462,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       await handleLaunch(profile, undefined, address, undefined,
         account ? { accountId: account.id, cloudServerId: server.id } : undefined);
     } finally {
-      serverJoinInFlight.current = false;
+      serverJoinsInFlight.current.delete(profile.id);
     }
   };
 
