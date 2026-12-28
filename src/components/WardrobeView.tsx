@@ -121,8 +121,11 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   // invalidates in-flight results, since a previous player's snapshot
   // carries their old active-account flags.
   const mountedRef = useRef(true);
-  useEffect(() => () => {
-    mountedRef.current = false;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
   useEffect(() => () => {
     if (mountedRef.current) ++wardrobeReqSeqRef.current;
@@ -206,8 +209,18 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
 
   const applyIfCurrent = (reqId: number, next: LauncherStateSnapshot, skinOwner?: string) => {
     if (wardrobeReqSeqRef.current !== reqId) return;
+    if (!mountedRef.current) {
+      // The view is gone, so `next` may predate an account switch made after
+      // leaving: landing it verbatim would resurrect the previous player as
+      // active. The backend already saved this write, so re-reading state
+      // lands a snapshot that includes both the write and any later switch.
+      void LauncherBridge.getState().then(fresh => {
+        if (wardrobeReqSeqRef.current === reqId) onStateChange(fresh);
+      }).catch(() => { /* Keep App state; the next mount reconciles. */ });
+      return;
+    }
     onStateChange(next);
-    if (skinOwner && mountedRef.current) {
+    if (skinOwner) {
       setWave({ accountId: skinOwner, request: reqId });
       setReconnectFor(id => id === skinOwner ? null : id);
     }
@@ -543,7 +556,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
                       ...latest,
                       wardrobe: latest.wardrobe.map(w => w.kind === "skin" && w.sha256 === item.sha256 ? {...w, name: renamedName} : w),
                     });
-                  } else onStateChange(renamed);
+                  } else applyIfCurrent(seqAtSubmit, renamed);
                 }
                 setRename(null);
               } catch (error) { onToast(String(error), { tone: "error" }); }

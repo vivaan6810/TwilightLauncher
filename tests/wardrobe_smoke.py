@@ -187,5 +187,34 @@ with preview() as (page, url):
     page.wait_for_timeout(300)
     click("Wardrobe")
     expect(page.locator('.wardrobe-frame div[aria-pressed="true"]')).to_contain_text("Scarlet")
+
+    # A held equip reply must not resurrect the previous account after the
+    # player leaves Wardrobe and switches accounts before it arrives. The
+    # equip still belongs in the saved wardrobe state.
+    page.evaluate("""command => {
+      const ipc = window.__TAURI_INTERNALS__, invoke = ipc.invoke;
+      window.release = null;
+      ipc.invoke = async (cmd, args) => {
+        const result = await invoke(cmd, args);
+        if (cmd === command) {
+          ipc.invoke = invoke;
+          await new Promise(resolve => { window.release = resolve; });
+        }
+        return result;
+      };
+    }""", "equip_existing_wardrobe_item")
+    page.get_by_text("Navy", exact=True).click()
+    page.wait_for_function("window.release !== null")
+    click("Home")
+    picker.click()
+    click("Second")
+    expect(picker).to_contain_text("Second")
+    page.evaluate("window.release()")
+    page.wait_for_timeout(500)
+    expect(picker).to_contain_text("Second")
+    assert active()["username"] == "Second"
+    navy = page.evaluate("JSON.parse(localStorage.twilight_launcher_web_state_v1).wardrobe.find(w => w.kind === 'skin' && w.name === 'Navy').sha256")
+    first = page.evaluate("JSON.parse(localStorage.twilight_launcher_web_state_v1).accounts.find(a => a.username === 'First')")
+    assert first["skin_sha256"] == navy
     assert not errors, errors
-    print("PASS guest imports, shared models, upload errors, rejected replacements, late reads, stale account snapshots, rename during a queued equip, a None click during a cape read and leaving during an equip")
+    print("PASS guest imports, shared models, upload errors, rejected replacements, late reads, stale account snapshots, rename during a queued equip, a None click during a cape read, leaving during an equip and leaving then switching during an equip")
