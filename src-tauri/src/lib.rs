@@ -10,6 +10,7 @@ mod secrets;
 mod accounts;
 mod wardrobe;
 mod sisu;
+mod cloud;
 use std::collections::HashMap;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak};
 use base64::Engine;
@@ -999,6 +1000,10 @@ pub fn run() {
             app: std::sync::OnceLock::new(),
         })
         .setup(move |app| {
+            // A `twilight://auth-complete?code=…` launch argument (when the
+            // scheme is registered with the OS) hands its code to a pending
+            // linking attempt; polling remains the primary flow.
+            cloud::store_auth_code_from_args(std::env::args_os().filter_map(|arg| arg.into_string().ok()));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(accounts::reconcile_pending_horizon_sign_out(handle.clone()));
             let _ = app.state::<AppContext>().app.set(handle.clone());
@@ -1082,6 +1087,19 @@ pub fn run() {
             wardrobe::rename_wardrobe_skin,
             wardrobe::select_official_cape_cmd,
             wardrobe::fetch_player_textures,
+            cloud::linked_account,
+            cloud::link_account,
+            cloud::cancel_account_link,
+            cloud::unlink_account,
+            cloud::save_cloud_item,
+            cloud::restore_cloud_item,
+            cloud::set_cloud_public,
+            cloud::delete_cloud_item,
+            cloud::resolve_public_cosmetics,
+            cloud::download_public_cosmetic,
+            cloud::list_cloud_servers,
+            cloud::get_cloud_server,
+            cloud::create_connect_ticket,
             search_modrinth_cmd,
             modrinth_details,
             open_project_link,

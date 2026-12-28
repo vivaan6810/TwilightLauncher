@@ -6,7 +6,7 @@ import type { Account, LauncherStateSnapshot, WardrobeItem, WardrobeAssetKind } 
 declare const __CLOUD_PREVIEW__: boolean;
 export const cloudPreview = typeof __CLOUD_PREVIEW__ !== "undefined" && __CLOUD_PREVIEW__;
 
-type Slots = Partial<Record<WardrobeAssetKind, { name: string; revision: string }>>;
+type Slots = Partial<Record<WardrobeAssetKind, { name: string; revision: string; is_public_equipped?: boolean }>>;
 type Link = { username: string; slots: Slots };
 type Props = { account: Account; pickerOpen?: boolean; wardrobe?: {
   kind: WardrobeAssetKind; items: WardrobeItem[]; onChange: (next: LauncherStateSnapshot) => void;
@@ -100,13 +100,32 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
       <div className="grid gap-4">
         <div>
           <h2 className="launcher-heading text-xl">{account.username}</h2>
-          <p className="text-xs text-muted">Local simulation · No online account or files will change.</p>
+          <p className="text-xs text-muted">{cloudPreview
+            ? "Local simulation · No online account or files will change."
+            : "Local copies always stay on this device until you save them to the cloud."}</p>
         </div>
         {!link ? <>
           <p className="text-sm">Approve this launcher in your browser to link your offline account. You can still play offline without linking.</p>
           <button className={primary} disabled={pending} onClick={authorize}>Continue in browser</button>
         </> : kind && wardrobe ? <>
           <p className="text-sm">{slot ? `Cloud ${kind} · ${slot.name}` : `No ${kind} saved yet.`}</p>
+          {slot && <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={slot.is_public_equipped ?? false} disabled={pending}
+              aria-label={`Show equipped ${kind} to other launcher players`}
+              onChange={e => {
+                const shown = e.target.checked;
+                void run(async () => {
+                  const next = await invokeCommand<Link>("set_cloud_public", {
+                    accountId: id, kind, expectedRevision: slot.revision, isPublicEquipped: shown
+                  });
+                  return () => {
+                    setLink(next);
+                    setMessage(shown ? "Other launcher players can see this equipped item." : "This item is private again.");
+                  };
+                });
+              }} />
+            Show equipped to other launcher players
+          </label>}
           {items.length ? <>
             <label className="grid gap-2 text-sm">Local {kind}
               <select aria-label={`Local ${kind}`} value={selected} disabled={pending} className="rounded-lg border border-border bg-bg p-2"
@@ -135,7 +154,9 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
             };
           })}>Restore and equip</button>}
         </> : <>
-          <p className="text-sm">Linked for this preview. Open Wardrobe to save one skin and one cape.</p>
+          <p className="text-sm">{cloudPreview
+            ? "Linked for this preview. Open Wardrobe to save one skin and one cape."
+            : `Linked as ${link.username}. Open Wardrobe to save one skin and one cape.`}</p>
           <button className={button} disabled={pending} onClick={() => void run(async () => {
             await invokeCommand("unlink_account", {accountId: id});
             return () => setLink(null);

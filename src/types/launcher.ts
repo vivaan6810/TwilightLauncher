@@ -31,6 +31,7 @@ export interface LinuxGamingConfig {
 
 export interface LauncherSettings {
   microsoft_client_id?: string | null;
+  cloud_api_base_url?: string | null;
   window_launch_action: WindowLaunchAction;
   auto_fullscreen: boolean;
   restore_on_game_close: boolean;

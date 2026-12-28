@@ -451,7 +451,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     <div className="h-11 shrink-0 px-4 flex items-center justify-between gap-2">
       <span className="text-xs font-semibold tracking-tight">{kind === "skin" ? "Skins" : "Capes"}</span>
       <div className="flex items-center gap-1.5">
-        {cloudPreview && activeAccount && <CloudControls key={activeAccount.id + kind} account={activeAccount}
+        {(cloudPreview || state.settings.cloud_api_base_url) && activeAccount && <CloudControls key={activeAccount.id + kind} account={activeAccount}
           wardrobe={{kind, items: state.wardrobe, onChange: next => {
             cancelRead(kind);
             ++wardrobeReqSeqRef.current;

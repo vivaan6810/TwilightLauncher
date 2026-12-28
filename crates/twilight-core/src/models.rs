@@ -34,6 +34,10 @@ pub struct LinuxGamingConfig {
 #[serde(default)]
 pub struct LauncherSettings {
     pub microsoft_client_id: Option<String>,
+    /// Base URL of the optional cloud account API (e.g. a self-hosted deployment).
+    /// `None` (the default for older installs) hides every cloud feature; offline
+    /// play, Microsoft sign-in and the local wardrobe never depend on it.
+    pub cloud_api_base_url: Option<String>,
     /// Configurable window action when Minecraft starts. Defaults to Minimize.
     pub window_launch_action: WindowLaunchAction,
     /// Automatically pass --fullscreen to Minecraft on launch. Defaults to false (OFF).
@@ -71,6 +75,7 @@ impl Default for LauncherSettings {
     fn default() -> Self {
         Self {
             microsoft_client_id: None,
+            cloud_api_base_url: None,
             window_launch_action: WindowLaunchAction::Minimize,
             auto_fullscreen: false,
             restore_on_game_close: true,
