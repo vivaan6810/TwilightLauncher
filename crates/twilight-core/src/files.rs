@@ -248,12 +248,10 @@ pub fn delete_profile_entry(
     relative_path: &str,
 ) -> Result<()> {
     // Deleting removes the entry, not the target of a link inside the profile.
-    // Screenshots of a shared profile live in the shared game folder.
-    let target = if paths.uses_shared_game_dir(profile_id) && relative_path.starts_with("screenshots/") {
-        paths.resolve_shared_screenshot_entry(relative_path)?
-    } else {
-        paths.resolve_entry_inside_profile(profile_id, relative_path)?
-    };
+    // The Files explorer deletes what it lists, so entries always resolve
+    // inside the profile folder — even screenshots, which for a shared
+    // profile the game writes to the shared folder the explorer never lists.
+    let target = paths.resolve_entry_inside_profile(profile_id, relative_path)?;
     // `remove_dir_all` on a link to a directory fails, and `is_dir` follows the link,
     // so ask the entry what it is before choosing how to remove it.
     match target.symlink_metadata() {

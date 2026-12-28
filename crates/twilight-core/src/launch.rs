@@ -558,7 +558,11 @@ fn sync_shared_content(paths: &LauncherPaths, profile: &Profile) -> Result<()> {
         }
         let shared_options = game_dir.join("options.txt");
         if shared_options.is_file()
-            && manifest.files.get("options.txt") != Some(&file_stamp(&shared_options.symlink_metadata()?)) {
+            && should_harvest(
+                manifest.files.get("options.txt").copied(),
+                file_stamp(&shared_options.symlink_metadata()?),
+                owner_stamp(&owner_dir.join("options.txt")),
+            ) {
             std::fs::copy(&shared_options, owner_dir.join("options.txt"))
                 .context("Could not save options.txt from the shared game folder")?;
         }
@@ -594,6 +598,29 @@ fn file_stamp(meta: &std::fs::Metadata) -> (u64, u64, u32) {
         .map(|d| (d.as_secs(), d.subsec_nanos()))
         .unwrap_or((0, 0));
     (meta.len(), secs, nanos)
+}
+
+/// Decide whether a session-changed shared file should be harvested
+/// back over the owner's profile copy. The profile copy wins when it
+/// moved after mirroring and is at least as new as the game copy (the
+/// user edited it, or launch-time settings sync rewrote it), and a
+/// profile-side deletion of a mirrored file is never undone.
+fn should_harvest(
+    manifest: Option<(u64, u64, u32)>,
+    game: (u64, u64, u32),
+    owner: Option<(u64, u64, u32)>,
+) -> bool {
+    if manifest == Some(game) {
+        return false; // untouched by the session
+    }
+    match owner {
+        None => manifest.is_none(),
+        Some(owner) => manifest == Some(owner) || (owner.1, owner.2) < (game.1, game.2),
+    }
+}
+
+fn owner_stamp(dest: &Path) -> Option<(u64, u64, u32)> {
+    dest.symlink_metadata().ok().filter(|m| m.is_file()).map(|m| file_stamp(m))
 }
 
 fn read_shared_manifest(game_dir: &Path) -> Option<SharedManifest> {
@@ -638,9 +665,10 @@ fn write_shared_manifest(game_dir: &Path, owner: &str) -> Result<()> {
 }
 
 /// Copy files the game created or replaced in the shared folder during
-/// the manifest owner's session back into the owner's profile folder.
-/// Files whose stamp still matches the manifest were left untouched by
-/// the session and already match the owner's copy. Harvested files are
+/// the manifest owner's session back into the owner's profile folder,
+/// unless the profile copy is newer (see `should_harvest`). Files whose
+/// stamp still matches the manifest were left untouched by the session
+/// and already match the owner's copy. Harvested files are
 /// written via a sibling temp file + rename so a crash mid-copy cannot
 /// leave a torn profile file behind.
 fn harvest_shared_dir(shared: &Path, instance: &Path, manifest: &SharedManifest, key_root: &str) -> Result<()> {
@@ -668,10 +696,8 @@ fn harvest_shared_dir(shared: &Path, instance: &Path, manifest: &SharedManifest,
             anyhow::ensure!(meta.is_file(), "Special file in shared content: {}", path.display());
             path.to_path_buf()
         };
-        // Untouched since mirroring: it already matches the owner's
-        // profile copy (mirrored files are the owner's own files).
         let key = format!("{key_root}/{}", relative.to_string_lossy().replace('\\', "/"));
-        if manifest.files.get(&key) == Some(&file_stamp(&meta)) {
+        if !should_harvest(manifest.files.get(&key).copied(), file_stamp(&meta), owner_stamp(&dest)) {
             continue;
         }
         if let Some(parent) = dest.parent() {
@@ -1145,6 +1171,14 @@ mod tests {
         std::fs::write(&replacement, b"mod-a2")?;
         std::fs::rename(&replacement, game.join("mods/a.jar"))?;
         std::fs::write(game.join("options.txt"), b"opts-in-game")?;
+        let replacement_b = game.join("mods/sub/b.jar.tmp");
+        std::fs::write(&replacement_b, b"mod-b2")?;
+        std::fs::rename(&replacement_b, game.join("mods/sub/b.jar"))?;
+        // The profile copy moves after the session: a fresher options
+        // edit must win over the game copy, and deleting the profile's
+        // b.jar must not be undone by harvesting the session's edit.
+        std::fs::write(alpha_dir.join("options.txt"), b"opts-profile-newer")?;
+        std::fs::remove_file(alpha_dir.join("mods/sub/b.jar"))?;
 
         // Beta launches next: alpha's game-side changes harvest back to
         // alpha, and beta starts from its own content only.
@@ -1156,7 +1190,8 @@ mod tests {
 
         assert_eq!(std::fs::read(alpha_dir.join("config/generated.toml"))?, b"generated");
         assert_eq!(std::fs::read(alpha_dir.join("mods/a.jar"))?, b"mod-a2");
-        assert_eq!(std::fs::read(alpha_dir.join("options.txt"))?, b"opts-in-game");
+        assert_eq!(std::fs::read(alpha_dir.join("options.txt"))?, b"opts-profile-newer");
+        assert!(!alpha_dir.join("mods/sub/b.jar").exists());
         assert!(!beta_dir.join("config/generated.toml").exists());
         assert!(!game.join("mods/a.jar").exists());
         assert_eq!(std::fs::read(game.join("mods/beta.jar"))?, b"mod-beta");
@@ -1166,7 +1201,8 @@ mod tests {
         sync_shared_content(&paths, &alpha)?;
         assert_eq!(std::fs::read(game.join("config/generated.toml"))?, b"generated");
         assert_eq!(std::fs::read(game.join("mods/a.jar"))?, b"mod-a2");
-        assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts-in-game");
+        assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts-profile-newer");
+        assert!(!game.join("mods/sub/b.jar").exists());
         assert!(!game.join("mods/beta.jar").exists());
         Ok(())
     }
