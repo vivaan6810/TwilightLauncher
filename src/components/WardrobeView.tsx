@@ -77,6 +77,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const skinInputRef = useRef<HTMLInputElement | null>(null);
   const capeInputRef = useRef<HTMLInputElement | null>(null);
   const wardrobeReqSeqRef = useRef(0);
+  const uploads = useRef<Partial<Record<WardrobeAssetKind, FileReader>>>({});
 
   const [wave, setWave] = useState<{ accountId: string; request: number } | null>(null);
   // What the editor is working on: a new texture, or an existing wardrobe item
@@ -102,6 +103,20 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   };
 
   const accountId = activeAccount?.id;
+  // Imports also equip the file. A late read must not undo a newer choice.
+  const cancelRead = (kind: WardrobeAssetKind) => {
+    const reader = uploads.current[kind];
+    if (!reader) return;
+    delete uploads.current[kind];
+    reader.onload = reader.onerror = null;
+    reader.abort();
+  };
+  useEffect(() => () => {
+    // A response from the previous player includes their old active-account flags.
+    ++wardrobeReqSeqRef.current;
+    cancelRead("skin");
+    cancelRead("cape");
+  }, [accountId]);
   const [loadingAppearance, setLoadingAppearance] = useState(false);
   const [applying, setApplying] = useState<Record<string, number>>({});
   const remote = async <T,>(accountId: string, request: Promise<T>): Promise<T> => {
@@ -207,9 +222,19 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     kind: WardrobeAssetKind
   ) => {
     const file = e.target.files?.[0];
-    if (!file || !activeAccount) return;
+    e.target.value = "";
+    if (!file) return;
+    if (!activeAccount) return onToast("Add an account in Settings before importing a " + kind + ".", { tone: "error" });
+    if (file.size > 1024 * 1024) return onToast("Choose a PNG up to 1 MiB.", { tone: "error" });
+    cancelRead(kind);
     const reader = new FileReader();
+    uploads.current[kind] = reader;
+    reader.onerror = () => {
+      delete uploads.current[kind];
+      onToast("Could not read this PNG. Choose the file again.", { tone: "error" });
+    };
     reader.onload = async () => {
+      delete uploads.current[kind];
       const reqId = ++wardrobeReqSeqRef.current;
       try {
         const b64 = String(reader.result || "");
@@ -234,7 +259,6 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       }
     };
     reader.readAsDataURL(file);
-    e.target.value = "";
   };
 
   const handleEditorSave = async (png: string, replace: boolean, chosenVariant: SkinVariant, requested: string) => {
@@ -247,6 +271,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     if (!owner) throw new Error("The original account is unavailable. Export the PNG to keep your edits.");
     const reqId = ++wardrobeReqSeqRef.current;
     const kind = session.kind;
+    cancelRead(kind);
     // A cape is never overwritten. Saving the one you opened lands beside it as
     // "Cape 2", the way a copy would, so an afternoon of tweaking never costs
     // the cape you started from.
@@ -310,6 +335,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     kind: "skin" | "cape" | "official",
   ) => {
     if (!accountId) return;
+    cancelRead(kind === "official" ? "cape" : kind);
     const reqId = ++wardrobeReqSeqRef.current;
     try {
       const request = action(accountId);
@@ -419,7 +445,11 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
       <span className="text-xs font-semibold tracking-tight">{kind === "skin" ? "Skins" : "Capes"}</span>
       <div className="flex items-center gap-1.5">
         {cloudPreview && activeAccount && <CloudControls key={activeAccount.id + kind} account={activeAccount}
-          wardrobe={{kind, items: state.wardrobe, onChange: onStateChange}}/>}
+          wardrobe={{kind, items: state.wardrobe, onChange: next => {
+            cancelRead(kind);
+            ++wardrobeReqSeqRef.current;
+            onStateChange(next);
+          }}}/>}
         <input ref={input} type="file" accept="image/png" className="hidden" onChange={e => handleUploadPng(e, kind)} />
         <button type="button" onClick={() => setEditor({ kind, initial: kind === "skin" ? steveDataUrl : null, accountId })}
           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-fg text-[11px] font-semibold">
@@ -441,8 +471,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     const skin = item?.kind === "skin";
     const selected = skin ? sha256 === activeAccount?.skin_sha256
       : !!equipped && (cape ? equipped.cape === cape : equipped.item === item);
+    // Other players can wear the same texture with a different arm model.
+    const model = skin && !selected ? item.variant : skinVariant;
     const equip = () => cape ? selectOfficial(cape.id)
-      : skin ? handleEquipSkin(item.sha256, item.variant) : handleEquipCape(item.sha256);
+      : skin ? handleEquipSkin(item.sha256, model) : handleEquipCape(item.sha256);
     const shape = skin ? "rounded-2xl" : "rounded-xl min-h-[158px] justify-center";
     const surface = selected
       ? (skin ? "border-accent/60 bg-accent/10" : "border-accent bg-elevated")
@@ -463,7 +495,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
         </button>}
         {item && <button type="button" aria-label={`Edit ${name}`} onClick={e => {
           e.stopPropagation();
-          setEditor({ kind, initial, name, sha256, accountId, variant: skin ? item.variant : undefined });
+          setEditor({ kind, initial, name, sha256, accountId, variant: skin ? model : undefined });
         }} className="absolute bottom-1.5 right-1.5 rounded-md border border-border bg-bg/85 p-1 text-muted hover:text-fg">
           <Pencil className="w-3 h-3" />
         </button>}
@@ -474,9 +506,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
             onClick={event => event.stopPropagation()} onSubmit={async event => {
               event.preventDefault();
               if (savingName || !rename.name.trim()) return;
+              const reqId = ++wardrobeReqSeqRef.current;
               setSavingName(true);
               try {
-                onStateChange(await LauncherBridge.renameWardrobeSkin(item.sha256, rename.name));
+                applyIfCurrent(reqId, await LauncherBridge.renameWardrobeSkin(item.sha256, rename.name));
                 setRename(null);
               } catch (error) { onToast(String(error), { tone: "error" }); }
               finally { setSavingName(false); }

@@ -7,6 +7,8 @@
   const pending = new Map();
   const key = "twilight_launcher_web_state_v1";
   const read = () => JSON.parse(localStorage.getItem(key));
+  const owner = (state, id) => state?.accounts?.find(a => a.active && a.id === id &&
+    a.account_type === "offline" && !a.external_yggdrasil_url);
   const commands = new Set(["linked_account", "link_account", "cancel_account_link",
     "unlink_account", "save_cloud_item", "restore_cloud_item"]);
 
@@ -28,6 +30,15 @@
         if (!pending.delete(requestId)) return;
         clearTimeout(timeout);
         clearInterval(watch);
+        if (!error) {
+          // Validate before either window reports success, even if a storage event is still queued.
+          try {
+            if (owner(read(), accountId)?.username !== username) error = "Account changed. Try again.";
+            else sessions.add(accountId);
+          } catch {
+            error = "Unable to verify the current account. Try again.";
+          }
+        }
         if (answered) {
           heading.textContent = error || "Approved";
           note.textContent = "Return to the launcher. You can close this tab.";
@@ -39,7 +50,7 @@
       const expired = "Approval expired. Try again.";
       const timeout = setTimeout(() => finish(expired), 60000);
       const watch = setInterval(() => { if (tab.closed) finish("Approval cancelled."); }, 500);
-      pending.set(requestId, { accountId, cancel: () => finish("Approval cancelled.") });
+      pending.set(requestId, { accountId, username, cancel: () => finish("Approval cancelled.") });
       for (const label of ["Approve", "Deny"]) {
         const button = doc.createElement("button");
         button.textContent = label;
@@ -60,6 +71,19 @@
     }
   }
 
+  function cancelInactive(state) {
+    for (const request of pending.values()) {
+      if (owner(state, request.accountId)?.username !== request.username) request.cancel();
+    }
+  }
+
+  window.addEventListener("pagehide", () => cancelInactive(null));
+  window.addEventListener("storage", event => {
+    if (!pending.size || (event.key !== key && event.key !== null)) return;
+    try { cancelInactive(JSON.parse(event.newValue)); }
+    catch { cancelInactive(null); }
+  });
+
   ipc.invoke = async (command, args = {}) => {
     const { accountId, requestId, kind, sha256, expectedRevision } = args;
     if (!commands.has(command)) {
@@ -69,10 +93,7 @@
         sessions.delete(accountId);
         accounts.delete(accountId);
       } else if (command === "set_active_account" || command === "create_offline_account_cmd") {
-        const active = result.accounts.find(a => a.active);
-        for (const request of pending.values()) {
-          if (request.accountId !== active?.id) request.cancel();
-        }
+        cancelInactive(result);
       }
       return result;
     }
@@ -82,9 +103,7 @@
       return;
     }
     const state = read();
-    const owner = current => current?.accounts.find(a => a.active && a.id === accountId &&
-      a.account_type === "offline" && !a.external_yggdrasil_url);
-    const account = owner(state);
+    const account = owner(state, accountId);
     if (!account) throw Error("Select the original offline account.");
     const username = account.username;
     const slots = accounts.get(accountId) ?? {};
@@ -94,8 +113,6 @@
     if (command === "link_account") {
       if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) throw Error("Use a Minecraft username with 3–16 letters, digits or underscores.");
       await approve(accountId, username, requestId);
-      if (owner(read())?.username !== username) throw Error("Account changed. Try again.");
-      sessions.add(accountId);
       return summary();
     }
     if (command === "unlink_account") {

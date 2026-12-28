@@ -24,6 +24,7 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
   const request = useRef<string>();
   const id = account.id;
   const kind = wardrobe?.kind;
+  const equippedField = kind === "skin" ? "skin_sha256" : "custom_cape_sha256";
   const slot = kind ? link?.slots[kind] : undefined;
   const items = wardrobe?.items.filter(item => item.kind === kind && !item.cape_url) ?? [];
   const item = items.find(entry => entry.sha256 === selected);
@@ -66,8 +67,7 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
   }
 
   function show() {
-    const equipped = kind === "skin" ? account.skin_sha256 : account.custom_cape_sha256;
-    setSelected(items.find(entry => entry.sha256 === equipped)?.sha256 ?? items[0]?.sha256 ?? "");
+    setSelected(items.find(entry => entry.sha256 === account[equippedField])?.sha256 ?? items[0]?.sha256 ?? "");
     if (kind) setLink(null);
     dialog.current?.showModal();
     void run(async () => {
@@ -126,7 +126,13 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
             const next = await invokeCommand<LauncherStateSnapshot>("restore_cloud_item", {
               accountId: id, kind, expectedRevision: slot.revision
             });
-            return () => { wardrobe.onChange(next); setMessage("Added to your wardrobe and equipped."); };
+            const restored = next.accounts.find(a => a.active && a.id === id)?.[equippedField];
+            if (!restored) throw Error("Could not confirm the restored item. Reopen the wardrobe.");
+            return () => {
+              setSelected(restored);
+              wardrobe.onChange(next);
+              setMessage("Added to your wardrobe and equipped.");
+            };
           })}>Restore and equip</button>}
         </> : <>
           <p className="text-sm">Linked for this preview. Open Wardrobe to save one skin and one cape.</p>
