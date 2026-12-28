@@ -620,7 +620,15 @@ fn should_harvest(
 }
 
 fn owner_stamp(dest: &Path) -> Option<(u64, u64, u32)> {
-    dest.symlink_metadata().ok().filter(|m| m.is_file()).map(|m| file_stamp(&m))
+    // Follow a supported file link: mirroring copies its contents into
+    // the shared folder, so a linked profile file still counts as
+    // present. A dangling link (or a link to a directory) does not.
+    let meta = match dest.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => dest.metadata().ok()?,
+        Ok(meta) => meta,
+        Err(_) => return None,
+    };
+    if meta.is_file() { Some(file_stamp(&meta)) } else { None }
 }
 
 fn read_shared_manifest(game_dir: &Path) -> Option<SharedManifest> {
@@ -1204,6 +1212,34 @@ mod tests {
         assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts-profile-newer");
         assert!(!game.join("mods/sub/b.jar").exists());
         assert!(!game.join("mods/beta.jar").exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_sync_harvests_changes_to_a_linked_profile_file() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().join("launcher"))?;
+        let alpha_dir = paths.ensure_profile_layout("alpha")?;
+        let game = paths.shared_game_dir();
+        std::fs::create_dir_all(alpha_dir.join("config"))?;
+        std::fs::write(alpha_dir.join("config/real.toml"), b"linked-old")?;
+        std::os::unix::fs::symlink(
+            alpha_dir.join("config/real.toml"),
+            alpha_dir.join("config/linked.toml"),
+        )?;
+
+        let alpha = Profile { id: "alpha".into(), ..Default::default() };
+        sync_shared_content(&paths, &alpha)?;
+
+        // The session edits the shared copy of the linked file; the next
+        // launch must harvest it back instead of treating the profile
+        // link as a deletion and restoring the old contents.
+        std::fs::write(game.join("config/linked.toml"), b"linked-newer")?;
+        let beta = Profile { id: "beta".into(), ..Default::default() };
+        sync_shared_content(&paths, &beta)?;
+
+        assert_eq!(std::fs::read(alpha_dir.join("config/linked.toml"))?, b"linked-newer");
         Ok(())
     }
 
