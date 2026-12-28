@@ -885,7 +885,7 @@ async fn launch_profile_cmd(
         }
         _ => None,
     };
-    let mut ticket_refresh: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, tokio::task::JoinHandle<()>)> = None;
+    let mut ticket_refresh: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, tauri::async_runtime::JoinHandle<()>)> = None;
     if let Some((join_account, join_server)) = join_intent {
         let _ = output.send("Preparing verified server ticket…".into());
         let mut warned = false;
