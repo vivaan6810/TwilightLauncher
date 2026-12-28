@@ -23,7 +23,7 @@ type Screen =
 import { Command } from "lucide-react";
 import { RepoIcon, type RepoIconName } from "./components/RepoIcon";
 import { accentRgb, readableAccentText } from "./lib/accent";
-import { invokeCommand, isTauriDesktop, LauncherBridge } from "./lib/bridge";
+import { isTauriDesktop, LauncherBridge } from "./lib/bridge";
 import {
   INDICATOR_SPRING,
   type CloudServer,
@@ -90,6 +90,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const idleWhilePlaying = gameRunning && !browsingWhilePlaying;
   const stopping = useRef(new Set<symbol>());
   const launchingProfiles = useRef(new Map<string, symbol>());
+  const serverJoinInFlight = useRef(false);
   const profileSaveQueue = useRef(Promise.resolve());
   const latestProfiles = useRef(state?.profiles);
   latestProfiles.current = state?.profiles;
@@ -267,7 +268,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     });
   };
 
-  const handleLaunch = async (profile: Profile, world?: string, server?: string, trial?: import("./lib/modTrials").Trial) => {
+  const handleLaunch = async (profile: Profile, world?: string, server?: string, trial?: import("./lib/modTrials").Trial, join?: { accountId?: string; cloudServerId?: string }) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
     if (profile.horizon && !state.accounts.some(account => account.id.startsWith("horizon:"))) {
       setScreen("settings");
@@ -322,7 +323,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       notify(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`, logs);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
         if (launchingProfiles.current.get(profile.id) === session && !stopping.current.has(session)) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
-      }, world, server, trial);
+      }, world, server, trial, join);
       appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
         if (exitCode === null) showToast(`${profile.name} stopped`);
@@ -437,23 +438,29 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const selectedProfile =
     state.profiles.find((p) => p.id === selectedProfileId) ?? state.profiles[0];
 
-  // Fetch a fresh join ticket into the profile's game directory, then launch
-  // the selected profile (quick-connecting when the server lists an address).
+  // One server join at a time: the ticket handoff file belongs to the
+  // selected profile, so overlapping prepares could replace each other's
+  // ticket before either launch starts. The native launch binds the
+  // account explicitly and refreshes the ticket until the process starts,
+  // so no ticket is fetched here ahead of the downloads.
   const handleServerJoin = async (server: CloudServer, address?: string) => {
     const profile = selectedProfile;
     if (!profile) {
       notify("Create a profile before joining a server.", undefined, { tone: "warning" });
       return;
     }
-    const account = state.accounts.find(a => a.active && a.account_type === "offline" && !a.external_yggdrasil_url);
-    if (account) {
-      try {
-        await invokeCommand("prepare_cloud_join", { accountId: account.id, serverId: server.id, profileId: profile.id });
-      } catch (err) {
-        notify(`Could not prepare a verified join ticket. Joining without one: ${String(err)}`, undefined, { tone: "warning" });
+    if (serverJoinInFlight.current) return;
+    serverJoinInFlight.current = true;
+    try {
+      const account = state.accounts.find(a => a.active && a.account_type === "offline" && !a.external_yggdrasil_url);
+      if (!account) {
+        notify("Select an offline account to join with a verified ticket. Joining without one.", undefined, { tone: "warning" });
       }
+      await handleLaunch(profile, undefined, address, undefined,
+        account ? { accountId: account.id, cloudServerId: server.id } : undefined);
+    } finally {
+      serverJoinInFlight.current = false;
     }
-    await handleLaunch(profile, undefined, address);
   };
 
   const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "saves" | "servers"; label: string; icon: RepoIconName }[] = [

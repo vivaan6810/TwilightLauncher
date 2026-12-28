@@ -79,11 +79,14 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
   `list_cloud_servers` / `get_cloud_server` / `create_connect_ticket`
   implement the server-list and join-ticket calls. The minimal Servers
   screen (shown only when an endpoint is configured) lists approved
-  servers with maintenance badges; Join fetches a fresh ticket via
-  `prepare_cloud_join`, writes it atomically (0600) to
+  servers with maintenance badges; Join launches the selected profile with
+  the ticket's account bound explicitly, and the native launch fetches a
+  fresh ticket via `prepare_cloud_join` and keeps refreshing it while
+  downloads run, writing it atomically (0600) to
   `<gameDir>/twilight-connect/ticket.json` for the client mod to present
-  at login, and launches the selected profile. In-game application still
-  needs the server plugin side.
+  at login — so the process always starts with a seconds-old ticket and
+  only one join (one ticket file) is ever in flight. In-game application
+  still needs the server plugin side.
 - **Deep links:** the `twilight://` scheme is registered with the OS at
   startup (Windows registry protocol key, Linux desktop entry +
   `xdg-mime`; macOS relies on polling). A second launch forwards its

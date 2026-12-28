@@ -16,7 +16,19 @@ export function cloudServerAddress(server: CloudServer): string | undefined {
     const clean = host.trim();
     if (!clean) return undefined;
     const resolved = port ?? fallbackPort;
-    return resolved && !clean.includes(":") ? `${clean}:${resolved}` : clean;
+    // "[2001:db8::1]" or "[2001:db8::1]:25566" already carries its brackets.
+    if (clean.startsWith("[")) {
+      return resolved && !/\]:\d+$/.test(clean) ? `${clean}:${resolved}` : clean;
+    }
+    const colons = clean.split(":").length - 1;
+    // A bare IPv6 host needs brackets before a port can follow it.
+    if (colons >= 2) return `[${clean}]${resolved ? `:${resolved}` : ""}`;
+    if (colons === 1) {
+      const portPart = clean.slice(clean.indexOf(":") + 1);
+      if (/^\d+$/.test(portPart)) return clean;
+      return resolved ? `${clean.slice(0, clean.indexOf(":"))}:${resolved}` : clean;
+    }
+    return resolved ? `${clean}:${resolved}` : clean;
   };
   const raw = server.address as { host?: unknown; address?: unknown; port?: unknown } | string | undefined;
   if (typeof raw === "string") return withPort(raw, undefined);
@@ -94,13 +106,13 @@ export function ServersView({ state, selectedProfile, playing, onJoin }: Props) 
             {maintenance && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-400">Maintenance</span>}
           </div>
           <p className="text-xs text-muted">{[platform, mode, address ?? ""].filter(Boolean).join(" · ") || "Community server"}</p>
-          <button type="button" disabled={maintenance || playing || !selectedProfile || joining === server.id}
+          <button type="button" disabled={maintenance || playing || !selectedProfile || joining !== ""}
             className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-fg disabled:opacity-50"
             onClick={async () => {
               setJoining(server.id);
               try { await onJoin(server, address); } finally { setJoining(""); }
             }}>
-            {joining === server.id ? "Joining…" : maintenance ? "Under maintenance" : playing ? "Profile running" : "Join server"}
+            {maintenance ? "Under maintenance" : playing ? "Profile running" : joining === server.id ? "Joining…" : "Join server"}
           </button>
         </div>;
       })}

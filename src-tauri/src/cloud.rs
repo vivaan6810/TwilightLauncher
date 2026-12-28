@@ -1379,8 +1379,22 @@ pub async fn prepare_cloud_join(ctx: State<'_, AppContext>, account_id: String, 
     prepare_cloud_join_for(&ctx, &account_id, &server_id, &profile_id).await
 }
 
-async fn prepare_cloud_join_for(ctx: &AppContext, account_id: &str, server_id: &str, profile_id: &str) -> Result<(), CommandError> {
-    let account = eligible_account(ctx, account_id)?;
+/// Ticket preparation for a launch-bound account: it need not still be the
+/// active account (the launch itself is bound to it), but it must be a local
+/// offline account with no external identity provider.
+fn join_account(ctx: &AppContext, account_id: &str) -> Result<Account, CommandError> {
+    let state = ctx.state.lock().map_err(|_| CommandError::new("other", "Accounts unavailable."))?;
+    let account = state.accounts.iter().find(|a| a.id == account_id)
+        .ok_or_else(CommandError::account_removed)?;
+    if account.account_type != AccountType::Offline || account.external_yggdrasil_url.is_some() {
+        return Err(CommandError::new("cloud_not_eligible",
+            "Cloud join tickets are only for offline accounts."));
+    }
+    Ok(account.clone())
+}
+
+pub(crate) async fn prepare_cloud_join_for(ctx: &AppContext, account_id: &str, server_id: &str, profile_id: &str) -> Result<(), CommandError> {
+    let account = join_account(ctx, account_id)?;
     let server_id = server_id_path(server_id)?;
     let api = configured_api(ctx)?;
     let data = authed_json(ctx, &api, account_id, &account.username, "POST", "/api/v1/connect/ticket",

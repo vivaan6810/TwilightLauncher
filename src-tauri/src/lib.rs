@@ -794,10 +794,18 @@ fn stop_profile(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), St
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LaunchOptions {
     world: Option<String>,
     server: Option<String>,
     trial: Option<twilight_core::modrinth::content::diagnostics::Trial>,
+    /// A server join binds the launch to this exact account (the ticket's
+    /// owner), regardless of which account becomes active afterwards.
+    #[serde(default)]
+    account_id: Option<String>,
+    /// Cloud server to fetch a fresh join ticket for, inside this launch.
+    #[serde(default)]
+    cloud_server_id: Option<String>,
 }
 
 #[tauri::command]
@@ -809,7 +817,7 @@ async fn launch_profile_cmd(
     started: tauri::ipc::Channel<bool>,
     options: LaunchOptions,
 ) -> Result<Option<i32>, String> {
-    let LaunchOptions { world, server, trial } = options;
+    let LaunchOptions { world, server, trial, account_id, cloud_server_id } = options;
     if trial.is_some() && (world.is_some() || server.is_some()) {
         return Err("Mod tests must start at the title screen".into());
     }
@@ -822,7 +830,9 @@ async fn launch_profile_cmd(
             .find(|p| p.id == profile_id)
             .cloned()
             .ok_or_else(|| "Profile not found".to_string())?;
-        let acct = if prof.horizon {
+        let acct = if let Some(id) = &account_id {
+            guard.accounts.iter().find(|a| &a.id == id).cloned()
+        } else if prof.horizon {
             guard.accounts.iter().find(|a| a.active && a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
                 .or_else(|| guard.accounts.iter().find(|a| a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))).cloned()
         } else {
@@ -840,6 +850,9 @@ async fn launch_profile_cmd(
         drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
+    if account_id.is_some() && account.is_none() {
+        return Err("That account is no longer available".into());
+    }
     let account = if profile.horizon {
         Some(account.ok_or("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?)
     } else {
@@ -859,8 +872,49 @@ async fn launch_profile_cmd(
     let mut last_percent = None;
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).insert(profile_id.clone(), stop_tx);
-    let mut game_started = false;
-    let started_flag = &mut game_started;
+    let game_started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started_flag = game_started.clone();
+    // Server joins fetch their ticket inside the launch and keep it fresh
+    // while downloads run, so the game process always starts with a
+    // seconds-old ticket. The task stops once the process has started.
+    let ticket_refresh = match (&account_id, &cloud_server_id) {
+        (Some(join_account), Some(join_server)) if !profile.horizon => {
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_flag = stop.clone();
+            let ticket_started = game_started.clone();
+            let handle = app.clone();
+            let log_output = output.clone();
+            let join_account = join_account.clone();
+            let join_server = join_server.clone();
+            let join_profile = profile_id.clone();
+            Some((stop, tauri::async_runtime::spawn(async move {
+                let mut warned = false;
+                loop {
+                    if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
+                        || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                    let ctx = handle.state::<AppContext>();
+                    match cloud::prepare_cloud_join_for(&ctx, &join_account, &join_server, &join_profile).await {
+                        Ok(()) => {}
+                        Err(error) => {
+                            if !warned {
+                                warned = true;
+                                let _ = log_output.send(format!("Joining without a verified ticket: {}", error.message));
+                            }
+                            // Terminal failures will not succeed on retry;
+                            // transient ones keep refreshing until startup.
+                            if matches!(error.code, "session_expired" | "cloud_not_configured" | "cloud_not_eligible" | "validation_error" | "account_removed") { break; }
+                        }
+                    }
+                    for _ in 0..60 {
+                        if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
+                            || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    }
+                }
+            })))
+        }
+        _ => None,
+    };
     let exit_code = twilight_core::launch::launch_destination(
         &ctx.http,
         &ctx.paths,
@@ -877,8 +931,7 @@ async fn launch_profile_cmd(
             last_percent = Some(percent);
             // Applying the window action twice would hide the launcher again after
             // the player already brought it back (or chose "Browse anyway").
-            if progress >= 1.0 && !*started_flag {
-                *started_flag = true;
+            if progress >= 1.0 && !started_flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 let _ = started.send(true);
                 if let Some(win) = app_for_prog.get_webview_window("main") {
                     match window_action {
@@ -899,6 +952,10 @@ async fn launch_profile_cmd(
     )
     .await;
     ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).remove(&profile_id);
+    if let Some((stop, task)) = ticket_refresh {
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        task.abort();
+    }
     if testing {
         content::recover(&ctx, &profile_id).map_err(|e| format!("Test ended. Mod restoration needs attention: {e}"))?;
     }
@@ -916,7 +973,7 @@ async fn launch_profile_cmd(
     }
 
     // A failed preparation never changes the profile’s recent-play time.
-    if game_started {
+    if game_started.load(std::sync::atomic::Ordering::SeqCst) {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         if let Some(p) = guard.profiles.iter_mut().find(|p| p.id == profile.id) {
             p.loader_version = profile.loader_version;
