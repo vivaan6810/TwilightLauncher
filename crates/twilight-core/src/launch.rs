@@ -1128,14 +1128,14 @@ mod tests {
         let alpha = Profile { id: "alpha".into(), ..Default::default() };
         sync_shared_content(&paths, &alpha).expect("sync alpha");
 
-        assert_eq!(std::fs::read(game.join("mods/a.jar")).expect(\"read\"), b"mod-a");
-        assert_eq!(std::fs::read(game.join("mods/sub/b.jar")).expect(\"read\"), b"mod-b");
+        assert_eq!(std::fs::read(game.join("mods/a.jar")).expect("read"), b"mod-a");
+        assert_eq!(std::fs::read(game.join("mods/sub/b.jar")).expect("read"), b"mod-b");
         assert!(!game.join("mods/stale.jar").exists());
-        assert_eq!(std::fs::read(game.join("config/x.toml")).expect(\"read\"), b"cfg");
-        assert_eq!(std::fs::read(game.join("options.txt")).expect(\"read\"), b"opts");
-        assert_eq!(std::fs::read(game.join("scripts/s.py")).expect(\"read\"), b"script");
+        assert_eq!(std::fs::read(game.join("config/x.toml")).expect("read"), b"cfg");
+        assert_eq!(std::fs::read(game.join("options.txt")).expect("read"), b"opts");
+        assert_eq!(std::fs::read(game.join("scripts/s.py")).expect("read"), b"script");
         // Saves belong to the shared folder and survive the mirror.
-        assert_eq!(std::fs::read(game.join("saves/World/level.dat")).expect(\"read\"), b"world");
+        assert_eq!(std::fs::read(game.join("saves/World/level.dat")).expect("read"), b"world");
         assert!(game.join(".twilight-shared-manifest.json").is_file(), "manifest written");
 
         // Alpha's session writes into the shared folder: a new config
@@ -1154,19 +1154,19 @@ mod tests {
         let beta = Profile { id: "beta".into(), ..Default::default() };
         sync_shared_content(&paths, &beta).expect("sync beta");
 
-        assert_eq!(std::fs::read(alpha_dir.join("config/generated.toml")).expect(\"read\"), b"generated");
-        assert_eq!(std::fs::read(alpha_dir.join("mods/a.jar")).expect(\"read\"), b"mod-a2");
-        assert_eq!(std::fs::read(alpha_dir.join("options.txt")).expect(\"read\"), b"opts-in-game");
+        assert_eq!(std::fs::read(alpha_dir.join("config/generated.toml")).expect("read"), b"generated");
+        assert_eq!(std::fs::read(alpha_dir.join("mods/a.jar")).expect("read"), b"mod-a2");
+        assert_eq!(std::fs::read(alpha_dir.join("options.txt")).expect("read"), b"opts-in-game");
         assert!(!beta_dir.join("config/generated.toml").exists());
         assert!(!game.join("mods/a.jar").exists());
-        assert_eq!(std::fs::read(game.join("mods/beta.jar")).expect(\"read\"), b"mod-beta");
-        assert_eq!(std::fs::read(game.join("options.txt")).expect(\"read\"), b"beta-opts");
+        assert_eq!(std::fs::read(game.join("mods/beta.jar")).expect("read"), b"mod-beta");
+        assert_eq!(std::fs::read(game.join("options.txt")).expect("read"), b"beta-opts");
 
         // Alpha relaunches: its harvested files mirror back in.
         sync_shared_content(&paths, &alpha).expect("sync alpha relaunch");
-        assert_eq!(std::fs::read(game.join("config/generated.toml")).expect(\"read\"), b"generated");
-        assert_eq!(std::fs::read(game.join("mods/a.jar")).expect(\"read\"), b"mod-a2");
-        assert_eq!(std::fs::read(game.join("options.txt")).expect(\"read\"), b"opts-in-game");
+        assert_eq!(std::fs::read(game.join("config/generated.toml")).expect("read"), b"generated");
+        assert_eq!(std::fs::read(game.join("mods/a.jar")).expect("read"), b"mod-a2");
+        assert_eq!(std::fs::read(game.join("options.txt")).expect("read"), b"opts-in-game");
         assert!(!game.join("mods/beta.jar").exists());
         Ok(())
     }
