@@ -248,7 +248,12 @@ pub fn delete_profile_entry(
     relative_path: &str,
 ) -> Result<()> {
     // Deleting removes the entry, not the target of a link inside the profile.
-    let target = paths.resolve_entry_inside_profile(profile_id, relative_path)?;
+    // Screenshots of a shared profile live in the shared game folder.
+    let target = if paths.uses_shared_game_dir(profile_id) && relative_path.starts_with("screenshots/") {
+        paths.resolve_shared_screenshot_entry(relative_path)?
+    } else {
+        paths.resolve_entry_inside_profile(profile_id, relative_path)?
+    };
     // `remove_dir_all` on a link to a directory fails, and `is_dir` follows the link,
     // so ask the entry what it is before choosing how to remove it.
     match target.symlink_metadata() {
@@ -360,7 +365,12 @@ pub fn list_profile_screenshots(
     const LIMIT: usize = 120;
     const MAX_FILE: u64 = 8 * 1024 * 1024;
     const BUDGET: u64 = 64 * 1024 * 1024;
-    let shots_dir = paths.resolve_inside_profile(profile_id, "screenshots")?;
+    // A shared profile's screenshots land in the shared game folder.
+    let shots_dir = if paths.uses_shared_game_dir(profile_id) {
+        paths.resolve_inside_dir(&paths.shared_game_dir(), Path::new("screenshots"))?
+    } else {
+        paths.resolve_inside_profile(profile_id, "screenshots")?
+    };
     if !shots_dir.exists() {
         return Ok(Vec::new());
     }

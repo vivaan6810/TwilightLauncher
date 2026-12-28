@@ -399,24 +399,39 @@ pub fn copy(paths: &LauncherPaths, source: Source) -> Result<Profile> {
     // Import both roots: mods from the cluster, everything else from the
     // game folder (which is the cluster folder itself when isolated).
     // The result is always a snapshot in a fresh Twilight folder.
+    // The shared game dir must resolve inside the OneClient data root
+    // (two levels above the cluster folder, clusters/<folder>): a
+    // source-controlled `.minecraft` symlink pointing anywhere else
+    // would otherwise enter the link allowance below and let the import
+    // pull unrelated files off the user's disk.
+    let data_root = if shared_game_dir.is_some() {
+        root.parent().and_then(|p| p.parent()).and_then(|p| p.canonicalize().ok())
+    } else {
+        None
+    };
     let game_root = match &shared_game_dir {
-        Some(game) => game.canonicalize().unwrap_or_else(|_| game.clone()),
+        Some(game) => match game.canonicalize() {
+            Ok(game) => {
+                ensure!(!game.starts_with(&twilight_root) && !instances.starts_with(&game), "Source overlaps Twilight data");
+                if let Some(data_root) = &data_root {
+                    ensure!(game.starts_with(data_root), "Shared game folder is outside the launcher's data folder");
+                }
+                game
+            }
+            // A missing shared dir has nothing to import from; fall back
+            // to the cluster folder (its own saves, if any, still import).
+            Err(_) => root.clone(),
+        },
         None => root.clone(),
     };
-    if shared_game_dir.is_some() {
-        ensure!(!game_root.starts_with(&twilight_root) && !instances.starts_with(&game_root), "Source overlaps Twilight data");
-    }
     let mut allowed = vec![root.clone()];
     if game_root != root {
         allowed.push(game_root.clone());
     }
-    if shared_game_dir.is_some() {
-        // Package-cache links live under the OneClient data root, two
-        // levels above the cluster folder (clusters/<folder>).
-        if let Some(data_root) = root.parent().and_then(|p| p.parent()).and_then(|p| p.canonicalize().ok()) {
-            if !allowed.contains(&data_root) {
-                allowed.push(data_root);
-            }
+    if let Some(data_root) = data_root {
+        // Package-cache links live under the data root.
+        if !allowed.contains(&data_root) {
+            allowed.push(data_root);
         }
     }
     let stage = tempfile::tempdir_in(&instances)?;
@@ -621,6 +636,23 @@ mod tests {
         fs::create_dir_all(game.join("saves"))?;
         fs::write(temp.path().join("outside.txt"), b"secret")?;
         std::os::unix::fs::symlink(temp.path().join("outside.txt"), game.join("saves/escape.txt"))?;
+        assert!(copy(&paths, detect(&cluster)?).is_err());
+        assert_eq!(fs::read_dir(paths.instances_dir())?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_import_refuses_a_game_dir_symlink_escaping_the_data_root() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().join("Twilight"))?;
+        let data = temp.path().join("OC");
+        let cluster = write_oneclient_cluster(&data, "one_client")?;
+        // <data>/.minecraft is a symlink to a folder outside the data root.
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(outside.join("saves/World"))?;
+        fs::write(outside.join("saves/World/level.dat"), b"secret")?;
+        std::os::unix::fs::symlink(&outside, data.join(".minecraft"))?;
         assert!(copy(&paths, detect(&cluster)?).is_err());
         assert_eq!(fs::read_dir(paths.instances_dir())?.count(), 0);
         Ok(())

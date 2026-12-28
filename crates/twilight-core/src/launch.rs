@@ -532,20 +532,80 @@ pub(crate) async fn track_game(
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
 }
 
-/// Mirror a shared profile's own content into the shared game folder.
+/// Prepare the shared game folder for this profile's launch. First
+/// harvest back anything the previous session created or changed in the
+/// shared folder (new config files, replaced files, options written
+/// in-game), so rebuilding the mirror cannot silently delete game-side
+/// changes; then mirror this profile's content in (hardlinked where
+/// possible, so in-place edits keep landing in the profile copy).
 /// Saves, screenshots and logs are never touched: they belong to the
-/// shared folder. Mods/config/packs are replaced wholesale (hardlinked
-/// where possible, so in-game edits to config files still land in the
-/// profile's copy); `options.txt` is copied over.
+/// shared folder.
 fn sync_shared_content(instance_dir: &Path, game_dir: &Path) -> Result<()> {
-    for name in ["mods", "config", "resourcepacks", "shaderpacks"] {
+    for name in ["mods", "config", "resourcepacks", "shaderpacks", "defaultconfigs", "kubejs", "scripts"] {
+        harvest_shared_dir(&game_dir.join(name), &instance_dir.join(name))
+            .with_context(|| format!("Could not save back the shared {name} folder"))?;
         mirror_shared_dir(&instance_dir.join(name), &game_dir.join(name))
             .with_context(|| format!("Could not prepare the shared {name} folder"))?;
     }
-    let options = instance_dir.join("options.txt");
-    if options.is_file() {
-        std::fs::copy(&options, game_dir.join("options.txt"))
+    let shared_options = game_dir.join("options.txt");
+    let own_options = instance_dir.join("options.txt");
+    if shared_options.is_file()
+        && (!own_options.is_file() || std::fs::read(&shared_options)? != std::fs::read(&own_options)?) {
+        std::fs::copy(&shared_options, &own_options)
+            .context("Could not save options.txt from the shared game folder")?;
+    }
+    if own_options.is_file() {
+        std::fs::copy(&own_options, &shared_options)
             .context("Could not copy options.txt into the shared game folder")?;
+    }
+    Ok(())
+}
+
+/// Copy files the game created or replaced in the shared folder back into
+/// the profile's own copy. Hardlinked files keep the profile original's
+/// size and mtime and are skipped; anything else (new files, files saved
+/// by replacement) is copied back via a sibling temp file + rename so a
+/// crash mid-copy cannot leave a torn profile file behind.
+fn harvest_shared_dir(shared: &Path, instance: &Path) -> Result<()> {
+    if !shared.is_dir() {
+        return Ok(());
+    }
+    for entry in walkdir::WalkDir::new(shared).follow_links(false) {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(shared)?;
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let dest = instance.join(relative);
+        let meta = path.symlink_metadata()?;
+        if meta.is_dir() {
+            std::fs::create_dir_all(&dest)?;
+            continue;
+        }
+        let source = if meta.file_type().is_symlink() {
+            let target = path.canonicalize()?;
+            anyhow::ensure!(target.is_file(), "Linked folder in shared content: {}", path.display());
+            target
+        } else {
+            anyhow::ensure!(meta.is_file(), "Special file in shared content: {}", path.display());
+            path.to_path_buf()
+        };
+        let unchanged = match dest.symlink_metadata() {
+            Ok(own) => own.is_file() && own.len() == meta.len() && own.modified().ok() == meta.modified().ok(),
+            Err(_) => false,
+        };
+        if unchanged {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = dest.with_extension(format!("twilight-harvest-{}", std::process::id()));
+        std::fs::copy(&source, &tmp)
+            .with_context(|| format!("Could not save back {}", path.display()))?;
+        std::fs::rename(&tmp, &dest)
+            .with_context(|| format!("Could not save back {}", path.display()))?;
     }
     Ok(())
 }
@@ -995,6 +1055,26 @@ mod tests {
         assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts");
         // Saves belong to the shared folder and survive the mirror.
         assert_eq!(std::fs::read(game.join("saves/World/level.dat"))?, b"world");
+
+        // The game writes into the shared folder during the session: a new
+        // config file, a mod jar saved by replacement, edited options.
+        std::fs::write(game.join("config/generated.toml"), b"generated")?;
+        let replacement = game.join("mods/a.jar.tmp");
+        std::fs::write(&replacement, b"mod-a2")?;
+        std::fs::rename(&replacement, game.join("mods/a.jar"))?;
+        std::fs::write(game.join("options.txt"), b"opts-in-game")?;
+        std::fs::create_dir_all(instance.join("scripts"))?;
+        std::fs::write(instance.join("scripts/s.py"), b"script")?;
+
+        sync_shared_content(&instance, &game)?;
+
+        // Game-side changes were harvested into the profile copy first, so
+        // rebuilding the mirror cannot delete them.
+        assert_eq!(std::fs::read(instance.join("config/generated.toml"))?, b"generated");
+        assert_eq!(std::fs::read(instance.join("mods/a.jar"))?, b"mod-a2");
+        assert_eq!(std::fs::read(instance.join("options.txt"))?, b"opts-in-game");
+        assert_eq!(std::fs::read(game.join("mods/a.jar"))?, b"mod-a2");
+        assert_eq!(std::fs::read(game.join("scripts/s.py"))?, b"script");
         Ok(())
     }
 

@@ -359,6 +359,28 @@ impl LauncherPaths {
         Ok(Self::resolve_inside_dir(&root, parent)?.join(entry.file_name().context("Invalid entry")?))
     }
 
+    /// Entry resolution for a shared profile's screenshots, which live in
+    /// the shared game folder rather than the profile folder.
+    pub fn resolve_shared_screenshot_entry(&self, relative_path: &str) -> Result<PathBuf> {
+        let root = self.shared_game_dir();
+        let entry = join_without_climbing(&root, Path::new(relative_path.trim_start_matches(['/', '\\'])))?;
+        let entry = entry.strip_prefix(&root)?;
+        let parent = entry.parent().context("Cannot delete or rename the shared root")?;
+        Ok(Self::resolve_inside_dir(&root, parent)?.join(entry.file_name().context("Invalid entry")?))
+    }
+
+    /// Where the game actually runs for this profile: the shared game
+    /// folder for shared profiles, the profile folder otherwise. Anything
+    /// the game itself reads or writes at runtime (join tickets, logs)
+    /// belongs here, not in the profile folder.
+    pub fn game_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        if self.uses_shared_game_dir(profile_id) {
+            Ok(self.shared_game_dir())
+        } else {
+            self.profile_dir(profile_id)
+        }
+    }
+
     // --- 4. Wardrobe & Auxiliary Tools (authlib-injector) ---
     pub fn wardrobe_skins_dir(&self) -> PathBuf {
         self.root.join("wardrobe").join("skins")

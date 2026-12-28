@@ -1,4 +1,4 @@
-use crate::{reserve_profile, snapshot_profile, AppContext};
+use crate::{reserve_profile, reserve_shared_game, snapshot_profile, AppContext};
 use tauri::{ipc::{InvokeBody, Request}, State};
 use twilight_core::{library, models::Profile, snapshots};
 
@@ -36,13 +36,15 @@ pub async fn import_world(
     };
     let Some(selected) = selected else { return Ok(None) };
     let _lifecycle = ctx.activity_guard()?;
-    let (reservation, profile) = if let Some(id) = &profile_id {
+    let (reservation, shared_reservation, profile) = if let Some(id) = &profile_id {
         let guard = reserve_profile(&ctx, id)?;
-        (Some(guard), Some(snapshot_profile(&ctx, id)?))
-    } else { (None, None) };
+        let shared = reserve_shared_game(&ctx, id)?;
+        (Some(guard), shared, Some(snapshot_profile(&ctx, id)?))
+    } else { (None, None, None) };
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _reservation = reservation;
+        let _shared_reservation = shared_reservation;
         snapshots::import_world(&paths, profile.as_ref(), selected.path())
     }).await.map_err(|e| e.to_string())?.map(Some).map_err(|e| format!("{e:#}"))
 }

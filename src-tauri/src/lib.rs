@@ -143,10 +143,27 @@ fn reserve_profile(ctx: &AppContext, id: &str) -> Result<tokio::sync::OwnedMutex
     lock.try_lock_owned().map_err(|_| "Profile is in use. Close the game or wait for the save to finish.".into())
 }
 
+/// Lock key for the one game folder every shared profile uses. The
+/// leading control character keeps it out of the profile-id namespace.
+const SHARED_GAME_LOCK: &str = "\u{1}shared-game";
+
+/// Reserve the shared game folder itself for a shared profile: launches
+/// mirror content into it and world writes land in it, so those must be
+/// exclusive across *all* sharing profiles, not just the acting one.
+/// Always taken after the profile lock (same order everywhere) and only
+/// ever try-locked, so it cannot deadlock.
+fn reserve_shared_game(ctx: &AppContext, profile_id: &str) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+    if ctx.paths.uses_shared_game_dir(profile_id) {
+        reserve_profile(ctx, SHARED_GAME_LOCK).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 fn profile_guards<'a>(ctx: &'a AppContext, id: &str)
-    -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, tokio::sync::OwnedMutexGuard<()>), String>
+    -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, tokio::sync::OwnedMutexGuard<()>, Option<tokio::sync::OwnedMutexGuard<()>>), String>
 {
-    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?))
+    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?, reserve_shared_game(ctx, id)?))
 }
 
 fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
@@ -164,22 +181,24 @@ async fn profile_worlds(ctx: State<'_, AppContext>, profile_id: String) -> Resul
 
 #[tauri::command]
 async fn delete_world(ctx: State<'_, AppContext>, profile_id: String, world: String, backup: bool) -> Result<(), String> {
-    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
+    let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
+        let _shared_game = shared_game;
         twilight_core::snapshots::delete_world(&paths, &profile.id, &profile.name, &world, backup)
     }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
-    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
+    let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
+        let _shared_game = shared_game;
         twilight_core::snapshots::save(&paths, &profile.id, &profile.name, &world)
     })
         .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
@@ -203,12 +222,13 @@ async fn delete_world_save(ctx: State<'_, AppContext>, id: String) -> Result<(),
 
 #[tauri::command]
 async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
-    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
+    let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     let id = id.parse().map_err(|_| "Invalid snapshot ID".to_string())?;
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
+        let _shared_game = shared_game;
         twilight_core::snapshots::restore(&paths, &profile.id, id)
     })
         .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
@@ -243,6 +263,10 @@ fn show_profile_directory(ctx: &AppContext, profile_id: &str, logs: bool) -> Res
     if !state.profiles.iter().any(|p| p.id == profile_id) { return Err("Profile not found".into()); }
     let mut dir = ctx.paths.checked_profile_dir(profile_id).map_err(|e| e.to_string())?;
     if logs {
+        // A shared profile's game logs land in the shared game folder.
+        if ctx.paths.uses_shared_game_dir(profile_id) {
+            dir = ctx.paths.shared_game_dir();
+        }
         dir.push("logs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     }

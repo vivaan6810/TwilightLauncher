@@ -1404,7 +1404,9 @@ pub(crate) async fn prepare_cloud_join_for(ctx: &AppContext, account_id: &str, s
     if ticket.ticket.is_empty() || (!ticket.server_id.is_empty() && ticket.server_id != server_id) {
         return Err(CommandError::new("cloud_error", "Invalid join ticket from the server."));
     }
-    let game_dir = ctx.paths.profile_dir(profile_id)
+    // The ticket lives in the folder the game actually runs in: the
+    // shared game folder for shared profiles, not the profile folder.
+    let game_dir = ctx.paths.game_dir(profile_id)
         .map_err(|_| CommandError::new("other", "Could not prepare the join ticket."))?;
     write_ticket_file(&game_dir, &ticket, &server_id).await
 }

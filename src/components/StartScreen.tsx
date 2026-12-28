@@ -157,7 +157,7 @@ export const StartScreen: React.FC<Props> = ({
       linked_modpack_id: null,
       // New profiles share one game folder by default (like OneClient's
       // shared clusters); Horizon keeps its own layout.
-      isolated_game_dir: newLoader !== "horizon",
+      isolated_game_dir: newLoader === "horizon",
     };
     try {
       await onCreateProfile(created, folder || undefined);
