@@ -10,10 +10,12 @@
   const commands = new Set(["linked_account", "link_account", "cancel_account_link",
     "unlink_account", "save_cloud_item", "restore_cloud_item"]);
 
-  function approve(username, requestId) {
+  function approve(accountId, username, requestId) {
     return new Promise((resolve, reject) => {
+      if (!requestId || pending.has(requestId)) return reject(Error("Invalid approval request."));
       const tab = window.open("about:blank", "_blank");
       if (!tab) return reject(Error("Allow pop-ups and try again."));
+      const deadline = Date.now() + 60000;
       const doc = tab.document;
       doc.title = "Approve launcher · Local preview";
       doc.body.style.cssText = "background:#141514;color:#ebe8e0;font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px";
@@ -34,25 +36,53 @@
         if (error) reject(Error(error));
         else resolve();
       };
-      const timeout = setTimeout(() => finish("Approval expired. Try again."), 60000);
+      const expired = "Approval expired. Try again.";
+      const timeout = setTimeout(() => finish(expired), 60000);
       const watch = setInterval(() => { if (tab.closed) finish("Approval cancelled."); }, 500);
-      pending.set(requestId, () => finish("Approval cancelled."));
+      pending.set(requestId, { accountId, cancel: () => finish("Approval cancelled.") });
       for (const label of ["Approve", "Deny"]) {
         const button = doc.createElement("button");
         button.textContent = label;
         button.style.cssText = "background:#252825;color:white;border:1px solid #353835;border-radius:8px;padding:10px 18px;margin-right:8px";
-        button.onclick = () => finish(label === "Deny" ? "Approval denied." : null, true);
+        button.onclick = () => {
+          // A background tab may have throttled the expiry timer.
+          if (Date.now() >= deadline) return finish(expired, true);
+          finish(label === "Deny" ? "Approval denied." : null, true);
+        };
         doc.body.append(button);
       }
     });
   }
 
+  function cancelFor(accountId) {
+    for (const request of pending.values()) {
+      if (request.accountId === accountId) request.cancel();
+    }
+  }
+
   ipc.invoke = async (command, args = {}) => {
-    if (!commands.has(command)) return original(command, args);
     const { accountId, requestId, kind, sha256, expectedRevision } = args;
-    if (command === "cancel_account_link") return pending.get(requestId)?.();
+    if (!commands.has(command)) {
+      const result = await original(command, args);
+      if (command === "remove_account") {
+        cancelFor(accountId);
+        sessions.delete(accountId);
+        accounts.delete(accountId);
+      } else if (command === "set_active_account" || command === "create_offline_account_cmd") {
+        const active = result.accounts.find(a => a.active);
+        for (const request of pending.values()) {
+          if (request.accountId !== active?.id) request.cancel();
+        }
+      }
+      return result;
+    }
+    if (command === "cancel_account_link") {
+      const request = pending.get(requestId);
+      if (request?.accountId === accountId) request?.cancel();
+      return;
+    }
     const state = read();
-    const owner = current => current.accounts.find(a => a.active && a.id === accountId &&
+    const owner = current => current?.accounts.find(a => a.active && a.id === accountId &&
       a.account_type === "offline" && !a.external_yggdrasil_url);
     const account = owner(state);
     if (!account) throw Error("Select the original offline account.");
@@ -63,12 +93,15 @@
     if (command === "linked_account") return sessions.has(accountId) ? summary() : null;
     if (command === "link_account") {
       if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) throw Error("Use a Minecraft username with 3–16 letters, digits or underscores.");
-      await approve(username, requestId);
+      await approve(accountId, username, requestId);
       if (owner(read())?.username !== username) throw Error("Account changed. Try again.");
       sessions.add(accountId);
       return summary();
     }
-    if (command === "unlink_account") return sessions.delete(accountId);
+    if (command === "unlink_account") {
+      cancelFor(accountId);
+      return sessions.delete(accountId);
+    }
     if (!sessions.has(accountId)) throw Error("Link this account first.");
     if (kind !== "skin" && kind !== "cape") throw Error("Unsupported item.");
     const previous = slots[kind];
@@ -78,15 +111,27 @@
       const url = item?.preview_data_url;
       if (!url?.startsWith("data:image/png;base64,")) throw Error("Choose a local PNG.");
       if (url.length > 1398126 || atob(url.slice(22)).length > 1048576) throw Error("Choose a PNG up to 1 MiB.");
-      slots[kind] = {...item, revision: crypto.randomUUID()};
+      // A shared wardrobe item may have been equipped with different arms by another account.
+      const variant = kind === "skin" && account.skin_sha256 === sha256
+        ? account.skin_variant ?? item.variant : item.variant;
+      slots[kind] = {...item, variant, revision: crypto.randomUUID()};
       accounts.set(accountId, slots);
       return summary();
     }
     if (!previous) throw Error("Cloud copy unavailable.");
     const {revision, ...asset} = previous;
-    if (!state.wardrobe.some(w => w.kind === kind && w.sha256 === asset.sha256)) state.wardrobe.unshift(asset);
-    account[kind === "skin" ? "skin_sha256" : "custom_cape_sha256"] = asset.sha256;
-    if (kind === "skin") account.skin_variant = asset.variant;
+    // A deleted and reimported PNG can have a new fixture ID. Keep its local name and ID.
+    const local = state.wardrobe.find(w => w.kind === kind && !w.cape_url &&
+      (w.sha256 === asset.sha256 || w.preview_data_url === asset.preview_data_url));
+    if (!local) state.wardrobe.unshift(asset);
+    const item = local ?? asset;
+    if (kind === "skin") {
+      item.variant = asset.variant;
+      account.skin_sha256 = item.sha256;
+      account.skin_variant = asset.variant;
+      account.skin_texture_url = null;
+      account.pending_skin_upload = false;
+    } else account.custom_cape_sha256 = item.sha256;
     localStorage.setItem(key, JSON.stringify(state));
     return state;
   };

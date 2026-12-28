@@ -95,7 +95,7 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
       <button type="button" className="flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-elevated" onClick={show}>
         <ShieldCheck size={16}/>{link ? "Manage account" : "Secure your account"}
       </button>}
-    <dialog ref={dialog} aria-label="Cloud account" onClose={cancel}
+    <dialog ref={dialog} aria-label="Cloud account" onCancel={cancel}
       className="m-auto w-[min(400px,92%)] rounded-xl border border-border bg-surface p-5 text-fg backdrop:bg-black/60">
       <div className="grid gap-4">
         <div>
@@ -137,7 +137,11 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
         </>}
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
         <p role="status" className="empty:hidden text-xs text-muted">{pending ? request.current ? "Waiting for browser approval…" : "Working…" : message}</p>
-        <button type="button" className={button} onClick={() => dialog.current?.close()}>{pending ? "Cancel" : "Close"}</button>
+        <button type="button" className={button} onClick={() => {
+          // The native close event can arrive after a new request has started.
+          cancel();
+          dialog.current?.close();
+        }}>{pending ? "Cancel" : "Close"}</button>
       </div>
     </dialog>
   </>;

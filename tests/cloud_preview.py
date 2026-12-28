@@ -12,28 +12,10 @@ try:
     else:
         raise RuntimeError("Preview did not start")
     with browser_page() as page:
-        page.set_default_timeout(8000)
+        page.set_default_timeout(10000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(origin)
-        page.wait_for_function("localStorage.getItem('twilight_launcher_web_state_v1')")
-        page.evaluate("""() => {
-          const key = 'twilight_launcher_web_state_v1', state = JSON.parse(localStorage.getItem(key));
-          state.accounts = ['TestOne','TestTwo','Premium'].map((username,i) => ({
-            id:username, username, uuid:username, active:i===0, account_type:i===2?'microsoft':'offline', official_capes:[]
-          }));
-          const c = document.createElement('canvas');
-          c.width = c.height = 64;
-          state.wardrobe = ['Red', 'Blue', 'Cape'].map((name,i) => {
-            if (i===2) c.height = 32;
-            const ctx = c.getContext('2d');
-            ctx.fillStyle = i===0 ? 'red' : 'blue';
-            ctx.fillRect(0,0,64,c.height);
-            return {name, kind:i===2?'cape':'skin', sha256:name, variant:'classic', preview_data_url:c.toDataURL()};
-          });
-          localStorage.setItem(key,JSON.stringify(state));
-        }""")
-        page.reload()
 
         def button(name):
             return page.get_by_role("button", name=name, exact=True)
@@ -49,10 +31,59 @@ try:
         def close():
             page.locator('dialog[open]').get_by_role('button', name='Close', exact=True).click()
 
+        def state():
+            return page.evaluate("JSON.parse(localStorage.getItem('twilight_launcher_web_state_v1'))")
+
+        def active():
+            account, = [a for a in state()["accounts"] if a["active"]]
+            return account
+
+        # Exercise onboarding and settings, including the account the picker actually displays.
+        click("Offline")
+        page.get_by_label("Username", exact=True).fill("TestTwo")
+        click("Continue")
+        click("Settings")
+        username = page.get_by_label("Offline account username")
+        username.fill("TestOne")
+        username.press("Enter")
+        expect(button("Choose Minecraft account")).to_contain_text("TestOne")
+        assert active()["username"] == "TestOne"
+        page.evaluate("""() => {
+          const key = 'twilight_launcher_web_state_v1', state = JSON.parse(localStorage.getItem(key));
+          state.accounts[0].active = true; // persisted by older previews
+          state.accounts.push(
+            {id:'Premium', username:'Premium', active:false, account_type:'microsoft', official_capes:[]},
+            {id:'External', username:'External', active:false, account_type:'offline', official_capes:[],
+             external_yggdrasil_url:'https://example.invalid'}
+          );
+          const c = document.createElement('canvas');
+          c.width = c.height = 64;
+          state.wardrobe = ['Red', 'Blue', 'Cape'].map((name,i) => {
+            if (i===2) c.height = 32;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = i===0 ? 'red' : 'blue';
+            ctx.fillRect(0,0,64,c.height);
+            return {name, kind:i===2?'cape':'skin', sha256:name, variant:'classic', preview_data_url:c.toDataURL()};
+          });
+          localStorage.setItem(key,JSON.stringify(state));
+        }""")
+        page.reload()
+        expect(button("Choose Minecraft account")).to_contain_text("TestOne")
+        assert active()["username"] == "TestOne"
+
         click("Choose Minecraft account")
         click("Secure your account")
+        page.evaluate("() => { window.originalOpen = window.open; window.open = () => null; }")
+        click("Continue in browser")
+        expect(page.get_by_text("Allow pop-ups", exact=False)).to_be_visible()
+        page.evaluate("() => { window.open = window.originalOpen; }")
         authorize().get_by_text("Deny", exact=True).click()
         expect(page.get_by_text("Approval denied.", exact=False)).to_be_visible()
+        tab = authorize()
+        page.evaluate("() => { window.now = Date.now; Date.now = () => window.now() + 61000; }")
+        tab.get_by_text("Approve", exact=True).click()
+        expect(page.get_by_text("Approval expired.", exact=False)).to_be_visible()
+        page.evaluate("() => { Date.now = window.now; }")
         tab = authorize()
         with tab.expect_event("close"):
             page.keyboard.press("Escape")
@@ -63,6 +94,14 @@ try:
         expect(button("Unlink this device")).to_be_visible()
         close()
         click("Wardrobe")
+        page.get_by_text("Red", exact=True).click()
+        page.get_by_role("radio", name="Slim", exact=True).click()
+        assert active()["skin_sha256"] == "Red" and active()["skin_variant"] == "slim"
+        page.get_by_text("Cape", exact=True).click()
+        assert active()["custom_cape_sha256"] == "Cape"
+        click("None")
+        assert active()["custom_cape_sha256"] is None and active()["skin_variant"] == "slim"
+
         click("Cloud skin")
         click("Save to cloud")
         expect(page.get_by_text("Cloud skin · Red")).to_be_visible()
@@ -74,22 +113,43 @@ try:
         click("Save to cloud")
         expect(page.get_by_text("Cloud cape · Cape")).to_be_visible()
         close()
+        click("Remove Blue")
         click("Cloud skin")
         click("Restore and equip")
-        expect(page.get_by_text("Added to your wardrobe and equipped.")).to_be_visible()
+        expect(page.get_by_role("dialog").get_by_text("Added to your wardrobe and equipped.")).to_be_visible()
         close()
-        state = page.evaluate("JSON.parse(localStorage.getItem('twilight_launcher_web_state_v1'))")
-        assert state['accounts'][0]['skin_sha256'] == 'Blue'
-        assert len(state['wardrobe']) == 3
+        assert active()["skin_sha256"] == "Blue"
+        assert len(state()["wardrobe"]) == 3
+        click("Cloud cape")
+        click("Restore and equip")
+        expect(page.get_by_role("dialog").get_by_text("Added to your wardrobe and equipped.")).to_be_visible()
+        close()
+        assert active()["custom_cape_sha256"] == "Cape"
+        assert len(state()["wardrobe"]) == 3
+
         click("Choose Minecraft account")
         click("TestTwo")
         click("Cloud skin")
         expect(button("Continue in browser")).to_be_visible()
+        # Reopen before the old close event runs and deliver the new lookup afterwards.
+        page.evaluate("""async () => {
+          const ipc = window.__TAURI_INTERNALS__, invoke = ipc.invoke;
+          const dialog = document.querySelector('dialog[open]');
+          const closed = new Promise(resolve => dialog.addEventListener('close', resolve, {once:true}));
+          ipc.invoke = async (...args) => { await closed; return invoke(...args); };
+          dialog.querySelector('button:last-child').click();
+          document.querySelector('button[aria-label="Cloud skin"]').click();
+          await closed;
+          ipc.invoke = invoke;
+        }""")
+        expect(button("Continue in browser")).to_be_enabled()
         close()
-        click("Choose Minecraft account")
-        click("Premium")
-        expect(button("Cloud skin")).to_have_count(0)
-        expect(button("Cloud cape")).to_have_count(0)
+        for name in ("Premium", "External"):
+            click("Choose Minecraft account")
+            click(name)
+            expect(button("Choose Minecraft account")).to_contain_text(name)
+            expect(button("Cloud skin")).to_have_count(0)
+            expect(button("Cloud cape")).to_have_count(0)
         click("Choose Minecraft account")
         click("TestOne")
         click("Choose Minecraft account")
@@ -100,8 +160,46 @@ try:
         click("Wardrobe")
         click("Cloud cape")
         expect(button("Continue in browser")).to_be_visible()
+        authorize().get_by_text("Approve", exact=True).click()
+        expect(page.get_by_text("Cloud cape · Cape")).to_be_visible()
+        close()
+        page.reload()
+        click("Wardrobe")
+        click("Cloud cape")
+        expect(button("Continue in browser")).to_be_visible()
+        authorize().get_by_text("Approve", exact=True).click()
+        expect(page.get_by_text("No cape saved yet.")).to_be_visible()
+        assert active()["custom_cape_sha256"] == "Cape"
+        close()
+
+        # Check the IPC contract for two players sharing a skin and an outdated slot revision.
+        def invoke(command, **args):
+            return page.evaluate("([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args)", [command, args])
+
+        owner = active()["id"]
+        other = state()["accounts"][0]["id"]
+        skin = dict(accountId=owner, kind="skin")
+        png = next(w["preview_data_url"] for w in state()["wardrobe"] if w["sha256"] == "Red")
+        invoke("equip_existing_wardrobe_item", **skin, sha256="Red", variant="slim")
+        invoke("equip_existing_wardrobe_item", accountId=other, kind="skin", sha256="Red", variant="classic")
+        saved = invoke("save_cloud_item", **skin, sha256="Red", expectedRevision=None)
+        revision = saved["slots"]["skin"]["revision"]
+        for command in ("save_cloud_item", "restore_cloud_item"):
+            error = page.evaluate("""([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args)
+                .then(() => '', String)""", [command, dict(**skin, sha256="Blue", expectedRevision=None)])
+            assert "Cloud copy changed" in error
+        assert invoke("linked_account", accountId=owner) == saved
+        invoke("remove_wardrobe_item", sha256="Red", kind="skin")
+        invoke("import_and_equip_wardrobe_png", **skin, base64Png=png, variant="classic")
+        local_id = active()["skin_sha256"]
+        invoke("rename_wardrobe_skin", sha256=local_id, name="Local name")
+        restored = invoke("restore_cloud_item", **skin, expectedRevision=revision)
+        local, = [w for w in restored["wardrobe"] if w["preview_data_url"] == png]
+        assert local["name"] == "Local name" and local["sha256"] == local_id
+        assert local["variant"] == active()["skin_variant"] == "slim"
+        assert active()["skin_sha256"] == local_id and active()["custom_cape_sha256"] == "Cape"
         assert not errors, errors
-        print("PASS approval, denial, cancellation, both slots, replacement, restore, unlink and account isolation")
+        print("PASS account creation, approvals, selections, slots, revisions, shared models and isolation")
 finally:
     service.terminate()
     service.wait(timeout=10)
