@@ -8,6 +8,7 @@
 //! hides the feature, so offline play never depends on this client.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -16,7 +17,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tauri::State;
+use tauri::{Manager, State};
 
 use twilight_core::models::{
     Account, AccountType, LauncherStateSnapshot, SkinVariant, WardrobeAssetKind,
@@ -84,6 +85,11 @@ fn map_code(backend_code: &str) -> &'static str {
         "request_not_pending" => "request_not_pending",
         "request_expired" => "request_expired",
         "username_mismatch" => "username_mismatch",
+        "captcha_failed" => "captcha_failed",
+        "csrf_failed" => "csrf_failed",
+        "captcha_unavailable" => "captcha_unavailable",
+        "conflict" => "conflict",
+        "invalid_ticket" => "invalid_ticket",
         "payload_too_large" => "payload_too_large",
         "rate_limited" => "rate_limited",
         "maintenance" => "maintenance",
@@ -105,6 +111,11 @@ fn default_message(backend_code: &str, status: u16) -> &'static str {
         "payload_too_large" => "That file is too large for cloud storage.",
         "invalid_image" => "That image can't be saved to the cloud. Check the file and try again.",
         "not_found" => "Nothing is saved there yet.",
+        "captcha_failed" => "Verification failed. Please try again in your browser.",
+        "csrf_failed" => "Cloud request was refused. Please try again.",
+        "captcha_unavailable" => "Cloud unavailable — you're still playing offline.",
+        "conflict" => "This approval is no longer pending. Try again.",
+        "invalid_ticket" => "That join ticket was rejected. Try joining again.",
         "maintenance" | "service_unavailable" => "Cloud unavailable — you're still playing offline.",
         _ if status == 429 => "Too many requests. Wait a moment and try again.",
         _ if status == 503 => "Cloud unavailable — you're still playing offline.",
@@ -235,6 +246,8 @@ struct TokenResponse {
     refresh_token: Option<String>,
     #[serde(default)]
     expires_at: Option<String>,
+    #[serde(default)]
+    expires_in: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -280,18 +293,28 @@ pub struct CosmeticResult {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct CloudServer {
-    #[serde(default)]
+    #[serde(default, alias = "server_id")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, alias = "display_name")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, alias = "type", alias = "kind")]
     pub platform: Value,
     #[serde(default)]
     pub maintenance: bool,
+    /// Free-form status when the backend reports one ("maintenance", "online", …).
     #[serde(default)]
+    pub status: Value,
+    #[serde(default, alias = "onlineMode")]
     pub online_mode: Value,
     #[serde(default)]
     pub supported_protocol_versions: Value,
+    /// Join address when the backend provides one: a string, or a
+    /// { host, port } style object (aliases cover the common field names).
+    #[serde(default, alias = "host", alias = "play_address", alias = "join_address")]
+    pub address: Value,
+    /// Top-level join port, when the backend does not fold it into `address`.
+    #[serde(default)]
+    pub port: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -469,6 +492,7 @@ pub(crate) fn store_auth_code_from_url(url: &str) {
     let Ok(parsed) = reqwest::Url::parse(url) else { return };
     if parsed.scheme() != "twilight" || parsed.host_str() != Some("auth-complete") { return; }
     let Some(code) = parsed.query_pairs().find(|(key, _)| key == "code").map(|(_, value)| value.into_owned()) else { return };
+    if code.is_empty() || code.len() > 512 { return; }
     let pending = lock_runtime().pending.values().next().cloned();
     if let Some(pending) = pending {
         if let Ok(mut slot) = pending.code.lock() { *slot = Some(code); }
@@ -478,6 +502,107 @@ pub(crate) fn store_auth_code_from_url(url: &str) {
 pub(crate) fn store_auth_code_from_args(args: impl IntoIterator<Item = String>) {
     for arg in args {
         if arg.starts_with("twilight://") { store_auth_code_from_url(&arg); }
+    }
+}
+
+#[allow(dead_code)] // registration is cfg-gated off on macOS for now
+const SCHEME: &str = "twilight";
+const INSTANCE_PORT: u16 = 17321;
+const INSTANCE_GREETING: &str = "twilight-instance/1";
+
+/// Forward this process's arguments to the already-running instance over
+/// loopback TCP. Returns true only when a verified instance answered, in
+/// which case this process should exit. Non-scheme arguments (shortcut
+/// launches) are never forwarded and fall through to app startup. The
+/// receiver only harvests `twilight://auth-complete?code=…` values, which
+/// are useless without the PKCE verifier held by a pending attempt, so
+/// other local processes cannot link anything by injecting lines.
+pub(crate) fn forward_args_to_running_instance(args: Vec<String>) -> bool {
+    if args.iter().any(|arg| !arg.starts_with("twilight://")) { return false; }
+    use std::io::{BufRead, BufReader, Write};
+    let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", INSTANCE_PORT)) else { return false };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let mut greeting = String::new();
+    let answered = {
+        let mut reader = BufReader::new(&stream);
+        reader.read_line(&mut greeting).is_ok_and(|_| greeting.trim() == INSTANCE_GREETING)
+    };
+    if !answered { return false; }
+    for arg in &args {
+        if writeln!(stream, "{arg}").is_err() { return false; }
+    }
+    let _ = stream.flush();
+    true
+}
+
+/// Listen for forwarded launches: harvest any deep-link codes, then bring
+/// the main window forward. Exits quietly when the port is already taken.
+pub(crate) fn spawn_instance_listener(handle: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", INSTANCE_PORT)).await {
+            Ok(listener) => listener,
+            Err(_) => return,
+        };
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { break };
+            let handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+                let (read_half, mut write_half) = tokio::io::split(stream);
+                let _ = write_half.write_all(format!("{INSTANCE_GREETING}\n").as_bytes()).await;
+                let mut lines = BufReader::new(read_half).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    store_auth_code_from_args([line]);
+                }
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            });
+        }
+    });
+}
+
+/// Register the `twilight://` scheme with the OS (best effort). Windows
+/// uses the standard HKCU protocol registration; Linux writes a desktop
+/// entry and defaults the x-scheme-handler. macOS bundle registration
+/// needs build-time plist support, so polling remains the flow there.
+pub(crate) fn register_scheme() {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let base = format!(r"HKCU\Software\Classes\{SCHEME}");
+        let command_key = format!(r"{base}\shell\open\command");
+        let command_value = format!("\"{}\" \"%1\"", exe.to_string_lossy());
+        let _ = std::process::Command::new("reg")
+            .args(["add", base.as_str(), "/ve", "/d", "URL:twilight Protocol", "/f"]).output();
+        let _ = std::process::Command::new("reg")
+            .args(["add", base.as_str(), "/v", "URL Protocol", "/d", "", "/f"]).output();
+        let _ = std::process::Command::new("reg")
+            .args(["add", command_key.as_str(), "/ve", "/d", command_value.as_str(), "/f"]).output();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let dir = Path::new(&home).join(".local/share/applications");
+        if std::fs::create_dir_all(&dir).is_err() { return; }
+        let exe_escaped = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        let content = format!(
+            "[Desktop Entry]\nType=Application\nName=Twilight Launcher\nExec=\"{exe_escaped}\" %u\nMimeType=x-scheme-handler/{SCHEME};\nTerminal=false\nCategories=Game;\n"
+        );
+        let desktop = dir.join("twilight-launcher.desktop");
+        if std::fs::read_to_string(&desktop).unwrap_or_default() != content
+            && std::fs::write(&desktop, content).is_ok() {
+            let handler = format!("x-scheme-handler/{SCHEME}");
+            let _ = std::process::Command::new("xdg-mime")
+                .args(["default", "twilight-launcher.desktop", handler.as_str()])
+                .output();
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        // No runtime registration available on this platform yet.
     }
 }
 
@@ -632,7 +757,8 @@ async fn save_session(ctx: &AppContext, api: &CloudApi, account_id: &str, tokens
     keychain_set(ctx, account_id, &api.base, refresh).await?;
     Ok(Session {
         access_token: tokens.access_token.clone(),
-        expires_at: parse_expiry(tokens.expires_at.as_deref()),
+        expires_at: parse_expiry(tokens.expires_at.as_deref())
+            .or_else(|| tokens.expires_in.map(|secs| unix_now() + secs as i64)),
         endpoint: api.base.clone(),
     })
 }
@@ -648,7 +774,8 @@ async fn clear_session(ctx: &AppContext, account_id: &str, endpoint: &str, forge
 
 async fn verify_username(api: &CloudApi, access: &str, expected: &str) -> ApiResult<()> {
     let data = api.send("GET", "/api/v1/account", Some(access), None, &[]).await?;
-    let username = data.pointer("/account/username").and_then(Value::as_str).unwrap_or_default();
+    let username = data.pointer("/account/username").and_then(Value::as_str)
+        .or_else(|| data.get("username").and_then(Value::as_str)).unwrap_or_default();
     if !username.eq_ignore_ascii_case(expected) {
         return Err(ApiError::new("username_mismatch", "username_mismatch", 409,
             "The approved account does not match this offline account.".into()));
@@ -772,10 +899,8 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
     let api = configured_api(&ctx)?;
     let (verifier, challenge) = pkce_pair()?;
     let device = device_name();
-    // No `callback` is sent yet: scheme registration (deep-link plugin +
-    // single-instance forwarding) is a follow-up, and polling below is the
-    // complete contract flow on its own. A stored deep-link code is still
-    // preferred at exchange time when one arrives.
+    // The only callback the backend ever issues; a stored deep-link code is
+    // preferred at exchange time, with polling below as the fallback flow.
     // Register the pending attempt before the first request so cancelling
     // during it is honored instead of racing this registration.
     let pending = Arc::new(PendingLink {
@@ -800,6 +925,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
         "code_challenge_method": "S256",
         "username_hint": account.username,
         "device_name": device.clone(),
+        "callback": "twilight://auth-complete",
     })), &[]).await {
         Ok(data) => data,
         Err(error) => { remove_pending(&request_id, &pending); return Err(error.into()); }
@@ -1019,6 +1145,8 @@ pub async fn save_cloud_item(ctx: State<'_, AppContext>, account_id: String, kin
     }
     twilight_core::auth::ensure_png_dimensions(&bytes, kind)
         .map_err(|e| CommandError::new("invalid_image", e.to_string()))?;
+    // An empty revision is create-only, same as an absent one.
+    let expected_revision = expected_revision.filter(|value| !value.is_empty());
     let variant = if kind == WardrobeAssetKind::Skin && account.skin_sha256.as_deref() == Some(sha256.as_str()) {
         account.skin_variant
     } else {
@@ -1204,6 +1332,7 @@ fn server_id_path(server_id: &str) -> Result<String, CommandError> {
 fn server_array(data: &Value) -> Vec<Value> {
     if let Some(array) = data.as_array() { return array.clone(); }
     if let Some(array) = data.get("servers").and_then(Value::as_array) { return array.clone(); }
+    if let Some(array) = data.get("items").and_then(Value::as_array) { return array.clone(); }
     Vec::new()
 }
 
@@ -1212,7 +1341,10 @@ pub async fn list_cloud_servers(ctx: State<'_, AppContext>, account_id: String) 
     let account = eligible_account(&ctx, &account_id)?;
     let api = configured_api(&ctx)?;
     let data = authed_json(&ctx, &api, &account_id, &account.username, "GET", "/api/v1/servers", None, Vec::new()).await?;
-    Ok(server_array(&data).iter().filter_map(|value| serde_json::from_value::<CloudServer>(value.clone()).ok()).collect())
+    Ok(server_array(&data).iter()
+        .filter_map(|value| serde_json::from_value::<CloudServer>(value.clone()).ok())
+        .filter(|server| !server.id.is_empty())
+        .collect())
 }
 
 #[tauri::command]
@@ -1236,6 +1368,63 @@ pub async fn create_connect_ticket(ctx: State<'_, AppContext>, account_id: Strin
                            Some(json!({"server_id": server_id})), Vec::new()).await?;
     serde_json::from_value(data)
         .map_err(|_| CommandError::new("cloud_error", "Invalid ticket response from the cloud."))
+}
+
+/// Fetch a fresh connect ticket and hand it to the client mod through
+/// `<gameDir>/twilight-connect/ticket.json` (written atomically, owner-only
+/// on Unix). The ticket itself never crosses the frontend or launch
+/// arguments; the mod reads the file at login, sends it, and deletes it.
+#[tauri::command]
+pub async fn prepare_cloud_join(ctx: State<'_, AppContext>, account_id: String, server_id: String, profile_id: String) -> Result<(), CommandError> {
+    prepare_cloud_join_for(&ctx, &account_id, &server_id, &profile_id).await
+}
+
+async fn prepare_cloud_join_for(ctx: &AppContext, account_id: &str, server_id: &str, profile_id: &str) -> Result<(), CommandError> {
+    let account = eligible_account(ctx, account_id)?;
+    let server_id = server_id_path(server_id)?;
+    let api = configured_api(ctx)?;
+    let data = authed_json(ctx, &api, account_id, &account.username, "POST", "/api/v1/connect/ticket",
+                           Some(json!({"server_id": server_id})), Vec::new()).await?;
+    let ticket: ConnectTicket = serde_json::from_value(data)
+        .map_err(|_| CommandError::new("cloud_error", "Invalid join ticket from the server."))?;
+    if ticket.ticket.is_empty() || (!ticket.server_id.is_empty() && ticket.server_id != server_id) {
+        return Err(CommandError::new("cloud_error", "Invalid join ticket from the server."));
+    }
+    let game_dir = ctx.paths.profile_dir(profile_id)
+        .map_err(|_| CommandError::new("other", "Could not prepare the join ticket."))?;
+    write_ticket_file(&game_dir, &ticket, &server_id).await
+}
+
+async fn write_ticket_file(game_dir: &Path, ticket: &ConnectTicket, server_id: &str) -> Result<(), CommandError> {
+    let storage_error = || CommandError::new("storage", "Could not prepare the join ticket.");
+    let dir = game_dir.join("twilight-connect");
+    tokio::fs::create_dir_all(&dir).await.map_err(|_| storage_error())?;
+    let payload = json!({
+        "ticket": ticket.ticket,
+        "server_id": server_id,
+        "expires_at": ticket.expires_at,
+    }).to_string();
+    let tmp = dir.join("ticket.json.tmp");
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut open = tokio::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        let mut file = open.open(&tmp).await.map_err(|_| storage_error())?;
+        // Tighten a pre-existing tmp file too, before any ticket bytes land in it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).await;
+        }
+        file.write_all(payload.as_bytes()).await.map_err(|_| storage_error())?;
+        let _ = file.sync_all().await;
+    }
+    tokio::fs::rename(&tmp, dir.join("ticket.json")).await.map_err(|_| storage_error())
 }
 
 #[cfg(test)]
@@ -1451,6 +1640,7 @@ mod tests {
             access_token: "at".to_string(),
             refresh_token: Some("rt".to_string()),
             expires_at: None,
+            expires_in: None,
         };
         let session = save_session(&ctx, &api, "acct-verify", &tokens).await.unwrap();
         // Persisted for the next attempt, but nothing may use it until the
@@ -1482,5 +1672,53 @@ mod tests {
         let seen = server.requests.lock().unwrap().clone();
         assert!(seen.iter().any(|line| line.contains("GET /cloud/api/v1/cosmetics/resolve?username=Steve&kind=skin")), "{seen:?}");
         assert!(seen.iter().all(|line| !line.contains("/cloud/cloud/")), "{seen:?}");
+    }
+
+    #[test]
+    fn forwarding_without_a_running_instance_reports_false() {
+        assert!(!forward_args_to_running_instance(vec!["twilight://auth-complete?code=x".to_string()]));
+        // Non-scheme arguments belong to the shortcut flow, never forwarded.
+        assert!(!forward_args_to_running_instance(vec!["--play-something".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn join_ticket_is_written_into_the_profile_game_dir() {
+        let server = mock_server(vec![
+            ("connect/ticket", "200 OK", "{\"ok\":true,\"data\":{\"ticket\":\"TICKETSECRET\",\"expires_at\":\"2999-01-01T00:00:00Z\",\"expires_in\":60,\"server_id\":\"srv1\"}}"),
+        ]);
+        let (_root, ctx) = test_context();
+        {
+            let mut state = ctx.state.lock().unwrap();
+            state.settings.cloud_api_base_url = Some(server.base.clone());
+            state.accounts.push(Account {
+                id: "acct-join".into(), username: "Steve".into(),
+                uuid: "00000000-0000-0000-0000-000000000001".into(),
+                account_type: AccountType::Offline, active: true, access_token: None, refresh_token: None,
+                secrets_in_keychain: false, secrets_in_file: None, microsoft_token_client_id: None,
+                sisu_redirect_uri: None, access_expires_at: None, skin_sha256: None, pending_skin_upload: false,
+                skin_variant: SkinVariant::Classic, custom_cape_sha256: None, official_cape_id: None,
+                official_capes: Vec::new(), external_yggdrasil_url: None, skin_texture_url: None,
+            });
+        }
+        cache_session("acct-join", &Session {
+            access_token: "at".into(), expires_at: None, endpoint: server.base.clone(),
+        });
+        let result = prepare_cloud_join_for(&ctx, "acct-join", "srv1", "profile1").await;
+        let game_dir = ctx.paths.profile_dir("profile1").unwrap();
+        let dir = game_dir.join("twilight-connect");
+        let file = dir.join("ticket.json");
+        let contents = std::fs::read_to_string(&file).unwrap();
+        lock_runtime().sessions.remove("acct-join");
+        result.unwrap();
+        let parsed: Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(parsed["ticket"], "TICKETSECRET");
+        assert_eq!(parsed["server_id"], "srv1");
+        assert_eq!(parsed["expires_at"], "2999-01-01T00:00:00Z");
+        assert!(!dir.join("ticket.json.tmp").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 }

@@ -19,13 +19,14 @@ import { navigationHeld } from "./lib/navigationLock";
 /** Every screen the launcher's router can show. */
 type Screen =
   | "home" | "profiles" | "profile" | "modpacks" | "modrinth"
-  | "accounts" | "settings" | "saves" | "map";
+  | "accounts" | "settings" | "saves" | "map" | "servers";
 import { Command } from "lucide-react";
 import { RepoIcon, type RepoIconName } from "./components/RepoIcon";
 import { accentRgb, readableAccentText } from "./lib/accent";
-import { isTauriDesktop, LauncherBridge } from "./lib/bridge";
+import { invokeCommand, isTauriDesktop, LauncherBridge } from "./lib/bridge";
 import {
   INDICATOR_SPRING,
+  type CloudServer,
   type LauncherSettings,
   type LauncherStateSnapshot,
   type MinecraftVersionEntry,
@@ -38,6 +39,7 @@ import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { HomeScreen } from "./components/HomeScreen";
+import { ServersView } from "./components/ServersView";
 const StartScreen = React.lazy(() => import("./components/StartScreen").then(m => ({default: m.StartScreen})));
 import { StopButton } from "./components/StopButton";
 const WorldMapView = React.lazy(() => import("./views/WorldMapView"));
@@ -435,14 +437,37 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const selectedProfile =
     state.profiles.find((p) => p.id === selectedProfileId) ?? state.profiles[0];
 
-  const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "saves"; label: string; icon: RepoIconName }[] = [
+  // Fetch a fresh join ticket into the profile's game directory, then launch
+  // the selected profile (quick-connecting when the server lists an address).
+  const handleServerJoin = async (server: CloudServer, address?: string) => {
+    const profile = selectedProfile;
+    if (!profile) {
+      notify("Create a profile before joining a server.", undefined, { tone: "warning" });
+      return;
+    }
+    const account = state.accounts.find(a => a.active && a.account_type === "offline" && !a.external_yggdrasil_url);
+    if (account) {
+      try {
+        await invokeCommand("prepare_cloud_join", { accountId: account.id, serverId: server.id, profileId: profile.id });
+      } catch (err) {
+        notify(`Could not prepare a verified join ticket. Joining without one: ${String(err)}`, undefined, { tone: "warning" });
+      }
+    }
+    await handleLaunch(profile, undefined, address);
+  };
+
+  const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "saves" | "servers"; label: string; icon: RepoIconName }[] = [
     { id: "home", label: "Home", icon: "home" },
     { id: "profiles", label: "Profiles", icon: "box" },
     { id: "modrinth", label: "Modrinth", icon: "compass" },
     { id: "accounts", label: "Wardrobe", icon: "user" },
     { id: "settings", label: "Settings", icon: "settings" },
     { id: "saves", label: "Saves", icon: "archive" },
+    { id: "servers", label: "Servers", icon: "server" },
   ];
+  const visibleNavItems = state.settings.cloud_api_base_url?.trim()
+    ? navItems
+    : navItems.filter(item => item.id !== "servers");
 
   const isWardrobeScreen = screen === "accounts";
 
@@ -461,7 +486,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         {/* Left Navigation Dock */}
         <aside className="launcher-dock w-[3.75rem] md:w-44 shrink-0 flex flex-col justify-between p-2 md:p-3">
           <nav className="space-y-1">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const active =
                 screen === item.id || (item.id === "profiles" && (screen === "profile" || screen === "modpacks"));
               return (
@@ -556,6 +581,11 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
             </Suspense>
           ) : (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading…</p>}><div className="max-w-5xl mx-auto">
+              {screen === "servers" && <ServersView
+                state={state}
+                selectedProfile={selectedProfile ?? null}
+                playing={selectedProfile ? !!phases[selectedProfile.id] : false}
+                onJoin={handleServerJoin} />}
               {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
                 play={(profile, world, server) => void handleLaunch(profile, world, server)}
                 openProfiles={() => setScreen("profiles")}

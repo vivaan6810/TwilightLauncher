@@ -43,7 +43,10 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
   pending attempt over the device code. The approved username must match the
   selected local offline account, and only that account (active, offline, no
   external identity provider) is ever eligible; eligibility is re-checked
-  around every async boundary. Passwords stay on the website.
+  around every async boundary. Passwords stay on the website. Browser
+  registration may require a Turnstile captcha; it applies only to
+  `POST /auth/register` — never to login, refresh or `/authorization/*` —
+  so the launcher handles no captcha itself.
 - **Credentials:** access tokens (short-lived) live in memory only. Rotating
   refresh tokens live in the OS keychain next to the Microsoft tokens
   (`src-tauri/src/secrets.rs`), keyed per local account and bound to the
@@ -74,13 +77,21 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
   `download_public_cosmetic` implement batch resolution with a size-capped
   in-memory ETag/SHA-256 cache for launcher-local use, and
   `list_cloud_servers` / `get_cloud_server` / `create_connect_ticket`
-  implement the server-list and join-ticket calls. These have no launcher UI
-  yet, and in-game application still needs the server plugin side.
-- **Deep links:** a `twilight://auth-complete?code=…` arrival is stored for a
-  pending attempt and preferred at exchange, and the polling flow works
-  without it. Registering the scheme with the OS (deep-link +
-  single-instance plugins, so a second launch forwards the URL to the running
-  instance instead of starting another app) is a separate follow-up.
+  implement the server-list and join-ticket calls. The minimal Servers
+  screen (shown only when an endpoint is configured) lists approved
+  servers with maintenance badges; Join fetches a fresh ticket via
+  `prepare_cloud_join`, writes it atomically (0600) to
+  `<gameDir>/twilight-connect/ticket.json` for the client mod to present
+  at login, and launches the selected profile. In-game application still
+  needs the server plugin side.
+- **Deep links:** the `twilight://` scheme is registered with the OS at
+  startup (Windows registry protocol key, Linux desktop entry +
+  `xdg-mime`; macOS relies on polling). A second launch forwards its
+  arguments to the running instance over loopback TCP (greeting-checked)
+  instead of starting another app, and any `twilight://auth-complete?code=…`
+  is stored for the pending attempt and preferred at exchange. The launcher
+  sends `"callback": "twilight://auth-complete"` when creating the approval
+  request; polling remains the fallback when the scheme is unavailable.
 
 ## IPC operations
 
@@ -98,6 +109,7 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
 | `download_public_cosmetic` | username, kind | PNG data URL, or null when nothing is public |
 | `list_cloud_servers` / `get_cloud_server` | accountId / + serverId | approved server entries |
 | `create_connect_ticket` | accountId, serverId | single-use join ticket for the server plugin |
+| `prepare_cloud_join` | accountId, serverId, profileId | fetches a fresh ticket and writes the handoff file into the profile game dir (ticket never reaches the frontend) |
 
 Summaries carry a username and optional per-kind `{ name, revision,
 is_public_equipped }`. A null expected revision means create-only; revisions

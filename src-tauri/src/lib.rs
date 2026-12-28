@@ -932,6 +932,13 @@ async fn launch_profile_cmd(
 mod shortcut;
 
 pub fn run() {
+    // A second launch carrying only a twilight:// deep link (or no args) is
+    // handed to the running instance; anything else (shortcut launches)
+    // falls through to normal startup and its data-directory lock.
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    if cloud::forward_args_to_running_instance(cli_args) {
+        return;
+    }
     let requested = shortcut::requested();
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
     let Some(_data_lock) = paths.lock_data_dir().expect("Failed locking TwilightLauncher data") else {
@@ -1009,6 +1016,8 @@ pub fn run() {
             let _ = app.state::<AppContext>().app.set(handle.clone());
             tauri::async_runtime::spawn(async move {
                 let ctx = handle.state::<AppContext>();
+                cloud::register_scheme();
+                cloud::spawn_instance_listener(handle.clone());
                 for notice in secrets::startup(&ctx).await { notify(&ctx, notice); }
                 if let Some(id) = requested { shortcut::play(handle, id).await; }
             });
@@ -1100,6 +1109,7 @@ pub fn run() {
             cloud::list_cloud_servers,
             cloud::get_cloud_server,
             cloud::create_connect_ticket,
+            cloud::prepare_cloud_join,
             search_modrinth_cmd,
             modrinth_details,
             open_project_link,

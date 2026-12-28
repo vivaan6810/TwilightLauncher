@@ -1,0 +1,109 @@
+import { useCallback, useEffect, useState } from "react";
+import { invokeCommand } from "../lib/bridge";
+import type { CloudServer, LauncherStateSnapshot, Profile } from "../types/launcher";
+
+type Props = {
+  state: LauncherStateSnapshot;
+  selectedProfile: Profile | null;
+  playing: boolean;
+  onJoin: (server: CloudServer, address?: string) => void | Promise<void>;
+};
+
+/** The backend may give the join address as a string or a {host, port} object. */
+export function cloudServerAddress(server: CloudServer): string | undefined {
+  const fallbackPort = typeof server.port === "number" && server.port > 0 ? server.port : undefined;
+  const withPort = (host: string, port?: number) => {
+    const clean = host.trim();
+    if (!clean) return undefined;
+    const resolved = port ?? fallbackPort;
+    return resolved && !clean.includes(":") ? `${clean}:${resolved}` : clean;
+  };
+  const raw = server.address as { host?: unknown; address?: unknown; port?: unknown } | string | undefined;
+  if (typeof raw === "string") return withPort(raw, undefined);
+  if (raw && typeof raw === "object") {
+    const host = typeof raw.host === "string" ? raw.host : typeof raw.address === "string" ? raw.address : "";
+    return withPort(host, typeof raw.port === "number" && raw.port > 0 ? raw.port : undefined);
+  }
+  return undefined;
+}
+
+/** Maintenance may arrive as a boolean or as a status string. */
+export function cloudServerMaintenance(server: CloudServer): boolean {
+  if (server.maintenance === true) return true;
+  const status = typeof server.status === "string" ? server.status.toLowerCase() : "";
+  return status === "maintenance" || status === "down" || status === "unavailable";
+}
+
+export function ServersView({ state, selectedProfile, playing, onJoin }: Props) {
+  const account = state.accounts.find(a => a.active && a.account_type === "offline" && !a.external_yggdrasil_url);
+  const accountId = account?.id;
+  const [servers, setServers] = useState<CloudServer[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [joining, setJoining] = useState("");
+
+  const load = useCallback(async () => {
+    if (!accountId) return;
+    setLoading(true);
+    setError("");
+    try {
+      const next = await invokeCommand<CloudServer[]>("list_cloud_servers", { accountId });
+      setServers(Array.isArray(next) ? next : []);
+    } catch (err) {
+      setError(String(err));
+      setServers(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [accountId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  return <div className="grid gap-4">
+    <div className="flex items-start justify-between gap-3">
+      <div>
+        <h2 className="launcher-heading text-2xl">Servers</h2>
+        <p className="text-sm text-muted">
+          Join launches {selectedProfile
+            ? <span className="text-fg">{selectedProfile.name}</span>
+            : "your selected profile"} with a fresh verified ticket.
+        </p>
+      </div>
+      <button type="button" disabled={loading || !accountId}
+        className="rounded-lg border border-border px-3 py-2 text-xs hover:bg-elevated disabled:opacity-50"
+        onClick={() => void load()}>Refresh</button>
+    </div>
+    {!state.settings.cloud_api_base_url && <p className="text-sm text-muted">Cloud accounts are not configured on this device.</p>}
+    {state.settings.cloud_api_base_url && !account && (
+      <p className="text-sm text-muted">Select an offline account in the title bar to see servers.</p>
+    )}
+    {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+    {loading && <p role="status" className="text-sm text-muted">Loading servers…</p>}
+    {!loading && servers && servers.length === 0 && !error && (
+      <p className="text-sm text-muted">No servers available right now.</p>
+    )}
+    <div className="grid gap-3 sm:grid-cols-2">
+      {servers?.map(server => {
+        const maintenance = cloudServerMaintenance(server);
+        const address = cloudServerAddress(server);
+        const platform = typeof server.platform === "string" ? server.platform : "";
+        const mode = typeof server.online_mode === "boolean" ? (server.online_mode ? "Premium" : "Cracked/offline") : "";
+        return <div key={server.id} className="grid gap-3 rounded-xl border border-border bg-surface p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold">{server.name || server.id}</h3>
+            {maintenance && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-400">Maintenance</span>}
+          </div>
+          <p className="text-xs text-muted">{[platform, mode, address ?? ""].filter(Boolean).join(" · ") || "Community server"}</p>
+          <button type="button" disabled={maintenance || playing || !selectedProfile || joining === server.id}
+            className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-fg disabled:opacity-50"
+            onClick={async () => {
+              setJoining(server.id);
+              try { await onJoin(server, address); } finally { setJoining(""); }
+            }}>
+            {joining === server.id ? "Joining…" : maintenance ? "Under maintenance" : playing ? "Profile running" : "Join server"}
+          </button>
+        </div>;
+      })}
+    </div>
+  </div>;
+}

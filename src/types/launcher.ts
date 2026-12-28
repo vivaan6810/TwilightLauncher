@@ -190,6 +190,20 @@ export interface JavaRuntimeInfo {
   managed_portable: boolean;
 }
 
+/** A server entry from the cloud API's approved server list. */
+export interface CloudServer {
+  id: string;
+  name: string;
+  platform?: unknown;
+  maintenance?: boolean;
+  status?: unknown;
+  online_mode?: unknown;
+  port?: unknown;
+  supported_protocol_versions?: unknown;
+  /** Join address when the backend provides one (string or {host, port}). */
+  address?: unknown;
+}
+
 /** Shared motion tokens (review-animations standards). */
 /** Strong ease-out for UI that enters or responds (Emil Kowalski's --ease-out). */
 export const EASE_OUT = [0.23, 1, 0.32, 1] as const;

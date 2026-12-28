@@ -10,7 +10,8 @@
   const owner = (state, id) => state?.accounts?.find(a => a.active && a.id === id &&
     a.account_type === "offline" && !a.external_yggdrasil_url);
   const commands = new Set(["linked_account", "link_account", "cancel_account_link",
-    "unlink_account", "save_cloud_item", "restore_cloud_item", "set_cloud_public"]);
+    "unlink_account", "save_cloud_item", "restore_cloud_item", "set_cloud_public",
+    "delete_cloud_item", "list_cloud_servers", "prepare_cloud_join"]);
 
   function approve(accountId, username, requestId) {
     return new Promise((resolve, reject) => {
@@ -120,10 +121,30 @@
       cancelFor(accountId);
       return sessions.delete(accountId);
     }
+    if (command === "list_cloud_servers") {
+      if (!sessions.has(accountId)) throw Error("Link this account first.");
+      return [
+        {id: "preview-main", name: "Preview Main", platform: "paper", maintenance: false,
+         online_mode: false, supported_protocol_versions: [], address: "127.0.0.1:25565", port: null},
+        {id: "preview-maintenance", name: "Preview Maintenance", platform: "velocity", maintenance: true,
+         online_mode: true, supported_protocol_versions: [], address: null, port: null},
+      ];
+    }
+    if (command === "prepare_cloud_join") {
+      if (!sessions.has(accountId)) throw Error("Link this account first.");
+      if (!args.serverId) throw Error("Invalid server id.");
+      return; // The native client writes the ticket file; nothing crosses IPC.
+    }
     if (!sessions.has(accountId)) throw Error("Link this account first.");
     if (kind !== "skin" && kind !== "cape") throw Error("Unsupported item.");
     const previous = slots[kind];
     if ((previous?.revision ?? null) !== expectedRevision) throw Error("Cloud copy changed. Reopen to review it.");
+    if (command === "delete_cloud_item") {
+      if (!previous) throw Error("Cloud copy unavailable.");
+      delete slots[kind];
+      accounts.set(accountId, slots);
+      return true;
+    }
     if (command === "save_cloud_item") {
       const item = state.wardrobe.find(w => w.sha256 === sha256 && w.kind === kind && !w.cape_url);
       const url = item?.preview_data_url;
@@ -139,6 +160,8 @@
     if (command === "set_cloud_public") {
       if (!previous) throw Error("Cloud copy unavailable.");
       previous.is_public_equipped = Boolean(args.isPublicEquipped);
+      // The backend issues a fresh revision on every write, PATCH included.
+      previous.revision = crypto.randomUUID();
       accounts.set(accountId, slots);
       return summary();
     }

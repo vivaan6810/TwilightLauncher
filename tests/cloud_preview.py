@@ -71,6 +71,7 @@ try:
             ctx.fillRect(0,0,64,c.height);
             return {name, kind:i===2?'cape':'skin', sha256:name, variant:'classic', preview_data_url:c.toDataURL()};
           });
+          state.settings = {...state.settings, cloud_api_base_url: 'https://preview.invalid/api/v1'};
           localStorage.setItem(key,JSON.stringify(state));
         }""")
         page.reload()
@@ -234,7 +235,8 @@ try:
         assert invoke("linked_account", accountId=owner) == saved
         shown = invoke("set_cloud_public", **skin, expectedRevision=revision, isPublicEquipped=True)
         assert shown["slots"]["skin"]["is_public_equipped"] is True
-        assert shown["slots"]["skin"]["revision"] == revision
+        assert shown["slots"]["skin"]["revision"] != revision
+        revision = shown["slots"]["skin"]["revision"]
         invoke("remove_wardrobe_item", sha256="Red", kind="skin")
         invoke("import_and_equip_wardrobe_png", **skin, base64Png=png, variant="classic")
         local_id = active()["skin_sha256"]
@@ -244,6 +246,17 @@ try:
         assert local["name"] == "Local name" and local["sha256"] == local_id
         assert local["variant"] == active()["skin_variant"] == "slim"
         assert active()["skin_sha256"] == local_id and active()["custom_cape_sha256"] == "Cape"
+
+        # Servers screen: approved list, maintenance badge, ticket preparation IPC.
+        click("Servers")
+        expect(page.get_by_text("Preview Main", exact=True)).to_be_visible()
+        expect(page.get_by_text("Maintenance", exact=True)).to_be_visible()
+        expect(button("Under maintenance")).to_be_disabled()
+        servers = invoke("list_cloud_servers", accountId=owner)
+        assert [s["id"] for s in servers] == ["preview-main", "preview-maintenance"]
+        assert servers[1]["maintenance"] is True
+        invoke("prepare_cloud_join", accountId=owner, serverId="preview-main", profileId="preview-profile")
+        assert invoke("delete_cloud_item", **skin, expectedRevision=revision) is True
         assert not errors, errors
         print("PASS account creation, approvals, selections, slots, revisions, shared models and isolation")
 finally:
