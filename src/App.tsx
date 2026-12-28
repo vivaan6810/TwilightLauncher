@@ -1,7 +1,6 @@
 import { inkOrigin, revealTheme } from "./lib/ink";
 import { randomId } from "./lib/randomId";
 import manifest from "../package.json";
-const Changelog = React.lazy(() => import("./components/Changelog").then(m => ({default: m.Changelog})));
 import { CrashDialog, type LaunchFailure } from "./components/CrashDialog";
 import { BackgroundMedia } from "./components/BackgroundMedia";
 import { Weather } from "./components/Weather";
@@ -32,6 +31,7 @@ import {
   type MinecraftVersionEntry,
   type Profile,
 } from "./types/launcher";
+const Changelog = React.lazy(() => import("./components/Changelog").then(m => ({default: m.Changelog})));
 const SavesView = React.lazy(() => import("./components/WorldSaves").then(m => ({default: m.SavesView})));
 import { takeShelvesFault } from "./components/InstanceLibrary";
 import { AccountWelcome } from "./components/AccountWelcome";

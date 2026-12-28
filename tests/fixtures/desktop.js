@@ -5,18 +5,37 @@
   const filesKey = "twilight_launcher_web_vfs_v1";
   const read = (name, fallback) => JSON.parse(localStorage.getItem(name)) ?? fallback;
   const write = (name, value) => localStorage.setItem(name, JSON.stringify(value));
-  const initial = {
+  const initial = () => ({
     profiles: [], accounts: [], wardrobe: [],
     settings: {
       theme: "dark", default_memory_mb: 4096, concurrent_downloads: 24,
       window_launch_action: "minimize", restore_on_game_close: true,
       global_jvm_args: [], linux_gaming: {},
     },
-  };
+  });
+
+  function activate(accounts, id) {
+    if (!accounts.some(a => a.id === id)) throw Error("That account was removed.");
+    for (const account of accounts) account.active = account.id === id;
+  }
+
+  function equip(account, item, kind, variant) {
+    if (!account) throw Error("That account was removed.");
+    if (kind === "cape") {
+      account.custom_cape_sha256 = item?.sha256 ?? null;
+      return;
+    }
+    if (kind !== "skin") throw Error("Unsupported item.");
+    if (item) item.variant = variant;
+    account.skin_sha256 = item?.sha256 ?? null;
+    account.skin_variant = variant;
+    account.skin_texture_url = null;
+    account.pending_skin_upload = !!item && account.account_type === "microsoft";
+  }
 
   async function invoke(cmd, args = {}) {
     const { profileId, world, accountId, kind, variant, base64Png } = args;
-    const state = read(key, initial);
+    const state = read(key, null) ?? initial();
     const { accounts, wardrobe } = state;
     const saves = read(saveKey, []);
     const files = read(filesKey, {});
@@ -47,35 +66,81 @@
       case "export_pack":
         window.lastExport = args;
         return "test.mrpack";
-      case "get_launcher_state": break;
+      case "refresh_wardrobe":
+      case "get_launcher_state": {
+        // Older previews appended a new active account without deactivating the previous one.
+        const active = accounts.filter(a => a.active);
+        if (active.length > 1) activate(accounts, active.at(-1).id);
+        break;
+      }
       case "update_launcher_settings":
         write(key, { ...state, settings: args.settings });
         return args.settings;
-      case "create_offline_account_cmd":
-        accounts.push({ id: crypto.randomUUID(), username: args.username, account_type: "offline",
-          active: true, official_capes: [], skin_variant: "classic" });
-        break;
-      case "set_active_account":
-        return navigator.locks.request(key, () => {
-          accounts.forEach(a => a.active = a.id === accountId);
-          write(key, state);
-          return state;
-        });
-      case "import_and_equip_wardrobe_png": {
-        const sha256 = crypto.randomUUID();
-        const name = kind === "skin" ? "Skin 1" : args.name;
-        wardrobe.unshift({ sha256, name, kind, variant, preview_data_url: base64Png });
-        const account = accounts.find(a => a.id === accountId);
-        account[kind === "skin" ? "skin_sha256" : "custom_cape_sha256"] = sha256;
-        if (kind === "skin") account.skin_variant = variant;
+      case "create_offline_account_cmd": {
+        const username = args.username.trim();
+        if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) throw Error("Use 3–16 letters, numbers or underscores.");
+        if (accounts.some(a => a.account_type === "offline" && a.username.toLowerCase() === username.toLowerCase())) {
+          throw Error("This offline account already exists.");
+        }
+        const id = crypto.randomUUID();
+        accounts.push({ id, username, account_type: "offline", official_capes: [], skin_variant: "classic",
+          external_yggdrasil_url: args.externalYggdrasilUrl ?? null, skin_sha256: null, custom_cape_sha256: null });
+        activate(accounts, id);
         break;
       }
-      case "rename_wardrobe_skin":
-        wardrobe.find(item => item.sha256 === args.sha256).name = args.name;
+      case "remove_account": {
+        const index = accounts.findIndex(a => a.id === accountId);
+        if (index < 0) throw Error("That account was removed.");
+        accounts.splice(index, 1);
+        if (accounts.length && !accounts.some(a => a.active)) accounts[0].active = true;
         break;
-      case "remove_wardrobe_item":
-        state.wardrobe = wardrobe.filter(item => item.sha256 !== args.sha256);
+      }
+      case "set_active_account":
+        return navigator.locks.request(key, () => {
+          const current = read(key, null) ?? initial();
+          activate(current.accounts, accountId);
+          write(key, current);
+          return current;
+        });
+      case "import_and_equip_wardrobe_png": {
+        let item = wardrobe.find(w => w.kind === kind && w.preview_data_url === base64Png);
+        if (!item) {
+          let name = args.name;
+          if (kind === "skin") {
+            const last = wardrobe.reduce((n, w) => w.kind === "skin"
+              ? Math.max(n, Number(/^Skin (\d+)$/.exec(w.name)?.[1] ?? 0)) : n, 0);
+            name = "Skin " + (last + 1);
+          }
+          item = { sha256: crypto.randomUUID(), name, kind, variant, preview_data_url: base64Png };
+          wardrobe.unshift(item);
+        }
+        equip(accounts.find(a => a.id === accountId), item, kind, variant);
         break;
+      }
+      case "equip_existing_wardrobe_item": {
+        const item = wardrobe.find(w => w.kind === kind && w.sha256 === args.sha256);
+        if (!item && args.sha256 !== "") throw Error("That wardrobe item was removed.");
+        equip(accounts.find(a => a.id === accountId), item, kind, variant);
+        break;
+      }
+      case "rename_wardrobe_skin": {
+        const item = wardrobe.find(w => w.kind === "skin" && w.sha256 === args.sha256);
+        if (!item) throw Error("That wardrobe item was removed.");
+        item.name = args.name;
+        break;
+      }
+      case "remove_wardrobe_item": {
+        const index = wardrobe.findIndex(w => w.kind === kind && w.sha256 === args.sha256);
+        if (index < 0) throw Error("That wardrobe item was removed.");
+        wardrobe.splice(index, 1);
+        const field = kind === "skin" ? "skin_sha256" : "custom_cape_sha256";
+        for (const account of accounts) {
+          if (account[field] !== args.sha256) continue;
+          account[field] = null;
+          if (kind === "skin") account.pending_skin_upload = false;
+        }
+        break;
+      }
       case "profile_worlds":
         return Object.entries(folder).flatMap(([path, file]) => {
           const match = /^saves\/([^/]+)\/level\.dat(?:_old)?$/.exec(path);
