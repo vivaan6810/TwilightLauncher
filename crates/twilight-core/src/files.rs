@@ -367,7 +367,7 @@ pub fn list_profile_screenshots(
     const BUDGET: u64 = 64 * 1024 * 1024;
     // A shared profile's screenshots land in the shared game folder.
     let shots_dir = if paths.uses_shared_game_dir(profile_id) {
-        paths.resolve_inside_dir(&paths.shared_game_dir(), Path::new("screenshots"))?
+        LauncherPaths::resolve_inside_dir(&paths.shared_game_dir(), Path::new("screenshots"))?
     } else {
         paths.resolve_inside_profile(profile_id, "screenshots")?
     };
