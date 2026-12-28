@@ -78,6 +78,10 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const capeInputRef = useRef<HTMLInputElement | null>(null);
   const wardrobeReqSeqRef = useRef(0);
   const uploads = useRef<Partial<Record<WardrobeAssetKind, FileReader>>>({});
+  // The newest snapshot handed to this view, so an async rename can merge
+  // its one changed field into current state instead of applying its own
+  // (possibly older) snapshot over a newer equip.
+  const latestState = useRef(state);
 
   const [wave, setWave] = useState<{ accountId: string; request: number } | null>(null);
   // What the editor is working on: a new texture, or an existing wardrobe item
@@ -135,6 +139,7 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
   const applyingHere = activeAccount ? (applying[activeAccount.id] ?? 0) > 0 : false;
   const callbacks = useRef({onRefresh, onToast, noteError});
   callbacks.current = {onRefresh, onToast, noteError};
+  latestState.current = state;
   useEffect(() => {
     if (!accountId || !isMicrosoft || !isTauriDesktop()) return;
     let current = true;
@@ -224,9 +229,11 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    // Choosing a replacement file supersedes any read already running, even
+    // when the replacement itself is rejected below.
+    cancelRead(kind);
     if (!activeAccount) return onToast("Add an account in Settings before importing a " + kind + ".", { tone: "error" });
     if (file.size > 1024 * 1024) return onToast("Choose a PNG up to 1 MiB.", { tone: "error" });
-    cancelRead(kind);
     const reader = new FileReader();
     uploads.current[kind] = reader;
     reader.onerror = () => {
@@ -506,10 +513,26 @@ export const WardrobeView: React.FC<Props> = ({ state, onStateChange, onToast, o
             onClick={event => event.stopPropagation()} onSubmit={async event => {
               event.preventDefault();
               if (savingName || !rename.name.trim()) return;
-              const reqId = ++wardrobeReqSeqRef.current;
+              const seqAtSubmit = wardrobeReqSeqRef.current;
               setSavingName(true);
               try {
-                applyIfCurrent(reqId, await LauncherBridge.renameWardrobeSkin(item.sha256, rename.name));
+                const renamed = await LauncherBridge.renameWardrobeSkin(item.sha256, rename.name);
+                const renamedName = renamed.wardrobe.find(w => w.kind === "skin" && w.sha256 === item.sha256)?.name;
+                // A rename must not strand an equip still in flight: equip
+                // can wait on the native sync lock (e.g. behind a wardrobe
+                // refresh) while rename runs unlocked and returns the older
+                // selection. So do not bump the request sequence (that would
+                // make the equip's result stale); merge only the renamed
+                // field into the latest snapshot and let the equip land on
+                // top of it. The sequence check still drops the merge after
+                // an account switch, unmount, or any newer wardrobe action.
+                if (renamedName && wardrobeReqSeqRef.current === seqAtSubmit) {
+                  const latest = latestState.current;
+                  onStateChange({
+                    ...latest,
+                    wardrobe: latest.wardrobe.map(w => w.kind === "skin" && w.sha256 === item.sha256 ? {...w, name: renamedName} : w),
+                  });
+                }
                 setRename(null);
               } catch (error) { onToast(String(error), { tone: "error" }); }
               finally { setSavingName(false); }

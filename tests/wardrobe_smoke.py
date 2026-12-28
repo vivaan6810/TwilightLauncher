@@ -84,6 +84,16 @@ with preview() as (page, url):
     page.evaluate("window.finishRead()")
     assert active()["skin_sha256"] == current["skin_sha256"]
 
+    # A rejected replacement file still supersedes the read already running:
+    # choosing an oversized file must not let the earlier PNG finish and equip.
+    upload("slow.png", b64decode(red))
+    before = active()["skin_sha256"]
+    upload("large.png", b"x" * (1024 * 1024 + 1))
+    expect(page.get_by_text("Choose a PNG up to 1 MiB.").first).to_be_visible()
+    page.evaluate("window.finishRead()")
+    page.wait_for_timeout(750)
+    assert active()["skin_sha256"] == before
+
     # A native write can complete before a switch but deliver its snapshot afterwards.
     picker = page.get_by_role("button", name="Choose Minecraft account")
     for command, player in [("equip_existing_wardrobe_item", "Second"), ("rename_wardrobe_skin", "First")]:
@@ -116,5 +126,32 @@ with preview() as (page, url):
         expect(picker).to_contain_text(player)
         assert active()["username"] == player
     expect(page.get_by_text("Navy", exact=True)).to_be_visible()
+
+    # An equip queued behind a wardrobe refresh must not be stranded by a
+    # rename submitted in the meantime: the equip's result (and the new
+    # name) both belong in the wardrobe when the equip finally lands.
+    page.evaluate("""() => {
+      const ipc = window.__TAURI_INTERNALS__, invoke = ipc.invoke;
+      window.releaseEquip = null;
+      ipc.invoke = async (cmd, args) => {
+        if (cmd === 'equip_existing_wardrobe_item') {
+          ipc.invoke = invoke;
+          await new Promise(resolve => { window.releaseEquip = resolve; });
+        }
+        return invoke(cmd, args);
+      };
+    }""")
+    page.get_by_text("Navy", exact=True).click()
+    page.wait_for_function("window.releaseEquip !== null")
+    click("Rename Red")
+    page.get_by_label("Skin name", exact=True).fill("Scarlet")
+    click("Save")
+    expect(page.get_by_text("Scarlet", exact=True)).to_be_visible()
+    page.evaluate("""() => new Promise(resolve => {
+      window.releaseEquip();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+    })""")
+    expect(page.locator('.wardrobe-frame div[aria-pressed="true"]')).to_contain_text("Navy")
+    expect(page.get_by_text("Scarlet", exact=True)).to_be_visible()
     assert not errors, errors
-    print("PASS guest imports, shared models, upload errors, late reads and stale account snapshots")
+    print("PASS guest imports, shared models, upload errors, rejected replacements, late reads, stale account snapshots and rename during a queued equip")
