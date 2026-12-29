@@ -218,10 +218,6 @@ export function syncAnnouncementPresentation() {
   if (!state.current || !state.presentation) return;
   const desired: AnnouncementPresentation = busy() ? "banner" : "dialog";
   if (desired === state.presentation) return;
-  // An announcement the user explicitly opened from its banner stays a
-  // dialog while they read it; demoting it back to a banner mid-read
-  // would detach the dialog under them.
-  if (desired === "banner" && state.completed) return;
   state.presentation = desired;
   emit();
 }
