@@ -1042,6 +1042,16 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             }
             return Err(error.into());
         }
+        // A cancellation or account switch landing during the exchange
+        // or verification must not leave saved credentials behind.
+        if pending.cancelled() {
+            clear_session(&ctx, &account_id, &api.base, true).await;
+            return Err(CommandError::new("cancelled", "Approval cancelled."));
+        }
+        if let Err(error) = eligible_account(&ctx, &account_id) {
+            clear_session(&ctx, &account_id, &api.base, true).await;
+            return Err(error);
+        }
         cache_session(&account_id, &session);
         Ok(summary(&fetch_sync(&ctx, &api, &account_id, &account.username).await?))
     }.await;

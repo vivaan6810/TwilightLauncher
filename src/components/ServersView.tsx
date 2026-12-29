@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invokeCommand } from "../lib/bridge";
 import type { CloudServer, LauncherStateSnapshot, Profile } from "../types/launcher";
 
@@ -49,7 +49,10 @@ export function cloudServerMaintenance(server: CloudServer): boolean {
 export function ServersView({ state, selectedProfile, playing, onJoin }: Props) {
   const account = state.accounts.find(a => a.active && a.account_type === "offline" && !a.external_yggdrasil_url);
   const accountId = account?.id;
-  const [servers, setServers] = useState<CloudServer[] | null>(null);
+  // Tagged with the account it was loaded for: switching accounts must
+  // never show (or join through) another account's stale list.
+  const [servers, setServers] = useState<{ accountId: string; list: CloudServer[] } | null>(null);
+  const loadSeq = useRef(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   // Join state is keyed by profile (profileId + server id): another
@@ -57,19 +60,28 @@ export function ServersView({ state, selectedProfile, playing, onJoin }: Props) 
   const [joining, setJoining] = useState("");
 
   const load = useCallback(async () => {
-    if (!accountId) return;
+    const seq = ++loadSeq.current;
+    if (!accountId) {
+      setServers(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError("");
     try {
       const next = await invokeCommand<CloudServer[]>("list_cloud_servers", { accountId });
-      setServers(Array.isArray(next) ? next : []);
+      if (loadSeq.current !== seq) return; // account moved on; drop the stale reply
+      setServers({ accountId, list: Array.isArray(next) ? next : [] });
     } catch (err) {
+      if (loadSeq.current !== seq) return;
       setError(String(err));
       setServers(null);
     } finally {
-      setLoading(false);
+      if (loadSeq.current === seq) setLoading(false);
     }
   }, [accountId]);
+
+  const visibleServers = servers && servers.accountId === accountId ? servers.list : null;
 
   useEffect(() => { void load(); }, [load]);
 
@@ -93,11 +105,11 @@ export function ServersView({ state, selectedProfile, playing, onJoin }: Props) 
     )}
     {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     {loading && <p role="status" className="text-sm text-muted">Loading servers…</p>}
-    {!loading && servers && servers.length === 0 && !error && (
+    {!loading && visibleServers && visibleServers.length === 0 && !error && (
       <p className="text-sm text-muted">No servers available right now.</p>
     )}
     <div className="grid gap-3 sm:grid-cols-2">
-      {servers?.map(server => {
+      {visibleServers?.map(server => {
         const maintenance = cloudServerMaintenance(server);
         const address = cloudServerAddress(server);
         const platform = typeof server.platform === "string" ? server.platform : "";
@@ -110,7 +122,7 @@ export function ServersView({ state, selectedProfile, playing, onJoin }: Props) 
             {maintenance && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-400">Maintenance</span>}
           </div>
           <p className="text-xs text-muted">{[platform, mode, address ?? ""].filter(Boolean).join(" · ") || "Community server"}</p>
-          <button type="button" disabled={maintenance || playing || !selectedProfile || joiningThisProfile}
+          <button type="button" disabled={!accountId || maintenance || playing || !selectedProfile || joiningThisProfile}
             className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-accent-fg disabled:opacity-50"
             onClick={async () => {
               setJoining(joinKey);

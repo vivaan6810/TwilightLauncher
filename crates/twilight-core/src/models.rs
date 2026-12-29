@@ -35,8 +35,9 @@ pub struct LinuxGamingConfig {
 pub struct LauncherSettings {
     pub microsoft_client_id: Option<String>,
     /// Base URL of the optional cloud account API (e.g. a self-hosted deployment).
-    /// `None` (the default for older installs) hides every cloud feature; offline
-    /// play, Microsoft sign-in and the local wardrobe never depend on it.
+    /// Production cloud backend origin; requests append `/api/v1/...` to it.
+    /// Users can override or clear it in Settings. Offline play, Microsoft
+    /// sign-in and the local wardrobe never depend on it.
     pub cloud_api_base_url: Option<String>,
     /// Configurable window action when Minecraft starts. Defaults to Minimize.
     pub window_launch_action: WindowLaunchAction,
@@ -75,7 +76,7 @@ impl Default for LauncherSettings {
     fn default() -> Self {
         Self {
             microsoft_client_id: None,
-            cloud_api_base_url: None,
+            cloud_api_base_url: Some("https://twilightbackend.vercel.app".to_owned()),
             window_launch_action: WindowLaunchAction::Minimize,
             auto_fullscreen: false,
             restore_on_game_close: true,
