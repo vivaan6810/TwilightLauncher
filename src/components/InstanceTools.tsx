@@ -15,19 +15,20 @@ interface Props {
 }
 const control = "rounded-lg border border-border bg-elevated px-3 py-2 text-xs disabled:opacity-50";
 
+async function runBusy(setBusy: (value: string) => void, notify: (message: string) => void, label: string, action: () => Promise<void>) {
+  setBusy(label);
+  try { await action(); } catch (error) { notify(String(error)); }
+  finally { setBusy(""); }
+}
+
 export function InstanceTools({ profile, profiles, running, save, changed, notify }: Props) {
   const [busy, setBusy] = useState("");
-  async function run(label: string, action: () => Promise<void>) {
-    setBusy(label);
-    try { await action(); } catch (error) { notify(String(error)); }
-    finally { setBusy(""); }
-  }
 
   return <fieldset disabled={running || !!busy} className="settings-card m-0 max-w-3xl space-y-4 border-0 p-5">
     <div className="flex flex-wrap items-center gap-3 text-sm"><span>Sync settings before launch</span>
       <Select label="Sync settings before launch" className={control} value={profile.settings_source ?? ""} onChange={value => {
         const source = value || null;
-        void run("Saving…", () => save({ ...profile, settings_source: source }));
+        void runBusy(setBusy, notify, "Saving…", () => save({ ...profile, settings_source: source }));
       }}
         items={[{ value: "", label: "Off" },
           ...profiles.filter(p => p.id !== profile.id && !p.horizon).map(p => ({ value: p.id, label: "From " + p.name }))]} />
@@ -43,11 +44,7 @@ export function LinkedPackControl({ profile, running, changed, notify }: Pick<Pr
   const [releases, setReleases] = useState<Release[]>([]);
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState("");
-  async function run(label: string, action: () => Promise<void>) {
-    setBusy(label);
-    try { await action(); } catch (error) { notify(String(error)); }
-    finally { setBusy(""); }
-  }
+  const run = (label: string, action: () => Promise<void>) => runBusy(setBusy, notify, label, action);
 
   if (!profile.linked_modpack_id) return null;
   return <fieldset className="space-y-2" disabled={running || !!busy}>

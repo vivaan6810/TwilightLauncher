@@ -56,6 +56,23 @@ const LAUNCH_ACTIONS: { id: WindowLaunchAction; label: string }[] = [
   { id: "close", label: "Close" },
 ];
 
+function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: React.ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
+  return <div className="settings-row">
+    <span className="settings-row-text">
+      <span className="text-xs font-medium">{label}</span>
+      {hint}
+    </span>
+    <SquishSwitch label={label} checked={checked} onChange={onChange} />
+  </div>;
+}
+
+function ButtonRow({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return <div className="settings-row flex-wrap">
+    <span className="text-xs font-medium">{label}</span>
+    <button type="button" onClick={onClick} className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">{children}</button>
+  </div>;
+}
+
 export const SettingsView: React.FC<Props> = ({
   settings,
   accounts,
@@ -251,11 +268,8 @@ export const SettingsView: React.FC<Props> = ({
             ["weather_cottage", "Seasonal cottage"],
             ["weather_tree", "Seasonal tree"],
           ] as const).map(([key, label]) => (
-            <div key={key} className="settings-row">
-              <span className="text-xs font-medium">{label}</span>
-              <SquishSwitch label={label} checked={settings[key] ?? true}
-                onChange={checked => void onSaveSettings({ ...settings, [key]: checked })} />
-            </div>
+            <SwitchRow key={key} label={label} checked={settings[key] ?? true}
+              onChange={checked => void onSaveSettings({ ...settings, [key]: checked })} />
           ))}
         </div>
       </section>
@@ -426,28 +440,13 @@ export const SettingsView: React.FC<Props> = ({
             />
           </div>
 
-          <div className="settings-row">
-              <span className="text-xs font-medium">Fullscreen on Launch</span>
-              <SquishSwitch label="Fullscreen on Launch"
-              checked={settings.auto_fullscreen}
-              onChange={(checked) =>
-                void onSaveSettings({ ...settings, auto_fullscreen: checked })
-              }
-              />
+          {([["Fullscreen on Launch", "auto_fullscreen"], ["Restore Window on Exit", "restore_on_game_close"]] as const).map(([label, key]) => (
+            <div key={key} className="settings-row">
+              <span className="text-xs font-medium">{label}</span>
+              <SquishSwitch label={label} checked={settings[key]}
+                onChange={checked => void onSaveSettings({ ...settings, [key]: checked })} />
             </div>
-
-          <div className="settings-row">
-              <span className="text-xs font-medium">Restore Window on Exit</span>
-              <SquishSwitch label="Restore Window on Exit"
-              checked={settings.restore_on_game_close}
-              onChange={(checked) =>
-                void onSaveSettings({
-                  ...settings,
-                  restore_on_game_close: checked,
-                })
-              }
-              />
-            </div>
+          ))}
         </div>
       </section>
 
@@ -542,30 +541,10 @@ export const SettingsView: React.FC<Props> = ({
               { key: "feral_gamemode", label: "GameMode" },
               { key: "mangohud", label: "MangoHud" },
             ] as const
-          ).map((item) => (
-            <div
-              key={item.key}
-              className="settings-row"
-            >
-              <div className="min-w-0">
-                <span className="text-xs font-medium">{item.label}</span>
-                {linuxHint(linux, item.key) && (
-                  <p className="text-[11px] text-muted">{linuxHint(linux, item.key)}</p>
-                )}
-              </div>
-              <SquishSwitch label={item.label}
-                checked={settings.linux_gaming[item.key]}
-                onChange={(checked) =>
-                  void onSaveSettings({
-                    ...settings,
-                    linux_gaming: {
-                      ...settings.linux_gaming,
-                      [item.key]: checked,
-                    },
-                  })
-                }
-              />
-            </div>
+          ).map(item => (
+            <SwitchRow key={item.key} label={item.label} checked={settings.linux_gaming[item.key]}
+              hint={linuxHint(linux, item.key) ? <p className="text-[11px] text-muted">{linuxHint(linux, item.key)}</p> : undefined}
+              onChange={checked => void onSaveSettings({ ...settings, linux_gaming: { ...settings.linux_gaming, [item.key]: checked } })} />
           ))}
         </div>
       </section>}
@@ -575,33 +554,14 @@ export const SettingsView: React.FC<Props> = ({
           Updates & Release Notes
         </h3>
         <div className="settings-card">
-          {isTauriDesktop() && <div className="settings-row flex-wrap">
-            <span className="text-xs font-medium">Launcher updates</span>
-            <button type="button" onClick={() => window.dispatchEvent(new Event("twilight:check-update"))}
-              className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">Check for updates</button>
-          </div>}
-          <div className="settings-row">
-            <span className="settings-row-text">
-              <span className="text-xs font-medium">Show announcements</span>
-              <span className="text-xs text-muted">One-time notices about updates, maintenance and events. Each appears once.</span>
-            </span>
-            <SquishSwitch label="Show announcements" checked={settings.announcements_enabled ?? true}
-              onChange={checked => void onSaveSettings({ ...settings, announcements_enabled: checked })} />
-          </div>
-          <div className="settings-row flex-wrap">
-            <span className="text-xs font-medium">Release notes</span>
-            <button type="button" onClick={() => setChangelogOpen(true)}
-              className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">
-              View changelog
-            </button>
-          </div>
-          {isTauriDesktop() && canRestorePreviousVersion && <div className="settings-row flex-wrap">
-            <span className="text-xs font-medium">Previous AppImage backup available</span>
-            <button type="button" onClick={() => window.dispatchEvent(new Event("twilight:restore-previous-version"))}
-              className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">
-              Restore previous version
-            </button>
-          </div>}
+          {isTauriDesktop() && <ButtonRow label="Launcher updates"
+            onClick={() => window.dispatchEvent(new Event("twilight:check-update"))}>Check for updates</ButtonRow>}
+          <SwitchRow label="Show announcements" checked={settings.announcements_enabled ?? true}
+            hint={<span className="text-xs text-muted">One-time notices about updates, maintenance and events. Each appears once.</span>}
+            onChange={checked => void onSaveSettings({ ...settings, announcements_enabled: checked })} />
+          <ButtonRow label="Release notes" onClick={() => setChangelogOpen(true)}>View changelog</ButtonRow>
+          {isTauriDesktop() && canRestorePreviousVersion && <ButtonRow label="Previous AppImage backup available"
+            onClick={() => window.dispatchEvent(new Event("twilight:restore-previous-version"))}>Restore previous version</ButtonRow>}
         </div>
       </section>
       {canUninstall && <section className="space-y-2.5">

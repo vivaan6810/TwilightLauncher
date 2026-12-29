@@ -356,22 +356,6 @@ pub fn sync_global_datapacks_to_worlds(profile_dir: &Path, saves_dir: &Path) -> 
     Ok(())
 }
 
-/// Downloads a Modrinth `.mrpack` modpack and creates a brand-new standalone Profile
-/// configured with the modpack's exact Minecraft version, Mod Loader, mods, and overrides.
-pub async fn install_modpack_as_new_profile(
-    client: &reqwest::Client,
-    paths: &LauncherPaths,
-    project_id: &str,
-    custom_profile_name: Option<String>,
-    default_ram_mb: u32,
-) -> Result<Profile> {
-    let versions = fetch_compatible_versions(client, project_id, None, None).await?;
-    let latest = versions
-        .first()
-        .context("Modpack project has no published versions")?;
-    install_pack_version(client, paths, latest, custom_profile_name, default_ram_mb).await
-}
-
 pub async fn install_pack_version(
     _client: &reqwest::Client, paths: &LauncherPaths, version: &ModrinthProjectVersion,
     custom_profile_name: Option<String>, default_ram_mb: u32,

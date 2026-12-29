@@ -66,17 +66,11 @@
     });
   }
 
-  function cancelFor(accountId) {
-    for (const request of pending.values()) {
-      if (request.accountId === accountId) request.cancel();
-    }
+  function cancelWhere(match) {
+    for (const request of pending.values()) if (match(request)) request.cancel();
   }
-
-  function cancelInactive(state) {
-    for (const request of pending.values()) {
-      if (owner(state, request.accountId)?.username !== request.username) request.cancel();
-    }
-  }
+  const cancelFor = accountId => cancelWhere(request => request.accountId === accountId);
+  const cancelInactive = state => cancelWhere(request => owner(state, request.accountId)?.username !== request.username);
 
   window.addEventListener("pagehide", () => cancelInactive(null));
   window.addEventListener("storage", event => {

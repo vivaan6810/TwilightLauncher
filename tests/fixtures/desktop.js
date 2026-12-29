@@ -19,6 +19,8 @@
     for (const account of accounts) account.active = account.id === id;
   }
 
+  const seenKeyOf = a => `${(a.id || "").trim()}\u001f${(a.updated_at || "").trim() || (a.created_at || "").trim()}`;
+
   function equip(account, item, kind, variant) {
     if (!account) throw Error("That account was removed.");
     if (kind === "cape") {
@@ -95,9 +97,7 @@
         const announcement = read("twilight_test_announcement", null);
         if (!announcement || typeof announcement !== "object") return null;
         if (state.settings.announcements_enabled === false) return null;
-        const version = (announcement.updated_at || "").trim() || (announcement.created_at || "").trim();
-        const seenKey = `${(announcement.id || "").trim()}\u001f${version}`;
-        if ((state.settings.seen_announcements ?? []).includes(seenKey)) return null;
+        if ((state.settings.seen_announcements ?? []).includes(seenKeyOf(announcement))) return null;
         if (announcement.expires_at) {
           const expiry = Date.parse(announcement.expires_at);
           if (Number.isNaN(expiry) || expiry <= Date.now()) return null;
@@ -106,8 +106,7 @@
       }
       case "mark_announcement_seen": {
         const announcement = args.announcement ?? {};
-        const version = (announcement.updated_at || "").trim() || (announcement.created_at || "").trim();
-        const seenKey = `${(announcement.id || "").trim()}\u001f${version}`;
+        const seenKey = seenKeyOf(announcement);
         const seen = state.settings.seen_announcements ?? [];
         if (seenKey.trim() && !seen.includes(seenKey)) {
           state.settings = { ...state.settings, seen_announcements: [...seen, seenKey].slice(-50) };
@@ -212,23 +211,15 @@
       case "check_content_updates": return { rows: [], fingerprint: "test" };
       case "fetch_mc_versions": return { latest: { release: "1.21.4" }, versions: [{ id: "1.21.4", type: "release" }] };
       case "list_available_java_majors_cmd": return [8, 17, 21];
-      case "list_portable_javas_cmd":
-      case "recoverable_folders":
-      case "take_launcher_notices":
-      case "recent_destinations":
-      case "list_profile_screenshots_cmd":
-      case "explorer_list_dir": return [];
+      case "list_portable_javas_cmd": case "recoverable_folders": case "take_launcher_notices":
+      case "recent_destinations": case "list_profile_screenshots_cmd": case "explorer_list_dir":
       case "list_profile_worlds_cmd": return [];
       case "launcher_platform": return window.testPlatform ?? "linux";
       case "create_shortcut": window.shortcut = profileId; return;
-      case "can_restore_appimage":
-      case "can_uninstall_launcher": return false;
+      case "can_restore_appimage": case "can_uninstall_launcher": return false;
       case "plugin:event|listen": return 1;
-      case "plugin:event|unlisten":
-      case "check_update":
-      case "linux_gaming_status":
-      case "system_memory_mb":
-      case "take_state_recovery": return null;
+      case "plugin:event|unlisten": case "check_update": case "linux_gaming_status":
+      case "system_memory_mb": case "take_state_recovery": return null;
       default: throw new Error("Unsupported desktop command: " + cmd);
     }
     write(key, state);
