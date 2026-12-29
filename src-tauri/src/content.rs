@@ -115,7 +115,7 @@ pub async fn apply_content_updates(
 ) -> Result<usize, String> {
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
-    let _shared_game = reserve_shared_game(&ctx, &profile_id)?;
+    let _shared_game = reserve_shared_game(&ctx, &profile_id, true)?;
     open(&ctx, &profile_id, &folder)?
         .apply(&ctx.http, selections)
         .await
@@ -132,7 +132,7 @@ pub async fn edit_content(
 ) -> Result<(), String> {
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
-    let _shared_game = reserve_shared_game(&ctx, &profile_id)?;
+    let _shared_game = reserve_shared_game(&ctx, &profile_id, true)?;
     let folder = open(&ctx, &profile_id, &folder)?;
     tokio::task::spawn_blocking(move || {
         let _reservation = _activity;

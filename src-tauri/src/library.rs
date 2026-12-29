@@ -45,7 +45,7 @@ pub async fn import_world(
     let _lifecycle = ctx.activity_guard()?;
     let (reservation, shared_reservation, profile) = if let Some(id) = &profile_id {
         let guard = reserve_profile(&ctx, id)?;
-        let shared = reserve_shared_game(&ctx, id)?;
+        let shared = reserve_shared_game(&ctx, id, true)?;
         (Some(guard), shared, Some(snapshot_profile(&ctx, id)?))
     } else { (None, None, None) };
     if let Some(profile) = &profile {
@@ -93,7 +93,7 @@ pub async fn export_pack(ctx: State<'_, AppContext>, profile_id: String, folders
     // same reason as duplicate_profile. The shared lock also keeps a
     // running shared session from rewriting saves mid-export.
     let lock = reserve_profile(&ctx, &profile_id)?;
-    let shared_game = reserve_shared_game(&ctx, &profile_id)?;
+    let shared_game = reserve_shared_game(&ctx, &profile_id, true)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     ctx.paths.sync_shared_marker(&profile).map_err(|e| e.to_string())?;
     let paths = ctx.paths.clone();
@@ -232,7 +232,7 @@ pub async fn switch_version(ctx: State<'_, AppContext>, profile_id: String, vers
     // source is the shared folder every sharing profile uses: take the
     // shared lock (and align its marker) just for the transfer instead
     // of holding it across the downloads above.
-    let shared_game = match reserve_shared_game(&ctx, &profile_id) {
+    let shared_game = match reserve_shared_game(&ctx, &profile_id, true) {
         Ok(shared) => shared,
         Err(error) => {
             if let Ok(dir) = paths.profile_dir(&target.id) { let _ = std::fs::remove_dir_all(dir); }

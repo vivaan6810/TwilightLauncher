@@ -84,7 +84,7 @@ impl Maps {
         // sharing profile running the same world must exclude the map too.
         let reservation = Arc::new(Reservation {
             profile: reserve_profile(ctx, profile)?,
-            shared_game: reserve_shared_game(ctx, profile)?,
+            shared_game: reserve_shared_game(ctx, profile, true)?,
         });
         locks.insert(profile.into(), Arc::downgrade(&reservation));
         Ok(reservation)

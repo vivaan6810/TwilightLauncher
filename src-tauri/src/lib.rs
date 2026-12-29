@@ -152,20 +152,28 @@ const SHARED_GAME_LOCK: &str = "\u{1}shared-game";
 /// exclusive across *all* sharing profiles, not just the acting one.
 /// Always taken after the profile lock (same order everywhere) and only
 /// ever try-locked, so it cannot deadlock.
-fn reserve_shared_game(ctx: &AppContext, profile_id: &str) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
-    // Reserve whenever either signal says shared: the flag decides where
-    // launches put content, but saves resolution follows the marker, so
-    // a stale marker on an isolated profile still resolves into the
-    // shared saves folder and must be locked too (and vice versa).
+fn reserve_shared_game(ctx: &AppContext, profile_id: &str, follow_marker: bool) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+    // `follow_marker` picks the signal set. Save-resolving commands pass
+    // true: saves resolution follows the marker, so a stale marker on an
+    // isolated profile still resolves into the shared saves folder and
+    // must be locked too (and vice versa). Launch passes false: it syncs
+    // the marker from the flag before resolving anything, so the flag
+    // alone decides there — a stale marker must not block an isolated
+    // launch behind a running shared game.
     // Read the flag under a blocking lock: a try_lock that happens to
     // miss while another command holds state would silently drop the
     // flag signal and skip the lock. Callers never hold the state lock
     // when reserving (the profile lock is taken first, and same-profile
     // writers are excluded by it), and other holders only keep it briefly.
+    // When the flag cannot be read, the marker is the fallback either way.
     let flag_shared = ctx.state.lock().ok()
         .and_then(|state| state.profiles.iter().find(|p| p.id == profile_id)
             .map(|p| !p.isolated_game_dir && !p.horizon));
-    let shared = flag_shared.unwrap_or(false) || ctx.paths.uses_shared_game_dir(profile_id);
+    let shared = match flag_shared {
+        Some(flag) if follow_marker => flag || ctx.paths.uses_shared_game_dir(profile_id),
+        Some(flag) => flag,
+        None => ctx.paths.uses_shared_game_dir(profile_id),
+    };
     if shared {
         reserve_profile(ctx, SHARED_GAME_LOCK).map(Some)
             .map_err(|_| "Another profile is using the shared game folder. Close that game first.".to_string())
@@ -177,7 +185,7 @@ fn reserve_shared_game(ctx: &AppContext, profile_id: &str) -> Result<Option<toki
 fn profile_guards<'a>(ctx: &'a AppContext, id: &str)
     -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, tokio::sync::OwnedMutexGuard<()>, Option<tokio::sync::OwnedMutexGuard<()>>), String>
 {
-    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?, reserve_shared_game(ctx, id)?))
+    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?, reserve_shared_game(ctx, id, true)?))
 }
 
 fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
@@ -896,7 +904,13 @@ async fn launch_profile_cmd(
     if trial.is_some() && (world.is_some() || server.is_some()) {
         return Err("Mod tests must start at the title screen".into());
     }
-    let _guards = profile_guards(&ctx, &profile_id)?;
+    // Launch reserves by flag only (follow_marker = false): the marker is
+    // synced from the flag below, before anything resolves saves through
+    // it, so a stale marker on an isolated profile must not block this
+    // launch behind a running shared game. Save-resolving commands keep
+    // marker-based locking through profile_guards.
+    let _guards = (ctx.activity_guard()?, reserve_profile(&ctx, &profile_id)?,
+        reserve_shared_game(&ctx, &profile_id, false)?);
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let prof = guard
@@ -1303,4 +1317,58 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) { updates::signed::on_exit(app); }
         });
+}
+
+#[cfg(test)]
+mod shared_reservation_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use twilight_core::models::Profile;
+
+    fn ctx_with(root: &tempfile::TempDir, profiles: Vec<Profile>) -> (LauncherPaths, AppContext) {
+        let paths = LauncherPaths::from_root(root.path().to_owned()).unwrap();
+        let mut state = twilight_core::load_or_init_state(&paths).unwrap();
+        state.profiles = profiles;
+        let ctx = AppContext {
+            paths: paths.clone(), http: reqwest::Client::new(), state: Mutex::new(state),
+            updating: Default::default(), lifecycle: Default::default(),
+            uninstalling: std::sync::atomic::AtomicBool::new(false),
+            microsoft: Mutex::new(None), renewal: tokio::sync::Mutex::new(()),
+            active_games: Mutex::new(HashMap::new()), profile_activity: Mutex::new(HashMap::new()),
+            wardrobe_fs_lock: tokio::sync::Mutex::new(()), skin_sync_lock: tokio::sync::Mutex::new(()),
+            java_sessions: Mutex::new(HashMap::new()),
+            secrets: Box::new(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
+            keychain_lock: tokio::sync::Mutex::new(()), notices: Mutex::new(Vec::new()),
+            app: std::sync::OnceLock::new(), state_recovery: Mutex::new(None),
+        };
+        (paths, ctx)
+    }
+
+    #[test]
+    fn launch_reservation_ignores_a_stale_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let isolated = Profile { id: "iso".into(), isolated_game_dir: true, ..Profile::default() };
+        let (paths, ctx) = ctx_with(&root, vec![isolated.clone()]);
+        // Stale marker: created while the profile was shared, never removed
+        // after the flag flipped to isolated.
+        let was_shared = Profile { isolated_game_dir: false, ..isolated.clone() };
+        paths.sync_shared_marker(&was_shared).unwrap();
+        assert!(paths.uses_shared_game_dir("iso"));
+        // A running shared game holds the shared-folder lock.
+        let _running = reserve_profile(&ctx, SHARED_GAME_LOCK).unwrap();
+        // Launch (flag only) must not be blocked behind it...
+        assert!(reserve_shared_game(&ctx, "iso", false).unwrap().is_none());
+        // ...but save-resolving commands still follow the marker and are.
+        assert!(reserve_shared_game(&ctx, "iso", true).is_err());
+    }
+
+    #[test]
+    fn launch_reservation_still_locks_for_shared_profiles() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = Profile { id: "shr".into(), isolated_game_dir: false, ..Profile::default() };
+        let (_paths, ctx) = ctx_with(&root, vec![shared]);
+        let _running = reserve_profile(&ctx, SHARED_GAME_LOCK).unwrap();
+        assert!(reserve_shared_game(&ctx, "shr", false).is_err());
+    }
 }
