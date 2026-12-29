@@ -409,6 +409,11 @@ pub fn copy(paths: &LauncherPaths, source: Source) -> Result<Profile> {
     } else {
         None
     };
+    // Fail closed: without a resolved data root the containment check
+    // below would be skipped while the game root still enters `allowed`.
+    if shared_game_dir.is_some() {
+        ensure!(data_root.is_some(), "Could not resolve the launcher data folder");
+    }
     let game_root = match &shared_game_dir {
         Some(game) => match game.canonicalize() {
             Ok(game) => {

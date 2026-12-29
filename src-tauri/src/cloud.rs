@@ -508,10 +508,14 @@ pub(crate) fn store_auth_code_from_url(url: &str) {
     if parsed.scheme() != "twilight" || parsed.host_str() != Some("auth-complete") { return; }
     let Some(code) = parsed.query_pairs().find(|(key, _)| key == "code").map(|(_, value)| value.into_owned()) else { return };
     if code.is_empty() || code.len() > 512 { return; }
-    let pending = lock_runtime().pending.values().next().cloned();
-    if let Some(pending) = pending {
-        if let Ok(mut slot) = pending.code.lock() { *slot = Some(code); }
-    }
+    // With several attempts pending (different accounts), a code cannot
+    // be attributed safely; those attempts fall back to polling instead.
+    let mut pendings = lock_runtime().pending.values();
+    let pending = match (pendings.next(), pendings.next()) {
+        (Some(only), None) => only.clone(),
+        _ => return,
+    };
+    if let Ok(mut slot) = pending.code.lock() { *slot = Some(code); }
 }
 
 pub(crate) fn store_auth_code_from_args(args: impl IntoIterator<Item = String>) {
@@ -566,8 +570,15 @@ pub(crate) fn spawn_instance_listener(handle: tauri::AppHandle) {
                 let (read_half, mut write_half) = tokio::io::split(stream);
                 let _ = write_half.write_all(format!("{INSTANCE_GREETING}\n").as_bytes()).await;
                 let mut lines = BufReader::new(read_half).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    store_auth_code_from_args([line]);
+                // A forwarding peer sends its args and disconnects; bound
+                // what a stuck or hostile local peer can make this
+                // connection do.
+                for _ in 0..16 {
+                    let next = tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line()).await;
+                    match next {
+                        Ok(Ok(Some(line))) if line.len() <= 8192 => store_auth_code_from_args([line]),
+                        _ => break,
+                    }
                 }
                 if let Some(window) = handle.get_webview_window("main") {
                     let _ = window.show();
@@ -704,17 +715,19 @@ impl CloudApi {
         Ok(parsed.get("data").cloned().unwrap_or(Value::Null))
     }
 
-    async fn send_bytes_url(&self, url: &str, access: Option<&str>, headers: &[(String, String)]) -> ApiResult<(Vec<u8>, Option<String>)> {
+    /// Fetch bytes with a hard size cap, enforced while streaming: an
+    /// oversized (or endless) body from the endpoint fails instead of
+    /// exhausting memory.
+    async fn send_bytes_url(&self, url: &str, access: Option<&str>, headers: &[(String, String)], max_bytes: usize) -> ApiResult<(Vec<u8>, Option<String>)> {
         let mut current: Vec<(String, String)> = headers.to_vec();
         loop {
             let mut request = self.http.get(url);
             if let Some(token) = access { request = request.bearer_auth(token); }
             for (name, value) in &current { request = request.header(name.as_str(), value.as_str()); }
-            let response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
+            let mut response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
             let status = response.status().as_u16();
             let header_map = response.headers().clone();
             let etag = header_map.get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(ToString::to_string);
-            let bytes = response.bytes().await.map_err(|_| ApiError::transport())?;
             if status == 304 {
                 // A 304 only helps a caller holding cached bytes. When the
                 // conditional header earned one anyway, retry unconditionally
@@ -726,11 +739,33 @@ impl CloudApi {
                 return Ok((Vec::new(), etag));
             }
             if status >= 400 {
+                // Error bodies only feed the JSON error envelope; cap this
+                // read too so a broken endpoint cannot exhaust memory.
+                let bytes = Self::read_capped(&mut response, 1 << 16).await.unwrap_or_default();
                 let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                 return Err(api_error_from(status, &header_map, &parsed));
             }
-            return Ok((bytes.to_vec(), etag));
+            if response.content_length().is_some_and(|len| len > max_bytes as u64) {
+                return Err(Self::too_large());
+            }
+            let bytes = Self::read_capped(&mut response, max_bytes).await?;
+            return Ok((bytes, etag));
         }
+    }
+
+    fn too_large() -> ApiError {
+        ApiError::new("payload_too_large", "payload_too_large", 413, "The file is too large.".into())
+    }
+
+    async fn read_capped(response: &mut reqwest::Response, max_bytes: usize) -> ApiResult<Vec<u8>> {
+        let mut out = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| ApiError::transport())? {
+            if out.len() + chunk.len() > max_bytes {
+                return Err(Self::too_large());
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(out)
     }
 
     fn same_origin_path(&self, download_url: &str) -> ApiResult<String> {
@@ -742,10 +777,12 @@ impl CloudApi {
         }
         let target = reqwest::Url::parse(download_url).map_err(|_| invalid())?;
         let base_url = reqwest::Url::parse(&self.base).map_err(|_| invalid())?;
+        // Absolute links come back fully qualified, mount prefix included.
+        let api_prefix = format!("{}/api/v1/", base_url.path().trim_end_matches('/'));
         let same = target.scheme() == base_url.scheme()
             && target.host_str() == base_url.host_str()
             && target.port_or_known_default() == base_url.port_or_known_default()
-            && target.path().starts_with("/api/v1/");
+            && target.path().starts_with(&api_prefix);
         if !same { return Err(invalid()); }
         Ok(download_url.to_string())
     }
@@ -1121,10 +1158,15 @@ pub async fn unlink_account(ctx: State<'_, AppContext>, account_id: String) -> R
                                  Some(&json!({"device_code": device_code})), &[]).await;
             }
         }
-        if let Some(refresh) = refresh.as_deref() {
-            // Preferred logout form: works with an expired access token.
-            let _ = api.send("POST", "/api/v1/auth/logout", None,
-                             Some(&json!({"refresh_token": refresh})), &[]).await;
+        // Only the endpoint that issued the token may receive it: if the
+        // configured endpoint changed since linking, logging out there
+        // would leak the old endpoint's refresh token to the new server.
+        if let (Some(refresh), Some(endpoint)) = (refresh.as_deref(), endpoint.as_deref()) {
+            if api.base == endpoint {
+                // Preferred logout form: works with an expired access token.
+                let _ = api.send("POST", "/api/v1/auth/logout", None,
+                                 Some(&json!({"refresh_token": refresh})), &[]).await;
+            }
         }
     }
     if let Some(endpoint) = endpoint.as_deref() {
@@ -1157,7 +1199,11 @@ pub async fn save_cloud_item(ctx: State<'_, AppContext>, account_id: String, kin
         WardrobeAssetKind::Skin => ctx.paths.wardrobe_skins_dir(),
         WardrobeAssetKind::Cape => ctx.paths.wardrobe_capes_dir(),
     };
-    let bytes = tokio::fs::read(directory.join(format!("{sha256}.png"))).await
+    let image_path = directory.join(format!("{sha256}.png"));
+    if tokio::fs::metadata(&image_path).await.map(|meta| meta.len()).unwrap_or(0) > MAX_IMAGE_BYTES as u64 {
+        return Err(CommandError::new("payload_too_large", "Choose a PNG up to 1 MiB."));
+    }
+    let bytes = tokio::fs::read(&image_path).await
         .map_err(|_| CommandError::new("not_found", "That item's file is missing from your wardrobe."))?;
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(CommandError::new("payload_too_large", "Choose a PNG up to 1 MiB."));
@@ -1222,7 +1268,7 @@ pub async fn restore_cloud_item(ctx: State<'_, AppContext>, account_id: String, 
     }
 
     let access = ensure_access(&ctx, &api, &account_id, &account.username, false).await?;
-    let (bytes, _) = api.send_bytes_url(&api.url(&format!("/api/v1/wardrobe/{}", kind_str(kind))), Some(&access), &[]).await?;
+    let (bytes, _) = api.send_bytes_url(&api.url(&format!("/api/v1/wardrobe/{}", kind_str(kind))), Some(&access), &[], MAX_IMAGE_BYTES).await?;
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(CommandError::new("payload_too_large", "The cloud file is too large to restore."));
     }
@@ -1323,7 +1369,7 @@ async fn download_public_cosmetic_for(ctx: &AppContext, username: &str, kind: Wa
     let download_url = api.same_origin_path(&cosmetic.download_url)?;
     // Unconditional fetch: cached bytes returned above, so on a miss a
     // conditional request could only earn a bodyless 304.
-    let (bytes, _) = api.send_bytes_url(&download_url, None, &[]).await?;
+    let (bytes, _) = api.send_bytes_url(&download_url, None, &[], MAX_IMAGE_BYTES).await?;
     if bytes.is_empty() {
         return Err(CommandError::new("cloud_error", "Cosmetic download returned no data."));
     }
@@ -1439,7 +1485,9 @@ async fn write_ticket_file(game_dir: &Path, ticket: &ConnectTicket, server_id: &
         "server_id": server_id,
         "expires_at": ticket.expires_at,
     }).to_string();
-    let tmp = dir.join("ticket.json.tmp");
+    static TICKET_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TICKET_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let tmp = dir.join(format!("ticket.json.tmp-{}-{seq}", std::process::id()));
     {
         use tokio::io::AsyncWriteExt;
         let mut open = tokio::fs::OpenOptions::new();
@@ -1653,8 +1701,18 @@ mod tests {
         ]);
         let api = api_for(&server.base);
         let (bytes, _) = api.send_bytes_url(&format!("{}/cosmetic.bin", server.base), None,
-            &[("If-None-Match".to_string(), "\"abc\"".to_string())]).await.unwrap();
+            &[("If-None-Match".to_string(), "\"abc\"".to_string())], 1024).await.unwrap();
         assert_eq!(bytes, b"PNGDATA");
+    }
+
+    #[tokio::test]
+    async fn bytes_fetch_rejects_bodies_over_the_cap() {
+        let server = mock_server(vec![
+            ("/cosmetic.bin", "200 OK", "PNGDATA"),
+        ]);
+        let api = api_for(&server.base);
+        let err = api.send_bytes_url(&format!("{}/cosmetic.bin", server.base), None, &[], 4).await.unwrap_err();
+        assert_eq!(err.code, "payload_too_large");
     }
 
     fn test_context() -> (tempfile::TempDir, AppContext) {
