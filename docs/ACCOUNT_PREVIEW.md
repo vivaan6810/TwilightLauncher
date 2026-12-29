@@ -73,11 +73,10 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
   with an explanation ("Cloud unavailable — you're still playing offline");
   launching offline or with Microsoft, and the whole local wardrobe, keep
   working. Errors branch on the server `error.code`, never on message text.
-- **Other players / servers:** `resolve_public_cosmetics` and
-  `download_public_cosmetic` implement batch resolution with a size-capped
-  in-memory ETag/SHA-256 cache for launcher-local use, and
-  `list_cloud_servers` / `get_cloud_server` / `create_connect_ticket`
-  implement the server-list and join-ticket calls. The minimal Servers
+- **Other players / servers:** `list_cloud_servers` implements the
+  server-list call (single-server lookup and standalone ticket creation
+  were removed unused; `prepare_cloud_join` below covers join tickets).
+  The minimal Servers
   screen (shown only when an endpoint is configured) lists approved
   servers with maintenance badges; Join launches the selected profile with
   the ticket's account bound explicitly, and the native launch fetches a
@@ -108,10 +107,7 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
 | `restore_cloud_item` | accountId, kind, expectedRevision | updated launcher snapshot |
 | `set_cloud_public` | accountId, kind, expectedRevision, isPublicEquipped | updated summary |
 | `delete_cloud_item` | accountId, kind, expectedRevision | whether the slot was deleted |
-| `resolve_public_cosmetics` | usernames (≤ 50) | per-username public skin/cape metadata |
-| `download_public_cosmetic` | username, kind | PNG data URL, or null when nothing is public |
-| `list_cloud_servers` / `get_cloud_server` | accountId / + serverId | approved server entries |
-| `create_connect_ticket` | accountId, serverId | single-use join ticket for the server plugin |
+| `list_cloud_servers` | accountId | approved server entries |
 | `prepare_cloud_join` | accountId, serverId, profileId | fetches a fresh ticket and writes the handoff file into the profile game dir (ticket never reaches the frontend) |
 
 Summaries carry a username and optional per-kind `{ name, revision,
