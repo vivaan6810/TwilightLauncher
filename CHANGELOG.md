@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 2.0.4
+
+- Link offline accounts in a dedicated in-launcher secure window (`WebviewWindowBuilder` in `link_account`) instead of the system browser: navigation confined to the validated approval origin, `twilight://auth-complete` intercepted in-process, and closing the window cancels the attempt via its Destroyed event plus a post-approval recheck. Settings → Accounts drops the cloud endpoint form and gains a Secure button for the active offline account.
+- Fix terminal flashes at startup on Windows: `register_scheme` ran `reg.exe` bare, allocating a console window per spawn; it now uses `platform::background_command` (`CREATE_NO_WINDOW`), as does the Linux `xdg-mime` call.
+
 ## 2.0.3
 
 - Add announcements: `twilight-core::announcements` types with HTTPS-only link sanitisation, expiry and seen-key filtering; Tauri commands `latest_announcement`/`mark_announcement_seen`; frontend polling center (`announcementCenter.ts`) with dialog/banner presentation that never demotes an opened dialog while a game is running.
