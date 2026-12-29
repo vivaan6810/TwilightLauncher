@@ -30,7 +30,7 @@ export function InstanceTools({ profile, profiles, running, save, changed, notif
         void run("Saving…", () => save({ ...profile, settings_source: source }));
       }}
         items={[{ value: "", label: "Off" },
-          ...profiles.filter(p => p.id !== profile.id).map(p => ({ value: p.id, label: "From " + p.name }))]} />
+          ...profiles.filter(p => p.id !== profile.id && !p.horizon).map(p => ({ value: p.id, label: "From " + p.name }))]} />
     </div>
     {profile.settings_source && <p className="text-xs text-muted">Copies keybinds, game options and resource-pack order from the selected instance. Close its game before launching this one.</p>}
     <LinkedPackControl profile={profile} running={running || !!busy} changed={changed} notify={notify} />

@@ -5,12 +5,19 @@ use twilight_core::{library, models::Profile, snapshots};
 pub(crate) fn register(ctx: &AppContext, mut profile: Profile) -> Result<Profile, String> {
     let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
     if state.profiles.iter().any(|p| p.id == profile.id) { return Err("Duplicate profile ID".into()); }
-    if profile.settings_source.as_ref().is_some_and(|id| !state.profiles.iter().any(|p| &p.id == id)) {
+    // Sanitize stale references instead of failing the registration: a
+    // self-reference, a dangling id, or a source chain that only fails
+    // validation because of stale state (cycle, Rust Edition source)
+    // all degrade to "no sync" rather than blocking the import.
+    if profile.settings_source.as_deref() == Some(profile.id.as_str())
+        || profile.settings_source.as_ref().is_some_and(|id| !state.profiles.iter().any(|p| &p.id == id)) {
+        profile.settings_source = None;
+    }
+    if library::validate_settings_source(&profile, &state.profiles).is_err() {
         profile.settings_source = None;
     }
     let id = profile.id.clone();
-    library::validate_settings_source(&profile, &state.profiles)
-        .and_then(|_| ctx.paths.save_profile(&mut state, profile, true))
+    ctx.paths.save_profile(&mut state, profile, true)
         .map_err(|error| {
             // A blocked rollback no longer owns the old staging path.
             if let Ok(stage) = ctx.paths.checked_profile_dir(&id) {
@@ -41,6 +48,9 @@ pub async fn import_world(
         let shared = reserve_shared_game(&ctx, id)?;
         (Some(guard), shared, Some(snapshot_profile(&ctx, id)?))
     } else { (None, None, None) };
+    if let Some(profile) = &profile {
+        ctx.paths.sync_shared_marker(profile).map_err(|e| e.to_string())?;
+    }
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _reservation = reservation;
@@ -61,8 +71,12 @@ pub async fn import_pack(ctx: State<'_, AppContext>, request: Request<'_>) -> Re
 
 #[tauri::command]
 pub async fn duplicate_profile(ctx: State<'_, AppContext>, profile_id: String) -> Result<Profile, String> {
-    let profile = snapshot_profile(&ctx, &profile_id)?;
+    let _lifecycle = ctx.activity_guard()?;
+    // Reserve first, snapshot second: snapshotting before the reservation
+    // lets a concurrent delete/edit slip in between and makes the copy
+    // resurrect (or clone) a profile that no longer matches state.
     let lock = reserve_profile(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     let copy = tokio::task::spawn_blocking(move || {
         let _lock = lock;
@@ -75,11 +89,17 @@ pub async fn duplicate_profile(ctx: State<'_, AppContext>, profile_id: String) -
 pub async fn export_pack(ctx: State<'_, AppContext>, profile_id: String, folders: Vec<String>) -> Result<String, String> {
     let _lifecycle = ctx.activity_guard()?;
     let client = ctx.http.clone();
-    let profile = snapshot_profile(&ctx, &profile_id)?;
+    // Reserve (profile, then shared folder) before snapshotting, for the
+    // same reason as duplicate_profile. The shared lock also keeps a
+    // running shared session from rewriting saves mid-export.
     let lock = reserve_profile(&ctx, &profile_id)?;
+    let shared_game = reserve_shared_game(&ctx, &profile_id)?;
+    let profile = snapshot_profile(&ctx, &profile_id)?;
+    ctx.paths.sync_shared_marker(&profile).map_err(|e| e.to_string())?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _lock = lock;
+        let _shared_game = shared_game;
         library::export(&paths, &profile, folders, &client)
     }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
@@ -102,6 +122,9 @@ pub async fn recent_destinations(ctx: State<'_, AppContext>, visible_profile_ids
         .filter(|profile| visible.contains(&profile.id)).cloned().collect::<Vec<_>>();
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
+        for profile in &profiles {
+            let _ = paths.sync_shared_marker(profile);
+        }
         let mut visits = twilight_core::activity::history(&paths.root).map_err(|e| e.to_string())?;
         visits.sort_by_key(|visit| std::cmp::Reverse(visit.end));
         let mut result = Vec::new();
@@ -201,8 +224,27 @@ pub async fn switch_version(ctx: State<'_, AppContext>, profile_id: String, vers
     target.fullscreen_override = source.fullscreen_override;
     target.custom_jvm_args = source.custom_jvm_args.clone();
     target.settings_source = source.settings_source.clone();
+    if target.settings_source.as_deref() == Some(profile_id.as_str()) {
+        target.settings_source = None;
+    }
     let paths = ctx.paths.clone();
+    // Worlds move out of the source saves folder, which for a shared
+    // source is the shared folder every sharing profile uses: take the
+    // shared lock (and align its marker) just for the transfer instead
+    // of holding it across the downloads above.
+    let shared_game = match reserve_shared_game(&ctx, &profile_id) {
+        Ok(shared) => shared,
+        Err(error) => {
+            if let Ok(dir) = paths.profile_dir(&target.id) { let _ = std::fs::remove_dir_all(dir); }
+            return Err(error);
+        }
+    };
+    if let Err(error) = ctx.paths.sync_shared_marker(&source) {
+        if let Ok(dir) = paths.profile_dir(&target.id) { let _ = std::fs::remove_dir_all(dir); }
+        return Err(error.to_string());
+    }
     let target = tokio::task::spawn_blocking(move || {
+        let _shared_game = shared_game;
         if let Err(error) = library::transfer_worlds(&paths, &source, &target) {
             if let Ok(dir) = paths.profile_dir(&target.id) { let _ = std::fs::remove_dir_all(dir); }
             return Err(error.to_string());

@@ -668,6 +668,48 @@ mod tests {
     }
 
     #[test]
+    fn shared_marker_repairs_a_directory_placeholder() -> Result<()> {
+        let (_tmp, paths, mut state) = fixture()?;
+        let mut p = profile("shared-marker-dir", "Shared Marker");
+        p.isolated_game_dir = false;
+        paths.save_profile(&mut state, p.clone(), false)?;
+        let marker = paths.profile_dir(&p.id)?.join(".shared_game_dir");
+        std::fs::remove_file(&marker)?;
+        std::fs::create_dir(&marker)?;
+        assert!(!paths.uses_shared_game_dir(&p.id));
+        paths.sync_shared_marker(&p)?;
+        assert!(paths.uses_shared_game_dir(&p.id));
+        assert!(marker.is_file());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_marker_replaces_a_link_without_touching_its_target() -> Result<()> {
+        let (_tmp, paths, mut state) = fixture()?;
+        let mut p = profile("shared-marker-link", "Shared Marker");
+        p.isolated_game_dir = false;
+        paths.save_profile(&mut state, p.clone(), false)?;
+        let marker = paths.profile_dir(&p.id)?.join(".shared_game_dir");
+        let target = paths.root.join("marker-target.txt");
+        fs::write(&target, b"keep me")?;
+        std::fs::remove_file(&marker)?;
+        std::os::unix::fs::symlink(&target, &marker)?;
+        assert!(!paths.uses_shared_game_dir(&p.id));
+        paths.sync_shared_marker(&p)?;
+        assert!(paths.uses_shared_game_dir(&p.id));
+        assert_eq!(fs::read(&target)?, b"keep me");
+        // Back to isolated: the link goes, its target stays.
+        p.isolated_game_dir = true;
+        std::fs::remove_file(&marker)?;
+        std::os::unix::fs::symlink(&target, &marker)?;
+        paths.sync_shared_marker(&p)?;
+        assert!(!marker.exists());
+        assert_eq!(fs::read(&target)?, b"keep me");
+        Ok(())
+    }
+
+    #[test]
     fn legacy_migration_and_rename_keep_files_and_identity() -> Result<()> {
         let (_tmp, paths, mut state) = fixture()?;
         let mut p = profile("prof-471", "My world");

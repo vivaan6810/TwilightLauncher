@@ -37,6 +37,11 @@ pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
     copy.id = uuid::Uuid::new_v4().to_string();
     copy.name = format!("{} (copy)", source.name);
     copy.last_played = None;
+    // A stale self-reference in the source is a no-op there; carrying it
+    // over verbatim would point the copy at the source with a cyclic tail.
+    if copy.settings_source.as_deref() == Some(source.id.as_str()) {
+        copy.settings_source = None;
+    }
     copy.imported_seconds = 0;
     copy.created_at = chrono::Utc::now().to_rfc3339();
     let stage = tempfile::tempdir_in(paths.instances_dir())?;
@@ -271,8 +276,12 @@ pub fn validate_settings_source(profile: &Profile, profiles: &[Profile]) -> Resu
     let mut source = profile.settings_source.as_deref();
     while let Some(id) = source {
         ensure!(seen.insert(id), "Settings sources cannot form a cycle");
-        source = profiles.iter().find(|p| p.id == id)
-            .context("Settings source no longer exists")?.settings_source.as_deref();
+        let source_profile = profiles.iter().find(|p| p.id == id)
+            .context("Settings source no longer exists")?;
+        // Settings sync copies Java options.txt; a Rust Edition profile has
+        // none to copy, so it can never be a source.
+        ensure!(!source_profile.horizon, "Settings source must be a Java Edition profile");
+        source = source_profile.settings_source.as_deref();
     }
     Ok(())
 }
@@ -370,6 +379,11 @@ mod instance_tool_tests {
         assert!(validate_settings_source(&first, &[second]).is_err());
         first.settings_source = Some(first.id.clone());
         assert!(validate_settings_source(&first, &[]).is_err());
+        let mut horizon = Profile::default();
+        horizon.horizon = true;
+        let mut from_horizon = Profile::default();
+        from_horizon.settings_source = Some(horizon.id.clone());
+        assert!(validate_settings_source(&from_horizon, &[horizon]).is_err());
     }
 
     #[test]
