@@ -62,8 +62,16 @@ pub fn import_world(
         archive_world(paths, &stage, "Imported", &base)?;
         return Ok(base);
     };
-    // A fresh Horizon profile also has an empty Java saves folder.
-    let mut destination = home;
+    // A fresh Horizon profile also has an empty Java saves folder. A
+    // shared profile's worlds live in the shared game folder instead.
+    let shared = !profile.horizon && paths.uses_shared_game_dir(&profile.id);
+    let mut destination = if shared {
+        let layout = paths.ensure_shared_layout()?;
+        ensure!(!layout.canonicalize()?.starts_with(&source), "Choose the individual world folder");
+        layout
+    } else {
+        home
+    };
     let components: &[&str] = if profile.horizon {
         &["instances", "horizon", "saves"]
     } else {

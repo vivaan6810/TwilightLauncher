@@ -1,4 +1,15 @@
 {
+  "2.0.2": {
+    "added": [
+      "A local browser preview for linking an offline account and saving one skin and one cape to cloud slots. It runs only with the development preview command and is not part of the packaged launcher."
+    ],
+    "changed": [
+      "A slow wardrobe import can no longer undo a newer equip, editor save, cloud restore or account switch.",
+      "A skin shared by two players keeps the arm model it was saved with when the other player equips or edits it.",
+      "Restoring a cloud skin or cape now confirms it is equipped before reporting success."
+    ],
+    "removed": []
+  },
   "2.0.1": {
     "added": [
       "Copy OneClient and Modrinth instances with their recorded playtime.",

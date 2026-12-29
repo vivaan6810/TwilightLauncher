@@ -1,4 +1,4 @@
-use crate::models::ModLoaderKind;
+use crate::models::{ModLoaderKind, Profile};
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,12 @@ pub(crate) const PROFILE_DIRS: [&str; 8] = [
     "datapacks_global",
     "logs",
 ];
+
+/// Presence in a profile folder marks it as launching in the shared game
+/// folder instead of its own — the same marker trick OneClient uses for its
+/// dedicated-directory clusters, mirrored here so the stateless path
+/// helpers (saves resolution) can tell without loading profile state.
+pub(crate) const SHARED_GAME_MARKER: &str = ".shared_game_dir";
 
 #[derive(Debug, Default)]
 pub(crate) struct FolderIndex {
@@ -164,6 +170,9 @@ impl LauncherPaths {
     /// Ask here instead of assuming the layout, and prefer a `saves` folder
     /// that actually holds a world.
     pub fn saves_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        if self.uses_shared_game_dir(profile_id) {
+            return Ok(self.shared_game_dir().join("saves"));
+        }
         let home = self.profile_dir(profile_id)?;
         let plain = home.join("saves");
         let named = [
@@ -204,6 +213,15 @@ impl LauncherPaths {
     pub fn existing_saves_dir(&self, profile_id: &str) -> Result<Option<PathBuf>> {
         let home = self.profile_dir(profile_id)?;
         if !plain_directory(&home)? { return Ok(None); }
+        if self.uses_shared_game_dir(profile_id) {
+            let base = self.shared_game_dir();
+            if !plain_directory(&base)? { return Ok(None); }
+            let expected = base.canonicalize()?.join("saves");
+            if !plain_directory(&expected)? { return Ok(None); }
+            let resolved = self.saves_dir(profile_id)?.canonicalize()?;
+            anyhow::ensure!(same_path(&resolved, &expected), "Linked saves folders are unsupported");
+            return Ok(Some(resolved));
+        }
         let mut expected = self.checked_profile_dir(profile_id)?;
         let saves = self.saves_dir(profile_id)?;
         for component in saves.strip_prefix(&home)?.components() {
@@ -221,6 +239,52 @@ impl LauncherPaths {
             std::fs::create_dir_all(base.join(sub))?;
         }
         Ok(base)
+    }
+
+    /// The one game folder shared by every non-isolated profile: saves and
+    /// screenshots live here for all of them, while mods/config are
+    /// mirrored in from the launching profile at launch time.
+    pub fn shared_game_dir(&self) -> PathBuf {
+        self.root.join("shared-game")
+    }
+
+    pub fn ensure_shared_layout(&self) -> Result<PathBuf> {
+        let base = self.shared_game_dir();
+        for sub in PROFILE_DIRS {
+            std::fs::create_dir_all(base.join(sub))?;
+        }
+        Ok(base)
+    }
+
+    pub fn uses_shared_game_dir(&self, profile_id: &str) -> bool {
+        self.profile_dir(profile_id).is_ok_and(|dir| {
+            dir.join(SHARED_GAME_MARKER)
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file())
+        })
+    }
+
+    /// Keep the shared marker in step with the profile flag. The flag in
+    /// state is canonical; the marker only lets the stateless path helpers
+    /// above resolve the shared saves folder. Horizon profiles keep their
+    /// own home layout and never carry the marker.
+    pub fn sync_shared_marker(&self, profile: &Profile) -> Result<()> {
+        let dir = self.profile_dir(&profile.id)?;
+        let marker = dir.join(SHARED_GAME_MARKER);
+        if profile.horizon || profile.isolated_game_dir {
+            match marker.symlink_metadata() {
+                Ok(meta) if meta.is_file() => std::fs::remove_file(&marker)?,
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        } else {
+            std::fs::create_dir_all(&dir)?;
+            if marker.symlink_metadata().is_err() {
+                std::fs::write(&marker, b"")?;
+            }
+        }
+        Ok(())
     }
 
     /// The profile's real path, without creating anything.
@@ -293,6 +357,18 @@ impl LauncherPaths {
         let entry = entry.strip_prefix(&root)?;
         let parent = entry.parent().context("Cannot delete or rename the profile root")?;
         Ok(Self::resolve_inside_dir(&root, parent)?.join(entry.file_name().context("Invalid entry")?))
+    }
+
+    /// Where the game actually runs for this profile: the shared game
+    /// folder for shared profiles, the profile folder otherwise. Anything
+    /// the game itself reads or writes at runtime (join tickets, logs)
+    /// belongs here, not in the profile folder.
+    pub fn game_dir(&self, profile_id: &str) -> Result<PathBuf> {
+        if self.uses_shared_game_dir(profile_id) {
+            Ok(self.shared_game_dir())
+        } else {
+            self.profile_dir(profile_id)
+        }
     }
 
     // --- 4. Wardrobe & Auxiliary Tools (authlib-injector) ---

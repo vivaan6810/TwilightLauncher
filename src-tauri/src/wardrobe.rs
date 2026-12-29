@@ -28,7 +28,7 @@ pub(crate) async fn import_and_equip_wardrobe_png(
         let item = twilight_core::auth::import_png_to_wardrobe(&ctx.paths, &png, &name, kind, variant)
             .map_err(|e| e.to_string())?;
         let hash = item.sha256.clone();
-        let upload = equip(&ctx, &account_id, &hash, kind, variant, Some(item))?;
+        let upload = equip(&ctx, &account_id, &hash, kind, variant, Some(item), true)?;
         (hash, upload)
     };
     finish_selection(&ctx, &account_id, &hash, variant, upload).await
@@ -46,20 +46,20 @@ pub(crate) async fn equip_existing_wardrobe_item(
     if !sha256.is_empty() && !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(errors::CommandError::new("invalid_input", "Invalid wardrobe asset hash."));
     }
-    let upload = equip(&ctx, &account_id, &sha256, kind, variant, None)?;
+    let upload = equip(&ctx, &account_id, &sha256, kind, variant, None, true)?;
     finish_selection(&ctx, &account_id, &sha256, variant, upload).await
 }
 
-fn equip(
+pub(crate) fn equip(
     ctx: &AppContext, account_id: &str, hash: &str, kind: WardrobeAssetKind,
-    variant: SkinVariant, imported: Option<WardrobeItem>,
+    variant: SkinVariant, imported: Option<WardrobeItem>, number_new_skins: bool,
 ) -> Result<bool, errors::CommandError> {
     let mut state = ctx.state.lock().map_err(|e| e.to_string())?;
     let mut next = state.clone();
     let account = next.accounts.iter_mut().find(|a| a.id == account_id)
         .ok_or_else(errors::CommandError::account_removed)?;
     if let Some(mut item) = imported.filter(|_| !next.wardrobe.iter().any(|w| w.kind == kind && w.sha256 == hash)) {
-        if kind == WardrobeAssetKind::Skin {
+        if kind == WardrobeAssetKind::Skin && number_new_skins {
             let number = next.wardrobe.iter().filter(|w| w.kind == kind)
                 .filter_map(|w| w.name.strip_prefix("Skin ")?.parse::<u32>().ok())
                 .max().unwrap_or(0).saturating_add(1);
@@ -75,7 +75,7 @@ fn equip(
 }
 
 // Both commands hold skin_sync_lock through the upload and any session retry.
-async fn finish_selection(
+pub(crate) async fn finish_selection(
     ctx: &AppContext, account_id: &str, hash: &str, active_variant: SkinVariant, upload: bool,
 ) -> Result<LauncherStateSnapshot, errors::CommandError> {
     if upload {

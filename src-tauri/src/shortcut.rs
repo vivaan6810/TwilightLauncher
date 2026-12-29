@@ -118,6 +118,8 @@ pub async fn play(app: AppHandle, id: String) {
             world: None,
             server: None,
             trial: None,
+            account_id: None,
+            cloud_server_id: None,
         },
     )
     .await;

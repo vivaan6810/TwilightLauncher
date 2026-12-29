@@ -1,4 +1,4 @@
-use crate::{reserve_profile, snapshot_profile, AppContext};
+use crate::{reserve_profile, reserve_shared_game, snapshot_profile, AppContext};
 use tauri::State;
 use twilight_core::modrinth::content::{
     BrowserEntry, CheckResult, Choice, Edit, Folder, Selection,
@@ -115,6 +115,7 @@ pub async fn apply_content_updates(
 ) -> Result<usize, String> {
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _shared_game = reserve_shared_game(&ctx, &profile_id)?;
     open(&ctx, &profile_id, &folder)?
         .apply(&ctx.http, selections)
         .await
@@ -131,9 +132,11 @@ pub async fn edit_content(
 ) -> Result<(), String> {
     let _lifecycle = ctx.activity_guard()?;
     let _activity = reserve_profile(&ctx, &profile_id)?;
+    let _shared_game = reserve_shared_game(&ctx, &profile_id)?;
     let folder = open(&ctx, &profile_id, &folder)?;
     tokio::task::spawn_blocking(move || {
         let _reservation = _activity;
+        let _shared_game = _shared_game;
         folder.edit(names, action).map_err(|e| e.to_string())
     })
     .await

@@ -113,14 +113,22 @@ fn export_with(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>,
     let mut remaining = MAX_EXPANDED_BYTES;
     for folder in folders.into_iter().collect::<std::collections::BTreeSet<_>>() {
         ensure!(PACK_FOLDERS.contains(&folder.as_str()), "Unknown export folder");
-        let path = root.join(&folder);
+        // A shared profile's saves live in the shared game folder; walk
+        // those but keep the pack layout ("saves/...") unchanged.
+        let shared_saves = folder == "saves" && paths.uses_shared_game_dir(&profile.id);
+        let path = if shared_saves { paths.saves_dir(&profile.id)? } else { root.join(&folder) };
         if !path.exists() { continue; }
         ensure!(path.canonicalize()? == path, "Linked export folder");
         for item in WalkDir::new(&path) {
             let item = item?;
             if item.file_type().is_dir() { continue; }
             ensure!(item.file_type().is_file(), "Cannot export linked or special files");
-            let relative = item.path().strip_prefix(&root)?.to_str().context("Unsupported filename")?.replace(std::path::MAIN_SEPARATOR, "/");
+            let relative = if shared_saves {
+                format!("saves/{}", item.path().strip_prefix(&path)?.to_str().context("Unsupported filename")?)
+                    .replace(std::path::MAIN_SEPARATOR, "/")
+            } else {
+                item.path().strip_prefix(&root)?.to_str().context("Unsupported filename")?.replace(std::path::MAIN_SEPARATOR, "/")
+            };
             let lower = relative.to_lowercase();
             if lower.split('/').any(|part| part.starts_with('.'))
                 || ["mods/mcef-cache/", "mods/mcef-libraries/", "config/super_resolution/libraries/",

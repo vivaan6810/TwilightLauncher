@@ -34,6 +34,11 @@ pub struct LinuxGamingConfig {
 #[serde(default)]
 pub struct LauncherSettings {
     pub microsoft_client_id: Option<String>,
+    /// Base URL of the optional cloud account API (e.g. a self-hosted deployment).
+    /// Production cloud backend origin; requests append `/api/v1/...` to it.
+    /// Users can override or clear it in Settings. Offline play, Microsoft
+    /// sign-in and the local wardrobe never depend on it.
+    pub cloud_api_base_url: Option<String>,
     /// Configurable window action when Minecraft starts. Defaults to Minimize.
     pub window_launch_action: WindowLaunchAction,
     /// Automatically pass --fullscreen to Minecraft on launch. Defaults to false (OFF).
@@ -71,6 +76,7 @@ impl Default for LauncherSettings {
     fn default() -> Self {
         Self {
             microsoft_client_id: None,
+            cloud_api_base_url: Some("https://twilightbackend.vercel.app".to_owned()),
             window_launch_action: WindowLaunchAction::Minimize,
             auto_fullscreen: false,
             restore_on_game_close: true,
@@ -156,6 +162,20 @@ pub struct Profile {
     pub linked_modpack_id: Option<String>,
     pub linked_version_id: Option<String>,
     pub settings_source: Option<String>,
+    /// True: the profile launches in its own folder. False (what newly
+    /// created profiles get): it launches in the single shared game folder,
+    /// mirroring OneClient's default shared clusters — saves live in the
+    /// shared folder while mods/config stay per-profile and are mirrored in
+    /// at launch. Profiles saved before this field existed keep their
+    /// private folder (see `legacy_isolated_game_dir`).
+    #[serde(default = "legacy_isolated_game_dir")]
+    pub isolated_game_dir: bool,
+}
+
+/// Profiles from state files that predate `isolated_game_dir` have their
+/// worlds in their own folder; flipping them to shared would hide them.
+fn legacy_isolated_game_dir() -> bool {
+    true
 }
 
 impl Default for Profile {
@@ -181,6 +201,7 @@ impl Default for Profile {
             linked_modpack_id: None,
             linked_version_id: None,
             settings_source: None,
+            isolated_game_dir: false,
         }
     }
 }

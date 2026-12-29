@@ -19,13 +19,14 @@ import { navigationHeld } from "./lib/navigationLock";
 /** Every screen the launcher's router can show. */
 type Screen =
   | "home" | "profiles" | "profile" | "modpacks" | "modrinth"
-  | "accounts" | "settings" | "saves" | "map";
+  | "accounts" | "settings" | "saves" | "map" | "servers";
 import { Command } from "lucide-react";
 import { RepoIcon, type RepoIconName } from "./components/RepoIcon";
 import { accentRgb, readableAccentText } from "./lib/accent";
 import { isTauriDesktop, LauncherBridge } from "./lib/bridge";
 import {
   INDICATOR_SPRING,
+  type CloudServer,
   type LauncherSettings,
   type LauncherStateSnapshot,
   type MinecraftVersionEntry,
@@ -38,6 +39,7 @@ import { AccountWelcome } from "./components/AccountWelcome";
 import { TitleBar } from "./components/TitleBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { HomeScreen } from "./components/HomeScreen";
+import { ServersView } from "./components/ServersView";
 const StartScreen = React.lazy(() => import("./components/StartScreen").then(m => ({default: m.StartScreen})));
 import { StopButton } from "./components/StopButton";
 const WorldMapView = React.lazy(() => import("./views/WorldMapView"));
@@ -88,6 +90,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const idleWhilePlaying = gameRunning && !browsingWhilePlaying;
   const stopping = useRef(new Set<symbol>());
   const launchingProfiles = useRef(new Map<string, symbol>());
+  const serverJoinsInFlight = useRef(new Set<string>());
   const profileSaveQueue = useRef(Promise.resolve());
   const latestProfiles = useRef(state?.profiles);
   latestProfiles.current = state?.profiles;
@@ -265,7 +268,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
     });
   };
 
-  const handleLaunch = async (profile: Profile, world?: string, server?: string, trial?: import("./lib/modTrials").Trial) => {
+  const handleLaunch = async (profile: Profile, world?: string, server?: string, trial?: import("./lib/modTrials").Trial, join?: { accountId?: string; cloudServerId?: string }) => {
     if (!state || launchingProfiles.current.has(profile.id)) return;
     if (profile.horizon && !state.accounts.some(account => account.id.startsWith("horizon:"))) {
       setScreen("settings");
@@ -320,7 +323,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
       notify(desktop ? `Preparing ${profile.name}` : `Previewing launch for ${profile.name}`, logs);
       const exitCode = await LauncherBridge.launchProfile(profile.id, appendLog, () => {
         if (launchingProfiles.current.get(profile.id) === session && !stopping.current.has(session)) setPhases(previous => ({ ...previous, [profile.id]: "running" }));
-      }, world, server, trial);
+      }, world, server, trial, join);
       appendLog(exitCode === null ? "Stopped by player." : `Exited with code ${exitCode}.`);
       if (desktop) {
         if (exitCode === null) showToast(`${profile.name} stopped`);
@@ -435,14 +438,46 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
   const selectedProfile =
     state.profiles.find((p) => p.id === selectedProfileId) ?? state.profiles[0];
 
-  const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "saves"; label: string; icon: RepoIconName }[] = [
+  // One server join at a time: the ticket handoff file belongs to the
+  // selected profile, so overlapping prepares could replace each other's
+  // ticket before either launch starts. The native launch binds the
+  // account explicitly and refreshes the ticket until the process starts,
+  // so no ticket is fetched here ahead of the downloads.
+  const handleServerJoin = async (server: CloudServer, address?: string) => {
+    const profile = selectedProfile;
+    if (!profile) {
+      notify("Create a profile before joining a server.", undefined, { tone: "warning" });
+      return;
+    }
+    if (serverJoinsInFlight.current.has(profile.id)) {
+      notify("That profile is already joining a server.", undefined, { tone: "warning" });
+      return;
+    }
+    serverJoinsInFlight.current.add(profile.id);
+    try {
+      const account = state.accounts.find(a => a.active && a.account_type === "offline" && !a.external_yggdrasil_url);
+      if (!account) {
+        notify("Select an offline account to join with a verified ticket. Joining without one.", undefined, { tone: "warning" });
+      }
+      await handleLaunch(profile, undefined, address, undefined,
+        account ? { accountId: account.id, cloudServerId: server.id } : undefined);
+    } finally {
+      serverJoinsInFlight.current.delete(profile.id);
+    }
+  };
+
+  const navItems: { id: "home" | "profiles" | "modrinth" | "accounts" | "settings" | "saves" | "servers"; label: string; icon: RepoIconName }[] = [
     { id: "home", label: "Home", icon: "home" },
     { id: "profiles", label: "Profiles", icon: "box" },
     { id: "modrinth", label: "Modrinth", icon: "compass" },
     { id: "accounts", label: "Wardrobe", icon: "user" },
     { id: "settings", label: "Settings", icon: "settings" },
     { id: "saves", label: "Saves", icon: "archive" },
+    { id: "servers", label: "Servers", icon: "server" },
   ];
+  const visibleNavItems = state.settings.cloud_api_base_url?.trim()
+    ? navItems
+    : navItems.filter(item => item.id !== "servers");
 
   const isWardrobeScreen = screen === "accounts";
 
@@ -461,7 +496,7 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
         {/* Left Navigation Dock */}
         <aside className="launcher-dock w-[3.75rem] md:w-44 shrink-0 flex flex-col justify-between p-2 md:p-3">
           <nav className="space-y-1">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const active =
                 screen === item.id || (item.id === "profiles" && (screen === "profile" || screen === "modpacks"));
               return (
@@ -556,6 +591,11 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
             </Suspense>
           ) : (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading…</p>}><div className="max-w-5xl mx-auto">
+              {screen === "servers" && <ServersView
+                state={state}
+                selectedProfile={selectedProfile ?? null}
+                playing={selectedProfile ? !!phases[selectedProfile.id] : false}
+                onJoin={handleServerJoin} />}
               {screen === "home" && <HomeScreen profiles={state.profiles} playing={Object.keys(phases).length > 0}
                 play={(profile, world, server) => void handleLaunch(profile, world, server)}
                 openProfiles={() => setScreen("profiles")}

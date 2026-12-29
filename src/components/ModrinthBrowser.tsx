@@ -438,6 +438,7 @@ export const ModrinthBrowser: React.FC<Props> = ({
       created_at: new Date().toISOString(),
       last_played: null,
       linked_modpack_id: null,
+      isolated_game_dir: true,
     };
     try {
       const updated = await LauncherBridge.upsertProfile(created);

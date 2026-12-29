@@ -9,6 +9,32 @@ pub struct Source {
     pub launcher: &'static str,
     pub path: PathBuf,
     pub profile: Profile,
+    /// OneClient clusters only: false when the cluster launches in a shared
+    /// game folder (the OneClient default) instead of its own folder. The
+    /// imported Twilight profile is always a snapshot copy either way.
+    pub isolated: bool,
+    pub shared_game_dir: Option<PathBuf>,
+    pub shared_group: Option<String>,
+}
+
+/// OneClient's layout rule: a cluster is dedicated (its folder is the game
+/// dir) when its kind is isolated (Vanilla/Modded) or it carries a
+/// `.dedicated_directory` marker. Otherwise it launches in the shared game
+/// dir — `<data>/.minecraft`, or `<data>/shared/<group>` for the group named
+/// by its `.shared_group` marker.
+fn oneclient_layout(data_root: &Path, cluster_dir: &Path, kind: i64) -> (bool, Option<PathBuf>, Option<String>) {
+    let dedicated = cluster_dir.join(".dedicated_directory").exists();
+    if kind != 0 || dedicated {
+        return (true, None, None);
+    }
+    let group = fs::read_to_string(cluster_dir.join(".shared_group")).ok()
+        .map(|raw| raw.trim().to_owned())
+        .filter(|name| !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']));
+    let game_dir = match &group {
+        Some(group) => data_root.join("shared").join(group),
+        None => data_root.join(".minecraft"),
+    };
+    (false, Some(game_dir), group)
 }
 
 fn text(path: &Path) -> Result<String> {
@@ -49,14 +75,16 @@ fn external_profile(
         _ => anyhow::bail!("Unsupported mod loader"),
     };
     let build = build.filter(|v| !v.is_empty());
-    Ok(Profile {
+    let mut profile = Profile {
         name,
         mc_version: version(game)?,
         loader,
         auto_update_loader: build.is_none(),
         loader_version: version(build.as_deref().unwrap_or("latest"))?,
         ..Profile::default()
-    })
+    };
+    profile.isolated_game_dir = true;
+    Ok(profile)
 }
 
 fn database(root: &Path, chosen: &Path, one: bool, out: &mut Vec<Source>) -> Result<()> {
@@ -91,16 +119,23 @@ fn database(root: &Path, chosen: &Path, one: bool, out: &mut Vec<Source>) -> Res
         "Missing instances directory"
     );
     let sql = if one {
-        "SELECT folder_name,name,mc_version,CAST(mc_loader AS TEXT),mc_loader_version,overall_played,last_played FROM clusters LIMIT 4096"
+        "SELECT folder_name,name,mc_version,CAST(mc_loader AS TEXT),mc_loader_version,overall_played,last_played,kind FROM clusters LIMIT 4096"
     } else if db.table_exists(None, "instances")? {
         "SELECT i.path,i.name,c.game_version,c.loader,c.loader_version,
-         max(0,coalesce(i.submitted_time_played,0))+max(0,coalesce(i.recent_time_played,0)),datetime(i.last_played,'unixepoch')
+         max(0,coalesce(i.submitted_time_played,0))+max(0,coalesce(i.recent_time_played,0)),datetime(i.last_played,'unixepoch'),NULL
          FROM instances i JOIN instance_content_sets c ON c.id=i.applied_content_set_id LIMIT 4096"
     } else {
         "SELECT path,name,game_version,mod_loader,mod_loader_version,
-         max(0,coalesce(submitted_time_played,0))+max(0,coalesce(recent_time_played,0)),datetime(last_played,'unixepoch') FROM profiles LIMIT 4096"
+         max(0,coalesce(submitted_time_played,0))+max(0,coalesce(recent_time_played,0)),datetime(last_played,'unixepoch'),NULL FROM profiles LIMIT 4096"
     };
-    let mut statement = db.prepare(sql)?;
+    // Older OneClient databases have no `kind` column; those clusters are
+    // all shared-era OneClient clusters, so kind 0 (shared) is the default.
+    let mut statement = match db.prepare(sql) {
+        Ok(statement) => statement,
+        Err(_) if one => db.prepare(
+            "SELECT folder_name,name,mc_version,CAST(mc_loader AS TEXT),mc_loader_version,overall_played,last_played FROM clusters LIMIT 4096")?,
+        Err(err) => return Err(err.into()),
+    };
     let rows = statement.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -110,9 +145,10 @@ fn database(root: &Path, chosen: &Path, one: bool, out: &mut Vec<Source>) -> Res
             r.get(4)?,
             r.get::<_, Option<i64>>(5)?,
             r.get::<_, Option<String>>(6)?,
+            r.get::<_, Option<i64>>(7).unwrap_or_default(),
         ))
     })?;
-    for (dir, name, game, kind, build, seconds, last) in rows.flatten() {
+    for (dir, name, game, kind, build, seconds, last, cluster_kind) in rows.flatten() {
         if Path::new(&dir).file_name() != Some(dir.as_ref()) || dir.contains(['/', '\\']) {
             continue;
         }
@@ -138,10 +174,19 @@ fn database(root: &Path, chosen: &Path, one: bool, out: &mut Vec<Source>) -> Res
                 })
         });
         if let Ok(path) = path.canonicalize() {
+            let (isolated, shared_game_dir, shared_group) = if one {
+                let (isolated, game, group) = oneclient_layout(root, &path, cluster_kind.unwrap_or(0));
+                (isolated, game, group)
+            } else {
+                (true, None, None)
+            };
             out.push(Source {
                 launcher,
                 path,
                 profile,
+                isolated,
+                shared_game_dir,
+                shared_group,
             });
         }
     }
@@ -155,10 +200,17 @@ fn detect(dir: &Path) -> Result<Source> {
         let profile = external_profile(m["name"].as_str().context("Missing name")?.into(),
             m["mc_version"].as_str().context("Missing version")?, m["mc_loader"].as_str().context("Missing loader")?,
             m["mc_loader_version"].as_str().map(str::to_owned))?;
-        return Ok(Source { launcher: "OneClient", path: dir.canonicalize()?, profile });
+        let kind = match m["kind"].as_str() {
+            Some("vanilla") => 1,
+            Some("modded") => 2,
+            _ => 0,
+        };
+        let data_root = dir.parent().and_then(|p| p.parent()).unwrap_or(dir);
+        let (isolated, shared_game_dir, shared_group) = oneclient_layout(data_root, dir, kind);
+        return Ok(Source { launcher: "OneClient", path: dir.canonicalize()?, profile, isolated, shared_game_dir, shared_group });
     }
     let mut path = dir.to_path_buf();
-    let mut profile = Profile { auto_update_loader: false, ..Profile::default() };
+    let mut profile = Profile { auto_update_loader: false, isolated_game_dir: true, ..Profile::default() };
     let (launcher, name) = if dir.join("mmc-pack.json").is_file() {
         let pack = json(&dir.join("mmc-pack.json"))?;
         let parts = pack["components"].as_array().context("Missing components")?;
@@ -200,7 +252,7 @@ fn detect(dir: &Path) -> Result<Source> {
         ("GDLauncher", loader["sourceName"].as_str().map(str::to_owned))
     };
     profile.name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned());
-    Ok(Source { launcher, path: path.canonicalize()?, profile })
+    Ok(Source { launcher, path: path.canonicalize()?, profile, isolated: true, shared_game_dir: None, shared_group: None })
 }
 
 fn minecraft_profile(id: &str) -> Option<Profile> {
@@ -223,6 +275,7 @@ fn minecraft_profile(id: &str) -> Option<Profile> {
         id
     };
     profile.mc_version = version(game).ok()?;
+    profile.isolated_game_dir = true;
     Some(profile)
 }
 
@@ -252,7 +305,7 @@ fn scan(root: &Path, out: &mut Vec<Source>) {
                 if !game.is_absolute() || !game.symlink_metadata().is_ok_and(|m| is_plain_dir(&m)) { continue; }
                 let Ok(path) = game.canonicalize() else { continue };
                 let name = entry["name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(id).to_owned();
-                out.push(Source { launcher: "Minecraft", path, profile: Profile { name, ..profile } });
+                out.push(Source { launcher: "Minecraft", path, profile: Profile { name, ..profile }, isolated: true, shared_game_dir: None, shared_group: None });
             }
         }
         return;
@@ -296,45 +349,116 @@ pub fn discover(chosen: Option<PathBuf>) -> Vec<Source> {
     sources
 }
 
+/// Copy one whitelist entry as real files. A symlink is followed only when
+/// its canonical target stays inside an allowed root (the cluster folder,
+/// the shared game folder, or the OneClient data root), so an import can
+/// never pull arbitrary files off the user's disk. Directory targets
+/// already on the copy stack are refused, so linked content cannot loop.
+fn copy_dir(src: &Path, dst: &Path, allowed: &[PathBuf], stack: &mut Vec<PathBuf>) -> Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        if entry.file_name() == "session.lock" { continue; }
+        copy_entry(&entry.path(), &dst.join(entry.file_name()), allowed, stack)?;
+    }
+    Ok(())
+}
+
+fn copy_entry(src: &Path, dst: &Path, allowed: &[PathBuf], stack: &mut Vec<PathBuf>) -> Result<()> {
+    let meta = src.symlink_metadata()?;
+    if meta.file_type().is_symlink() {
+        let target = src.canonicalize()?;
+        ensure!(allowed.iter().any(|root| target.starts_with(root)),
+            "Linked content outside the source launcher's folders: {}", src.display());
+        return copy_entry(&target, dst, allowed, stack);
+    }
+    if meta.is_dir() {
+        let canonical = src.canonicalize()?;
+        ensure!(!stack.contains(&canonical), "Linked content loops back on itself: {}", src.display());
+        stack.push(canonical);
+        let result = copy_dir(src, dst, allowed, stack);
+        stack.pop();
+        return result;
+    }
+    ensure!(meta.is_file(), "Special file: {}", src.display());
+    let mut target = fs::File::create_new(dst)?;
+    let copied = std::io::copy(&mut fs::File::open(src)?.take(meta.len() + 1), &mut target)?;
+    ensure!(copied == meta.len(), "File changed during import: {}", src.display());
+    Ok(())
+}
+
 pub fn copy(paths: &LauncherPaths, source: Source) -> Result<Profile> {
-    let root = source.path;
+    let Source { path: root, shared_game_dir, profile, .. } = source;
     ensure!(root.canonicalize()? == root && is_plain_dir(&root.symlink_metadata()?), "Source folder changed");
     ensure!(is_plain_dir(&paths.instances_dir().symlink_metadata()?), "Linked instances directory");
     let instances = paths.instances_dir().canonicalize()?;
-    ensure!(!root.starts_with(paths.root.canonicalize()?) && !instances.starts_with(&root), "Source overlaps Twilight data");
-    let stage = tempfile::tempdir_in(&instances)?;
-    for folder in PROFILE_DIRS { fs::create_dir(stage.path().join(folder))?; }
-    for item in fs::read_dir(&root)? {
-        let item = item?;
-        let name = item.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if !matches!(name, "mods" | "config" | "saves" | "resourcepacks" | "shaderpacks" | "screenshots" |
-            "datapacks_global" | "defaultconfigs" | "kubejs" | "scripts" | "options.txt" | "servers.dat") { continue; }
-        let metadata = item.path().symlink_metadata()?;
-        if matches!(name, "options.txt" | "servers.dat") {
-            ensure!(metadata.is_file(), "Expected a regular file for {name}");
-        } else {
-            ensure!(is_plain_dir(&metadata), "Invalid source directory: {name}");
-        }
-        for entry in walkdir::WalkDir::new(item.path()).follow_root_links(false) {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_name() == "session.lock" { continue; }
-            let dest = stage.path().join(path.strip_prefix(&root)?);
-            let meta = path.symlink_metadata()?;
-            ensure!(path.canonicalize()? == path, "Linked source: {}", path.display());
-            if is_plain_dir(&meta) {
-                fs::create_dir_all(dest)?;
-            } else {
-                ensure!(meta.is_file(), "Special file: {}", path.display());
-                let mut target = fs::File::create_new(dest)?;
-                let copied = std::io::copy(&mut fs::File::open(path)?.take(meta.len() + 1), &mut target)?;
-                ensure!(copied == meta.len(), "File changed during import: {}", path.display());
+    let twilight_root = paths.root.canonicalize()?;
+    ensure!(!root.starts_with(&twilight_root) && !instances.starts_with(&root), "Source overlaps Twilight data");
+    // OneClient shared clusters keep saves/config in the shared game
+    // folder and only per-launch content (mods) in the cluster folder.
+    // Import both roots: mods from the cluster, everything else from the
+    // game folder (which is the cluster folder itself when isolated).
+    // The result is always a snapshot in a fresh Twilight folder.
+    // The shared game dir must resolve inside the OneClient data root
+    // (two levels above the cluster folder, clusters/<folder>): a
+    // source-controlled `.minecraft` symlink pointing anywhere else
+    // would otherwise enter the link allowance below and let the import
+    // pull unrelated files off the user's disk.
+    let data_root = if shared_game_dir.is_some() {
+        root.parent().and_then(|p| p.parent()).and_then(|p| p.canonicalize().ok())
+    } else {
+        None
+    };
+    // Fail closed: without a resolved data root the containment check
+    // below would be skipped while the game root still enters `allowed`.
+    if shared_game_dir.is_some() {
+        ensure!(data_root.is_some(), "Could not resolve the launcher data folder");
+    }
+    let game_root = match &shared_game_dir {
+        Some(game) => match game.canonicalize() {
+            Ok(game) => {
+                ensure!(!game.starts_with(&twilight_root) && !instances.starts_with(&game), "Source overlaps Twilight data");
+                if let Some(data_root) = &data_root {
+                    ensure!(game.starts_with(data_root), "Shared game folder is outside the launcher's data folder");
+                }
+                game
             }
+            // A missing shared dir has nothing to import from; fall back
+            // to the cluster folder (its own saves, if any, still import).
+            Err(_) => root.clone(),
+        },
+        None => root.clone(),
+    };
+    let mut allowed = vec![root.clone()];
+    if game_root != root {
+        allowed.push(game_root.clone());
+    }
+    if let Some(data_root) = data_root {
+        // Package-cache links live under the data root.
+        if !allowed.contains(&data_root) {
+            allowed.push(data_root);
         }
     }
-    fs::rename(stage.path(), paths.profile_dir(&source.profile.id)?)?;
-    Ok(source.profile)
+    let stage = tempfile::tempdir_in(&instances)?;
+    for folder in PROFILE_DIRS { fs::create_dir(stage.path().join(folder))?; }
+    for name in ["mods", "config", "saves", "resourcepacks", "shaderpacks", "screenshots",
+        "datapacks_global", "defaultconfigs", "kubejs", "scripts", "options.txt", "servers.dat"] {
+        let origin_root = if name == "mods" { &root } else { &game_root };
+        let src = origin_root.join(name);
+        let metadata = match src.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err.into()),
+        };
+        if matches!(name, "options.txt" | "servers.dat") {
+            ensure!(metadata.is_file() || metadata.file_type().is_symlink(), "Expected a regular file for {name}");
+        } else {
+            ensure!(metadata.is_dir() || metadata.file_type().is_symlink(), "Invalid source directory: {name}");
+        }
+        copy_entry(&src, &stage.path().join(name), &allowed, &mut Vec::new())?;
+    }
+    fs::rename(stage.path(), paths.profile_dir(&profile.id)?)?;
+    Ok(profile)
 }
 
 #[cfg(test)]
@@ -427,6 +551,116 @@ mod tests {
         for id in ["1.21.4-OptiFine", "1.20.1-forge-", "1.20.1-forge-47.3.0-custom"] {
             assert!(minecraft_profile(id).is_none());
         }
+    }
+
+    fn write_oneclient_cluster(data: &Path, kind: &str) -> Result<PathBuf> {
+        let cluster = data.join("clusters/Test");
+        fs::create_dir_all(&cluster)?;
+        fs::write(cluster.join(".instance.json"),
+            format!(r#"{{"name":"Test","mc_version":"1.21","mc_loader":"fabric","kind":"{kind}"}}"#))?;
+        Ok(cluster)
+    }
+
+    #[test]
+    fn shared_group_and_dedicated_markers_choose_the_game_dir() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path().join("OC");
+        let cluster = write_oneclient_cluster(&data, "one_client")?;
+        let plain = detect(&cluster)?;
+        assert!(!plain.isolated);
+        assert_eq!(plain.shared_group, None);
+        assert_eq!(plain.shared_game_dir, Some(data.join(".minecraft")));
+
+        fs::write(cluster.join(".shared_group"), "friends\n")?;
+        let grouped = detect(&cluster)?;
+        assert!(!grouped.isolated);
+        assert_eq!(grouped.shared_group.as_deref(), Some("friends"));
+        assert_eq!(grouped.shared_game_dir, Some(data.join("shared/friends")));
+
+        // A traversal-shaped group is not a group: fall back to the default.
+        fs::write(cluster.join(".shared_group"), "../evil")?;
+        let fallback = detect(&cluster)?;
+        assert_eq!(fallback.shared_group, None);
+        assert_eq!(fallback.shared_game_dir, Some(data.join(".minecraft")));
+
+        fs::remove_file(cluster.join(".shared_group"))?;
+        fs::write(cluster.join(".dedicated_directory"), "")?;
+        let dedicated = detect(&cluster)?;
+        assert!(dedicated.isolated);
+        assert_eq!(dedicated.shared_game_dir, None);
+
+        let vanilla = write_oneclient_cluster(&temp.path().join("OC2"), "vanilla")?;
+        assert!(detect(&vanilla)?.isolated);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_cluster_imports_mods_from_the_cluster_and_the_rest_from_the_game_dir() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().join("Twilight"))?;
+        let data = temp.path().join("OC");
+        let cluster = write_oneclient_cluster(&data, "one_client")?;
+        fs::create_dir_all(cluster.join("mods"))?;
+        fs::write(cluster.join("mods/a.jar"), b"mod")?;
+        let game = data.join(".minecraft");
+        fs::create_dir_all(game.join("saves/World"))?;
+        fs::write(game.join("saves/World/level.dat"), b"world")?;
+        fs::create_dir_all(game.join("config"))?;
+        fs::write(game.join("config/x.toml"), b"cfg")?;
+        // A package-cache link inside the data root materializes as a file.
+        fs::create_dir_all(data.join("metadata/packages"))?;
+        fs::write(data.join("metadata/packages/y.toml"), b"cached")?;
+        std::os::unix::fs::symlink(data.join("metadata/packages/y.toml"), game.join("config/linked.toml"))?;
+        // The per-launch mods link in the game dir is never read: mods
+        // come from the cluster folder.
+        fs::create_dir_all(game.join("mods"))?;
+        std::os::unix::fs::symlink(cluster.join("mods"), game.join("mods/Test"))?;
+
+        let source = detect(&cluster)?;
+        assert!(!source.isolated);
+        let imported = copy(&paths, source)?;
+        let dest = paths.profile_dir(&imported.id)?;
+        assert_eq!(fs::read(dest.join("mods/a.jar"))?, b"mod");
+        assert_eq!(fs::read(dest.join("saves/World/level.dat"))?, b"world");
+        assert_eq!(fs::read(dest.join("config/x.toml"))?, b"cfg");
+        let linked = dest.join("config/linked.toml");
+        assert_eq!(fs::read(&linked)?, b"cached");
+        assert!(!linked.symlink_metadata()?.file_type().is_symlink());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_import_refuses_links_escaping_the_launcher_folders() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().join("Twilight"))?;
+        let data = temp.path().join("OC");
+        let cluster = write_oneclient_cluster(&data, "one_client")?;
+        let game = data.join(".minecraft");
+        fs::create_dir_all(game.join("saves"))?;
+        fs::write(temp.path().join("outside.txt"), b"secret")?;
+        std::os::unix::fs::symlink(temp.path().join("outside.txt"), game.join("saves/escape.txt"))?;
+        assert!(copy(&paths, detect(&cluster)?).is_err());
+        assert_eq!(fs::read_dir(paths.instances_dir())?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_import_refuses_a_game_dir_symlink_escaping_the_data_root() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().join("Twilight"))?;
+        let data = temp.path().join("OC");
+        let cluster = write_oneclient_cluster(&data, "one_client")?;
+        // <data>/.minecraft is a symlink to a folder outside the data root.
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(outside.join("saves/World"))?;
+        fs::write(outside.join("saves/World/level.dat"), b"secret")?;
+        std::os::unix::fs::symlink(&outside, data.join(".minecraft"))?;
+        assert!(copy(&paths, detect(&cluster)?).is_err());
+        assert_eq!(fs::read_dir(paths.instances_dir())?.count(), 0);
+        Ok(())
     }
 
     #[cfg(unix)]

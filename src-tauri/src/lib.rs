@@ -10,6 +10,7 @@ mod secrets;
 mod accounts;
 mod wardrobe;
 mod sisu;
+mod cloud;
 use std::collections::HashMap;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak};
 use base64::Engine;
@@ -142,10 +143,27 @@ fn reserve_profile(ctx: &AppContext, id: &str) -> Result<tokio::sync::OwnedMutex
     lock.try_lock_owned().map_err(|_| "Profile is in use. Close the game or wait for the save to finish.".into())
 }
 
+/// Lock key for the one game folder every shared profile uses. The
+/// leading control character keeps it out of the profile-id namespace.
+const SHARED_GAME_LOCK: &str = "\u{1}shared-game";
+
+/// Reserve the shared game folder itself for a shared profile: launches
+/// mirror content into it and world writes land in it, so those must be
+/// exclusive across *all* sharing profiles, not just the acting one.
+/// Always taken after the profile lock (same order everywhere) and only
+/// ever try-locked, so it cannot deadlock.
+fn reserve_shared_game(ctx: &AppContext, profile_id: &str) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+    if ctx.paths.uses_shared_game_dir(profile_id) {
+        reserve_profile(ctx, SHARED_GAME_LOCK).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 fn profile_guards<'a>(ctx: &'a AppContext, id: &str)
-    -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, tokio::sync::OwnedMutexGuard<()>), String>
+    -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, tokio::sync::OwnedMutexGuard<()>, Option<tokio::sync::OwnedMutexGuard<()>>), String>
 {
-    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?))
+    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?, reserve_shared_game(ctx, id)?))
 }
 
 fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
@@ -163,22 +181,24 @@ async fn profile_worlds(ctx: State<'_, AppContext>, profile_id: String) -> Resul
 
 #[tauri::command]
 async fn delete_world(ctx: State<'_, AppContext>, profile_id: String, world: String, backup: bool) -> Result<(), String> {
-    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
+    let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
+        let _shared_game = shared_game;
         twilight_core::snapshots::delete_world(&paths, &profile.id, &profile.name, &world, backup)
     }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
-    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
+    let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
+        let _shared_game = shared_game;
         twilight_core::snapshots::save(&paths, &profile.id, &profile.name, &world)
     })
         .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
@@ -202,12 +222,13 @@ async fn delete_world_save(ctx: State<'_, AppContext>, id: String) -> Result<(),
 
 #[tauri::command]
 async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
-    let (_lifecycle, activity) = profile_guards(&ctx, &profile_id)?;
+    let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     let id = id.parse().map_err(|_| "Invalid snapshot ID".to_string())?;
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
+        let _shared_game = shared_game;
         twilight_core::snapshots::restore(&paths, &profile.id, id)
     })
         .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
@@ -242,6 +263,10 @@ fn show_profile_directory(ctx: &AppContext, profile_id: &str, logs: bool) -> Res
     if !state.profiles.iter().any(|p| p.id == profile_id) { return Err("Profile not found".into()); }
     let mut dir = ctx.paths.checked_profile_dir(profile_id).map_err(|e| e.to_string())?;
     if logs {
+        // A shared profile's game logs land in the shared game folder.
+        if ctx.paths.uses_shared_game_dir(profile_id) {
+            dir = ctx.paths.shared_game_dir();
+        }
         dir.push("logs");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     }
@@ -793,10 +818,18 @@ fn stop_profile(ctx: State<'_, AppContext>, profile_id: String) -> Result<(), St
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LaunchOptions {
     world: Option<String>,
     server: Option<String>,
     trial: Option<twilight_core::modrinth::content::diagnostics::Trial>,
+    /// A server join binds the launch to this exact account (the ticket's
+    /// owner), regardless of which account becomes active afterwards.
+    #[serde(default)]
+    account_id: Option<String>,
+    /// Cloud server to fetch a fresh join ticket for, inside this launch.
+    #[serde(default)]
+    cloud_server_id: Option<String>,
 }
 
 #[tauri::command]
@@ -808,7 +841,7 @@ async fn launch_profile_cmd(
     started: tauri::ipc::Channel<bool>,
     options: LaunchOptions,
 ) -> Result<Option<i32>, String> {
-    let LaunchOptions { world, server, trial } = options;
+    let LaunchOptions { world, server, trial, account_id, cloud_server_id } = options;
     if trial.is_some() && (world.is_some() || server.is_some()) {
         return Err("Mod tests must start at the title screen".into());
     }
@@ -824,6 +857,8 @@ async fn launch_profile_cmd(
         let acct = if prof.horizon {
             guard.accounts.iter().find(|a| a.active && a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))
                 .or_else(|| guard.accounts.iter().find(|a| a.id.starts_with(twilight_core::horizon::LINKED_ACCOUNT_PREFIX))).cloned()
+        } else if let Some(id) = &account_id {
+            guard.accounts.iter().find(|a| &a.id == id).cloned()
         } else {
             guard.accounts.iter().find(|a| a.active).or_else(|| guard.accounts.first()).cloned()
         };
@@ -839,6 +874,9 @@ async fn launch_profile_cmd(
         drop(source_lock);
     }
     let _ = output.send("Checking account session…".into());
+    if !profile.horizon && account_id.is_some() && account.is_none() {
+        return Err("That account is no longer available".into());
+    }
     let account = if profile.horizon {
         Some(account.ok_or("Sign in with Microsoft in Twilight Accounts before launching Rust Edition")?)
     } else {
@@ -858,8 +896,65 @@ async fn launch_profile_cmd(
     let mut last_percent = None;
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).insert(profile_id.clone(), stop_tx);
-    let mut game_started = false;
-    let started_flag = &mut game_started;
+    let game_started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started_flag = game_started.clone();
+    // Server joins await their first ticket attempt before anything
+    // launches (an installed profile could otherwise start before the
+    // ticket lands), then keep it fresh while downloads run. The refresh
+    // task stops once the game process has started, so startup always
+    // sees a seconds-old ticket. A failed ticket never blocks the launch.
+    let join_intent = match (&account_id, &cloud_server_id) {
+        (Some(join_account), Some(join_server)) if !profile.horizon => {
+            Some((join_account.clone(), join_server.clone()))
+        }
+        _ => None,
+    };
+    let mut ticket_refresh: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, tauri::async_runtime::JoinHandle<()>)> = None;
+    if let Some((join_account, join_server)) = join_intent {
+        let _ = output.send("Preparing verified server ticket…".into());
+        let mut warned = false;
+        let mut terminal = false;
+        match cloud::prepare_cloud_join_for(&ctx, &join_account, &join_server, &profile_id).await {
+            Ok(()) => {}
+            Err(error) => {
+                warned = true;
+                let _ = output.send(format!("Joining without a verified ticket: {}", error.message));
+                terminal = matches!(error.code, "session_expired" | "cloud_not_configured" | "cloud_not_eligible" | "validation_error" | "account_removed");
+            }
+        }
+        if !terminal {
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_flag = stop.clone();
+            let ticket_started = game_started.clone();
+            let handle = app.clone();
+            let log_output = output.clone();
+            let join_profile = profile_id.clone();
+            ticket_refresh = Some((stop, tauri::async_runtime::spawn(async move {
+                loop {
+                    // Refresh well inside the 60s ticket lifetime; the
+                    // first attempt already landed above.
+                    for _ in 0..60 {
+                        if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
+                            || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    }
+                    if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
+                        || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                    let ctx = handle.state::<AppContext>();
+                    match cloud::prepare_cloud_join_for(&ctx, &join_account, &join_server, &join_profile).await {
+                        Ok(()) => {}
+                        Err(error) => {
+                            if !warned {
+                                warned = true;
+                                let _ = log_output.send(format!("Joining without a verified ticket: {}", error.message));
+                            }
+                            if matches!(error.code, "session_expired" | "cloud_not_configured" | "cloud_not_eligible" | "validation_error" | "account_removed") { break; }
+                        }
+                    }
+                }
+            })));
+        }
+    }
     let exit_code = twilight_core::launch::launch_destination(
         &ctx.http,
         &ctx.paths,
@@ -876,8 +971,7 @@ async fn launch_profile_cmd(
             last_percent = Some(percent);
             // Applying the window action twice would hide the launcher again after
             // the player already brought it back (or chose "Browse anyway").
-            if progress >= 1.0 && !*started_flag {
-                *started_flag = true;
+            if progress >= 1.0 && !started_flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 let _ = started.send(true);
                 if let Some(win) = app_for_prog.get_webview_window("main") {
                     match window_action {
@@ -898,6 +992,10 @@ async fn launch_profile_cmd(
     )
     .await;
     ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).remove(&profile_id);
+    if let Some((stop, task)) = ticket_refresh {
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        task.abort();
+    }
     if testing {
         content::recover(&ctx, &profile_id).map_err(|e| format!("Test ended. Mod restoration needs attention: {e}"))?;
     }
@@ -915,7 +1013,7 @@ async fn launch_profile_cmd(
     }
 
     // A failed preparation never changes the profile’s recent-play time.
-    if game_started {
+    if game_started.load(std::sync::atomic::Ordering::SeqCst) {
         let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
         if let Some(p) = guard.profiles.iter_mut().find(|p| p.id == profile.id) {
             p.loader_version = profile.loader_version;
@@ -931,6 +1029,13 @@ async fn launch_profile_cmd(
 mod shortcut;
 
 pub fn run() {
+    // A second launch carrying only a twilight:// deep link (or no args) is
+    // handed to the running instance; anything else (shortcut launches)
+    // falls through to normal startup and its data-directory lock.
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    if cloud::forward_args_to_running_instance(cli_args) {
+        return;
+    }
     let requested = shortcut::requested();
     let paths = LauncherPaths::resolve_default().expect("Failed initializing TwilightLauncher directories");
     let Some(_data_lock) = paths.lock_data_dir().expect("Failed locking TwilightLauncher data") else {
@@ -999,11 +1104,17 @@ pub fn run() {
             app: std::sync::OnceLock::new(),
         })
         .setup(move |app| {
+            // A `twilight://auth-complete?code=…` launch argument (when the
+            // scheme is registered with the OS) hands its code to a pending
+            // linking attempt; polling remains the primary flow.
+            cloud::store_auth_code_from_args(std::env::args_os().filter_map(|arg| arg.into_string().ok()));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(accounts::reconcile_pending_horizon_sign_out(handle.clone()));
             let _ = app.state::<AppContext>().app.set(handle.clone());
             tauri::async_runtime::spawn(async move {
                 let ctx = handle.state::<AppContext>();
+                cloud::register_scheme();
+                cloud::spawn_instance_listener(handle.clone());
                 for notice in secrets::startup(&ctx).await { notify(&ctx, notice); }
                 if let Some(id) = requested { shortcut::play(handle, id).await; }
             });
@@ -1082,6 +1193,20 @@ pub fn run() {
             wardrobe::rename_wardrobe_skin,
             wardrobe::select_official_cape_cmd,
             wardrobe::fetch_player_textures,
+            cloud::linked_account,
+            cloud::link_account,
+            cloud::cancel_account_link,
+            cloud::unlink_account,
+            cloud::save_cloud_item,
+            cloud::restore_cloud_item,
+            cloud::set_cloud_public,
+            cloud::delete_cloud_item,
+            cloud::resolve_public_cosmetics,
+            cloud::download_public_cosmetic,
+            cloud::list_cloud_servers,
+            cloud::get_cloud_server,
+            cloud::create_connect_ticket,
+            cloud::prepare_cloud_join,
             search_modrinth_cmd,
             modrinth_details,
             open_project_link,

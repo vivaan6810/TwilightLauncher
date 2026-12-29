@@ -32,6 +32,15 @@ where
     L: Fn(String) + Send + Sync + 'static,
 {
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
+    // The flag is canonical; sync the marker first so saves resolution
+    // below already sees the shared folder for shared profiles.
+    paths.sync_shared_marker(profile)?;
+    let shared_game_dir = if profile.isolated_game_dir || profile.horizon {
+        None
+    } else {
+        Some(paths.ensure_shared_layout()?)
+    };
+    let game_dir = shared_game_dir.clone().unwrap_or_else(|| profile_dir.clone());
     let saves = paths.checked_saves_dir(&profile.id);
 
     if let Some(world) = world {
@@ -250,7 +259,7 @@ where
         "--version".to_string(),
         profile.mc_version.clone(),
         "--gameDir".to_string(),
-        profile_dir.to_string_lossy().to_string(),
+        game_dir.to_string_lossy().to_string(),
         "--assetsDir".to_string(),
         paths.shared_assets_dir().to_string_lossy().to_string(),
         "--assetIndex".to_string(),
@@ -299,7 +308,7 @@ where
         cmd.stdin(std::process::Stdio::piped());
     }
     cmd.args(&final_args)
-        .current_dir(&profile_dir)
+        .current_dir(&game_dir)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
@@ -311,6 +320,15 @@ where
     }
     for note in &gaming.notes {
         on_log_line(note.clone());
+    }
+
+    // Shared profiles launch in the common game folder: mirror this
+    // profile's content into it last, right before the process starts, so
+    // the previous shared profile's mods/config cannot leak into this run.
+    // Saves/screenshots/options the game writes stay in the shared folder.
+    if shared_game_dir.is_some() {
+        on_progress("Preparing shared game folder...".to_string(), 0.99);
+        sync_shared_content(paths, profile)?;
     }
 
     let mut child = cmd
@@ -512,6 +530,252 @@ pub(crate) async fn track_game(
         eprintln!("Could not save final playtime: {error}");
     }
     Ok(status?.map(|exit| exit.code().unwrap_or(-1)))
+}
+
+/// Prepare the shared game folder for this profile's launch. First
+/// harvest back anything the previous session created or changed in the
+/// shared folder (new config files, replaced files, options written
+/// in-game), so rebuilding the mirror cannot silently delete game-side
+/// changes; then mirror this profile's content in (hardlinked where
+/// possible, so in-place edits keep landing in the profile copy).
+/// Saves, screenshots and logs are never touched: they belong to the
+/// shared folder.
+fn sync_shared_content(paths: &LauncherPaths, profile: &Profile) -> Result<()> {
+    let instance_dir = paths.profile_dir(&profile.id)?;
+    let game_dir = paths.shared_game_dir();
+    // The manifest records which profile's session last populated the
+    // shared folder and the stamp of every file mirroring placed there.
+    // Anything that changed since belongs to that session: harvest it
+    // back to its owner before rebuilding, so the next profile starts
+    // clean without adopting (or deleting) the previous one's files.
+    let previous = read_shared_manifest(&game_dir);
+    let owner_dir = previous.as_ref()
+        .and_then(|m| paths.profile_dir(&m.owner).ok());
+    if let (Some(manifest), Some(owner_dir)) = (&previous, &owner_dir) {
+        for name in SHARED_CONTENT_DIRS {
+            harvest_shared_dir(&game_dir.join(name), owner_dir, manifest, name)
+                .with_context(|| format!("Could not save back the shared {name} folder"))?;
+        }
+        let shared_options = game_dir.join("options.txt");
+        if shared_options.is_file()
+            && should_harvest(
+                manifest.files.get("options.txt").copied(),
+                file_stamp(&shared_options.symlink_metadata()?),
+                owner_stamp(&owner_dir.join("options.txt")),
+            ) {
+            std::fs::copy(&shared_options, owner_dir.join("options.txt"))
+                .context("Could not save options.txt from the shared game folder")?;
+        }
+    }
+    for name in SHARED_CONTENT_DIRS {
+        mirror_shared_dir(&instance_dir.join(name), &game_dir.join(name))
+            .with_context(|| format!("Could not prepare the shared {name} folder"))?;
+    }
+    let own_options = instance_dir.join("options.txt");
+    if own_options.is_file() {
+        std::fs::copy(&own_options, game_dir.join("options.txt"))
+            .context("Could not copy options.txt into the shared game folder")?;
+    }
+    write_shared_manifest(&game_dir, &profile.id)
+        .context("Could not record the shared game folder state")?;
+    Ok(())
+}
+
+const SHARED_CONTENT_DIRS: [&str; 7] = ["mods", "config", "resourcepacks", "shaderpacks", "defaultconfigs", "kubejs", "scripts"];
+const SHARED_MANIFEST: &str = ".twilight-shared-manifest.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SharedManifest {
+    owner: String,
+    /// "folder/relative/path" -> (len, modified secs, modified nanos) as
+    /// mirroring left it.
+    files: std::collections::HashMap<String, (u64, u64, u32)>,
+}
+
+fn file_stamp(meta: &std::fs::Metadata) -> (u64, u64, u32) {
+    let (secs, nanos) = meta.modified().ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs(), d.subsec_nanos()))
+        .unwrap_or((0, 0));
+    (meta.len(), secs, nanos)
+}
+
+/// Decide whether a session-changed shared file should be harvested
+/// back over the owner's profile copy. The profile copy wins when it
+/// moved after mirroring and is at least as new as the game copy (the
+/// user edited it, or launch-time settings sync rewrote it), and a
+/// profile-side deletion of a mirrored file is never undone.
+fn should_harvest(
+    manifest: Option<(u64, u64, u32)>,
+    game: (u64, u64, u32),
+    owner: Option<(u64, u64, u32)>,
+) -> bool {
+    if manifest == Some(game) {
+        return false; // untouched by the session
+    }
+    match owner {
+        None => manifest.is_none(),
+        Some(owner) => manifest == Some(owner) || (owner.1, owner.2) < (game.1, game.2),
+    }
+}
+
+fn owner_stamp(dest: &Path) -> Option<(u64, u64, u32)> {
+    // Follow a supported file link: mirroring copies its contents into
+    // the shared folder, so a linked profile file still counts as
+    // present. A dangling link (or a link to a directory) does not.
+    let meta = match dest.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => dest.metadata().ok()?,
+        Ok(meta) => meta,
+        Err(_) => return None,
+    };
+    if meta.is_file() { Some(file_stamp(&meta)) } else { None }
+}
+
+fn read_shared_manifest(game_dir: &Path) -> Option<SharedManifest> {
+    let raw = std::fs::read_to_string(game_dir.join(SHARED_MANIFEST)).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn write_shared_manifest(game_dir: &Path, owner: &str) -> Result<()> {
+    let mut files = std::collections::HashMap::new();
+    let mut record = |root: &Path, key_root: &str| -> Result<()> {
+        if !root.is_dir() {
+            return Ok(());
+        }
+        for entry in walkdir::WalkDir::new(root).follow_links(false) {
+            let entry = entry?;
+            let path = entry.path();
+            let relative = path.strip_prefix(root)?;
+            if relative.as_os_str().is_empty() {
+                continue;
+            }
+            let meta = path.symlink_metadata()?;
+            if !meta.is_file() {
+                continue;
+            }
+            let key = format!("{key_root}/{}", relative.to_string_lossy().replace('\\', "/"));
+            files.insert(key, file_stamp(&meta));
+        }
+        Ok(())
+    };
+    for name in SHARED_CONTENT_DIRS {
+        record(&game_dir.join(name), name)?;
+    }
+    let options = game_dir.join("options.txt");
+    if options.is_file() {
+        files.insert("options.txt".to_owned(), file_stamp(&options.symlink_metadata()?));
+    }
+    let manifest = SharedManifest { owner: owner.to_owned(), files };
+    let tmp = game_dir.join(format!(".twilight-shared-manifest.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_string(&manifest)?)?;
+    std::fs::rename(&tmp, game_dir.join(SHARED_MANIFEST))?;
+    Ok(())
+}
+
+/// Copy files the game created or replaced in the shared folder during
+/// the manifest owner's session back into the owner's profile folder,
+/// unless the profile copy is newer (see `should_harvest`). Files whose
+/// stamp still matches the manifest were left untouched by the session
+/// and already match the owner's copy. Harvested files are
+/// written via a sibling temp file + rename so a crash mid-copy cannot
+/// leave a torn profile file behind.
+fn harvest_shared_dir(shared: &Path, instance: &Path, manifest: &SharedManifest, key_root: &str) -> Result<()> {
+    if !shared.is_dir() {
+        return Ok(());
+    }
+    for entry in walkdir::WalkDir::new(shared).follow_links(false) {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(shared)?;
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let dest = instance.join(key_root).join(relative);
+        let meta = path.symlink_metadata()?;
+        if meta.is_dir() {
+            std::fs::create_dir_all(&dest)?;
+            continue;
+        }
+        let source = if meta.file_type().is_symlink() {
+            let target = path.canonicalize()?;
+            anyhow::ensure!(target.is_file(), "Linked folder in shared content: {}", path.display());
+            target
+        } else {
+            anyhow::ensure!(meta.is_file(), "Special file in shared content: {}", path.display());
+            path.to_path_buf()
+        };
+        let key = format!("{key_root}/{}", relative.to_string_lossy().replace('\\', "/"));
+        if !should_harvest(manifest.files.get(&key).copied(), file_stamp(&meta), owner_stamp(&dest)) {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = dest.with_extension(format!("twilight-harvest-{}", std::process::id()));
+        std::fs::copy(&source, &tmp)
+            .with_context(|| format!("Could not save back {}", path.display()))?;
+        std::fs::rename(&tmp, &dest)
+            .with_context(|| format!("Could not save back {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn mirror_shared_dir(src: &Path, dst: &Path) -> Result<()> {
+    match dst.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => remove_link_path(dst)?,
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(dst)?,
+        Ok(_) => std::fs::remove_file(dst)?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+    std::fs::create_dir_all(dst)?;
+    if !src.is_dir() {
+        return Ok(());
+    }
+    for entry in walkdir::WalkDir::new(src).follow_links(false) {
+        let entry = entry?;
+        let path = entry.path();
+        let relative = path.strip_prefix(src)?;
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let dest = dst.join(relative);
+        let meta = path.symlink_metadata()?;
+        if meta.is_dir() {
+            std::fs::create_dir_all(&dest)?;
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if meta.file_type().is_symlink() {
+            // A linked file (e.g. a mod from a package cache) is copied as a
+            // real file; a linked folder stays unsupported, as everywhere.
+            let target = path.canonicalize()?;
+            anyhow::ensure!(target.is_file(), "Linked folder in shared content: {}", path.display());
+            std::fs::copy(&target, &dest)
+                .with_context(|| format!("Could not copy {}", path.display()))?;
+        } else {
+            anyhow::ensure!(meta.is_file(), "Special file in shared content: {}", path.display());
+            if std::fs::hard_link(path, &dest).is_err() {
+                std::fs::copy(path, &dest)
+                    .with_context(|| format!("Could not copy {}", path.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_link_path(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path))?;
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 /// The game's own log for a profile: `latest.log` next to the saves in Horizon's
@@ -874,6 +1138,110 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn shared_sync_mirrors_content_and_drops_the_previous_profile() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().join("launcher"))?;
+        let alpha_dir = paths.ensure_profile_layout("alpha")?;
+        let game = paths.shared_game_dir();
+        std::fs::create_dir_all(alpha_dir.join("mods/sub"))?;
+        std::fs::write(alpha_dir.join("mods/a.jar"), b"mod-a")?;
+        std::fs::write(alpha_dir.join("mods/sub/b.jar"), b"mod-b")?;
+        std::fs::create_dir_all(alpha_dir.join("config"))?;
+        std::fs::write(alpha_dir.join("config/x.toml"), b"cfg")?;
+        std::fs::write(alpha_dir.join("options.txt"), b"opts")?;
+        std::fs::create_dir_all(alpha_dir.join("scripts"))?;
+        std::fs::write(alpha_dir.join("scripts/s.py"), b"script")?;
+        // Leftovers from before any manifest existed: nothing adopts them.
+        std::fs::create_dir_all(game.join("mods"))?;
+        std::fs::write(game.join("mods/stale.jar"), b"stale")?;
+        std::fs::create_dir_all(game.join("saves/World"))?;
+        std::fs::write(game.join("saves/World/level.dat"), b"world")?;
+
+        let alpha = Profile { id: "alpha".into(), ..Default::default() };
+        sync_shared_content(&paths, &alpha)?;
+
+        assert_eq!(std::fs::read(game.join("mods/a.jar"))?, b"mod-a");
+        assert_eq!(std::fs::read(game.join("mods/sub/b.jar"))?, b"mod-b");
+        assert!(!game.join("mods/stale.jar").exists());
+        assert_eq!(std::fs::read(game.join("config/x.toml"))?, b"cfg");
+        assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts");
+        assert_eq!(std::fs::read(game.join("scripts/s.py"))?, b"script");
+        // Saves belong to the shared folder and survive the mirror.
+        assert_eq!(std::fs::read(game.join("saves/World/level.dat"))?, b"world");
+        assert!(game.join(".twilight-shared-manifest.json").is_file(), "manifest written");
+
+        // Alpha's session writes into the shared folder: a new config
+        // file, a mod jar saved by replacement, and edited options.
+        std::fs::write(game.join("config/generated.toml"), b"generated")?;
+        let replacement = game.join("mods/a.jar.tmp");
+        std::fs::write(&replacement, b"mod-a2")?;
+        std::fs::rename(&replacement, game.join("mods/a.jar"))?;
+        std::fs::write(game.join("options.txt"), b"opts-in-game")?;
+        let replacement_b = game.join("mods/sub/b.jar.tmp");
+        std::fs::write(&replacement_b, b"mod-b2")?;
+        std::fs::rename(&replacement_b, game.join("mods/sub/b.jar"))?;
+        // The profile copy moves after the session: a fresher options
+        // edit must win over the game copy, and deleting the profile's
+        // b.jar must not be undone by harvesting the session's edit.
+        std::fs::write(alpha_dir.join("options.txt"), b"opts-profile-newer")?;
+        std::fs::remove_file(alpha_dir.join("mods/sub/b.jar"))?;
+
+        // Beta launches next: alpha's game-side changes harvest back to
+        // alpha, and beta starts from its own content only.
+        let beta_dir = paths.ensure_profile_layout("beta")?;
+        std::fs::write(beta_dir.join("mods/beta.jar"), b"mod-beta")?;
+        std::fs::write(beta_dir.join("options.txt"), b"beta-opts")?;
+        let beta = Profile { id: "beta".into(), ..Default::default() };
+        sync_shared_content(&paths, &beta)?;
+
+        assert_eq!(std::fs::read(alpha_dir.join("config/generated.toml"))?, b"generated");
+        assert_eq!(std::fs::read(alpha_dir.join("mods/a.jar"))?, b"mod-a2");
+        assert_eq!(std::fs::read(alpha_dir.join("options.txt"))?, b"opts-profile-newer");
+        assert!(!alpha_dir.join("mods/sub/b.jar").exists());
+        assert!(!beta_dir.join("config/generated.toml").exists());
+        assert!(!game.join("mods/a.jar").exists());
+        assert_eq!(std::fs::read(game.join("mods/beta.jar"))?, b"mod-beta");
+        assert_eq!(std::fs::read(game.join("options.txt"))?, b"beta-opts");
+
+        // Alpha relaunches: its harvested files mirror back in.
+        sync_shared_content(&paths, &alpha)?;
+        assert_eq!(std::fs::read(game.join("config/generated.toml"))?, b"generated");
+        assert_eq!(std::fs::read(game.join("mods/a.jar"))?, b"mod-a2");
+        assert_eq!(std::fs::read(game.join("options.txt"))?, b"opts-profile-newer");
+        assert!(!game.join("mods/sub/b.jar").exists());
+        assert!(!game.join("mods/beta.jar").exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_sync_harvests_changes_to_a_linked_profile_file() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(root.path().join("launcher"))?;
+        let alpha_dir = paths.ensure_profile_layout("alpha")?;
+        let game = paths.shared_game_dir();
+        std::fs::create_dir_all(alpha_dir.join("config"))?;
+        std::fs::write(alpha_dir.join("config/real.toml"), b"linked-old")?;
+        std::os::unix::fs::symlink(
+            alpha_dir.join("config/real.toml"),
+            alpha_dir.join("config/linked.toml"),
+        )?;
+
+        let alpha = Profile { id: "alpha".into(), ..Default::default() };
+        sync_shared_content(&paths, &alpha)?;
+
+        // The session edits the shared copy of the linked file; the next
+        // launch must harvest it back instead of treating the profile
+        // link as a deletion and restoring the old contents.
+        std::fs::write(game.join("config/linked.toml"), b"linked-newer")?;
+        let beta = Profile { id: "beta".into(), ..Default::default() };
+        sync_shared_content(&paths, &beta)?;
+
+        assert_eq!(std::fs::read(alpha_dir.join("config/linked.toml"))?, b"linked-newer");
+        Ok(())
+    }
 
     #[test]
     fn offline_entry_point_does_not_use_a_stored_session() -> Result<()> {

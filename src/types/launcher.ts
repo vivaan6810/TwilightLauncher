@@ -31,6 +31,7 @@ export interface LinuxGamingConfig {
 
 export interface LauncherSettings {
   microsoft_client_id?: string | null;
+  cloud_api_base_url?: string | null;
   window_launch_action: WindowLaunchAction;
   auto_fullscreen: boolean;
   restore_on_game_close: boolean;
@@ -76,6 +77,9 @@ export interface Profile {
   linked_modpack_id: string | null;
   linked_version_id?: string | null;
   settings_source?: string | null;
+  /** True: launches in its own folder. False: launches in the shared game
+      folder (saves shared; mods/config mirrored in per launch). */
+  isolated_game_dir: boolean;
 }
 
 export interface WardrobeItem {
@@ -187,6 +191,20 @@ export interface JavaRuntimeInfo {
   version_string: string;
   executable_path: string;
   managed_portable: boolean;
+}
+
+/** A server entry from the cloud API's approved server list. */
+export interface CloudServer {
+  id: string;
+  name: string;
+  platform?: unknown;
+  maintenance?: boolean;
+  status?: unknown;
+  online_mode?: unknown;
+  port?: unknown;
+  supported_protocol_versions?: unknown;
+  /** Join address when the backend provides one (string or {host, port}). */
+  address?: unknown;
 }
 
 /** Shared motion tokens (review-animations standards). */

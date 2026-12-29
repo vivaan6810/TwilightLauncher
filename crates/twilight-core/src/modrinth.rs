@@ -546,6 +546,9 @@ async fn import_with_progress(
         linked_modpack_id: project_id.map(str::to_owned),
         linked_version_id: None,
         settings_source: None,
+        // A modpack instance expects its own saves/config, like OneClient's
+        // isolated (non-OneClient-kind) clusters.
+        isolated_game_dir: true,
     })
 }
 
