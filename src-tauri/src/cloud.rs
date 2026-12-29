@@ -518,7 +518,7 @@ pub(crate) fn store_auth_code_from_url(url: &str) {
     };
     drop(pendings);
     drop(runtime);
-    if let Ok(mut slot) = pending.code.lock() { *slot = Some(code); }
+    if let Ok(mut slot) = pending.code.lock() { *slot = Some(code); };
 }
 
 pub(crate) fn store_auth_code_from_args(args: impl IntoIterator<Item = String>) {
