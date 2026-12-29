@@ -153,14 +153,15 @@ const SHARED_GAME_LOCK: &str = "\u{1}shared-game";
 /// Always taken after the profile lock (same order everywhere) and only
 /// ever try-locked, so it cannot deadlock.
 fn reserve_shared_game(ctx: &AppContext, profile_id: &str) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
-    // The stored flag is canonical; the marker only mirrors it for the
-    // stateless path helpers. Trust the flag when the profile is known so
-    // a stale marker cannot block an isolated profile (or vice versa).
+    // Reserve whenever either signal says shared: the flag decides where
+    // launches put content, but saves resolution follows the marker, so
+    // a stale marker on an isolated profile still resolves into the
+    // shared saves folder and must be locked too (and vice versa).
     // try_lock: never block (or deadlock) on the state lock here.
-    let shared = ctx.state.try_lock().ok()
+    let flag_shared = ctx.state.try_lock().ok()
         .and_then(|state| state.profiles.iter().find(|p| p.id == profile_id)
-            .map(|p| !p.isolated_game_dir && !p.horizon))
-        .unwrap_or_else(|| ctx.paths.uses_shared_game_dir(profile_id));
+            .map(|p| !p.isolated_game_dir && !p.horizon));
+    let shared = flag_shared.unwrap_or(false) || ctx.paths.uses_shared_game_dir(profile_id);
     if shared {
         reserve_profile(ctx, SHARED_GAME_LOCK).map(Some)
             .map_err(|_| "Another profile is using the shared game folder. Close that game first.".to_string())
@@ -878,12 +879,23 @@ async fn launch_profile_cmd(
     if let Some(source) = &profile.settings_source {
         // Tolerate stale state (e.g. profiles saved by older builds): a
         // self-referencing or dangling source must not block the launch.
-        if source != &profile.id && snapshot_profile(&ctx, source).is_ok() {
-            let source_lock = reserve_profile(&ctx, source)
-                .map_err(|_| "Settings source profile is in use. Close its game first.".to_string())?;
-            twilight_core::library::sync_options(&ctx.paths, source, &profile.id)
-                .map_err(|e| format!("Settings sync failed: {e}"))?;
-            drop(source_lock);
+        // Existence is re-checked under the reservation, so a source
+        // deleted mid-launch is skipped instead of failing the sync
+        // (delete_profile reserves the same lock).
+        if source != &profile.id {
+            match reserve_profile(&ctx, source) {
+                Ok(source_lock) => {
+                    if snapshot_profile(&ctx, source).is_ok() {
+                        twilight_core::library::sync_options(&ctx.paths, source, &profile.id)
+                            .map_err(|e| format!("Settings sync failed: {e}"))?;
+                    }
+                    drop(source_lock);
+                }
+                Err(_) if snapshot_profile(&ctx, source).is_ok() => {
+                    return Err("Settings source profile is in use. Close its game first.".to_string());
+                }
+                Err(_) => {} // source deleted before we could reserve it: skip sync
+            }
         }
     }
     let _ = output.send("Checking account session…".into());
