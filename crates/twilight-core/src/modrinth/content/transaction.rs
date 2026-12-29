@@ -120,7 +120,9 @@ fn rollback(stage: &Path, changes: &[Change]) -> Result<()> {
         errors.is_empty(),
         "Recovery pending in {} for {}: {}",
         stage.display(),
-        stage.parent().unwrap().display(),
+        stage
+            .parent()
+            .map_or_else(|| stage.display().to_string(), |parent| parent.display().to_string()),
         errors.join(", ")
     );
     finish(stage)

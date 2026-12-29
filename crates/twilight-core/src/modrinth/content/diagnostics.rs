@@ -270,7 +270,11 @@ impl super::Folder {
             info.ids.iter().any(|id| id == "litematica"),
             "Enable Litematica in this profile first"
         );
-        schematics(self.dir.parent().unwrap(), action)
+        let parent = self
+            .dir
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Invalid mod folder"))?;
+        schematics(parent, action)
     }
 }
 

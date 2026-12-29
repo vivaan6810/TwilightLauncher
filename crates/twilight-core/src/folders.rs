@@ -68,10 +68,9 @@ pub(crate) fn move_dir(from: &Path, to: &Path) -> Result<()> {
     // Windows resolves both spellings to the same entry on a case-only rename.
     #[cfg(windows)]
     if from != to
-        && from
-            .file_name()
-            .unwrap()
-            .eq_ignore_ascii_case(to.file_name().unwrap())
+        && from.file_name().is_some_and(|a| {
+            to.file_name().is_some_and(|b| a.eq_ignore_ascii_case(b))
+        })
         && to
             .canonicalize()
             .is_ok_and(|path| Some(path) == from.canonicalize().ok())
