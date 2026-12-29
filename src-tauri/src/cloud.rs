@@ -548,11 +548,13 @@ pub(crate) fn register_scheme() {
         let base = format!(r"HKCU\Software\Classes\{SCHEME}");
         let command_key = format!(r"{base}\shell\open\command");
         let command_value = format!("\"{}\" \"%1\"", exe.to_string_lossy());
-        let _ = std::process::Command::new("reg")
+        // background_command (CREATE_NO_WINDOW): bare spawns would flash a
+        // console window per reg.exe, since this GUI app owns no console.
+        let _ = twilight_core::platform::background_command("reg")
             .args(["add", base.as_str(), "/ve", "/d", "URL:twilight Protocol", "/f"]).output();
-        let _ = std::process::Command::new("reg")
+        let _ = twilight_core::platform::background_command("reg")
             .args(["add", base.as_str(), "/v", "URL Protocol", "/d", "", "/f"]).output();
-        let _ = std::process::Command::new("reg")
+        let _ = twilight_core::platform::background_command("reg")
             .args(["add", command_key.as_str(), "/ve", "/d", command_value.as_str(), "/f"]).output();
     }
     #[cfg(target_os = "linux")]
@@ -569,7 +571,7 @@ pub(crate) fn register_scheme() {
         if std::fs::read_to_string(&desktop).unwrap_or_default() != content
             && std::fs::write(&desktop, content).is_ok() {
             let handler = format!("x-scheme-handler/{SCHEME}");
-            let _ = std::process::Command::new("xdg-mime")
+            let _ = twilight_core::platform::background_command("xdg-mime")
                 .args(["default", "twilight-launcher.desktop", handler.as_str()])
                 .output();
         }
