@@ -409,6 +409,25 @@ fn update_launcher_settings(
     Ok(guard.settings.clone())
 }
 
+/// Record an announcement as seen (dismissed, closed, or its action used)
+/// so it is never shown again for this version. Returns the saved settings
+/// so the UI can refresh its seen list without a full state reload.
+#[tauri::command]
+fn mark_announcement_seen(
+    ctx: State<'_, AppContext>,
+    announcement: twilight_core::announcements::Announcement,
+) -> Result<twilight_core::models::LauncherSettings, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+    let mut next = guard.clone();
+    if !twilight_core::announcements::mark_seen(&mut next.settings.seen_announcements, &announcement) {
+        return Ok(guard.settings.clone());
+    }
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next;
+    Ok(guard.settings.clone())
+}
+
 #[tauri::command]
 fn recoverable_folders(ctx: State<'_, AppContext>) -> Result<Vec<String>, String> {
     let state = ctx.state.lock().map_err(|e| e.to_string())?;
@@ -1226,6 +1245,7 @@ pub fn run() {
             restore_world_save,
             open_world_saves_folder,
             update_launcher_settings,
+            mark_announcement_seen,
             recoverable_folders,
             reconnect_profile,
             upsert_profile,
@@ -1256,6 +1276,7 @@ pub fn run() {
             cloud::download_public_cosmetic,
             cloud::list_cloud_servers,
             cloud::get_cloud_server,
+            cloud::latest_announcement,
             cloud::create_connect_ticket,
             cloud::prepare_cloud_join,
             search_modrinth_cmd,
