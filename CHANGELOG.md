@@ -2,6 +2,13 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 2.0.3
+
+- Add announcements: `twilight-core::announcements` types with HTTPS-only link sanitisation, expiry and seen-key filtering; Tauri commands `latest_announcement`/`mark_announcement_seen`; frontend polling center (`announcementCenter.ts`) with dialog/banner presentation that never demotes an opened dialog while a game is running.
+- Fix imported profiles failing to launch with "Profile is in use": reserve profile and shared-game locks before snapshotting, repair shared markers, and read the canonical isolated flag under a blocking lock.
+- Fix a stale shared marker on an isolated profile blocking its launch behind a running shared game: launch reservations now follow the flag only, with regression tests.
+- Skills-guided review cleanups: remove dead cloud IPC commands and the cosmetic cache, replace reachable `unwrap()`s in folder/content paths with errors, drop unreferenced core wrappers, consolidate SettingsView rows, and compact `release-history.json` to one entry per line.
+
 ## 2.0.1
 
 - Import OneClient and Modrinth instances with recorded playtime and last played dates.
