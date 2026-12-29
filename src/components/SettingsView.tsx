@@ -309,7 +309,7 @@ export const SettingsView: React.FC<Props> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                {(cloudPreview || settings.cloud_api_base_url) && <CloudControls account={acct} compact pickerOpen />}
+                {acct.active && (cloudPreview || settings.cloud_api_base_url) && <CloudControls account={acct} compact pickerOpen />}
                 {acct.active ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fg text-bg text-[11px] font-semibold">
                     <Check className="w-3 h-3" /> Active

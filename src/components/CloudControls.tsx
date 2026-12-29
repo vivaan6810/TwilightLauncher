@@ -39,14 +39,14 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
   useEffect(() => cancel, [cancel]);
 
   useEffect(() => {
-    if ((!pickerOpen && !compact) || account.account_type !== "offline" || account.external_yggdrasil_url) return;
+    if ((!pickerOpen && !compact) || !account.active || account.account_type !== "offline" || account.external_yggdrasil_url) return;
     const current = operation.current;
     let live = true;
     void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
       if (live && current === operation.current) setLink(next);
     }).catch(() => { /* Opening the dialog retries and displays any failure. */ });
     return () => { live = false; };
-  }, [id, pickerOpen, compact, account.account_type, account.external_yggdrasil_url]);
+  }, [id, pickerOpen, compact, account.active, account.account_type, account.external_yggdrasil_url]);
 
   async function run(task: () => Promise<() => void>) {
     const current = ++operation.current;

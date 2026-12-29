@@ -889,26 +889,48 @@ const SECURE_WINDOW_LABEL: &str = "cloud-secure-account";
 /// system browser. The navigation handler harvests `twilight://auth-complete`
 /// callbacks (the polling loop remains the source of truth) and blocks that
 /// navigation, so the one-time code never leaves the app via an OS protocol
-/// launch. Any previous secure window is closed first: one approval at a time.
-fn open_secure_window(app: &tauri::AppHandle, url: &reqwest::Url) -> Result<tauri::WebviewWindow, CommandError> {
+/// launch. Navigation is otherwise confined to the validated approval origin,
+/// so another origin cannot borrow this window's trusted approval chrome.
+/// Any previous secure window is closed first: one approval at a time.
+/// Closing the window flags the attempt cancelled immediately.
+/// True when a secure window was opened for this attempt but is gone.
+fn secure_window_closed(app: &Option<tauri::AppHandle>, opened: bool) -> bool {
+    opened && app.as_ref().is_some_and(|app| app.get_webview_window(SECURE_WINDOW_LABEL).is_none())
+}
+
+fn open_secure_window(app: &tauri::AppHandle, url: &reqwest::Url, pending: &Arc<PendingLink>) -> Result<tauri::WebviewWindow, CommandError> {
     if let Some(existing) = app.get_webview_window(SECURE_WINDOW_LABEL) {
         let _ = existing.close();
     }
-    WebviewWindowBuilder::new(app, SECURE_WINDOW_LABEL, WebviewUrl::External(url.clone()))
+    let origin_scheme = url.scheme().to_string();
+    let origin_host = url.host_str().unwrap_or_default().to_string();
+    let origin_port = url.port_or_known_default();
+    let window = WebviewWindowBuilder::new(app, SECURE_WINDOW_LABEL, WebviewUrl::External(url.clone()))
         .title("Secure your account")
         .inner_size(520.0, 760.0)
         .min_inner_size(420.0, 560.0)
         .center()
-        .on_navigation(|target| {
+        .on_navigation(move |target| {
             if target.scheme() == "twilight" {
                 store_auth_code_from_url(target.as_str());
-                false
-            } else {
-                true
+                return false;
             }
+            target.scheme() == origin_scheme
+                && target.host_str() == Some(origin_host.as_str())
+                && target.port_or_known_default() == origin_port
         })
         .build()
-        .map_err(|error| CommandError::new("cloud_error", format!("Could not open the secure window: {error}")))
+        .map_err(|error| CommandError::new("cloud_error", format!("Could not open the secure window: {error}")))?;
+    // Closing the window is cancelling: flag the attempt immediately so an
+    // approval or exchange response already in flight cannot save credentials
+    // for a window the user has dismissed.
+    let pending = pending.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    Ok(window)
 }
 
 #[tauri::command]
@@ -986,7 +1008,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
     // polling flow below still runs headless against the mock server.
     let app = ctx.app.get().cloned();
     let secure_window = match &app {
-        Some(app) => match open_secure_window(app, &authorize_url) {
+        Some(app) => match open_secure_window(app, &authorize_url, &pending) {
             Ok(window) => Some(window),
             Err(error) => {
                 let _ = api.send("POST", "/api/v1/authorization/cancel", None,
@@ -1012,8 +1034,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             if pending.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(CommandError::new("cancelled", "Approval cancelled."));
             }
-            if secure_window.is_some()
-                && app.as_ref().is_some_and(|app| app.get_webview_window(SECURE_WINDOW_LABEL).is_none()) {
+            if secure_window_closed(&app, secure_window.is_some()) {
                 // The secure window was closed: cancel here so the dialog
                 // and the server both stop waiting on this attempt.
                 pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1051,6 +1072,15 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             }
         }
 
+        // The window may have closed while the last status request was in
+        // flight: an "approved" response must not exchange credentials for
+        // an attempt the user has already dismissed.
+        if secure_window_closed(&app, secure_window.is_some()) {
+            pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                             Some(&json!({"device_code": pending.device_code()})), &[]).await;
+            return Err(CommandError::new("cancelled", "Approval cancelled."));
+        }
         if pending.cancelled() {
             return Err(CommandError::new("cancelled", "Approval cancelled."));
         }
