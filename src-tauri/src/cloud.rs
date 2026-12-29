@@ -429,6 +429,21 @@ impl PendingLink {
     }
 }
 
+/// Register a sign-in attempt before its first request. One attempt per
+/// account at a time: overlapping attempts could let the older one's
+/// cleanup delete the newer one's saved credentials.
+fn register_pending(request_id: &str, pending: &Arc<PendingLink>) -> Result<(), CommandError> {
+    let mut runtime = lock_runtime();
+    if runtime.pending.contains_key(request_id) {
+        return Err(CommandError::new("validation_error", "This sign-in was already started."));
+    }
+    if runtime.pending.values().any(|p| p.account_id == pending.account_id) {
+        return Err(CommandError::new("validation_error", "A sign-in is already in progress for this account."));
+    }
+    runtime.pending.insert(request_id.to_string(), pending.clone());
+    Ok(())
+}
+
 fn remove_pending(request_id: &str, pending: &Arc<PendingLink>) {
     let mut runtime = lock_runtime();
     if matches!(runtime.pending.get(request_id), Some(stored) if Arc::ptr_eq(stored, pending)) {
@@ -912,13 +927,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
         exchanged: std::sync::atomic::AtomicBool::new(false),
         code: StdMutex::new(None),
     });
-    {
-        let mut runtime = lock_runtime();
-        if runtime.pending.contains_key(&request_id) {
-            return Err(CommandError::new("validation_error", "This sign-in was already started."));
-        }
-        runtime.pending.insert(request_id.clone(), pending.clone());
-    }
+    register_pending(&request_id, &pending)?;
 
     let created_data = match api.send("POST", "/api/v1/authorization/request", None, Some(&json!({
         "code_challenge": challenge,
@@ -1524,6 +1533,23 @@ mod tests {
         assert_eq!(pending.code.lock().unwrap().as_deref(), Some("abc123"));
         assert!(!pending.exchanged.load(std::sync::atomic::Ordering::SeqCst));
         lock_runtime().pending.remove("req-1");
+    }
+
+    #[test]
+    fn second_link_for_same_account_is_refused_while_pending() {
+        let make = |account: &str| Arc::new(PendingLink {
+            account_id: account.to_string(), device_code: StdMutex::new(String::new()), verifier: "v".to_string(),
+            username: "Steve".to_string(), cancelled: std::sync::atomic::AtomicBool::new(false),
+            exchanged: std::sync::atomic::AtomicBool::new(false), code: StdMutex::new(None),
+        });
+        register_pending("flight-req-1", &make("flight-acc")).expect("first registration");
+        assert!(register_pending("flight-req-2", &make("flight-acc")).is_err());
+        register_pending("flight-req-3", &make("flight-other-acc")).expect("different account registers");
+        lock_runtime().pending.remove("flight-req-1");
+        lock_runtime().pending.remove("flight-req-3");
+        // The slot frees up once the attempt is removed: a retry registers.
+        register_pending("flight-req-4", &make("flight-acc")).expect("retry after cleanup");
+        lock_runtime().pending.remove("flight-req-4");
     }
 
     struct MockServer { base: String, requests: Arc<StdMutex<Vec<String>>> }
