@@ -2,7 +2,6 @@ import { randomId } from "./randomId";
 import { readProfileImage } from "./profileImage";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
-  Announcement,
   DatapackInstallTarget,
   FileNode,
   JavaRuntimeInfo,
@@ -146,15 +145,6 @@ export const LauncherBridge = {
 
   updateSettings: (settings: LauncherSettings, previous: LauncherSettings) =>
     invoke<LauncherSettings>("update_launcher_settings", { settings, previous }),
-
-  /** Latest backend announcement (already filtered for opt-out/expiry/seen
-      natively). Throws on any network/server failure; callers treat that as
-      "no announcement this check" and back off. */
-  latestAnnouncement: () => invokeCommand<Announcement | null>("latest_announcement"),
-
-  /** Persist an announcement as seen; returns the saved settings. */
-  markAnnouncementSeen: (announcement: Announcement) =>
-    invoke<LauncherSettings>("mark_announcement_seen", { announcement }),
 
   recoverableFolders: () => invoke<string[]>("recoverable_folders"),
 

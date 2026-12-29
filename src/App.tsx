@@ -14,7 +14,6 @@ import "./components/ToastStack";
 import { motion } from "framer-motion";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { notifications, notify, type ToastOptions } from "./lib/notifications";
-import { disposeAnnouncements, initAnnouncements } from "./lib/announcementCenter";
 import { navigationHeld } from "./lib/navigationLock";
 
 /** Every screen the launcher's router can show. */
@@ -135,24 +134,6 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
 
   useEffect(() => {
     void loadLauncherState();
-  }, []);
-
-  // Announcements poll on their own schedule from the saved settings. The
-  // center stops (and dismisses any pending dialog) the moment the saved
-  // setting goes off, and resumes with a fresh check when it comes back on.
-  useEffect(() => {
-    if (state?.settings) initAnnouncements(state.settings);
-  }, [state?.settings]);
-  useEffect(() => () => disposeAnnouncements(), []);
-  useEffect(() => {
-    const seen = (event: Event) => {
-      const settings = (event as CustomEvent<LauncherSettings>).detail;
-      if (settings?.seen_announcements) {
-        setState(prev => prev && { ...prev, settings: { ...prev.settings, seen_announcements: settings.seen_announcements } });
-      }
-    };
-    window.addEventListener("twilight:announcements-seen", seen);
-    return () => window.removeEventListener("twilight:announcements-seen", seen);
   }, []);
 
   const needsVersions = screen === "profiles" || screen === "profile";

@@ -580,14 +580,6 @@ export const SettingsView: React.FC<Props> = ({
             <button type="button" onClick={() => window.dispatchEvent(new Event("twilight:check-update"))}
               className="rounded-lg bg-elevated px-3 py-2 text-xs hover:text-fg">Check for updates</button>
           </div>}
-          <div className="settings-row">
-            <span className="settings-row-text">
-              <span className="text-xs font-medium">Show announcements</span>
-              <span className="text-xs text-muted">One-time notices about updates, maintenance and events. Each appears once.</span>
-            </span>
-            <SquishSwitch label="Show announcements" checked={settings.announcements_enabled ?? true}
-              onChange={checked => void onSaveSettings({ ...settings, announcements_enabled: checked })} />
-          </div>
           <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">Release notes</span>
             <button type="button" onClick={() => setChangelogOpen(true)}

@@ -30,8 +30,6 @@ pub struct LinuxGamingConfig {
     pub mangohud: bool,
 }
 
-fn default_announcements_enabled() -> bool { true }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LauncherSettings {
@@ -41,14 +39,6 @@ pub struct LauncherSettings {
     /// Users can override or clear it in Settings. Offline play, Microsoft
     /// sign-in and the local wardrobe never depend on it.
     pub cloud_api_base_url: Option<String>,
-    /// Show one-time launcher announcements from the backend. Opted in by
-    /// default, including for state files written before this field existed.
-    #[serde(default = "default_announcements_enabled")]
-    pub announcements_enabled: bool,
-    /// Seen announcement keys (`id` + version, see `announcements`), oldest
-    /// first. Announcements are shown once per key.
-    #[serde(default)]
-    pub seen_announcements: Vec<String>,
     /// Configurable window action when Minecraft starts. Defaults to Minimize.
     pub window_launch_action: WindowLaunchAction,
     /// Automatically pass --fullscreen to Minecraft on launch. Defaults to false (OFF).
@@ -87,8 +77,6 @@ impl Default for LauncherSettings {
         Self {
             microsoft_client_id: None,
             cloud_api_base_url: Some("https://twilightbackend.vercel.app".to_owned()),
-            announcements_enabled: true,
-            seen_announcements: Vec::new(),
             window_launch_action: WindowLaunchAction::Minimize,
             auto_fullscreen: false,
             restore_on_game_close: true,

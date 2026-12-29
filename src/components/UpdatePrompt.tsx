@@ -4,7 +4,6 @@ import { isTauriDesktop, LauncherBridge } from "../lib/bridge";
 import { randomId } from "../lib/randomId";
 import { activity, notifications, notify } from "../lib/notifications";
 import { ProgressBar } from "./NotificationCenter";
-import { AnnouncementPrompt } from "./AnnouncementPrompt";
 
 type Update = { automatic?: boolean; signed?: boolean; manual_only?: boolean; native: boolean; version: string; package: string; previous_failure: boolean; pending: boolean; size: number; changelog: string };
 const stages = {
@@ -45,7 +44,7 @@ export function LauncherStartup({ children }: { children: (starting: boolean) =>
     const timer = setTimeout(() => setStarting(false), 1200);
     return () => clearTimeout(timer);
   }, [preview, hold]);
-  return <>{children(starting)}<UpdatePrompt /><AnnouncementPrompt /></>;
+  return <>{children(starting)}<UpdatePrompt /></>;
 }
 
 function UpdatePrompt() {
