@@ -92,7 +92,7 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
   return <>
     {kind ? <button type="button" className="rounded-lg border border-border p-1.5 hover:bg-elevated"
       aria-label={`Cloud ${kind}`} title="Save to cloud" onClick={show}><Cloud size={16}/></button> :
-      <button type="button" onClick={show} aria-label={link ? "Manage cloud account" : "Secure your account"}
+      <button type="button" onClick={show}
         className={compact ? "inline-flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg hover:opacity-90" : "flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-elevated"}>
         <ShieldCheck size={compact ? 13 : 16}/>{link ? (compact ? "Manage" : "Manage account") : (compact ? "Secure" : "Secure your account")}
       </button>}
