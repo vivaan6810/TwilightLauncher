@@ -8,6 +8,7 @@ import { AccentSettings } from "./AccentSettings";
 import { BackgroundSettings } from "./BackgroundSettings";
 import { RubberSegment } from "./RubberSegment";
 import { SquishSwitch } from "./SquishSwitch";
+import { CloudControls, cloudPreview } from "./CloudControls";
 import { ArrowLeft, Check, ChevronRight, Download, Palette, Plus, Trash2 } from "lucide-react";
 import { UninstallDialog } from "./UninstallDialog";
 import { isTauriDesktop, LauncherBridge, offlineNameError, type LinuxGamingStatus } from "../lib/bridge";
@@ -124,8 +125,6 @@ export const SettingsView: React.FC<Props> = ({
   const [installingJavaMajors, setInstallingJavaMajors] = useState<number[]>([]);
   const [clientId, setClientId] = useState(settings.microsoft_client_id ?? "");
   const [savingId, setSavingId] = useState(false);
-  const [cloudEndpoint, setCloudEndpoint] = useState(settings.cloud_api_base_url ?? "");
-  const [savingEndpoint, setSavingEndpoint] = useState(false);
   const [offlineName, setOfflineName] = useState("");
   const [addingOffline, setAddingOffline] = useState(false);
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
@@ -310,6 +309,7 @@ export const SettingsView: React.FC<Props> = ({
               </div>
 
               <div className="flex items-center gap-2">
+                {acct.active && (cloudPreview || settings.cloud_api_base_url) && <CloudControls account={acct} compact pickerOpen />}
                 {acct.active ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fg text-bg text-[11px] font-semibold">
                     <Check className="w-3 h-3" /> Active
@@ -385,38 +385,6 @@ export const SettingsView: React.FC<Props> = ({
             <div className="mt-2"><MicrosoftSignIn label="Sign in for Java only" onAccount={onStateChange} /></div>
           </details>
 
-          <details className="px-5 py-2 text-xs">
-            <summary className="cursor-pointer text-muted">Cloud account API endpoint</summary>
-            <form className="mt-2 flex gap-2" onSubmit={async event => {
-              event.preventDefault();
-              const endpoint = cloudEndpoint.trim().replace(/\/+$/, "");
-              if (endpoint) {
-                let valid = false;
-                try {
-                  const url = new URL(endpoint);
-                  const local = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
-                  valid = (url.protocol === "https:" || (url.protocol === "http:" && local))
-                    && !url.username && !url.password && !url.search && !url.hash;
-                } catch { valid = false; }
-                if (!valid) {
-                  onToast("Enter an https:// API endpoint. http:// is allowed only on localhost.");
-                  return;
-                }
-              }
-              setSavingEndpoint(true);
-              try {
-                await onSaveSettings({...settings, cloud_api_base_url: endpoint || null});
-                onToast(endpoint ? "Cloud API endpoint saved." : "Cloud accounts turned off.");
-              } catch (error) { onToast(String(error)); }
-              finally { setSavingEndpoint(false); }
-            }}>
-              <input aria-label="Cloud account API endpoint" placeholder="Not configured (cloud accounts off)"
-                className="min-w-0 flex-1 rounded-lg bg-elevated px-3 py-2"
-                value={cloudEndpoint} onChange={e => setCloudEndpoint(e.target.value)} />
-              <button disabled={savingEndpoint || cloudEndpoint === (settings.cloud_api_base_url ?? "")}>Save</button>
-            </form>
-            <p className="mt-1 text-muted">Leave empty to hide cloud linking. HTTPS is required; http://localhost works for local development. Offline and Microsoft accounts keep working without it.</p>
-          </details>
           <div className="settings-row flex-wrap">
             <span className="text-xs font-medium">Minecraft account · Java and Rust Edition</span>
             <TwilightSignIn onAccount={onStateChange} />

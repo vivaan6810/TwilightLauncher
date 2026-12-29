@@ -8,12 +8,12 @@ export const cloudPreview = typeof __CLOUD_PREVIEW__ !== "undefined" && __CLOUD_
 
 type Slots = Partial<Record<WardrobeAssetKind, { name: string; revision: string; is_public_equipped?: boolean }>>;
 type Link = { username: string; slots: Slots };
-type Props = { account: Account; pickerOpen?: boolean; wardrobe?: {
+type Props = { account: Account; pickerOpen?: boolean; compact?: boolean; wardrobe?: {
   kind: WardrobeAssetKind; items: WardrobeItem[]; onChange: (next: LauncherStateSnapshot) => void;
 } };
 
 // The native bridge owns session credentials. Only display data crosses this boundary.
-export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
+export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props) {
   const [link, setLink] = useState<Link | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -39,14 +39,14 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
   useEffect(() => cancel, [cancel]);
 
   useEffect(() => {
-    if (!pickerOpen || account.account_type !== "offline" || account.external_yggdrasil_url) return;
+    if ((!pickerOpen && !compact) || !account.active || account.account_type !== "offline" || account.external_yggdrasil_url) return;
     const current = operation.current;
     let live = true;
     void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
       if (live && current === operation.current) setLink(next);
     }).catch(() => { /* Opening the dialog retries and displays any failure. */ });
     return () => { live = false; };
-  }, [id, pickerOpen, account.account_type, account.external_yggdrasil_url]);
+  }, [id, pickerOpen, compact, account.active, account.account_type, account.external_yggdrasil_url]);
 
   async function run(task: () => Promise<() => void>) {
     const current = ++operation.current;
@@ -92,8 +92,9 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
   return <>
     {kind ? <button type="button" className="rounded-lg border border-border p-1.5 hover:bg-elevated"
       aria-label={`Cloud ${kind}`} title="Save to cloud" onClick={show}><Cloud size={16}/></button> :
-      <button type="button" className="flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-elevated" onClick={show}>
-        <ShieldCheck size={16}/>{link ? "Manage account" : "Secure your account"}
+      <button type="button" onClick={show}
+        className={compact ? "inline-flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg hover:opacity-90" : "flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-elevated"}>
+        <ShieldCheck size={compact ? 13 : 16}/>{link ? (compact ? "Manage" : "Manage account") : (compact ? "Secure" : "Secure your account")}
       </button>}
     <dialog ref={dialog} aria-label="Cloud account" onCancel={cancel}
       className="m-auto w-[min(400px,92%)] rounded-xl border border-border bg-surface p-5 text-fg backdrop:bg-black/60">
@@ -105,8 +106,10 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
             : "Local copies always stay on this device until you save them to the cloud."}</p>
         </div>
         {!link ? <>
-          <p className="text-sm">Approve this launcher in your browser to link your offline account. You can still play offline without linking.</p>
-          <button className={primary} disabled={pending} onClick={authorize}>Continue in browser</button>
+          <p className="text-sm">{cloudPreview
+            ? "Approve this launcher in the preview tab to link your offline account. You can still play offline without linking."
+            : "Approve this launcher in the secure window that opens inside Twilight to link your offline account. You can still play offline without linking."}</p>
+          <button className={primary} disabled={pending} onClick={authorize}>{cloudPreview ? "Continue in browser" : "Open secure window"}</button>
         </> : kind && wardrobe ? <>
           <p className="text-sm">{slot ? `Cloud ${kind} · ${slot.name}` : `No ${kind} saved yet.`}</p>
           {slot && <label className="flex items-center gap-2 text-sm">
@@ -163,7 +166,7 @@ export function CloudControls({ account, pickerOpen, wardrobe }: Props) {
           })}>Unlink this device</button>
         </>}
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-        <p role="status" className="empty:hidden text-xs text-muted">{pending ? request.current ? "Waiting for browser approval…" : "Working…" : message}</p>
+        <p role="status" className="empty:hidden text-xs text-muted">{pending ? request.current ? (cloudPreview ? "Waiting for browser approval…" : "Waiting for approval in the secure window…") : "Working…" : message}</p>
         <button type="button" className={button} onClick={() => {
           // The native close event can arrive after a new request has started.
           cancel();

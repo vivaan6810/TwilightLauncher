@@ -17,7 +17,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use twilight_core::announcements::{displayable, Announcement};
 use twilight_core::models::{
@@ -882,6 +882,57 @@ pub async fn linked_account(ctx: State<'_, AppContext>, account_id: String) -> R
     }
 }
 
+/// Label of the in-launcher window hosting the cloud approval page.
+const SECURE_WINDOW_LABEL: &str = "cloud-secure-account";
+
+/// Open the approval page in a dedicated launcher window instead of the
+/// system browser. The navigation handler harvests `twilight://auth-complete`
+/// callbacks (the polling loop remains the source of truth) and blocks that
+/// navigation, so the one-time code never leaves the app via an OS protocol
+/// launch. Navigation is otherwise confined to the validated approval origin,
+/// so another origin cannot borrow this window's trusted approval chrome.
+/// Any previous secure window is closed first: one approval at a time.
+/// Closing the window flags the attempt cancelled immediately.
+/// True when a secure window was opened for this attempt but is gone.
+fn secure_window_closed(app: &Option<tauri::AppHandle>, opened: bool) -> bool {
+    opened && app.as_ref().is_some_and(|app| app.get_webview_window(SECURE_WINDOW_LABEL).is_none())
+}
+
+fn open_secure_window(app: &tauri::AppHandle, url: &reqwest::Url, pending: &Arc<PendingLink>) -> Result<tauri::WebviewWindow, CommandError> {
+    if let Some(existing) = app.get_webview_window(SECURE_WINDOW_LABEL) {
+        let _ = existing.close();
+    }
+    let origin_scheme = url.scheme().to_string();
+    let origin_host = url.host_str().unwrap_or_default().to_string();
+    let origin_port = url.port_or_known_default();
+    let window = WebviewWindowBuilder::new(app, SECURE_WINDOW_LABEL, WebviewUrl::External(url.clone()))
+        .title("Secure your account")
+        .inner_size(520.0, 760.0)
+        .min_inner_size(420.0, 560.0)
+        .center()
+        .on_navigation(move |target| {
+            if target.scheme() == "twilight" {
+                store_auth_code_from_url(target.as_str());
+                return false;
+            }
+            target.scheme() == origin_scheme
+                && target.host_str() == Some(origin_host.as_str())
+                && target.port_or_known_default() == origin_port
+        })
+        .build()
+        .map_err(|error| CommandError::new("cloud_error", format!("Could not open the secure window: {error}")))?;
+    // Closing the window is cancelling: flag the attempt immediately so an
+    // approval or exchange response already in flight cannot save credentials
+    // for a window the user has dismissed.
+    let pending = pending.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    Ok(window)
+}
+
 #[tauri::command]
 pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, request_id: String) -> Result<LinkSummary, CommandError> {
     let account = eligible_account(&ctx, &account_id)?;
@@ -952,9 +1003,24 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
         return Err(CommandError::new("cancelled", "Approval cancelled."));
     }
 
+    // The approval page opens in a secure window inside the launcher,
+    // never the system browser. Without an app handle (unit tests) the
+    // polling flow below still runs headless against the mock server.
+    let app = ctx.app.get().cloned();
+    let secure_window = match &app {
+        Some(app) => match open_secure_window(app, &authorize_url, &pending) {
+            Ok(window) => Some(window),
+            Err(error) => {
+                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                                 Some(&json!({"device_code": pending.device_code()})), &[]).await;
+                remove_pending(&request_id, &pending);
+                return Err(error);
+            }
+        },
+        None => None,
+    };
+
     let result: Result<LinkSummary, CommandError> = async {
-        let mut child = crate::microsoft::open_browser(created.authorize_url.as_str())?;
-        tokio::spawn(async move { let _ = child.wait().await; });
 
         let interval = Duration::from_secs(created.interval.unwrap_or(2).clamp(1, 10));
         let ttl = created.expires_in
@@ -966,6 +1032,14 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
 
         loop {
             if pending.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(CommandError::new("cancelled", "Approval cancelled."));
+            }
+            if secure_window_closed(&app, secure_window.is_some()) {
+                // The secure window was closed: cancel here so the dialog
+                // and the server both stop waiting on this attempt.
+                pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                                 Some(&json!({"device_code": pending.device_code()})), &[]).await;
                 return Err(CommandError::new("cancelled", "Approval cancelled."));
             }
             if Instant::now() >= deadline {
@@ -998,6 +1072,15 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             }
         }
 
+        // The window may have closed while the last status request was in
+        // flight: an "approved" response must not exchange credentials for
+        // an attempt the user has already dismissed.
+        if secure_window_closed(&app, secure_window.is_some()) {
+            pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                             Some(&json!({"device_code": pending.device_code()})), &[]).await;
+            return Err(CommandError::new("cancelled", "Approval cancelled."));
+        }
         if pending.cancelled() {
             return Err(CommandError::new("cancelled", "Approval cancelled."));
         }
@@ -1039,6 +1122,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
         Ok(summary(&fetch_sync(&ctx, &api, &account_id, &account.username).await?))
     }.await;
 
+    if let Some(window) = &secure_window { let _ = window.close(); }
     remove_pending(&request_id, &pending);
     result
 }

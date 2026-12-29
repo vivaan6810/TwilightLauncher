@@ -6,11 +6,11 @@ Two modes share one IPC surface:
   fixtures (`tests/fixtures/desktop.js`, `tests/fixtures/cloud.js`). No real
   credentials, network requests or identity changes. A reload resets the mock
   session and slots; local wardrobe data stays in the browser test profile.
-- **Native client** (the packaged launcher): when a cloud API endpoint is
-  configured (Settings → *Cloud account API endpoint*), the same commands run
-  in Rust against that deployment. While the setting is empty (the default,
-  including older installs), the cloud UI is hidden and offline play, Microsoft
-  sign-in and the local wardrobe are completely unaffected.
+- **Native client** (the packaged launcher): the same commands run in Rust
+  against the production cloud backend (the default `cloud_api_base_url`).
+  While the setting is empty (older installs that cleared it), the cloud UI
+  is hidden and offline play, Microsoft sign-in and the local wardrobe are
+  completely unaffected.
 
 ## Browser simulation
 
@@ -30,12 +30,13 @@ Implemented in `src-tauri/src/cloud.rs` against the backend contract
 (envelope `{ ok, data }` / `{ ok:false, error:{ code, message } }` under
 `<base>/api/v1`).
 
-- **Endpoint:** `cloud_api_base_url` in launcher settings, nullable. HTTPS is
-  required; `http://localhost` is allowed for development. A trailing slash is
-  tolerated. No production endpoint ships until a deployment exists, so the
-  feature stays off by default.
+- **Endpoint:** `cloud_api_base_url` in launcher settings, nullable, defaults
+  to the production backend origin and is no longer editable in Settings.
+  HTTPS is required; `http://localhost` is allowed for development. A trailing
+  slash is tolerated.
 - **Linking:** device + PKCE (S256) flow. The launcher creates an authorization
-  request, opens `authorize_url` in the system browser, then polls
+  request, opens `authorize_url` in a secure window inside the launcher (never
+  the system browser), then polls
   `POST /authorization/status` at the server-provided interval (honouring
   `Retry-After` on 429) until approval, denial or expiry. Cancellation from the
   dialog calls `POST /authorization/cancel` and late responses are ignored.
