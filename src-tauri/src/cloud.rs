@@ -510,11 +510,14 @@ pub(crate) fn store_auth_code_from_url(url: &str) {
     if code.is_empty() || code.len() > 512 { return; }
     // With several attempts pending (different accounts), a code cannot
     // be attributed safely; those attempts fall back to polling instead.
-    let mut pendings = lock_runtime().pending.values();
+    let runtime = lock_runtime();
+    let mut pendings = runtime.pending.values();
     let pending = match (pendings.next(), pendings.next()) {
         (Some(only), None) => only.clone(),
         _ => return,
     };
+    drop(pendings);
+    drop(runtime);
     if let Ok(mut slot) = pending.code.lock() { *slot = Some(code); }
 }
 
