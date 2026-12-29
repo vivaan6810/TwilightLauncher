@@ -83,6 +83,42 @@
       case "update_launcher_settings":
         write(key, { ...state, settings: args.settings });
         return args.settings;
+      case "latest_announcement": {
+        // Mirror the native contract: opt-out, expiry and seen filtered,
+        // failures thrown. Tests drive it through localStorage so the
+        // announcement survives reloads: twilight_test_announcement
+        // (JSON, or the string "network-failure") and a check counter.
+        write("twilight_test_announcement_checks", (read("twilight_test_announcement_checks", 0) ?? 0) + 1);
+        if (localStorage.getItem("twilight_test_announcement") === '"network-failure"') {
+          throw { code: "transport", message: "Network unreachable" };
+        }
+        const announcement = read("twilight_test_announcement", null);
+        if (!announcement || typeof announcement !== "object") return null;
+        if (state.settings.announcements_enabled === false) return null;
+        const version = (announcement.updated_at || "").trim() || (announcement.created_at || "").trim();
+        const seenKey = `${(announcement.id || "").trim()}\u001f${version}`;
+        if ((state.settings.seen_announcements ?? []).includes(seenKey)) return null;
+        if (announcement.expires_at) {
+          const expiry = Date.parse(announcement.expires_at);
+          if (Number.isNaN(expiry) || expiry <= Date.now()) return null;
+        }
+        return announcement;
+      }
+      case "mark_announcement_seen": {
+        const announcement = args.announcement ?? {};
+        const version = (announcement.updated_at || "").trim() || (announcement.created_at || "").trim();
+        const seenKey = `${(announcement.id || "").trim()}\u001f${version}`;
+        const seen = state.settings.seen_announcements ?? [];
+        if (seenKey.trim() && !seen.includes(seenKey)) {
+          state.settings = { ...state.settings, seen_announcements: [...seen, seenKey].slice(-50) };
+        }
+        window.lastAnnouncementSeen = announcement;
+        write(key, state);
+        return state.settings;
+      }
+      case "open_project_link":
+        window.lastProjectLink = args.url;
+        return;
       case "create_offline_account_cmd": {
         const username = args.username.trim();
         if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) throw Error("Use 3–16 letters, numbers or underscores.");

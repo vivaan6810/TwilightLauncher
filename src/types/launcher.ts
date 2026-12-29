@@ -32,6 +32,10 @@ export interface LinuxGamingConfig {
 export interface LauncherSettings {
   microsoft_client_id?: string | null;
   cloud_api_base_url?: string | null;
+  /** Show one-time launcher announcements. Missing on old state = on. */
+  announcements_enabled?: boolean;
+  /** Seen announcement keys, oldest first (see lib/announcements). */
+  seen_announcements?: string[];
   window_launch_action: WindowLaunchAction;
   auto_fullscreen: boolean;
   restore_on_game_close: boolean;
@@ -55,6 +59,19 @@ export interface LauncherSettings {
   concurrent_downloads: number;
   global_jvm_args: string[];
   linux_gaming: LinuxGamingConfig;
+}
+
+export type AnnouncementLevel = "info" | "warning" | "critical";
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  level: AnnouncementLevel;
+  created_at: string;
+  updated_at: string;
+  expires_at: string | null;
+  url: string | null;
 }
 
 export interface Profile {

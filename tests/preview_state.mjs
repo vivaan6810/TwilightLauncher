@@ -12,7 +12,7 @@ let release;
 const pending = new Promise(resolve => { release = resolve; });
 const window = { __TAURI_INTERNALS__: {
   async invoke(cmd, args) {
-    calls.push([cmd, JSON.parse(JSON.stringify(args))]);
+    calls.push([cmd, args === undefined ? undefined : JSON.parse(JSON.stringify(args))]);
     if (cmd === "set_active_account" && args.accountId === "removed") {
       await pending;
       throw { code: "account_removed", message: "Missing account" };
@@ -43,13 +43,21 @@ await api.selectOfficialCape("next", null);
 await api.renameOrMove("one", "config", "renamed");
 await api.fetchLoaderVersions("forge", "1.21");
 await api.updateSettings({theme:"light"}, {theme:"oled"});
+// Announcement bridge calls keep their exact IPC shape.
+const sampleAnnouncement = { id: "ann-1", title: "T", body: "B", level: "info",
+  created_at: "2026-12-28T10:00:00Z", updated_at: "2026-12-28T11:00:00Z", expires_at: null, url: null };
+await api.latestAnnouncement();
+await api.markAnnouncementSeen(sampleAnnouncement);
 assert.deepEqual(calls, [
   ["rename_wardrobe_skin", { sha256: "hash", name: "Test" }],
   ["select_official_cape_cmd", { accountId: "next", capeId: null }],
   ["explorer_rename_or_move", { profileId: "one", fromRel: "config", toRel: "renamed" }],
   ["fetch_loader_versions", { loader: "forge", mcVersion: "1.21" }],
   ["update_launcher_settings", { settings: {theme:"light"}, previous: {theme:"oled"} }],
+  ["latest_announcement", {}],
+  ["mark_announcement_seen", { announcement: sampleAnnouncement }],
 ]);
+assert.equal(calls.length, 7);
 delete window.__TAURI_INTERNALS__;
 await assert.rejects(api.getState());
 console.log("PASS desktop account queue, error mapping, wardrobe validation and IPC arguments");
@@ -103,3 +111,63 @@ assert.equal(remaining.accounts.length, 1);
 assert.equal(remaining.accounts[0].active, true);
 assert.equal((await invoke("remove_account", { accountId: two })).accounts.length, 0);
 console.log("PASS account activation, concurrent switch, wardrobe deduplication and shared selections");
+
+// Announcement helpers: the pure rules shared with the backend (delay
+// schedule with backoff cap, versioned seen key, expiry, HTTPS-only links).
+const { outputFiles: announcementFiles } = await build({
+  entryPoints: ["src/lib/announcements.ts"], bundle: true, write: false, format: "iife", globalName: "announcements",
+});
+const ann = runInNewContext(announcementFiles[0].text + "\nannouncements", { URL });
+const noJitter = () => 0;
+assert.equal(ann.announcementDelay(0, noJitter), 300_000);
+assert.equal(ann.announcementDelay(1, noJitter), 60_000);
+assert.equal(ann.announcementDelay(2, noJitter), 120_000);
+assert.equal(ann.announcementDelay(3, noJitter), 300_000);
+assert.equal(ann.announcementDelay(9, noJitter), 300_000);
+assert.equal(ann.announcementDelay(1, () => 0.5), 75_000);
+const base = { id: " ann-1 ", title: "Hello", body: "B", level: "info",
+  created_at: "2026-12-28T10:00:00Z", updated_at: "2026-12-28T11:00:00Z", expires_at: null, url: null };
+assert.equal(ann.announcementKey(base), "ann-1\u001f2026-12-28T11:00:00Z");
+assert.equal(ann.announcementKey({ ...base, updated_at: "  " }), "ann-1\u001f2026-12-28T10:00:00Z");
+const now = Date.parse("2026-12-28T12:00:00Z");
+assert.equal(ann.displayableAnnouncement(base, [], now), base);
+assert.equal(ann.displayableAnnouncement(base, [ann.announcementKey(base)], now), null);
+assert.equal(ann.displayableAnnouncement({ ...base, expires_at: "2026-12-28T11:59:59Z" }, [], now), null);
+assert.equal(ann.displayableAnnouncement({ ...base, expires_at: "not-a-date" }, [], now), null);
+assert.equal(ann.displayableAnnouncement({ ...base, expires_at: "2026-12-28T12:00:01Z" }, [], now).id, base.id);
+assert.equal(ann.displayableAnnouncement({ ...base, title: " " }, [], now), null);
+assert.equal(ann.displayableAnnouncement(null, [], now), null);
+assert.equal(ann.announcementUrl({ ...base, url: "https://example.com/news" }), "https://example.com/news");
+assert.equal(ann.announcementUrl({ ...base, url: "http://example.com/news" }), null);
+assert.equal(ann.announcementUrl({ ...base, url: "https://user:pw@example.com/news" }), null);
+assert.equal(ann.announcementUrl({ ...base, url: ":::" }), null);
+assert.equal(ann.announcementUrl({ ...base, url: null }), null);
+console.log("PASS announcement delay, seen key, expiry and link rules");
+
+// The preview fixture mirrors the native filter: opt-out, seen and expiry
+// all resolve to "no announcement", and marking seen persists the key.
+storage.set("twilight_launcher_web_state_v1", JSON.stringify({
+  profiles: [], accounts: [], wardrobe: [],
+  settings: { theme: "dark", seen_announcements: [] },
+}));
+const notice = { id: "notice-1", title: "Hi", body: "B", level: "info",
+  created_at: "2026-12-28T10:00:00Z", updated_at: "2026-12-28T11:00:00Z", expires_at: null, url: null };
+storage.set("twilight_test_announcement", JSON.stringify(notice));
+assert.equal((await invoke("latest_announcement")).id, notice.id);
+const seenSettings = await invoke("mark_announcement_seen", { announcement: notice });
+assert.equal(JSON.stringify(seenSettings.seen_announcements), JSON.stringify(["notice-1\u001f2026-12-28T11:00:00Z"]));
+assert.equal(await invoke("latest_announcement"), null);
+storage.set("twilight_launcher_web_state_v1", JSON.stringify({
+  profiles: [], accounts: [], wardrobe: [],
+  settings: { theme: "dark", seen_announcements: [], announcements_enabled: false },
+}));
+assert.equal(await invoke("latest_announcement"), null, "opt-out suppresses in the fixture too");
+storage.set("twilight_launcher_web_state_v1", JSON.stringify({
+  profiles: [], accounts: [], wardrobe: [],
+  settings: { theme: "dark", seen_announcements: [] },
+}));
+storage.set("twilight_test_announcement", JSON.stringify({ ...notice, id: "notice-2", expires_at: "2020-01-01T00:00:00Z" }));
+assert.equal(await invoke("latest_announcement"), null, "expired announcements are not served");
+storage.set("twilight_test_announcement", '"network-failure"');
+await assert.rejects(invoke("latest_announcement"), err => err.message === "Network unreachable");
+console.log("PASS preview announcement fixture filters opt-out, seen, expiry and failures");

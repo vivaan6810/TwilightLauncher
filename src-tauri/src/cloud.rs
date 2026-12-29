@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::{Manager, State};
 
+use twilight_core::announcements::{displayable, Announcement};
 use twilight_core::models::{
     Account, AccountType, LauncherStateSnapshot, SkinVariant, WardrobeAssetKind,
 };
@@ -31,6 +32,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const KEYCHAIN_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_COSMETIC_CACHE_ENTRIES: usize = 128;
 const MAX_COSMETIC_CACHE_BYTES: usize = 32 << 20;
+/// JSON responses (auth, sync, servers, announcements) are small by design;
+/// cap the read so a broken endpoint cannot exhaust memory with one body.
+const MAX_JSON_BYTES: usize = 4 << 20;
 
 // ---------- errors ----------
 
@@ -705,10 +709,16 @@ impl CloudApi {
         if let Some(token) = access { request = request.bearer_auth(token); }
         for (name, value) in headers { request = request.header(name.as_str(), value.as_str()); }
         if let Some(body) = body { request = request.json(body); }
-        let response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
+        let mut response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
         let status = response.status().as_u16();
         let header_map = response.headers().clone();
-        let bytes = response.bytes().await.map_err(|_| ApiError::transport())?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| ApiError::transport())? {
+            if bytes.len() + chunk.len() > MAX_JSON_BYTES {
+                return Err(ApiError::new("cloud_error", "cloud_error", 502, "Invalid response from the cloud.".into()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         if bytes.is_empty() && status < 400 { return Ok(Value::Null); }
         let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         let ok = parsed.get("ok").and_then(Value::as_bool).unwrap_or(status < 400);
@@ -1427,6 +1437,38 @@ pub async fn get_cloud_server(ctx: State<'_, AppContext>, account_id: String, se
         .map_err(|_| CommandError::new("cloud_error", "Invalid server response from the cloud."))
 }
 
+fn announcement_from_data(data: Value) -> ApiResult<Option<Announcement>> {
+    let raw = data.get("announcement").cloned().unwrap_or(data);
+    if raw.is_null() { return Ok(None); }
+    let announcement: Announcement = serde_json::from_value(raw)
+        .map_err(|_| ApiError::new("cloud_error", "cloud_error", 502, "Invalid announcement response from the cloud.".into()))?;
+    Ok(announcement.sanitized())
+}
+
+/// The backend's latest announcement, if opted in, unexpired and unseen.
+/// Any failure is an error the caller treats as "no announcement this
+/// check" — announcements must never block or break launching.
+#[tauri::command]
+pub async fn latest_announcement(ctx: State<'_, AppContext>) -> Result<Option<Announcement>, CommandError> {
+    // Opt-out is enforced here as well as in the polling loop, so a request
+    // already in flight when the user toggles the setting off cannot surface
+    // an announcement afterwards.
+    let (enabled, seen) = {
+        let state = ctx.state.lock().map_err(|_| CommandError::new("other", "Accounts unavailable."))?;
+        (state.settings.announcements_enabled, state.settings.seen_announcements.clone())
+    };
+    if !enabled { return Ok(None); }
+    let api = configured_api(&ctx)?;
+    let data = api.send("GET", "/api/v1/announcements/latest", None, None, &[]).await?;
+    let announcement = announcement_from_data(data)?;
+    let (enabled, seen) = {
+        let state = ctx.state.lock().map_err(|_| CommandError::new("other", "Accounts unavailable."))?;
+        (state.settings.announcements_enabled, state.settings.seen_announcements.clone())
+    };
+    if !enabled { return Ok(None); }
+    Ok(displayable(announcement, &seen, chrono::Utc::now()))
+}
+
 #[tauri::command]
 pub async fn create_connect_ticket(ctx: State<'_, AppContext>, account_id: String, server_id: String) -> Result<ConnectTicket, CommandError> {
     let account = eligible_account(&ctx, &account_id)?;
@@ -1706,6 +1748,33 @@ mod tests {
         let (bytes, _) = api.send_bytes_url(&format!("{}/cosmetic.bin", server.base), None,
             &[("If-None-Match".to_string(), "\"abc\"".to_string())], 1024).await.unwrap();
         assert_eq!(bytes, b"PNGDATA");
+    }
+
+    #[tokio::test]
+    async fn json_fetch_rejects_bodies_over_the_cap() {
+        let body: &'static str = Box::leak("x".repeat(MAX_JSON_BYTES + 1).into_boxed_str());
+        let server = mock_server(vec![
+            ("/big", "200 OK", body),
+        ]);
+        let api = api_for(&server.base);
+        let err = api.send("GET", "/api/v1/big", None, None, &[]).await.unwrap_err();
+        assert_eq!(err.code, "cloud_error");
+    }
+
+    #[test]
+    fn announcement_envelope_parsing() {
+        let valid = announcement_from_data(json!({"announcement": {
+            "id": " n1 ", "title": " Hello ", "body": "World", "level": "warning",
+            "created_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T11:00:00Z",
+            "expires_at": null, "url": "http://example.com/insecure"
+        }})).unwrap().unwrap();
+        assert_eq!(valid.id, "n1");
+        assert_eq!(valid.title, "Hello");
+        assert_eq!(valid.url, None, "non-HTTPS action links are dropped");
+        assert!(announcement_from_data(json!({"announcement": null})).unwrap().is_none());
+        assert!(announcement_from_data(json!({"id": "direct", "title": "T"})).unwrap().is_some());
+        assert!(announcement_from_data(json!({"announcement": {"id": "x"}})).unwrap().is_none());
+        assert!(announcement_from_data(json!({"announcement": 42})).unwrap_err().code == "cloud_error");
     }
 
     #[tokio::test]
