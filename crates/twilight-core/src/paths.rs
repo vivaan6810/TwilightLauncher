@@ -273,15 +273,34 @@ impl LauncherPaths {
         let marker = dir.join(SHARED_GAME_MARKER);
         if profile.horizon || profile.isolated_game_dir {
             match marker.symlink_metadata() {
-                Ok(meta) if meta.is_file() => std::fs::remove_file(&marker)?,
+                // Remove the link itself, never its target.
+                Ok(meta) if meta.file_type().is_symlink() || meta.is_file() => std::fs::remove_file(&marker)?,
+                // An empty placeholder directory can go; a non-empty one is
+                // not acting as a marker (uses_shared_game_dir is false), so
+                // leave unrelated data alone.
+                Ok(meta) if meta.is_dir() => { let _ = std::fs::remove_dir(&marker); }
                 Ok(_) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => return Err(err.into()),
             }
         } else {
             std::fs::create_dir_all(&dir)?;
-            if marker.symlink_metadata().is_err() {
-                std::fs::write(&marker, b"")?;
+            match marker.symlink_metadata() {
+                Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    std::fs::remove_file(&marker)?;
+                    std::fs::write(&marker, b"")?;
+                }
+                Ok(meta) if meta.is_dir() => {
+                    std::fs::remove_dir(&marker).context("Shared game marker is a non-empty directory")?;
+                    std::fs::write(&marker, b"")?;
+                }
+                Ok(_) => {
+                    std::fs::remove_file(&marker)?;
+                    std::fs::write(&marker, b"")?;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => std::fs::write(&marker, b"")?,
+                Err(err) => return Err(err.into()),
             }
         }
         Ok(())

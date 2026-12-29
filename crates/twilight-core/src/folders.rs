@@ -68,10 +68,9 @@ pub(crate) fn move_dir(from: &Path, to: &Path) -> Result<()> {
     // Windows resolves both spellings to the same entry on a case-only rename.
     #[cfg(windows)]
     if from != to
-        && from
-            .file_name()
-            .unwrap()
-            .eq_ignore_ascii_case(to.file_name().unwrap())
+        && from.file_name().is_some_and(|a| {
+            to.file_name().is_some_and(|b| a.eq_ignore_ascii_case(b))
+        })
         && to
             .canonicalize()
             .is_ok_and(|path| Some(path) == from.canonicalize().ok())
@@ -664,6 +663,48 @@ mod tests {
         p.isolated_game_dir = true;
         paths.save_profile(&mut state, p.clone(), false)?;
         assert!(!paths.uses_shared_game_dir(&p.id));
+        Ok(())
+    }
+
+    #[test]
+    fn shared_marker_repairs_a_directory_placeholder() -> Result<()> {
+        let (_tmp, paths, mut state) = fixture()?;
+        let mut p = profile("shared-marker-dir", "Shared Marker");
+        p.isolated_game_dir = false;
+        paths.save_profile(&mut state, p.clone(), false)?;
+        let marker = paths.profile_dir(&p.id)?.join(".shared_game_dir");
+        std::fs::remove_file(&marker)?;
+        std::fs::create_dir(&marker)?;
+        assert!(!paths.uses_shared_game_dir(&p.id));
+        paths.sync_shared_marker(&p)?;
+        assert!(paths.uses_shared_game_dir(&p.id));
+        assert!(marker.is_file());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_marker_replaces_a_link_without_touching_its_target() -> Result<()> {
+        let (_tmp, paths, mut state) = fixture()?;
+        let mut p = profile("shared-marker-link", "Shared Marker");
+        p.isolated_game_dir = false;
+        paths.save_profile(&mut state, p.clone(), false)?;
+        let marker = paths.profile_dir(&p.id)?.join(".shared_game_dir");
+        let target = paths.root.join("marker-target.txt");
+        fs::write(&target, b"keep me")?;
+        std::fs::remove_file(&marker)?;
+        std::os::unix::fs::symlink(&target, &marker)?;
+        assert!(!paths.uses_shared_game_dir(&p.id));
+        paths.sync_shared_marker(&p)?;
+        assert!(paths.uses_shared_game_dir(&p.id));
+        assert_eq!(fs::read(&target)?, b"keep me");
+        // Back to isolated: the link goes, its target stays.
+        p.isolated_game_dir = true;
+        std::fs::remove_file(&marker)?;
+        std::os::unix::fs::symlink(&target, &marker)?;
+        paths.sync_shared_marker(&p)?;
+        assert!(!marker.exists());
+        assert_eq!(fs::read(&target)?, b"keep me");
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-use super::{snapshot_profile, AppContext};
+use super::{reserve_profile, reserve_shared_game, snapshot_profile, AppContext};
 use std::{
     collections::{HashMap, VecDeque},
     io::Write,
@@ -18,7 +18,11 @@ struct Session {
     profile: String,
     cancelled: AtomicU64,
 }
-type Reservation = tokio::sync::OwnedMutexGuard<()>;
+#[allow(dead_code)]
+struct Reservation {
+    profile: tokio::sync::OwnedMutexGuard<()>,
+    shared_game: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
 #[derive(Default)]
 struct Sessions {
     active: VecDeque<(String, Arc<Session>)>,
@@ -75,9 +79,15 @@ impl Maps {
         if let Some(lock) = locks.get(profile).and_then(Weak::upgrade) {
             return Ok(lock);
         }
-        let lock = Arc::new(super::reserve_profile(ctx, profile)?);
-        locks.insert(profile.into(), Arc::downgrade(&lock));
-        Ok(lock)
+        // Same lock order as everywhere else (profile, then shared game):
+        // a shared profile's saves live in the shared folder, so another
+        // sharing profile running the same world must exclude the map too.
+        let reservation = Arc::new(Reservation {
+            profile: reserve_profile(ctx, profile)?,
+            shared_game: reserve_shared_game(ctx, profile, true)?,
+        });
+        locks.insert(profile.into(), Arc::downgrade(&reservation));
+        Ok(reservation)
     }
     fn get(&self, id: &str) -> Result<Arc<Session>, String> {
         self.sessions
@@ -100,8 +110,10 @@ pub async fn world_map_open(
     request_id: String,
 ) -> Result<Info, String> {
     uuid::Uuid::parse_str(&request_id).map_err(|_| EXPIRED)?;
-    snapshot_profile(&ctx, &profile_id)?;
+    // Reserve before the existence snapshot: checking first lets a delete
+    // slip in between and leaves the map reading a profile that is gone.
     let reservation = maps.reserve(&ctx, &profile_id)?;
+    snapshot_profile(&ctx, &profile_id)?;
     let paths = ctx.paths.clone();
     let generation = maps
         .sessions

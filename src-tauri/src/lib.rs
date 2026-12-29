@@ -152,9 +152,31 @@ const SHARED_GAME_LOCK: &str = "\u{1}shared-game";
 /// exclusive across *all* sharing profiles, not just the acting one.
 /// Always taken after the profile lock (same order everywhere) and only
 /// ever try-locked, so it cannot deadlock.
-fn reserve_shared_game(ctx: &AppContext, profile_id: &str) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
-    if ctx.paths.uses_shared_game_dir(profile_id) {
+fn reserve_shared_game(ctx: &AppContext, profile_id: &str, follow_marker: bool) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+    // `follow_marker` picks the signal set. Save-resolving commands pass
+    // true: saves resolution follows the marker, so a stale marker on an
+    // isolated profile still resolves into the shared saves folder and
+    // must be locked too (and vice versa). Launch passes false: it syncs
+    // the marker from the flag before resolving anything, so the flag
+    // alone decides there — a stale marker must not block an isolated
+    // launch behind a running shared game.
+    // Read the flag under a blocking lock: a try_lock that happens to
+    // miss while another command holds state would silently drop the
+    // flag signal and skip the lock. Callers never hold the state lock
+    // when reserving (the profile lock is taken first, and same-profile
+    // writers are excluded by it), and other holders only keep it briefly.
+    // When the flag cannot be read, the marker is the fallback either way.
+    let flag_shared = ctx.state.lock().ok()
+        .and_then(|state| state.profiles.iter().find(|p| p.id == profile_id)
+            .map(|p| !p.isolated_game_dir && !p.horizon));
+    let shared = match flag_shared {
+        Some(flag) if follow_marker => flag || ctx.paths.uses_shared_game_dir(profile_id),
+        Some(flag) => flag,
+        None => ctx.paths.uses_shared_game_dir(profile_id),
+    };
+    if shared {
         reserve_profile(ctx, SHARED_GAME_LOCK).map(Some)
+            .map_err(|_| "Another profile is using the shared game folder. Close that game first.".to_string())
     } else {
         Ok(None)
     }
@@ -163,7 +185,7 @@ fn reserve_shared_game(ctx: &AppContext, profile_id: &str) -> Result<Option<toki
 fn profile_guards<'a>(ctx: &'a AppContext, id: &str)
     -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, tokio::sync::OwnedMutexGuard<()>, Option<tokio::sync::OwnedMutexGuard<()>>), String>
 {
-    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?, reserve_shared_game(ctx, id)?))
+    Ok((ctx.activity_guard()?, reserve_profile(ctx, id)?, reserve_shared_game(ctx, id, true)?))
 }
 
 fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
@@ -174,6 +196,10 @@ fn snapshot_profile(ctx: &AppContext, id: &str) -> Result<Profile, String> {
 #[tauri::command]
 async fn profile_worlds(ctx: State<'_, AppContext>, profile_id: String) -> Result<Vec<twilight_core::snapshots::ProfileWorld>, String> {
     let profile = snapshot_profile(&ctx, &profile_id)?;
+    // Best effort: align the marker with the stored flag so the listing
+    // reads the same saves folder a launch would use, even if an earlier
+    // save-time sync failed or state predates the marker.
+    let _ = ctx.paths.sync_shared_marker(&profile);
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || twilight_core::snapshots::worlds(&paths, &profile.id))
         .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
@@ -183,6 +209,7 @@ async fn profile_worlds(ctx: State<'_, AppContext>, profile_id: String) -> Resul
 async fn delete_world(ctx: State<'_, AppContext>, profile_id: String, world: String, backup: bool) -> Result<(), String> {
     let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
+    ctx.paths.sync_shared_marker(&profile).map_err(|e| e.to_string())?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
@@ -195,6 +222,7 @@ async fn delete_world(ctx: State<'_, AppContext>, profile_id: String, world: Str
 async fn save_world(ctx: State<'_, AppContext>, profile_id: String, world: String) -> Result<twilight_core::snapshots::WorldSave, String> {
     let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
+    ctx.paths.sync_shared_marker(&profile).map_err(|e| e.to_string())?;
     let paths = ctx.paths.clone();
     tokio::task::spawn_blocking(move || {
         let _activity = activity;
@@ -224,6 +252,7 @@ async fn delete_world_save(ctx: State<'_, AppContext>, id: String) -> Result<(),
 async fn restore_world_save(ctx: State<'_, AppContext>, profile_id: String, id: String) -> Result<String, String> {
     let (_lifecycle, activity, shared_game) = profile_guards(&ctx, &profile_id)?;
     let profile = snapshot_profile(&ctx, &profile_id)?;
+    ctx.paths.sync_shared_marker(&profile).map_err(|e| e.to_string())?;
     let paths = ctx.paths.clone();
     let id = id.parse().map_err(|_| "Invalid snapshot ID".to_string())?;
     tokio::task::spawn_blocking(move || {
@@ -239,6 +268,7 @@ async fn open_world_saves_folder(ctx: State<'_, AppContext>, profile_id: Option<
     let dir = match (profile_id, world) {
         (Some(id), Some(name)) => {
             let profile = snapshot_profile(&ctx, &id)?;
+            let _ = ctx.paths.sync_shared_marker(&profile);
             twilight_core::worldmap::folder(&ctx.paths, &profile.id, &name)?
         }
         (None, None) => twilight_core::snapshots::directory(&ctx.paths).map_err(|e| e.to_string())?,
@@ -260,7 +290,11 @@ async fn open_profile_logs_directory(ctx: State<'_, AppContext>, profile_id: Str
 fn show_profile_directory(ctx: &AppContext, profile_id: &str, logs: bool) -> Result<Option<tokio::process::Child>, String> {
     // Keep renames and deletion out while allowing access during play.
     let state = ctx.state.lock().map_err(|e| e.to_string())?;
-    if !state.profiles.iter().any(|p| p.id == profile_id) { return Err("Profile not found".into()); }
+    let profile = state.profiles.iter().find(|p| p.id == profile_id)
+        .ok_or_else(|| "Profile not found".to_string())?;
+    // Sync under the state lock so the logs decision below cannot race a
+    // concurrent share toggle rewriting the marker.
+    ctx.paths.sync_shared_marker(profile).map_err(|e| e.to_string())?;
     let mut dir = ctx.paths.checked_profile_dir(profile_id).map_err(|e| e.to_string())?;
     if logs {
         // A shared profile's game logs land in the shared game folder.
@@ -378,6 +412,25 @@ fn update_launcher_settings(
         merge_settings(&mut current, &encode(&previous)?, encode(&settings)?);
         serde_json::from_value(current).map_err(|e| e.to_string())?
     } else { settings };
+    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+    *guard = next;
+    Ok(guard.settings.clone())
+}
+
+/// Record an announcement as seen (dismissed, closed, or its action used)
+/// so it is never shown again for this version. Returns the saved settings
+/// so the UI can refresh its seen list without a full state reload.
+#[tauri::command]
+fn mark_announcement_seen(
+    ctx: State<'_, AppContext>,
+    announcement: twilight_core::announcements::Announcement,
+) -> Result<twilight_core::models::LauncherSettings, String> {
+    let _lifecycle = ctx.activity_guard()?;
+    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+    let mut next = guard.clone();
+    if !twilight_core::announcements::mark_seen(&mut next.settings.seen_announcements, &announcement) {
+        return Ok(guard.settings.clone());
+    }
     twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
     *guard = next;
     Ok(guard.settings.clone())
@@ -777,6 +830,9 @@ fn list_profile_worlds_cmd(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<Vec<String>, String> {
+    if let Ok(profile) = snapshot_profile(&ctx, &profile_id) {
+        let _ = ctx.paths.sync_shared_marker(&profile);
+    }
     twilight_core::files::list_profile_worlds(&ctx.paths, &profile_id).map_err(|e| e.to_string())
 }
 
@@ -785,6 +841,9 @@ fn list_profile_screenshots_cmd(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<Vec<ScreenshotItem>, String> {
+    if let Ok(profile) = snapshot_profile(&ctx, &profile_id) {
+        let _ = ctx.paths.sync_shared_marker(&profile);
+    }
     twilight_core::files::list_profile_screenshots(&ctx.paths, &profile_id)
         .map_err(|e| e.to_string())
 }
@@ -845,7 +904,13 @@ async fn launch_profile_cmd(
     if trial.is_some() && (world.is_some() || server.is_some()) {
         return Err("Mod tests must start at the title screen".into());
     }
-    let _guards = profile_guards(&ctx, &profile_id)?;
+    // Launch reserves by flag only (follow_marker = false): the marker is
+    // synced from the flag below, before anything resolves saves through
+    // it, so a stale marker on an isolated profile must not block this
+    // launch behind a running shared game. Save-resolving commands keep
+    // marker-based locking through profile_guards.
+    let _guards = (ctx.activity_guard()?, reserve_profile(&ctx, &profile_id)?,
+        reserve_shared_game(&ctx, &profile_id, false)?);
     let (settings, mut profile, account) = {
         let guard = ctx.state.lock().map_err(|e| e.to_string())?;
         let prof = guard
@@ -865,13 +930,32 @@ async fn launch_profile_cmd(
         (guard.settings.clone(), prof, acct)
     };
 
+    // Align the marker with the stored flag before anything resolves
+    // paths through it (join tickets above all: they go to game_dir).
+    ctx.paths.sync_shared_marker(&profile)
+        .map_err(|e| format!("Could not sync shared-folder marker: {e}"))?;
     if !profile.horizon { content::recover(&ctx, &profile_id)?; }
     if let Some(source) = &profile.settings_source {
-        let source_lock = reserve_profile(&ctx, source)?;
-        snapshot_profile(&ctx, source)?;
-        twilight_core::library::sync_options(&ctx.paths, source, &profile.id)
-            .map_err(|e| format!("Settings sync failed: {e}"))?;
-        drop(source_lock);
+        // Tolerate stale state (e.g. profiles saved by older builds): a
+        // self-referencing or dangling source must not block the launch.
+        // Existence is re-checked under the reservation, so a source
+        // deleted mid-launch is skipped instead of failing the sync
+        // (delete_profile reserves the same lock).
+        if source != &profile.id && !profile.horizon {
+            match reserve_profile(&ctx, source) {
+                Ok(source_lock) => {
+                    if snapshot_profile(&ctx, source).is_ok_and(|source_profile| !source_profile.horizon) {
+                        twilight_core::library::sync_options(&ctx.paths, source, &profile.id)
+                            .map_err(|e| format!("Settings sync failed: {e}"))?;
+                    }
+                    drop(source_lock);
+                }
+                Err(_) if snapshot_profile(&ctx, source).is_ok_and(|source_profile| !source_profile.horizon) => {
+                    return Err("Settings source profile is in use. Close its game first.".to_string());
+                }
+                Err(_) => {} // source deleted before we could reserve it: skip sync
+            }
+        }
     }
     let _ = output.send("Checking account session…".into());
     if !profile.horizon && account_id.is_some() && account.is_none() {
@@ -1175,6 +1259,7 @@ pub fn run() {
             restore_world_save,
             open_world_saves_folder,
             update_launcher_settings,
+            mark_announcement_seen,
             recoverable_folders,
             reconnect_profile,
             upsert_profile,
@@ -1201,11 +1286,8 @@ pub fn run() {
             cloud::restore_cloud_item,
             cloud::set_cloud_public,
             cloud::delete_cloud_item,
-            cloud::resolve_public_cosmetics,
-            cloud::download_public_cosmetic,
             cloud::list_cloud_servers,
-            cloud::get_cloud_server,
-            cloud::create_connect_ticket,
+            cloud::latest_announcement,
             cloud::prepare_cloud_join,
             search_modrinth_cmd,
             modrinth_details,
@@ -1235,4 +1317,58 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) { updates::signed::on_exit(app); }
         });
+}
+
+#[cfg(test)]
+mod shared_reservation_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use twilight_core::models::Profile;
+
+    fn ctx_with(root: &tempfile::TempDir, profiles: Vec<Profile>) -> (LauncherPaths, AppContext) {
+        let paths = LauncherPaths::from_root(root.path().to_owned()).unwrap();
+        let mut state = twilight_core::load_or_init_state(&paths).unwrap();
+        state.profiles = profiles;
+        let ctx = AppContext {
+            paths: paths.clone(), http: reqwest::Client::new(), state: Mutex::new(state),
+            updating: Default::default(), lifecycle: Default::default(),
+            uninstalling: std::sync::atomic::AtomicBool::new(false),
+            microsoft: Mutex::new(None), renewal: tokio::sync::Mutex::new(()),
+            active_games: Mutex::new(HashMap::new()), profile_activity: Mutex::new(HashMap::new()),
+            wardrobe_fs_lock: tokio::sync::Mutex::new(()), skin_sync_lock: tokio::sync::Mutex::new(()),
+            java_sessions: Mutex::new(HashMap::new()),
+            secrets: Box::new(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
+            keychain_lock: tokio::sync::Mutex::new(()), notices: Mutex::new(Vec::new()),
+            app: std::sync::OnceLock::new(), state_recovery: Mutex::new(None),
+        };
+        (paths, ctx)
+    }
+
+    #[test]
+    fn launch_reservation_ignores_a_stale_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let isolated = Profile { id: "iso".into(), isolated_game_dir: true, ..Profile::default() };
+        let (paths, ctx) = ctx_with(&root, vec![isolated.clone()]);
+        // Stale marker: created while the profile was shared, never removed
+        // after the flag flipped to isolated.
+        let was_shared = Profile { isolated_game_dir: false, ..isolated.clone() };
+        paths.sync_shared_marker(&was_shared).unwrap();
+        assert!(paths.uses_shared_game_dir("iso"));
+        // A running shared game holds the shared-folder lock.
+        let _running = reserve_profile(&ctx, SHARED_GAME_LOCK).unwrap();
+        // Launch (flag only) must not be blocked behind it...
+        assert!(reserve_shared_game(&ctx, "iso", false).unwrap().is_none());
+        // ...but save-resolving commands still follow the marker and are.
+        assert!(reserve_shared_game(&ctx, "iso", true).is_err());
+    }
+
+    #[test]
+    fn launch_reservation_still_locks_for_shared_profiles() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = Profile { id: "shr".into(), isolated_game_dir: false, ..Profile::default() };
+        let (_paths, ctx) = ctx_with(&root, vec![shared]);
+        let _running = reserve_profile(&ctx, SHARED_GAME_LOCK).unwrap();
+        assert!(reserve_shared_game(&ctx, "shr", false).is_err());
+    }
 }

@@ -65,13 +65,6 @@ pub fn neoforge_version_prefix_for_mc(mc_version: &str) -> String {
     }
 }
 
-/// Checks whether a NeoForge version string matches a given Minecraft version.
-/// - For snapshot versions (`"<base>-snapshot-<n>"`), requires `<prefix>...+snapshot-<n>`.
-/// - For release versions, requires `<prefix>...` and excludes `+snapshot-` builds.
-pub fn neoforge_matches_mc_version(neoforge_ver: &str, mc_version: &str) -> bool {
-    neoforge_filter(mc_version)(neoforge_ver)
-}
-
 fn neoforge_filter(mc: &str) -> impl Fn(&str) -> bool {
     let prefix = neoforge_version_prefix_for_mc(mc);
     let snapshot = mc.trim().split_once("-snapshot-").map(|(_, n)| format!("+snapshot-{n}"));

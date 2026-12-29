@@ -7,7 +7,7 @@
 //! endpoint is configured every command reports `cloud_not_configured` and the UI
 //! hides the feature, so offline play never depends on this client.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::{Manager, State};
 
+use twilight_core::announcements::{displayable, Announcement};
 use twilight_core::models::{
     Account, AccountType, LauncherStateSnapshot, SkinVariant, WardrobeAssetKind,
 };
@@ -29,8 +30,9 @@ use crate::{AppContext, public_snapshot};
 const MAX_IMAGE_BYTES: usize = 1 << 20;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const KEYCHAIN_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_COSMETIC_CACHE_ENTRIES: usize = 128;
-const MAX_COSMETIC_CACHE_BYTES: usize = 32 << 20;
+/// JSON responses (auth, sync, servers, announcements) are small by design;
+/// cap the read so a broken endpoint cannot exhaust memory with one body.
+const MAX_JSON_BYTES: usize = 4 << 20;
 
 // ---------- errors ----------
 
@@ -263,35 +265,6 @@ struct AuthorizationCreated {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct PublicCosmetic {
-    #[serde(default)]
-    pub username: String,
-    #[serde(default)]
-    pub kind: String,
-    #[serde(default)]
-    pub sha256: String,
-    #[serde(default)]
-    pub variant: String,
-    #[serde(default)]
-    pub revision: String,
-    #[serde(default)]
-    pub etag: String,
-    #[serde(default)]
-    pub download_url: String,
-    #[serde(default)]
-    pub width: u32,
-    #[serde(default)]
-    pub height: u32,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct CosmeticResult {
-    pub username: String,
-    pub skin: Option<PublicCosmetic>,
-    pub cape: Option<PublicCosmetic>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct CloudServer {
     #[serde(default, alias = "server_id")]
     pub id: String,
@@ -455,9 +428,6 @@ fn remove_pending(request_id: &str, pending: &Arc<PendingLink>) {
 struct Runtime {
     sessions: HashMap<String, Session>,
     pending: HashMap<String, Arc<PendingLink>>,
-    cosmetic_bytes: HashMap<String, Vec<u8>>,
-    cosmetic_order: VecDeque<String>,
-    cosmetic_total: usize,
 }
 
 fn runtime() -> &'static StdMutex<Runtime> {
@@ -472,31 +442,6 @@ fn refresh_lock() -> &'static tokio::sync::Mutex<()> {
 
 fn lock_runtime() -> std::sync::MutexGuard<'static, Runtime> {
     runtime().lock().unwrap_or_else(|error| error.into_inner())
-}
-
-fn cosmetic_get(sha256: &str) -> Option<Vec<u8>> {
-    lock_runtime().cosmetic_bytes.get(sha256).cloned()
-}
-
-fn cosmetic_put(sha256: &str, bytes: Vec<u8>) {
-    if bytes.len() > MAX_COSMETIC_CACHE_BYTES { return; }
-    let mut runtime = lock_runtime();
-    if let Some(old) = runtime.cosmetic_bytes.remove(sha256) {
-        runtime.cosmetic_total -= old.len();
-        runtime.cosmetic_order.retain(|key| key != sha256);
-    }
-    while !runtime.cosmetic_order.is_empty()
-        && (runtime.cosmetic_bytes.len() >= MAX_COSMETIC_CACHE_ENTRIES
-            || runtime.cosmetic_total + bytes.len() > MAX_COSMETIC_CACHE_BYTES)
-    {
-        let oldest = runtime.cosmetic_order.pop_front().expect("non-empty order");
-        if let Some(evicted) = runtime.cosmetic_bytes.remove(&oldest) {
-            runtime.cosmetic_total -= evicted.len();
-        }
-    }
-    runtime.cosmetic_total += bytes.len();
-    runtime.cosmetic_order.push_back(sha256.to_string());
-    runtime.cosmetic_bytes.insert(sha256.to_string(), bytes);
 }
 
 /// Store a one-time approval `code` delivered by a `twilight://auth-complete`
@@ -705,10 +650,16 @@ impl CloudApi {
         if let Some(token) = access { request = request.bearer_auth(token); }
         for (name, value) in headers { request = request.header(name.as_str(), value.as_str()); }
         if let Some(body) = body { request = request.json(body); }
-        let response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
+        let mut response = request.timeout(REQUEST_TIMEOUT).send().await.map_err(|_| ApiError::transport())?;
         let status = response.status().as_u16();
         let header_map = response.headers().clone();
-        let bytes = response.bytes().await.map_err(|_| ApiError::transport())?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| ApiError::transport())? {
+            if bytes.len() + chunk.len() > MAX_JSON_BYTES {
+                return Err(ApiError::new("cloud_error", "cloud_error", 502, "Invalid response from the cloud.".into()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         if bytes.is_empty() && status < 400 { return Ok(Value::Null); }
         let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         let ok = parsed.get("ok").and_then(Value::as_bool).unwrap_or(status < 400);
@@ -771,24 +722,7 @@ impl CloudApi {
         Ok(out)
     }
 
-    fn same_origin_path(&self, download_url: &str) -> ApiResult<String> {
-        let invalid = || ApiError::new("cloud_error", "cloud_error", 400, "Invalid cosmetic download link.".into());
-        if let Some(path) = download_url.strip_prefix('/') {
-            if path.starts_with('/') || path.contains('\\') { return Err(invalid()); }
-            let base_url = reqwest::Url::parse(&self.base).map_err(|_| invalid())?;
-            return Ok(format!("{}{}", base_url.origin().ascii_serialization(), download_url));
-        }
-        let target = reqwest::Url::parse(download_url).map_err(|_| invalid())?;
-        let base_url = reqwest::Url::parse(&self.base).map_err(|_| invalid())?;
-        // Absolute links come back fully qualified, mount prefix included.
-        let api_prefix = format!("{}/api/v1/", base_url.path().trim_end_matches('/'));
-        let same = target.scheme() == base_url.scheme()
-            && target.host_str() == base_url.host_str()
-            && target.port_or_known_default() == base_url.port_or_known_default()
-            && target.path().starts_with(&api_prefix);
-        if !same { return Err(invalid()); }
-        Ok(download_url.to_string())
-    }
+
 }
 
 // ---------- sessions ----------
@@ -1324,69 +1258,6 @@ pub async fn delete_cloud_item(ctx: State<'_, AppContext>, account_id: String, k
     Ok(data.get("deleted").and_then(Value::as_bool).unwrap_or(true))
 }
 
-// ---------- commands: seeing other players ----------
-
-#[tauri::command]
-pub async fn resolve_public_cosmetics(ctx: State<'_, AppContext>, usernames: Vec<String>) -> Result<Vec<CosmeticResult>, CommandError> {
-    let api = configured_api(&ctx)?;
-    let names: Vec<String> = usernames.iter().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
-    if names.len() > 50 {
-        return Err(CommandError::new("validation_error", "Too many usernames to look up at once."));
-    }
-    if names.is_empty() { return Ok(Vec::new()); }
-    let data = api.send("POST", "/api/v1/cosmetics/batch", None, Some(&json!({"usernames": names})), &[]).await?;
-    let results = data.get("results").cloned().unwrap_or(Value::Null);
-    Ok(names.iter().map(|name| {
-        let entry = results.get(name.as_str());
-        let cosmetic = |field: &str| entry.and_then(|e| e.get(field)).and_then(|v| serde_json::from_value::<PublicCosmetic>(v.clone()).ok());
-        CosmeticResult { username: name.clone(), skin: cosmetic("skin"), cape: cosmetic("cape") }
-    }).collect())
-}
-
-#[tauri::command]
-pub async fn download_public_cosmetic(ctx: State<'_, AppContext>, username: String, kind: String) -> Result<Option<String>, CommandError> {
-    let kind = parse_kind(&kind)?;
-    download_public_cosmetic_for(&ctx, &username, kind).await
-}
-
-async fn download_public_cosmetic_for(ctx: &AppContext, username: &str, kind: WardrobeAssetKind) -> Result<Option<String>, CommandError> {
-    let api = configured_api(ctx)?;
-    let username = username.trim();
-    if username.is_empty() {
-        return Err(CommandError::new("validation_error", "Enter a username to look up."));
-    }
-    let mut url = reqwest::Url::parse(&api.url("/api/v1/cosmetics/resolve"))
-        .map_err(|_| CommandError::new("cloud_error", "Invalid cloud API endpoint."))?;
-    url.query_pairs_mut().append_pair("username", username).append_pair("kind", kind_str(kind));
-    // Completed URL (path prefix and query included): `send` would prepend
-    // the base a second time for endpoints mounted under a subpath.
-    let data = api.send_url("GET", &url.to_string(), None, None, &[]).await?;
-    let cosmetic: Option<PublicCosmetic> = data.get("cosmetic").and_then(|v| serde_json::from_value(v.clone()).ok());
-    let Some(cosmetic) = cosmetic else { return Ok(None) };
-    if !valid_sha256(&cosmetic.sha256) {
-        return Err(CommandError::new("cloud_error", "Invalid cosmetic from the server."));
-    }
-    if let Some(cached) = cosmetic_get(&cosmetic.sha256) {
-        return Ok(Some(format!("data:image/png;base64,{}", STANDARD.encode(cached))));
-    }
-    let download_url = api.same_origin_path(&cosmetic.download_url)?;
-    // Unconditional fetch: cached bytes returned above, so on a miss a
-    // conditional request could only earn a bodyless 304.
-    let (bytes, _) = api.send_bytes_url(&download_url, None, &[], MAX_IMAGE_BYTES).await?;
-    if bytes.is_empty() {
-        return Err(CommandError::new("cloud_error", "Cosmetic download returned no data."));
-    }
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(CommandError::new("payload_too_large", "The cosmetic file is too large."));
-    }
-    let digest = hex::encode(Sha256::digest(&bytes));
-    if !digest.eq_ignore_ascii_case(&cosmetic.sha256) {
-        return Err(CommandError::new("invalid_image", "The cosmetic file failed its integrity check."));
-    }
-    cosmetic_put(&cosmetic.sha256, bytes.clone());
-    Ok(Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes))))
-}
-
 // ---------- commands: server list + join tickets ----------
 
 fn server_id_path(server_id: &str) -> Result<String, CommandError> {
@@ -1415,27 +1286,36 @@ pub async fn list_cloud_servers(ctx: State<'_, AppContext>, account_id: String) 
         .collect())
 }
 
-#[tauri::command]
-pub async fn get_cloud_server(ctx: State<'_, AppContext>, account_id: String, server_id: String) -> Result<CloudServer, CommandError> {
-    let account = eligible_account(&ctx, &account_id)?;
-    let server_id = server_id_path(&server_id)?;
-    let api = configured_api(&ctx)?;
-    let data = authed_json(&ctx, &api, &account_id, &account.username, "GET",
-                           &format!("/api/v1/servers/{server_id}"), None, Vec::new()).await?;
-    let server_value = data.get("server").cloned().unwrap_or(data);
-    serde_json::from_value(server_value)
-        .map_err(|_| CommandError::new("cloud_error", "Invalid server response from the cloud."))
+fn announcement_from_data(data: Value) -> ApiResult<Option<Announcement>> {
+    let raw = data.get("announcement").cloned().unwrap_or(data);
+    if raw.is_null() { return Ok(None); }
+    let announcement: Announcement = serde_json::from_value(raw)
+        .map_err(|_| ApiError::new("cloud_error", "cloud_error", 502, "Invalid announcement response from the cloud.".into()))?;
+    Ok(announcement.sanitized())
 }
 
+/// The backend's latest announcement, if opted in, unexpired and unseen.
+/// Any failure is an error the caller treats as "no announcement this
+/// check" — announcements must never block or break launching.
 #[tauri::command]
-pub async fn create_connect_ticket(ctx: State<'_, AppContext>, account_id: String, server_id: String) -> Result<ConnectTicket, CommandError> {
-    let account = eligible_account(&ctx, &account_id)?;
-    let server_id = server_id_path(&server_id)?;
+pub async fn latest_announcement(ctx: State<'_, AppContext>) -> Result<Option<Announcement>, CommandError> {
+    // Opt-out is enforced here as well as in the polling loop, so a request
+    // already in flight when the user toggles the setting off cannot surface
+    // an announcement afterwards.
+    let (enabled, seen) = {
+        let state = ctx.state.lock().map_err(|_| CommandError::new("other", "Accounts unavailable."))?;
+        (state.settings.announcements_enabled, state.settings.seen_announcements.clone())
+    };
+    if !enabled { return Ok(None); }
     let api = configured_api(&ctx)?;
-    let data = authed_json(&ctx, &api, &account_id, &account.username, "POST", "/api/v1/connect/ticket",
-                           Some(json!({"server_id": server_id})), Vec::new()).await?;
-    serde_json::from_value(data)
-        .map_err(|_| CommandError::new("cloud_error", "Invalid ticket response from the cloud."))
+    let data = api.send("GET", "/api/v1/announcements/latest", None, None, &[]).await?;
+    let announcement = announcement_from_data(data)?;
+    let (enabled, seen) = {
+        let state = ctx.state.lock().map_err(|_| CommandError::new("other", "Accounts unavailable."))?;
+        (state.settings.announcements_enabled, state.settings.seen_announcements.clone())
+    };
+    if !enabled { return Ok(None); }
+    Ok(displayable(announcement, &seen, chrono::Utc::now()))
 }
 
 /// Fetch a fresh connect ticket and hand it to the client mod through
@@ -1551,25 +1431,6 @@ mod tests {
         let error = api_error_from(503, &reqwest::header::HeaderMap::new(), &body);
         assert_eq!(error.code, "cloud_error");
         assert!(error.message.contains("still playing offline"));
-    }
-
-    #[test]
-    fn cosmetic_cache_evicts_oldest() {
-        let mut runtime = Runtime::default();
-        // Exercise the same bookkeeping cosmetic_put performs, on a local runtime.
-        for index in 0..(MAX_COSMETIC_CACHE_ENTRIES + 5) {
-            let sha = format!("{index:064x}");
-            if let Some(old) = runtime.cosmetic_bytes.remove(&sha) { runtime.cosmetic_total -= old.len(); }
-            while !runtime.cosmetic_order.is_empty() && runtime.cosmetic_bytes.len() >= MAX_COSMETIC_CACHE_ENTRIES {
-                let oldest = runtime.cosmetic_order.pop_front().unwrap();
-                if let Some(evicted) = runtime.cosmetic_bytes.remove(&oldest) { runtime.cosmetic_total -= evicted.len(); }
-            }
-            runtime.cosmetic_total += 1;
-            runtime.cosmetic_order.push_back(sha);
-            runtime.cosmetic_bytes.insert(format!("{index:064x}"), vec![0]);
-        }
-        assert_eq!(runtime.cosmetic_bytes.len(), MAX_COSMETIC_CACHE_ENTRIES);
-        assert!(!runtime.cosmetic_bytes.contains_key(&format!("{:064x}", 0)));
     }
 
     #[test]
@@ -1709,6 +1570,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn json_fetch_rejects_bodies_over_the_cap() {
+        let body: &'static str = Box::leak("x".repeat(MAX_JSON_BYTES + 1).into_boxed_str());
+        let server = mock_server(vec![
+            ("/big", "200 OK", body),
+        ]);
+        let api = api_for(&server.base);
+        let err = api.send("GET", "/api/v1/big", None, None, &[]).await.unwrap_err();
+        assert_eq!(err.code, "cloud_error");
+    }
+
+    #[test]
+    fn announcement_envelope_parsing() {
+        let valid = announcement_from_data(json!({"announcement": {
+            "id": " n1 ", "title": " Hello ", "body": "World", "level": "warning",
+            "created_at": "2026-12-28T10:00:00Z", "updated_at": "2026-12-28T11:00:00Z",
+            "expires_at": null, "url": "http://example.com/insecure"
+        }})).unwrap().unwrap();
+        assert_eq!(valid.id, "n1");
+        assert_eq!(valid.title, "Hello");
+        assert_eq!(valid.url, None, "non-HTTPS action links are dropped");
+        assert!(announcement_from_data(json!({"announcement": null})).unwrap().is_none());
+        assert!(announcement_from_data(json!({"id": "direct", "title": "T"})).unwrap().is_some());
+        assert!(announcement_from_data(json!({"announcement": {"id": "x"}})).unwrap().is_none());
+        assert!(announcement_from_data(json!({"announcement": 42})).unwrap_err().code == "cloud_error");
+    }
+
+    #[tokio::test]
     async fn bytes_fetch_rejects_bodies_over_the_cap() {
         let server = mock_server(vec![
             ("/cosmetic.bin", "200 OK", "PNGDATA"),
@@ -1763,28 +1651,6 @@ mod tests {
         assert_eq!(cached_access("acct-verify", "https://cloud.example").as_deref(), Some("at"));
         assert_eq!(cached_access("acct-verify", "https://other.example"), None);
         lock_runtime().sessions.remove("acct-verify");
-    }
-
-    #[tokio::test]
-    async fn cosmetic_resolve_respects_the_endpoint_path_prefix_once() {
-        let digest = hex::encode(Sha256::digest(b"PNGDATA"));
-        let body = json!({"ok": true, "data": {"cosmetic": {
-            "username": "Steve", "kind": "skin", "sha256": digest, "variant": "classic",
-            "revision": "r1", "etag": "e1",
-            "download_url": "/cloud/api/v1/cosmetics/public/Steve/skin",
-            "width": 64, "height": 64,
-        }}}).to_string();
-        let server = mock_server(vec![
-            ("cosmetics/resolve", "200 OK", Box::leak(body.into_boxed_str()) as &str),
-            ("cosmetics/public", "200 OK", "PNGDATA"),
-        ]);
-        let (_root, ctx) = test_context();
-        ctx.state.lock().unwrap().settings.cloud_api_base_url = Some(format!("{}/cloud", server.base));
-        let result = download_public_cosmetic_for(&ctx, "Steve", WardrobeAssetKind::Skin).await.unwrap();
-        assert_eq!(result.as_deref(), Some("data:image/png;base64,UE5HREFUQQ=="));
-        let seen = server.requests.lock().unwrap().clone();
-        assert!(seen.iter().any(|line| line.contains("GET /cloud/api/v1/cosmetics/resolve?username=Steve&kind=skin")), "{seen:?}");
-        assert!(seen.iter().all(|line| !line.contains("/cloud/cloud/")), "{seen:?}");
     }
 
     #[test]

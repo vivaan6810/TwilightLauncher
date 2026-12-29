@@ -1,5 +1,6 @@
 pub use anyhow;
 pub mod activity;
+pub mod announcements;
 pub mod auth;
 pub mod files;
 mod folders;
@@ -46,15 +47,6 @@ pub fn take_state_recovery_note(paths: &LauncherPaths) -> Option<std::path::Path
     let note: StateRecoveryNote = serde_json::from_slice(&raw).ok()?;
     let backup = std::path::PathBuf::from(&note.backup);
     (!backup.as_os_str().is_empty()).then_some(backup)
-}
-
-/// Compatibility entry point for callers that expect a recovery backup path.
-/// Unreadable indexes now return an error without replacing the file, so a
-/// successful load never creates a recovery backup.
-pub fn load_or_init_state_reporting(
-    paths: &LauncherPaths,
-) -> Result<(LauncherStateSnapshot, Option<std::path::PathBuf>)> {
-    load_or_init_state(paths).map(|state| (state, None))
 }
 
 pub fn load_or_init_state(paths: &LauncherPaths) -> Result<LauncherStateSnapshot> {
@@ -576,14 +568,6 @@ mod tests {
         assert_eq!(loaders::neoforge_version_prefix_for_mc("1.21.4"), "21.4.");
         assert_eq!(loaders::neoforge_version_prefix_for_mc("26.3"), "26.3.0.");
         assert_eq!(loaders::neoforge_version_prefix_for_mc("26.1.2"), "26.1.2.");
-        assert!(loaders::neoforge_matches_mc_version(
-            "26.1.0.0-alpha.1+snapshot-1",
-            "26.1-snapshot-1"
-        ));
-        assert!(!loaders::neoforge_matches_mc_version(
-            "26.1.0.1-beta",
-            "26.1-snapshot-1"
-        ));
 
         let mut versions = ["0.20.0-beta.9", "0.30.2", "0.31.0-beta.6", "0.31.0-rc.1", "0.29.1",
             "0.31.0", "0.31.0-beta.18446744073709551616", "0.31.0-beta.10"];
