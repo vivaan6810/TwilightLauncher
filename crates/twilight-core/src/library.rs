@@ -282,7 +282,7 @@ mod tests {
         // A same-relative file in the profile folder must not be exported instead.
         fs::write(paths.profile_dir(&profile.id)?.join("saves/level.dat"), b"decoy")?;
         let pack = export_with(&paths, &profile, vec!["saves".into()], |_| Ok(std::collections::HashMap::new()))?;
-        let mut zip = ZipArchive::new(fs::File::open(pack)?)?;
+        let mut zip = zip::ZipArchive::new(fs::File::open(pack)?)?;
         assert_eq!(zip.len(), 2);
         let mut text = String::new();
         zip.by_name("overrides/saves/level.dat")?.read_to_string(&mut text)?;
