@@ -6,9 +6,10 @@ const shared = new Map([
 ]);
 
 export function profileBanner(profile: Profile) {
-  // Interpolated into a CSS url("…") by callers: only ever a canvas data URL
-  // they produced themselves, never an arbitrary stored string.
-  if (profile.banner_screenshot?.startsWith("data:image/")) return profile.banner_screenshot;
+  // Interpolated into a CSS url("…") by callers: only a whole-string base64
+  // canvas data URL qualifies, so stored text can never break out of the
+  // quoted url(...) or smuggle in another destination.
+  if (profile.banner_screenshot && /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(profile.banner_screenshot)) return profile.banner_screenshot;
   const match = /^(\d+\.\d+)(\.\d+)?(?:-(?:pre|rc|snapshot)-?\d+)?$/i.exec(profile.mc_version);
   for (const key of match ? [match[1] + (match[2] ?? ""), match[1]] : []) {
     const art = shared.get(key) ?? key;

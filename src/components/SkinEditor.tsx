@@ -1378,8 +1378,10 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
     }
     // Refuse decompression bombs before the decode allocates the bitmap:
     // a small file can still claim enormous dimensions in its header.
-    try { await assertDecodable(file); } catch (cause) { setError(String(cause)); return; }
+    // Capture the history entry before any await: edits made while the
+    // header check runs must trip the changed-mid-import guard below.
     const current = beginImport();
+    try { await assertDecodable(file); } catch (cause) { setError(String(cause)); return; }
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = String(reader.result ?? "");

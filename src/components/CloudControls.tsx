@@ -21,6 +21,7 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
   const [selected, setSelected] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const operation = useRef(0);
+  const refreshSeq = useRef(0);
   const request = useRef<string>();
   const id = account.id;
   const kind = wardrobe?.kind;
@@ -49,9 +50,10 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
   useEffect(() => {
     if ((!pickerOpen && !compact) || !account.active || account.account_type !== "offline" || account.external_yggdrasil_url) return;
     const current = operation.current;
+    const seq = ++refreshSeq.current;
     let live = true;
     void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
-      if (live && current === operation.current) setLink(next);
+      if (live && current === operation.current && seq === refreshSeq.current) setLink(next);
     }).catch(() => { /* Opening the dialog retries and displays any failure. */ });
     return () => { live = false; };
   }, [id, pickerOpen, compact, account.active, account.account_type, account.external_yggdrasil_url]);
@@ -62,9 +64,9 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
   useEffect(() => {
     if (!account.active || account.account_type !== "offline" || account.external_yggdrasil_url) return;
     const refresh = () => {
-      const current = operation.current;
+      const seq = ++refreshSeq.current;
       void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
-        if (current === operation.current) setLink(next);
+        if (seq === refreshSeq.current) setLink(next);
       }).catch(() => {});
     };
     window.addEventListener("focus", refresh);
@@ -75,7 +77,10 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
     const onChange = (event: Event) => {
       const accountId = (event as CustomEvent<{ accountId?: string }>).detail?.accountId;
       if (accountId !== id) return;
-      void invokeCommand<Link | null>("linked_account", {accountId: id}).then(setLink).catch(() => {});
+      const seq = ++refreshSeq.current;
+      void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
+        if (seq === refreshSeq.current) setLink(next);
+      }).catch(() => {});
     };
     window.addEventListener("twilight:cloud-link-changed", onChange);
     return () => window.removeEventListener("twilight:cloud-link-changed", onChange);
@@ -115,12 +120,11 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
     void run(async () => {
       const next = await invokeCommand<Link>("link_account", {accountId: id, requestId});
       if (next.username.toLowerCase() !== account.username.toLowerCase()) throw Error("The approved account does not match.");
-      return () => {
-        setLink(next);
-        // Other surfaces (picker, Settings, wardrobe) cache their own copy
-        // of the link state; tell them to re-check instead of showing Secure.
-        window.dispatchEvent(new CustomEvent("twilight:cloud-link-changed", { detail: { accountId: id } }));
-      };
+      // Broadcast even if this dialog was dismissed meanwhile (Esc): the
+      // native exchange still completed, and other surfaces cache their own
+      // copy of the link state and must not keep showing Secure.
+      window.dispatchEvent(new CustomEvent("twilight:cloud-link-changed", { detail: { accountId: id } }));
+      return () => setLink(next);
     });
   }
 
@@ -200,10 +204,9 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
             : `Linked as ${link.username}. Open Wardrobe to save one skin and one cape.`}</p>
           <button className={button} disabled={pending} onClick={() => void run(async () => {
             await invokeCommand("unlink_account", {accountId: id});
-            return () => {
-              setLink(null);
-              window.dispatchEvent(new CustomEvent("twilight:cloud-link-changed", { detail: { accountId: id } }));
-            };
+            // Broadcast even if the dialog was dismissed meanwhile.
+            window.dispatchEvent(new CustomEvent("twilight:cloud-link-changed", { detail: { accountId: id } }));
+            return () => setLink(null);
           })}>Unlink this device</button>
         </>}
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}

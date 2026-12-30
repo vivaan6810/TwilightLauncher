@@ -937,6 +937,30 @@ test ! -f fail
     }
 
     #[test]
+    fn cleanup_never_recursively_deletes_outside_the_updates_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let updates = root.path().join("updates").join("1.9.9");
+        std::fs::create_dir_all(&updates).unwrap();
+        // An installer-named directory somewhere else entirely.
+        let foreign = root.path().join("installer-foreign");
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::fs::write(foreign.join("keep.txt"), b"keep").unwrap();
+        // A genuine recorded wrapper inside the updates dir.
+        let wrapper = updates.join("installer-a");
+        std::fs::create_dir_all(&wrapper).unwrap();
+        std::fs::write(wrapper.join("payload.deb"), b"x").unwrap();
+        let record = root.path().join("updates").join("cleanup");
+        std::fs::write(&record, format!("{}\n{}\n", foreign.display(), wrapper.display())).unwrap();
+
+        signed::sweep_kept(root.path());
+
+        // The foreign directory and its contents survive untouched, while
+        // the recorded wrapper inside updates/ is removed recursively.
+        assert!(foreign.join("keep.txt").is_file());
+        assert!(!wrapper.exists());
+    }
+
+    #[test]
     fn chooses_matching_format_and_architecture() {
         assert!(matches_asset(
             "TwilightLauncher_2.0.0_amd64.AppImage",

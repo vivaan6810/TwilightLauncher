@@ -1041,17 +1041,17 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             .clamp(Duration::from_secs(30), Duration::from_secs(900));
         let deadline = Instant::now() + ttl;
 
+        // Once the secure window is gone, exactly one more status poll runs
+        // before the attempt is cancelled server-side: an approval granted
+        // on the website in the meantime must still be exchanged, not
+        // thrown away because the window closed during a polling wait.
+        let mut final_check = false;
         loop {
             if pending.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(CommandError::new("cancelled", "Approval cancelled."));
             }
-            if secure_window_closed(&app, secure_window.is_some()) {
-                // The secure window was closed: cancel here so the dialog
-                // and the server both stop waiting on this attempt.
-                pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
-                                 Some(&json!({"device_code": pending.device_code()})), &[]).await;
-                return Err(CommandError::new("cancelled", "Approval cancelled."));
+            if !final_check && secure_window_closed(&app, secure_window.is_some()) {
+                final_check = true;
             }
             if Instant::now() >= deadline {
                 return Err(CommandError::new("request_expired", "Approval expired. Try again."));
@@ -1064,31 +1064,40 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
                         "denied" => return Err(CommandError::new("invalid_credentials", "Approval denied.")),
                         "expired" => return Err(CommandError::new("request_expired", "Approval expired. Try again.")),
                         "consumed" => return Err(CommandError::new("request_not_pending", "This approval was already used. Try again.")),
-                        "pending" => {}
+                        "pending" => {
+                            if final_check {
+                                // Still unapproved after the final poll:
+                                // stop server-side too.
+                                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                                                 Some(&json!({"device_code": pending.device_code()})), &[]).await;
+                                return Err(CommandError::new("cancelled", "Approval cancelled."));
+                            }
+                        }
                         _ => return Err(CommandError::new("cloud_error", "Invalid approval status from the server.")),
                     }
                 }
                 Err(error) if error.code == "rate_limited" => {
                     let wait = error.retry_after.unwrap_or(interval * 2).min(Duration::from_secs(60));
-                    if sleep_or_cancel(&pending, wait).await {
-                        if pending.window_closed.load(std::sync::atomic::Ordering::SeqCst) && !pending.cancelled() {
-                            let _ = api.send("POST", "/api/v1/authorization/cancel", None,
-                                             Some(&json!({"device_code": pending.device_code()})), &[]).await;
+                    if final_check {
+                        tokio::time::sleep(wait).await;
+                    } else if sleep_or_cancel(&pending, wait).await {
+                        if pending.cancelled() {
+                            return Err(CommandError::new("cancelled", "Approval cancelled."));
                         }
-                        return Err(CommandError::new("cancelled", "Approval cancelled."));
+                        final_check = true;
                     }
                     continue;
                 }
                 Err(error) if error.code == "service_unavailable" => {}
                 Err(error) => return Err(error.into()),
             }
-            if sleep_or_cancel(&pending, interval).await {
-                if pending.window_closed.load(std::sync::atomic::Ordering::SeqCst) && !pending.cancelled() {
-                    // Window closed before any approval: stop server-side too.
-                    let _ = api.send("POST", "/api/v1/authorization/cancel", None,
-                                     Some(&json!({"device_code": pending.device_code()})), &[]).await;
+            if final_check {
+                tokio::time::sleep(interval).await;
+            } else if sleep_or_cancel(&pending, interval).await {
+                if pending.cancelled() {
+                    return Err(CommandError::new("cancelled", "Approval cancelled."));
                 }
-                return Err(CommandError::new("cancelled", "Approval cancelled."));
+                final_check = true;
             }
         }
 

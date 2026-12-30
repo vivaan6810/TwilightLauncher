@@ -2,7 +2,7 @@
   "2.0.5": {
     "added": [],
     "changed": [
-      "Fixed cloud account linking: approving on the website and then closing the secure window now completes the link instead of discarding it, and the account button updates to Manage on every screen.",
+      "Fixed cloud account linking: approving on the website and then closing the secure window now completes the link instead of discarding it, and every account screen then reflects the linked state.",
       "Hardened image imports and uploads: oversized or malformed pictures are refused before decoding, and oversized uploads are rejected before they are read into memory.",
       "Fixed several reliability issues found in a full-codebase review, including shared-folder saves, damaged profile data handling, and updater cleanup."
     ],

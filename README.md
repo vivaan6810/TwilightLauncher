@@ -23,11 +23,11 @@ A lightweight Minecraft: Java Edition launcher for Windows and Linux — vanilla
 
 ## About
 
-TwilightLauncher is a native desktop app built with Rust and Tauri. It keeps every setup — vanilla, hand-built modded, or a full Modrinth modpack — in a separate profile with its own game folder, while sharing downloaded assets and Java runtimes between profiles. It is built to stay out of your way: fast startup, verified downloads, and signed updates.
+TwilightLauncher is a native desktop app built with Rust and Tauri. It keeps every setup — vanilla, hand-built modded, or a full Modrinth modpack — in its own profile with its own game folder by default (profiles can optionally share saves instead), while sharing downloaded assets and Java runtimes between profiles. It is built to stay out of your way: fast startup, verified downloads, and signed updates.
 
 ## Features
 
-- **Profiles for everything** — vanilla, Fabric, Quilt, Forge, and NeoForge setups, each fully isolated; import existing instances from other launchers, too.
+- **Profiles for everything** — vanilla, Fabric, Quilt, Forge, and NeoForge setups, each isolated by default, with optional shared saves across profiles; import existing instances from other launchers, too.
 - **Modrinth built in** — browse and install modpacks, mods, resource packs, shaders, and data packs without leaving the launcher.
 - **Accounts** — sign in with a Microsoft account, or use offline accounts; optionally link an offline account to the cloud backend for extras.
 - **Wardrobe** — create and edit skins and capes with live 3D previews; save one skin and one cape to cloud slots and restore them on any device.
@@ -82,7 +82,7 @@ npm run lint                  # frontend lint
 node tests/preview_state.mjs  # frontend contract tests
 ```
 
-CI runs the full suite (Rust tests, bridge contracts, lint, native builds on Windows + Linux, and Playwright smoke tests) on every pull request.
+CI runs the full suite (Rust tests, bridge contracts, lint, native builds on Windows + Linux, and Playwright smoke tests) on pull requests to `main` and on pushes to `main` (docs-only changes — `*.md` and `docs/**` — are skipped).
 
 ## Architecture
 

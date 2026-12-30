@@ -169,8 +169,21 @@ impl LauncherPaths {
                 Ok(pending) => pending,
                 Err(err) => {
                     eprintln!("Could not read recovery record {}: {err}", journal.display());
-                    if let Some(id) = name.strip_prefix("pending-profile-move-").and_then(|s| s.strip_suffix(".json")) {
-                        blocked.insert(id.to_lowercase());
+                    match name.strip_prefix("pending-profile-move-").and_then(|s| s.strip_suffix(".json")) {
+                        Some(id) => {
+                            blocked.insert(id.to_lowercase());
+                        }
+                        None => {
+                            // A legacy record names no profile, so the mover
+                            // cannot be identified: lock every profile closed
+                            // (profile_dir refuses blocked ids) rather than
+                            // risk opening one mid-move at its old path.
+                            // Startup still succeeds; removing the stale
+                            // record frees the profiles on the next start.
+                            eprintln!("Locking all profiles until the unreadable recovery record is removed.");
+                            blocked.extend(known.keys().map(|id| id.to_lowercase()));
+                            blocked.extend(used.iter().cloned());
+                        }
                     }
                     continue;
                 }
