@@ -1,4 +1,11 @@
 {
+  "2.1.0": {
+    "added": [],
+    "changed": [
+      "Cloud server joins now require a verified, unexpired ticket; if verification fails or the ticket expires before launch, Minecraft will not start."
+    ],
+    "removed": []
+  },
   "2.0.5": {
     "added": [],
     "changed": [

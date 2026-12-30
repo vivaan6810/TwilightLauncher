@@ -15,7 +15,7 @@ use crate::yggdrasil_local::{
     RemoteTextures,
 };
 
-pub async fn launch_destination<F, L>(
+pub async fn launch_destination<F, L, B>(
     client: &reqwest::Client,
     paths: &LauncherPaths,
     settings: &LauncherSettings,
@@ -24,12 +24,14 @@ pub async fn launch_destination<F, L>(
     world: Option<&str>,
     server: Option<&str>,
     stop: tokio::sync::oneshot::Receiver<()>,
+    before_spawn: B,
     mut on_progress: F,
     on_log_line: L,
 ) -> Result<Option<i32>>
 where
     F: FnMut(String, f32) + Send,
     L: Fn(String) + Send + Sync + 'static,
+    B: FnOnce() -> Result<()> + Send,
 {
     let profile_dir = paths.ensure_profile_layout(&profile.id)?;
     // The flag is canonical; sync the marker first so saves resolution
@@ -331,6 +333,7 @@ where
         sync_shared_content(paths, profile)?;
     }
 
+    before_spawn()?;
     let mut child = cmd
         .spawn()
         .map_err(|err| anyhow::anyhow!("Failed spawning game command `{program}`: {err}"))?;
