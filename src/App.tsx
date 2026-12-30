@@ -688,12 +688,16 @@ export const App: React.FC<{ starting?: boolean }> = ({ starting = false }) => {
                     return save;
                   }}
                   onDeleteProfile={async (id) => {
-                    const nextList = await LauncherBridge.deleteProfile(id);
-                    setState((prev) =>
-                      prev ? { ...prev, profiles: nextList } : prev
-                    );
-                    setSelectedProfileId(nextList[0]?.id ?? null);
-                    setScreen("profiles");
+                    try {
+                      const nextList = await LauncherBridge.deleteProfile(id);
+                      setState((prev) =>
+                        prev ? { ...prev, profiles: nextList } : prev
+                      );
+                      setSelectedProfileId(nextList[0]?.id ?? null);
+                      setScreen("profiles");
+                    } catch (err) {
+                      showToast("Could not delete profile: " + String(err));
+                    }
                   }}
                   onProfilesChanged={(profiles, created) => {
                     setState((prev) => (prev ? { ...prev, profiles } : prev));

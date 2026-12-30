@@ -487,6 +487,20 @@ impl LauncherPaths {
             folders.names.remove(id);
         }
     }
+
+    /// Folder to remove when a profile is deleted. Unlike `profile_dir`,
+    /// this ignores the recovery-block set: a profile whose folder is
+    /// locked pending recovery must still be deletable, or a stuck journal
+    /// would make it immortal. The name comes from the folder index, the
+    /// stored profile, or the ID itself, and must pass `valid_folder`
+    /// before anything is removed.
+    pub fn profile_dir_for_delete(&self, profile: &Profile) -> Option<PathBuf> {
+        let folder = self.folders.read().ok()
+            .and_then(|index| index.names.get(&profile.id).cloned())
+            .or_else(|| profile.folder.clone())
+            .unwrap_or_else(|| profile.id.clone());
+        valid_folder(&folder).then(|| self.instances_dir().join(folder))
+    }
 }
 
 #[cfg(test)]
@@ -910,6 +924,23 @@ mod tests {
         assert!(migrated.profiles[0].folder.is_none());
         assert!(paths.profile_dir("one")?.is_symlink());
         assert!(!paths.instances_dir().join("Moved").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn delete_resolution_ignores_recovery_block_but_validates_folder() -> Result<()> {
+        let (_root, paths, mut state) = fixture()?;
+        let saved = profile("delete-me", "Delete Me");
+        paths.save_profile(&mut state, saved.clone(), false)?;
+        // A profile locked pending recovery must still resolve a deletable
+        // folder, or a stuck journal would make it impossible to remove.
+        paths.folders.write().unwrap().blocked.insert("delete-me".to_string());
+        assert!(paths.profile_dir("delete-me").is_err());
+        let dir = paths.profile_dir_for_delete(&saved).expect("blocked profile still resolves");
+        assert_eq!(dir.parent(), Some(paths.instances_dir().as_path()));
+        // A stored name that could escape the instances dir never resolves.
+        let evil = Profile { id: "other".into(), folder: Some("../outside".to_string()), ..Profile::default() };
+        assert!(paths.profile_dir_for_delete(&evil).is_none());
         Ok(())
     }
 }

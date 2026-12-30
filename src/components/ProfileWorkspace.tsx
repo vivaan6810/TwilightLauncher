@@ -602,7 +602,7 @@ export const ProfileWorkspace: React.FC<Props> = ({
                 <SettingsRow
                   muted
                   label="Delete profile"
-                  hint="Removes this profile and everything it downloaded"
+                  hint={running ? "Stop the game to delete this profile" : "Removes this profile and everything it downloaded"}
                   control={
                     <button
                       type="button"

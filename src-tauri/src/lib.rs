@@ -482,34 +482,54 @@ fn upsert_profile(
 }
 
 #[tauri::command]
-fn delete_profile(
+async fn delete_profile(
     ctx: State<'_, AppContext>,
     profile_id: String,
 ) -> Result<Vec<Profile>, String> {
     let _guards = profile_guards(&ctx, &profile_id)?;
-    let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
-    if !guard.profiles.iter().any(|profile| profile.id == profile_id) {
-        return Err("Profile not found".into());
-    }
-    let prof_dir = ctx.paths.profile_dir(&profile_id).map_err(|e| e.to_string())?;
-    let mut next = guard.clone();
-    next.profiles.retain(|p| p.id != profile_id);
-    for profile in &mut next.profiles {
-        if profile.settings_source.as_ref() == Some(&profile_id) { profile.settings_source = None; }
-    }
-    // Commit the deletion before touching the disk: if the state file cannot be
-    // written the profile must stay usable, and a leftover folder is better than
-    // an entry whose folder is already gone.
-    twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
-    *guard = next;
-    ctx.paths.forget_folder(&profile_id);
-    match std::fs::remove_dir_all(&prof_dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            eprintln!("[profiles] removed from the library, but {} was left behind: {e}", prof_dir.display());
+    let folder = {
+        let mut guard = ctx.state.lock().map_err(|e| e.to_string())?;
+        let profile = guard.profiles.iter().find(|p| p.id == profile_id)
+            .ok_or_else(|| "Profile not found".to_string())?
+            .clone();
+        // Resolve before forgetting, without the recovery block: a profile
+        // locked pending recovery must still be deletable.
+        let folder = ctx.paths.profile_dir_for_delete(&profile);
+        let mut next = guard.clone();
+        next.profiles.retain(|p| p.id != profile_id);
+        for p in &mut next.profiles {
+            if p.settings_source.as_ref() == Some(&profile_id) { p.settings_source = None; }
         }
-        _ => {}
+        // Commit the deletion before touching the disk: if the state file cannot be
+        // written the profile must stay usable, and a leftover folder is better than
+        // an entry whose folder is already gone.
+        twilight_core::save_state(&ctx.paths, &next).map_err(|e| e.to_string())?;
+        *guard = next;
+        folder
+    };
+    ctx.paths.forget_folder(&profile_id);
+    if let Some(dir) = folder {
+        // Windows keeps brief locks (antivirus, the indexer, a game that just
+        // exited) on freshly written files, so a single remove_dir_all often
+        // fails at first. Retry briefly instead of orphaning the folder, and
+        // tell the player if it still cannot be removed.
+        let for_remove = dir.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            for attempt in 0..12 {
+                match std::fs::remove_dir_all(&for_remove) {
+                    Ok(()) => return true,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+                    Err(_) if attempt + 1 < 12 => std::thread::sleep(std::time::Duration::from_millis(150)),
+                    Err(_) => return false,
+                }
+            }
+            false
+        }).await.unwrap_or(false);
+        if !removed {
+            notify(&ctx, format!("Profile removed from the library, but its folder could not be deleted yet: {}. Delete it manually when nothing is using it.", dir.display()));
+        }
     }
-    Ok(guard.profiles.clone())
+    Ok(ctx.state.lock().map_err(|e| e.to_string())?.profiles.clone())
 }
 
 #[tauri::command]
