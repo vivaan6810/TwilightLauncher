@@ -1434,8 +1434,15 @@ pub async fn latest_announcement(ctx: State<'_, AppContext>) -> Result<Option<An
 /// on Unix). The ticket itself never crosses the frontend or launch
 /// arguments; the mod reads the file at login, sends it, and deletes it.
 #[tauri::command]
-pub async fn prepare_cloud_join(ctx: State<'_, AppContext>, account_id: String, server_id: String, profile_id: String) -> Result<(), CommandError> {
-    prepare_cloud_join_for(&ctx, &account_id, &server_id, &profile_id).await
+pub async fn prepare_cloud_join(
+    ctx: State<'_, AppContext>,
+    account_id: String,
+    server_id: String,
+    profile_id: String,
+) -> Result<(), CommandError> {
+    prepare_cloud_join_for(&ctx, &account_id, &server_id, &profile_id)
+        .await
+        .map(|_| ())
 }
 
 /// Ticket preparation for a launch-bound account: it need not still be the
@@ -1452,22 +1459,69 @@ fn join_account(ctx: &AppContext, account_id: &str) -> Result<Account, CommandEr
     Ok(account.clone())
 }
 
-pub(crate) async fn prepare_cloud_join_for(ctx: &AppContext, account_id: &str, server_id: &str, profile_id: &str) -> Result<(), CommandError> {
+pub(crate) async fn prepare_cloud_join_for(
+    ctx: &AppContext,
+    account_id: &str,
+    server_id: &str,
+    profile_id: &str,
+) -> Result<i64, CommandError> {
     let account = join_account(ctx, account_id)?;
     let server_id = server_id_path(server_id)?;
     let api = configured_api(ctx)?;
-    let data = authed_json(ctx, &api, account_id, &account.username, "POST", "/api/v1/connect/ticket",
-                           Some(json!({"server_id": server_id})), Vec::new()).await?;
-    let ticket: ConnectTicket = serde_json::from_value(data)
+    let data = authed_json(
+        ctx,
+        &api,
+        account_id,
+        &account.username,
+        "POST",
+        "/api/v1/connect/ticket",
+        Some(json!({"server_id": server_id})),
+        Vec::new(),
+    )
+    .await?;
+    let mut ticket: ConnectTicket = serde_json::from_value(data)
         .map_err(|_| CommandError::new("cloud_error", "Invalid join ticket from the server."))?;
     if ticket.ticket.is_empty() || (!ticket.server_id.is_empty() && ticket.server_id != server_id) {
-        return Err(CommandError::new("cloud_error", "Invalid join ticket from the server."));
+        return Err(CommandError::new(
+            "cloud_error",
+            "Invalid join ticket from the server.",
+        ));
     }
+    let (expires_at, expires_at_text) = ticket_expiration(&ticket, chrono::Utc::now().timestamp())?;
+    ticket.expires_at = expires_at_text;
     // The ticket lives in the folder the game actually runs in: the
     // shared game folder for shared profiles, not the profile folder.
-    let game_dir = ctx.paths.game_dir(profile_id)
+    let game_dir = ctx
+        .paths
+        .game_dir(profile_id)
         .map_err(|_| CommandError::new("other", "Could not prepare the join ticket."))?;
-    write_ticket_file(&game_dir, &ticket, &server_id).await
+    write_ticket_file(&game_dir, &ticket, &server_id).await?;
+    Ok(expires_at)
+}
+
+fn ticket_expiration(ticket: &ConnectTicket, now: i64) -> Result<(i64, String), CommandError> {
+    let invalid = || {
+        CommandError::new(
+            "cloud_error",
+            "Invalid or expired join ticket from the server.",
+        )
+    };
+    let (expires_at, text) = match chrono::DateTime::parse_from_rfc3339(&ticket.expires_at) {
+        Ok(expiry) => (expiry.timestamp(), ticket.expires_at.clone()),
+        Err(_) if ticket.expires_in > 0 => {
+            let seconds = i64::try_from(ticket.expires_in).map_err(|_| invalid())?;
+            let expires_at = now.checked_add(seconds).ok_or_else(invalid)?;
+            let text = chrono::DateTime::<chrono::Utc>::from_timestamp(expires_at, 0)
+                .ok_or_else(invalid)?
+                .to_rfc3339();
+            (expires_at, text)
+        }
+        Err(_) => return Err(invalid()),
+    };
+    if expires_at <= now {
+        return Err(invalid());
+    }
+    Ok((expires_at, text))
 }
 
 async fn write_ticket_file(game_dir: &Path, ticket: &ConnectTicket, server_id: &str) -> Result<(), CommandError> {
@@ -1542,6 +1596,36 @@ mod tests {
         let error = api_error_from(503, &reqwest::header::HeaderMap::new(), &body);
         assert_eq!(error.code, "cloud_error");
         assert!(error.message.contains("still playing offline"));
+    }
+
+    #[test]
+    fn join_ticket_expiration_must_be_valid_and_future() {
+        let absolute = ConnectTicket {
+            expires_at: "2999-01-01T00:00:00Z".into(),
+            ..ConnectTicket::default()
+        };
+        assert!(ticket_expiration(&absolute, 1_000).unwrap().0 > 1_000);
+
+        let relative = ConnectTicket {
+            expires_in: 60,
+            ..ConnectTicket::default()
+        };
+        let (expiry, text) = ticket_expiration(&relative, 1_000).unwrap();
+        assert_eq!(expiry, 1_060);
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(&text)
+                .unwrap()
+                .timestamp(),
+            expiry
+        );
+
+        let expired = ConnectTicket {
+            expires_at: "1970-01-01T00:00:01Z".into(),
+            expires_in: 60,
+            ..ConnectTicket::default()
+        };
+        assert!(ticket_expiration(&expired, 1_000).is_err());
+        assert!(ticket_expiration(&ConnectTicket::default(), 1_000).is_err());
     }
 
     #[test]

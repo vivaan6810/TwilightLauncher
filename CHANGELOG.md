@@ -2,6 +2,10 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 2.1.0
+
+- Require a verified, unexpired ticket before launching into a Twilight Cloud server. Ticket preparation failures now block the launch, and ticket freshness is checked immediately before Minecraft starts; ordinary direct-server launches are unchanged.
+
 ## 2.0.5
 
 - Fix cloud linking discarding a website approval when the secure window or dialog closed before the exchange: window-close and explicit cancel are now distinct signals (`window_closed` vs `cancelled` in `cloud.rs`), dialog Esc detaches instead of aborting, and linked state re-checks on window focus and syncs across picker/Settings/wardrobe surfaces. Previously no credentials were saved in that flow, so secured accounts kept showing as unsecured.

@@ -12,7 +12,7 @@ mod wardrobe;
 mod sisu;
 mod cloud;
 use std::collections::HashMap;
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak};
+use std::sync::{atomic::{AtomicBool, AtomicI64, Ordering}, Arc, Mutex, Weak};
 use base64::Engine;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -911,6 +911,34 @@ struct LaunchOptions {
     cloud_server_id: Option<String>,
 }
 
+fn cloud_join_intent(
+    account_id: Option<&str>,
+    cloud_server_id: Option<&str>,
+    has_server: bool,
+    is_horizon: bool,
+) -> Result<Option<(String, String)>, String> {
+    match (account_id, cloud_server_id) {
+        (None, None) => Ok(None),
+        (Some(account_id), Some(server_id)) if has_server && !is_horizon => {
+            Ok(Some((account_id.to_string(), server_id.to_string())))
+        }
+        (None, Some(_)) => Err("Cloud server joins require an account.".into()),
+        (Some(_), Some(_)) if is_horizon => {
+            Err("Cloud server joins are not supported for Rust Edition.".into())
+        }
+        (Some(_), Some(_)) => Err("Cloud server joins require a server address.".into()),
+        (Some(_), None) => Ok(None),
+    }
+}
+
+fn ensure_join_ticket_fresh(expires_at: i64, now: i64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        expires_at > now,
+        "Cloud join ticket expired before Minecraft could start. Try again while online."
+    );
+    Ok(())
+}
+
 #[tauri::command]
 async fn launch_profile_cmd(
     app: AppHandle,
@@ -949,6 +977,12 @@ async fn launch_profile_cmd(
         };
         (guard.settings.clone(), prof, acct)
     };
+    let join_intent = cloud_join_intent(
+        account_id.as_deref(),
+        cloud_server_id.as_deref(),
+        server.is_some(),
+        profile.horizon,
+    )?;
 
     // Align the marker with the stored flag before anything resolves
     // paths through it (join tickets above all: they go to game_dir).
@@ -1002,63 +1036,97 @@ async fn launch_profile_cmd(
     ctx.active_games.lock().unwrap_or_else(|e| e.into_inner()).insert(profile_id.clone(), stop_tx);
     let game_started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let started_flag = game_started.clone();
-    // Server joins await their first ticket attempt before anything
-    // launches (an installed profile could otherwise start before the
-    // ticket lands), then keep it fresh while downloads run. The refresh
-    // task stops once the game process has started, so startup always
-    // sees a seconds-old ticket. A failed ticket never blocks the launch.
-    let join_intent = match (&account_id, &cloud_server_id) {
-        (Some(join_account), Some(join_server)) if !profile.horizon => {
-            Some((join_account.clone(), join_server.clone()))
-        }
-        _ => None,
-    };
-    let mut ticket_refresh: Option<(std::sync::Arc<std::sync::atomic::AtomicBool>, tauri::async_runtime::JoinHandle<()>)> = None;
+    // Keep the latest server-provided expiry so a slow launch cannot start
+    // with an expired ticket if refreshing it failed during downloads.
+    let join_ticket_expiry = Arc::new(AtomicI64::new(0));
+    let requires_ticket = join_intent.is_some();
+    let mut ticket_refresh: Option<(
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        tauri::async_runtime::JoinHandle<()>,
+    )> = None;
     if let Some((join_account, join_server)) = join_intent {
         let _ = output.send("Preparing verified server ticket…".into());
-        let mut warned = false;
-        let mut terminal = false;
-        match cloud::prepare_cloud_join_for(&ctx, &join_account, &join_server, &profile_id).await {
-            Ok(()) => {}
-            Err(error) => {
-                warned = true;
-                let _ = output.send(format!("Joining without a verified ticket: {}", error.message));
-                terminal = matches!(error.code, "session_expired" | "cloud_not_configured" | "cloud_not_eligible" | "validation_error" | "account_removed");
-            }
-        }
-        if !terminal {
-            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let stop_flag = stop.clone();
-            let ticket_started = game_started.clone();
-            let handle = app.clone();
-            let log_output = output.clone();
-            let join_profile = profile_id.clone();
-            ticket_refresh = Some((stop, tauri::async_runtime::spawn(async move {
+        let expiry =
+            match cloud::prepare_cloud_join_for(&ctx, &join_account, &join_server, &profile_id)
+                .await
+            {
+                Ok(expiry) => expiry,
+                Err(error) => {
+                    let message = format!(
+                        "Could not prepare a verified Cloud join ticket: {}",
+                        error.message
+                    );
+                    let _ = output.send(message.clone());
+                    ctx.active_games
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&profile_id);
+                    return Err(message);
+                }
+            };
+        join_ticket_expiry.store(expiry, Ordering::SeqCst);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_flag = stop.clone();
+        let ticket_started = game_started.clone();
+        let refreshed_expiry = join_ticket_expiry.clone();
+        let handle = app.clone();
+        let log_output = output.clone();
+        let join_profile = profile_id.clone();
+        ticket_refresh = Some((
+            stop,
+            tauri::async_runtime::spawn(async move {
+                let mut warned = false;
                 loop {
                     // Refresh well inside the 60s ticket lifetime; the
                     // first attempt already landed above.
                     for _ in 0..60 {
                         if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
-                            || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                            || ticket_started.load(std::sync::atomic::Ordering::SeqCst)
+                        {
+                            break;
+                        }
                         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                     }
                     if stop_flag.load(std::sync::atomic::Ordering::SeqCst)
-                        || ticket_started.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                        || ticket_started.load(std::sync::atomic::Ordering::SeqCst)
+                    {
+                        break;
+                    }
                     let ctx = handle.state::<AppContext>();
-                    match cloud::prepare_cloud_join_for(&ctx, &join_account, &join_server, &join_profile).await {
-                        Ok(()) => {}
+                    match cloud::prepare_cloud_join_for(
+                        &ctx,
+                        &join_account,
+                        &join_server,
+                        &join_profile,
+                    )
+                    .await
+                    {
+                        Ok(expiry) => refreshed_expiry.store(expiry, Ordering::SeqCst),
                         Err(error) => {
                             if !warned {
                                 warned = true;
-                                let _ = log_output.send(format!("Joining without a verified ticket: {}", error.message));
+                                let _ = log_output.send(format!(
+                                    "Cloud join ticket refresh failed: {}",
+                                    error.message
+                                ));
                             }
-                            if matches!(error.code, "session_expired" | "cloud_not_configured" | "cloud_not_eligible" | "validation_error" | "account_removed") { break; }
+                            if matches!(
+                                error.code,
+                                "session_expired"
+                                    | "cloud_not_configured"
+                                    | "cloud_not_eligible"
+                                    | "validation_error"
+                                    | "account_removed"
+                            ) {
+                                break;
+                            }
                         }
                     }
                 }
-            })));
-        }
+            }),
+        ));
     }
+    let expiry_for_spawn = join_ticket_expiry.clone();
     let exit_code = twilight_core::launch::launch_destination(
         &ctx.http,
         &ctx.paths,
@@ -1068,6 +1136,15 @@ async fn launch_profile_cmd(
         world.as_deref(),
         server.as_deref(),
         stop_rx,
+        move || {
+            if requires_ticket {
+                ensure_join_ticket_fresh(
+                    expiry_for_spawn.load(Ordering::SeqCst),
+                    chrono::Utc::now().timestamp(),
+                )?;
+            }
+            Ok(())
+        },
         move |status, progress| {
             let percent = (progress * 100.0) as u32;
             if last_percent == Some(percent) && status.starts_with("Verifying ") { return; }
@@ -1337,6 +1414,31 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) { updates::signed::on_exit(app); }
         });
+}
+
+#[cfg(test)]
+mod launch_gate_tests {
+    use super::*;
+
+    #[test]
+    fn cloud_joins_require_complete_java_join_options() {
+        assert_eq!(
+            cloud_join_intent(Some("account"), Some("server"), true, false).unwrap(),
+            Some(("account".into(), "server".into()))
+        );
+        assert_eq!(cloud_join_intent(None, None, false, false).unwrap(), None);
+        assert_eq!(cloud_join_intent(Some("account"), None, true, false).unwrap(), None);
+        assert!(cloud_join_intent(None, Some("server"), true, false).is_err());
+        assert!(cloud_join_intent(Some("account"), Some("server"), false, false).is_err());
+        assert!(cloud_join_intent(Some("account"), Some("server"), true, true).is_err());
+    }
+
+    #[test]
+    fn launch_rejects_missing_or_expired_cloud_tickets() {
+        assert!(ensure_join_ticket_fresh(1_001, 1_000).is_ok());
+        assert!(ensure_join_ticket_fresh(1_000, 1_000).is_err());
+        assert!(ensure_join_ticket_fresh(999, 1_000).is_err());
+    }
 }
 
 #[cfg(test)]
