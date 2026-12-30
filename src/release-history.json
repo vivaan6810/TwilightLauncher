@@ -1,4 +1,13 @@
 {
+  "2.0.5": {
+    "added": [],
+    "changed": [
+      "Fixed cloud account linking: approving on the website and then closing the secure window now completes the link instead of discarding it, and the account button updates to Manage on every screen.",
+      "Hardened image imports and uploads: oversized or malformed pictures are refused before decoding, and oversized uploads are rejected before they are read into memory.",
+      "Fixed several reliability issues found in a full-codebase review, including shared-folder saves, damaged profile data handling, and updater cleanup."
+    ],
+    "removed": []
+  },
   "2.0.4": {
     "added": [
       "Offline account security now happens inside the launcher: link your account in a secure window without leaving Twilight for your browser."
