@@ -931,11 +931,12 @@ fn cloud_join_intent(
     }
 }
 
-fn ensure_join_ticket_fresh(expires_at: i64, now: i64) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        expires_at > now,
-        "Cloud join ticket expired before Minecraft could start. Try again while online."
-    );
+fn ensure_join_ticket_fresh(expires_at: i64, now: i64) -> std::io::Result<()> {
+    if expires_at <= now {
+        return Err(std::io::Error::other(
+            "Cloud join ticket expired before Minecraft could start. Try again while online.",
+        ));
+    }
     Ok(())
 }
 
