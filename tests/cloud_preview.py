@@ -109,12 +109,16 @@ try:
         assert page.evaluate("id => window.__TAURI_INTERNALS__.invoke('linked_account', {accountId:id})",
                              active()["id"]) is None
         tab = authorize()
-        with tab.expect_event("close"):
-            page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
+        # Escape only dismisses the dialog; the attempt stays alive in the
+        # approval tab, and approving there still completes the link.
+        expect(page.get_by_role("dialog")).to_be_hidden()
+        tab.get_by_text("Approve", exact=True).click()
+        expect(tab.get_by_text("Approved", exact=True)).to_be_visible()
+        tab.close()
         if button("Choose Minecraft account").get_attribute("aria-expanded") == "false":
             click("Choose Minecraft account")
-        click("Secure your account")
-        authorize().get_by_text("Approve", exact=True).click()
+        click("Manage account")
         expect(button("Unlink this device")).to_be_visible()
         close()
         click("Wardrobe")
