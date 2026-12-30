@@ -59,6 +59,14 @@
         write(key, state);
         return state.profiles;
       }
+      case "delete_profile": {
+        const i = state.profiles.findIndex(p => p.id === profileId);
+        if (i < 0) throw Error("Profile not found");
+        state.profiles.splice(i, 1);
+        for (const p of state.profiles) if (p.settings_source === profileId) p.settings_source = null;
+        write(key, state);
+        return state.profiles;
+      }
       case "copy_launcher_profile": {
         if (args.id !== "test-source") throw Error("Unknown source");
         window.lastImport = args;
