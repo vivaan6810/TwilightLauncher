@@ -6,7 +6,9 @@ const shared = new Map([
 ]);
 
 export function profileBanner(profile: Profile) {
-  if (profile.banner_screenshot) return profile.banner_screenshot;
+  // Interpolated into a CSS url("…") by callers: only ever a canvas data URL
+  // they produced themselves, never an arbitrary stored string.
+  if (profile.banner_screenshot?.startsWith("data:image/")) return profile.banner_screenshot;
   const match = /^(\d+\.\d+)(\.\d+)?(?:-(?:pre|rc|snapshot)-?\d+)?$/i.exec(profile.mc_version);
   for (const key of match ? [match[1] + (match[2] ?? ""), match[1]] : []) {
     const art = shared.get(key) ?? key;

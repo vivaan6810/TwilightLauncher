@@ -65,8 +65,8 @@ pub(crate) fn move_dir(from: &Path, to: &Path) -> Result<()> {
         fs::symlink_metadata(from)?.is_dir(),
         "Linked instance directory"
     );
-    // Windows resolves both spellings to the same entry on a case-only rename.
-    #[cfg(windows)]
+    // Case-insensitive filesystems resolve both spellings to the same entry
+    // on a case-only rename; the canonical check keeps this exclusive to that.
     if from != to
         && from.file_name().is_some_and(|a| {
             to.file_name().is_some_and(|b| a.eq_ignore_ascii_case(b))
@@ -163,11 +163,23 @@ impl LauncherPaths {
                 continue;
             }
             let journal = entry.path();
-            let pending: Move = serde_json::from_slice(&fs::read(&journal)?)?;
-            ensure!(
-                valid_folder(&pending.from) && valid_folder(&pending.to),
-                "Invalid pending profile move"
-            );
+            // An unreadable recovery record must isolate its profile, not
+            // abort startup: block by the ID in the filename and retry next start.
+            let pending: Move = match serde_json::from_slice(&fs::read(&journal).unwrap_or_default()) {
+                Ok(pending) => pending,
+                Err(err) => {
+                    eprintln!("Could not read recovery record {}: {err}", journal.display());
+                    if let Some(id) = name.strip_prefix("pending-profile-move-").and_then(|s| s.strip_suffix(".json")) {
+                        blocked.insert(id.to_lowercase());
+                    }
+                    continue;
+                }
+            };
+            if !valid_folder(&pending.from) || !valid_folder(&pending.to) {
+                eprintln!("Invalid pending profile move for {}", pending.id);
+                blocked.extend([pending.id, pending.from, pending.to].map(|s| s.to_lowercase()));
+                continue;
+            }
             // A new import or creation has no committed row yet. Restore its
             // staging ID so the data remains recoverable after a failed save.
             let uncommitted = match known.get(&pending.id) {

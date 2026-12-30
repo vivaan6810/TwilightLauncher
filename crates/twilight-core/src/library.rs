@@ -60,6 +60,7 @@ pub fn duplicate(paths: &LauncherPaths, source: &Profile) -> Result<Profile> {
 
 struct Candidate {
     path: String,
+    fs_path: std::path::PathBuf,
     size: u64,
     sha1: String,
     sha512: String,
@@ -79,7 +80,7 @@ impl Candidate {
             sha512.update(&buf[..n]);
         }
         ensure!(input.limit() == 1, "File size changed during export");
-        Ok(Self { path, size, sha1: hex::encode(sha1.finalize()), sha512: hex::encode(sha512.finalize()) })
+        Ok(Self { path, fs_path: file.to_path_buf(), size, sha1: hex::encode(sha1.finalize()), sha512: hex::encode(sha512.finalize()) })
     }
 }
 
@@ -123,7 +124,7 @@ fn export_with(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>,
         let shared_saves = folder == "saves" && paths.uses_shared_game_dir(&profile.id);
         let path = if shared_saves { paths.saves_dir(&profile.id)? } else { root.join(&folder) };
         if !path.exists() { continue; }
-        ensure!(path.canonicalize()? == path, "Linked export folder");
+        ensure!(crate::paths::same_path(&path.canonicalize()?, &path), "Linked export folder");
         for item in WalkDir::new(&path) {
             let item = item?;
             if item.file_type().is_dir() { continue; }
@@ -151,7 +152,7 @@ fn export_with(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>,
                 && (enabled.ends_with(".jar") || enabled.ends_with(".zip")) {
                 candidates.push(Candidate::read(item.path(), relative, size)?);
             } else {
-                overrides.push((relative, size));
+                overrides.push((relative, size, item.path().to_path_buf()));
             }
         }
     }
@@ -160,7 +161,7 @@ fn export_with(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>,
         let matches = lookup(&hashes)?;
         for item in batch {
             let Some(release) = matches.get(&item.sha1) else {
-                overrides.push((item.path.clone(), item.size));
+                overrides.push((item.path.clone(), item.size, item.fs_path.clone()));
                 continue;
             };
             let file = release.version.files.iter().find(|f| f.size == item.size
@@ -179,9 +180,8 @@ fn export_with(paths: &LauncherPaths, profile: &Profile, folders: Vec<String>,
     ensure!(index.len() <= 16 << 20, "Pack index too large");
     archive.start_file("modrinth.index.json", SimpleFileOptions::default())?;
     archive.write_all(&index)?;
-    for (relative, size) in overrides {
-        let path = root.join(&relative);
-        ensure!(path.canonicalize()? == path && path.symlink_metadata()?.is_file(), "Export path changed: {relative}");
+    for (relative, size, path) in overrides {
+        ensure!(crate::paths::same_path(&path.canonicalize()?, &path) && path.symlink_metadata()?.is_file(), "Export path changed: {relative}");
         archive.start_file(format!("overrides/{relative}"), SimpleFileOptions::default().large_file(size >= u32::MAX as u64))?;
         let copied = io::copy(&mut fs::File::open(path)?.take(size + 1), &mut archive)?;
         ensure!(copied == size, "File size changed during export");
@@ -268,6 +268,26 @@ mod tests {
         assert!(!imported_dir.join("saves/World").exists());
         assert_eq!(imported.mc_version, profile.mc_version);
         assert_eq!(imported.icon, "crafting-table");
+    }
+
+    #[test]
+    fn export_reads_shared_saves_from_the_shared_folder() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let paths = LauncherPaths::from_root(temp.path().to_owned())?;
+        let profile = Profile::default();
+        paths.ensure_profile_layout(&profile.id)?;
+        paths.ensure_shared_layout()?;
+        fs::write(paths.profile_dir(&profile.id)?.join(crate::paths::SHARED_GAME_MARKER), b"")?;
+        fs::write(paths.shared_game_dir().join("saves/level.dat"), b"shared")?;
+        // A same-relative file in the profile folder must not be exported instead.
+        fs::write(paths.profile_dir(&profile.id)?.join("saves/level.dat"), b"decoy")?;
+        let pack = export_with(&paths, &profile, vec!["saves".into()], |_| Ok(std::collections::HashMap::new()))?;
+        let mut zip = ZipArchive::new(fs::File::open(pack)?)?;
+        assert_eq!(zip.len(), 2);
+        let mut text = String::new();
+        zip.by_name("overrides/saves/level.dat")?.read_to_string(&mut text)?;
+        assert_eq!(text, "shared");
+        Ok(())
     }
 }
 

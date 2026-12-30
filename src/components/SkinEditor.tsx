@@ -1376,6 +1376,9 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
       setError("That file is over 12 MB. Use a smaller texture.");
       return;
     }
+    // Refuse decompression bombs before the decode allocates the bitmap:
+    // a small file can still claim enormous dimensions in its header.
+    try { await assertDecodable(file); } catch (cause) { setError(String(cause)); return; }
     const current = beginImport();
     const reader = new FileReader();
     reader.onload = async () => {
@@ -1621,6 +1624,7 @@ export const SkinEditor: React.FC<SkinEditorProps> = ({
   };
 
   const importPalette = (file: File) => {
+    if (file.size > 4 << 20) { setNotice("Choose a palette file smaller than 4 MiB."); return; }
     const reader = new FileReader();
     reader.onload = () => {
       const colours = parsePaletteFile(String(reader.result ?? ""));
@@ -2730,7 +2734,10 @@ const UsernameImport: React.FC<{
   const [history, setHistory] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem("twilight.skinLookups.v1");
-      return raw ? (JSON.parse(raw) as string[]) : [];
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((entry): entry is string => typeof entry === "string").slice(0, 6)
+        : [];
     } catch {
       return [];
     }

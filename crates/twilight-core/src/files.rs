@@ -38,7 +38,9 @@ pub fn list_profile_directory(
 
     let mut nodes = Vec::new();
     for entry in std::fs::read_dir(&target_dir)?.flatten() {
-        let meta = entry.metadata()?;
+        // One entry whose metadata cannot be read (a broken link) must not
+        // fail the whole listing.
+        let Ok(meta) = entry.metadata() else { continue; };
         let full = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         let rel = full
@@ -342,7 +344,8 @@ pub fn list_profile_worlds(paths: &LauncherPaths, profile_id: &str) -> Result<Ve
     };
     let mut worlds = Vec::new();
     for entry in std::fs::read_dir(saves)?.flatten() {
-        if crate::paths::is_plain_dir(&entry.metadata()?)
+        let Ok(meta) = entry.metadata() else { continue; };
+        if crate::paths::is_plain_dir(&meta)
             && crate::paths::plain_directory(&entry.path().join("datapacks")).is_ok() {
             worlds.push(entry.file_name().to_string_lossy().to_string());
         }

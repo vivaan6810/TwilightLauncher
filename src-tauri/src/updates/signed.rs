@@ -111,8 +111,13 @@ fn discard(path: &Path) -> bool {
         && metadata.modified().ok().and_then(|written| written.elapsed().ok())
             .is_some_and(|age| age < RETAIN);
     if installing { return false; }
-    let gone = if metadata.is_dir() { std::fs::remove_dir_all(path).is_ok() }
-        else { std::fs::remove_file(path).is_ok() };
+    // Recursive deletion is reserved for the installer's own recorded copies
+    // (`updates/<version>/installer-*`): a record naming any other directory
+    // must never be able to delete its contents.
+    let gone = if metadata.is_dir() {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("installer-"))
+            && std::fs::remove_dir_all(path).is_ok()
+    } else { std::fs::remove_file(path).is_ok() };
     // A kept installer lived in a directory of its own; take the empty wrapper too.
     if gone {
         if let Some(parent) = path.parent() {

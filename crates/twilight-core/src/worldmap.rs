@@ -74,7 +74,9 @@ fn explain(e: WorldError) -> String {
     }
 }
 fn check(path: &Path) -> Result<(), String> {
-    if path.canonicalize().map_err(io)? != path {
+    // same_path, not ==: canonicalize returns the on-disk case (and a verbatim
+    // prefix on Windows), so a plain comparison can reject the real folder.
+    if !crate::paths::same_path(&path.canonicalize().map_err(io)?, path) {
         return Err("Linked map files are unsupported.".into());
     }
     Ok(())

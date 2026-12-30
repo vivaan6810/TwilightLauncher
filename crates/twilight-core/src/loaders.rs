@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fetch_json;
 use crate::models::{ModLoaderKind, Profile};
-use crate::mojang::{download_verified_batch, maven_coord_to_path, DownloadTask};
+use crate::mojang::{download_verified_batch, is_safe_relative_path, maven_coord_to_path, DownloadTask};
 use crate::paths::LauncherPaths;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,9 +189,6 @@ pub async fn list_loader_versions(
                 .await.map(|p| p.promos).unwrap_or_default();
             let builds = fetch_json::<HashMap<String, Vec<String>>>(client, &format!("{base}/maven-metadata.json"))
                 .await.ok().and_then(|mut map| map.remove(mc_version)).unwrap_or_default();
-            if builds.is_empty() {
-                return Ok(forge_versions(mc_version, builds, promos));
-            }
             forge_versions(mc_version, builds, promos)
         }
     };
@@ -214,7 +211,7 @@ pub async fn resolve_and_auto_update_loader_version(
 
     if profile.auto_update_loader
         || profile.loader_version.trim().is_empty()
-        || profile.loader_version.eq_ignore_ascii_case("latest")
+        || profile.loader_version.trim().eq_ignore_ascii_case("latest")
     {
         let versions = list_loader_versions(client, profile.loader, &profile.mc_version).await?;
         let chosen = versions
@@ -259,6 +256,7 @@ pub async fn prepare_isolated_loader(
             let mut jars = Vec::new();
             for lib in meta.libraries {
                 let rel = maven_coord_to_path(&lib.name);
+                anyhow::ensure!(is_safe_relative_path(&rel), "Unsafe library path");
                 let base_repo = lib
                     .url
                     .unwrap_or_else(|| "https://libraries.minecraft.net/".to_string());

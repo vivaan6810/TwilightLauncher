@@ -307,7 +307,7 @@ export function paletteToGplFile(name: string, colours: string[]): string {
     const [r, g, b] = hexToRgb(hex);
     return `${r.toString().padStart(3)} ${g.toString().padStart(3)} ${b.toString().padStart(3)}\t${hex.toUpperCase()}`;
   });
-  return `GIMP Palette\nName: ${name}\nColumns: 8\n#\n${rows.join("\n")}\n`;
+  return `GIMP Palette\nName: ${name.replace(/[\r\n]+/g, " ")}\nColumns: 8\n#\n${rows.join("\n")}\n`;
 }
 
 /**

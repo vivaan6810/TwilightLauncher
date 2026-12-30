@@ -142,8 +142,10 @@ pub async fn ensure_authlib_injector_jar(
         tokio::fs::create_dir_all(parent).await?;
     }
     // Stage the jar and rename it in, so two launches racing for the same file can
-    // never hand a half-written jar to a JVM.
-    let tmp_path = jar_path.with_extension("jar.download");
+    // never hand a half-written jar to a JVM. The staging name is unique per caller:
+    // a fixed name would let simultaneous first launches overwrite each other's
+    // staged download before either renames it.
+    let tmp_path = jar_path.with_extension(format!("jar.download-{}", uuid::Uuid::new_v4().simple()));
     tokio::fs::write(&tmp_path, &bytes).await?;
     if jar_path.try_exists()? {
         tokio::fs::remove_file(&jar_path).await?;

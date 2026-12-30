@@ -193,9 +193,9 @@ pub async fn java_session(paths: &LauncherPaths, uuid: &str) -> Result<JavaSessi
     let command = helper_command(paths, home.clone())
         .map_err(|_| SessionError::Helper("the helper could not be started".into()))?;
     let response = command_json(command, &["account", "session", &id]).await.map_err(|error| {
-        SessionError::Helper(if error.downcast_ref::<tokio::time::error::Elapsed>().is_some() {
+        SessionError::Helper(if error.chain().find_map(|cause| cause.downcast_ref::<tokio::time::error::Elapsed>()).is_some() {
             "the helper timed out".into()
-        } else if error.downcast_ref::<serde_json::Error>().is_some() {
+        } else if error.chain().find_map(|cause| cause.downcast_ref::<serde_json::Error>()).is_some() {
             "the helper returned unreadable output".into()
         } else {
             "the helper exited with an error".into()
