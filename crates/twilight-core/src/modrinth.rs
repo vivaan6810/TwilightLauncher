@@ -153,12 +153,14 @@ pub struct PackReleaseMetadata {
 }
 
 pub async fn fetch_pack_releases(client: &reqwest::Client, project_id: &str) -> Result<Vec<PackReleaseMetadata>> {
+    content::valid_id(project_id)?;
     crate::fetch_json(client, &format!("{MODRINTH_API_V2}/project/{project_id}/version")).await
 }
 
 pub async fn fetch_pack_version(
     client: &reqwest::Client, project_id: &str, version_id: &str,
 ) -> Result<ModrinthProjectVersion> {
+    content::valid_id(project_id)?;
     anyhow::ensure!(!version_id.is_empty() && version_id.bytes().all(|b| b.is_ascii_alphanumeric()), "Invalid version ID");
     let url = format!("{MODRINTH_API_V2}/version/{version_id}");
     let version: ModrinthProjectVersion = crate::fetch_json(client, &url).await?;
@@ -172,6 +174,7 @@ pub async fn fetch_compatible_versions(
     mc_version: Option<&str>,
     loader: Option<ModLoaderKind>,
 ) -> Result<Vec<ModrinthProjectVersion>> {
+    content::valid_id(project_id)?;
     let mut req = client.get(format!("{MODRINTH_API_V2}/project/{project_id}/version"));
     if let Some(v) = mc_version {
         req = req.query(&[("game_versions", serde_json::to_string(&[v])?)]);
@@ -511,28 +514,18 @@ async fn import_with_progress(
     std::fs::rename(stage.path(), paths.profile_dir(&profile_id)?)?;
     Ok(Profile {
         id: profile_id,
-        folder: None,
         name: custom_profile_name.unwrap_or(index.name),
         icon: "crafting-table".to_string(),
-        banner_screenshot: None,
         mc_version,
         loader,
         loader_version,
         auto_update_loader: false,
         allocated_ram_mb: default_ram_mb,
-        fullscreen_override: None,
-        custom_jvm_args: Vec::new(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        last_played: None,
-        imported_seconds: 0,
-        horizon: false,
-        horizon_native: false,
         linked_modpack_id: project_id.map(str::to_owned),
-        linked_version_id: None,
-        settings_source: None,
         // A modpack instance expects its own saves/config, like OneClient's
         // isolated (non-OneClient-kind) clusters.
         isolated_game_dir: true,
+        ..Default::default()
     })
 }
 

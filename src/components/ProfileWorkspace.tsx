@@ -213,6 +213,13 @@ export const ProfileWorkspace: React.FC<Props> = ({
   const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Refuse before reading: the whole file becomes one data URL string, and
+    // the native side caps uploads at 128 MiB — don't allocate past it first.
+    if (file.size > 128 << 20) {
+      onToast("That file is larger than the 128 MiB upload limit.");
+      e.target.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => void runFileAction(async () => {
       await LauncherBridge.uploadFile(profile.id, currentDir, file.name, String(reader.result || ""));

@@ -6,6 +6,7 @@ import {
   Raycaster, RepeatWrapping, SRGBColorSpace, Scene, Texture, TextureLoader,
   Vector2, WebGLRenderer,
 } from "three";
+import { capeFaces, FACE_ORDER, type PartFace, type Rect } from "../lib/skinParts";
 
 /**
  * A cape and its elytra on their own, with no player underneath.
@@ -17,34 +18,12 @@ import {
  * raycast hit reports the texture pixel under the pointer for free.
  */
 
-type Rect = [x: number, y: number, w: number, h: number];
-type Face = "px" | "nx" | "py" | "ny" | "pz" | "nz";
-
-/**
- * Vanilla box unwrap: for a box of size (w, h, d) at texOffs (u, v) the faces are
- * laid out west/north/east/south across, with up and down on the row above.
- * The cape's own box is texOffs (0,0) size 10×16×1, the elytra wing texOffs
- * (22,0) size 10×20×2.
- */
-function boxRects(u: number, v: number, w: number, h: number, d: number): Record<Face, Rect> {
-  return {
-    nx: [u, v + d, d, h],
-    nz: [u + d, v + d, w, h],
-    px: [u + d + w, v + d, d, h],
-    pz: [u + d + w + d, v + d, w, h],
-    py: [u + d, v, w, d],
-    ny: [u + d + w, v, w, d],
-  };
-}
-
-const FACE_ORDER: Face[] = ["px", "nx", "py", "ny", "pz", "nz"];
-
 /** BoxGeometry lays its faces out in that order, four vertices each. */
-function applyBoxUv(geometry: BoxGeometry, rects: Record<Face, Rect>, size: { w: number; h: number }) {
+function applyBoxUv(geometry: BoxGeometry, rects: Record<PartFace, Rect>, size: { w: number; h: number }) {
   const position = geometry.getAttribute("position") as BufferAttribute;
   const uv = geometry.getAttribute("uv") as BufferAttribute;
   FACE_ORDER.forEach((face, index) => {
-    const [x0, y0, w, h] = rects[face];
+    const { x: x0, y: y0, w, h } = rects[face];
     const corners = [0, 1, 2, 3].map((offset) => index * 4 + offset);
     const axes: [number, number][] = face === "px" || face === "nx"
       ? [[2, 1], [2, 1], [2, 1], [2, 1]]
@@ -138,13 +117,13 @@ function capeOnWings(image: HTMLImageElement | HTMLCanvasElement, w: number, h: 
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(image, 0, 0, w, h);
   const isEmpty = (rect: Rect) => {
-    const data = ctx.getImageData(rect[0] * scale, rect[1] * scale, rect[2] * scale, rect[3] * scale).data;
+    const data = ctx.getImageData(rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale).data;
     for (let index = 3; index < data.length; index += 4) if (data[index] > 8) return false;
     return true;
   };
   // Both wing faces are checked: the wings share one design, so one painted half
   // is enough to mean "these are the player's own wings".
-  if (!isEmpty([24, 2, 10, 20]) || !isEmpty([36, 2, 10, 20])) return null;
+  if (!isEmpty({ x: 24, y: 2, w: 10, h: 20 }) || !isEmpty({ x: 36, y: 2, w: 10, h: 20 })) return null;
   const cape = ctx.getImageData(1 * scale, 1 * scale, 10 * scale, 16 * scale);
   if (!cape.data.some((value, index) => index % 4 === 3 && value > 8)) return null;
   // Match the editor copy exactly, including transparent pixels and padding.
@@ -182,24 +161,11 @@ export interface CapeViewerProps {
   hint?: string;
 }
 
-const CAPE_RECTS = boxRects(0, 0, 10, 16, 1);
-const WING_RECTS = boxRects(22, 0, 10, 20, 2);
-
 /**
- * The rects above are written for a 64×32 sheet. An HD cape (128×64, 256×128,
- * 512×256) keeps the same 2:1 layout, so its rects scale by the same factor —
- * without this the wings sampled the top-left quarter of the sheet and drew
- * whatever happened to sit there instead of the elytra artwork.
+ * Face rects come from skinParts.capeFaces, scaled to the sheet width: an HD
+ * cape (128×64, 256×128, ...) keeps the 64×32 layout, and unscaled rects would
+ * sample only the sheet's top-left corner.
  */
-function scaleRects(rects: Record<Face, Rect>, scale: number): Record<Face, Rect> {
-  if (scale === 1) return rects;
-  const out = {} as Record<Face, Rect>;
-  for (const face of FACE_ORDER) {
-    const [x, y, w, h] = rects[face];
-    out[face] = [x * scale, y * scale, w * scale, h * scale];
-  }
-  return out;
-}
 /** Rest pose and the gliding pose, straight from the game's own elytra model. */
 const POSE = { folded: 15, gliding: 20 } as const;
 
@@ -318,7 +284,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
 
     if (mode === "cape") {
       const geometry = new BoxGeometry(10 / 16, 16 / 16, 1 / 16);
-      applyBoxUv(geometry, scaleRects(CAPE_RECTS, sheet.w / 64), sheet);
+      applyBoxUv(geometry, capeFaces(false, sheet.w), sheet);
       const mesh = new Mesh(geometry, material);
       mesh.name = "cape";
       mesh.position.y = 0;
@@ -331,7 +297,7 @@ export const CapeViewer3D: React.FC<CapeViewerProps> = ({
       // of itself. The outer group is the shoulder joint.
       const wing = (mirror: boolean) => {
         const geometry = new BoxGeometry(10 / 16, 20 / 16, 2 / 16);
-        applyBoxUv(geometry, scaleRects(WING_RECTS, sheet.w / 64), sheet);
+        applyBoxUv(geometry, capeFaces(true, sheet.w), sheet);
         const mesh = new Mesh(geometry, material);
         mesh.name = "elytra";
         // Vanilla hangs the wing off the shoulder: the box spans -10/16 to 0 in x

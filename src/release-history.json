@@ -1,97 +1,1033 @@
 {
-  "2.0.4": {"added": ["Offline account security now happens inside the launcher: link your account in a secure window without leaving Twilight for your browser."], "changed": ["Removed the cloud API endpoint setting from Settings; the production backend is used by default.", "Fixed a terminal window flashing open when the launcher starts on Windows."], "removed": []},
-  "2.0.3": {"added": ["Announcements: one-time notices about updates, maintenance and events. They open as a dialog when the launcher is idle, or appear as a quiet banner while a game is running, and each shows only once. Turn them off in Settings → Updates & Release Notes."], "changed": ["Fixed profiles imported from other launchers sometimes failing to launch with “Profile is in use”.", "Fixed an isolated profile being blocked by a running shared game when its shared-folder marker was out of date.", "Removed unused cloud commands and dead internal code."], "removed": []},
-  "2.0.2": {"added": ["A local browser preview for linking an offline account and saving one skin and one cape to cloud slots. It runs only with the development preview command and is not part of the packaged launcher."], "changed": ["A slow wardrobe import can no longer undo a newer equip, editor save, cloud restore or account switch.", "A skin shared by two players keeps the arm model it was saved with when the other player equips or edits it.", "Restoring a cloud skin or cape now confirms it is equipped before reporting success."], "removed": []},
-  "2.0.1": {"added": ["Copy OneClient and Modrinth instances with their recorded playtime.", "Create a desktop shortcut from profile settings on Windows.", "Click the seasonal cottage to greet its resident.", "Open Details on a failed background update to see the cause before retrying."], "changed": ["Find Statistics inside each profile and Mod Diagnostics in Repair.", "Browse supported versions and dependencies in the Modrinth sidebar.", "Edit the body without the outer layer covering your work.", "Open fullscreen and use the title bar to return to a window.", "Load profile tools, saves and release notes when opened."], "removed": ["Hide incompatible content categories inside vanilla profiles."]},
-  "2.0.0": {"added": ["Open a Modrinth project to read its description, browse screenshots, compare versions and inspect dependencies.", "Install required mod dependencies automatically for the selected Minecraft version and loader.", "Copy profiles from other launchers and export Modrinth packs.", "Recover unsaved skin and cape edits after an interruption."], "changed": ["Official capes and their cached copies share one wardrobe card.", "Installer and Linux package filenames now stay the same between releases."], "removed": []},
-  "1.9.9": {"added": [], "changed": ["Updates no longer leave a copy of the installer behind after a Debian, RPM or MSI update.", "A package handed to your system installer is kept for an hour, so confirming the install after reopening Twilight still works.", "When a release cannot be verified, the message names the file you actually need instead of a portable launcher you never had.", "The update prompt always shows a stage label, even one the updater reports for the first time."], "removed": []},
-  "1.9.8": {"added": [], "changed": ["The wardrobe keeps Reconnect account visible after a failed skin upload and clears it when a retry succeeds.", "Skin and cape previews skip duplicate redraws. The wardrobe also checks that an item still exists before equipping it.", "The launcher sorts large mod loader version numbers correctly and skips unfinished Java installations."], "removed": []},
-  "1.9.7": {"added": ["Twilight now lints its own code on every build, and the account and secret tests that were being skipped now run."], "changed": ["Minecraft 1.13 to 1.18.2 starts again. The native libraries those versions need were never installed, so the game closed while its window was still opening.", "Closing the window no longer throws away unsaved skin or cape pixels — the editor asks first.", "Opening the Wardrobe no longer asks you to sign in again once a day; the session is renewed and it carries on.", "A skin or cape file of the wrong size is refused with its real dimensions instead of being accepted and then failing in game.", "A profile with an unusual memory setting no longer stops Java from starting.", "Minus zooms out below 1x the same way the button does."], "removed": ["The parts of the notification card that could never be used: a card could never be updated in place, so that code is gone."]},
-  "1.9.6": {"added": [], "changed": ["Elytra artwork and painting guides now line up in both poses. The wings open outward and fit in narrow previews.", "Notifications sit where they belong: small cards in the top-right corner under the title bar, newest on top, instead of a full-width strip along the bottom of the window. The class the layout hangs on was never reaching the element."], "removed": []},
-  "1.9.5": {"added": ["An elytra with no wing artwork of its own now wears the cape, the way the game shows your cape's design on the wings; the first wing pixel you paint takes over.", "HD capes (128×64, 256×128, 512×256) show their own wing artwork instead of whatever sat in the top-left quarter of the sheet."], "changed": ["Mirror works inside the face you are painting: a stroke on the left of the chest lands on its right, never on the arm, and the top-and-bottom mirror stays on that same surface.", "The elytra hangs from the same shoulder line as the cape, so switching Cape to Elytra no longer drops the model half a unit.", "The checkerboard behind an empty cape or wing is translucent, so painted artwork stays readable instead of sitting under a grey grid."], "removed": []},
-  "1.9.4": {"added": ["The cape editor shows the sheet you are painting: a checkerboard backing and an outline, so a new cape is something you can see and start on instead of a blank window.", "Elytra mode has Copy cape here, which puts the cape's own artwork on both wings, and the wings now hang from the shoulder and draw as one solid piece.", "Looking a player up in Import says what happened right under the field — looking up, loaded, or the reason it failed — instead of leaving the button looking dead.", "Every tool has its own settings now: size, thickness, opacity, fill tolerance, Fill the shape for rectangles and ellipses, shade strength, noise mix and fade depth, each with a line saying what the tool does."], "changed": ["Colours in the cape view are the colours in the file: the sheet is read as sRGB under a flat light, so a red cape no longer comes out pale pink.", "The Parts diagram is drawn in the player's own proportions — head 8 × 8, body 8 × 12, arms and legs 4 × 12 — so it reads as a player; the \"All parts shown\" line is gone and Reset appears only when something is hidden.", "Show body, Show outer and Free draw do what they say: they change the model in front of you, and Free draw tells you which pixels will take paint.", "Mirror is two named switches over a Body / Sleeves / Both scope on the launcher accent, and the scope greys out when neither axis is on.", "A cape no longer shows a Body layer it does not have."], "removed": []},
-  "1.9.3": {"added": ["The cape editor shows the cape on its own, with no player underneath it, so the whole workspace belongs to the texture you are painting.", "Cape and Elytra are a switch in the bottom bar next to the zoom: one 64 × 32 sheet holds both, and the elytra wings are painted from the same workspace instead of a separate entry.", "The elytra can be looked at folded, the way it rests on your back, or spread out as it is while gliding, with a Folded / Gliding button next to the switch."], "changed": ["Saving a cape never overwrites the one you opened: it lands in the wardrobe as the next Cape — Cape 1, Cape 2 — so trying a change never costs the original.", "Microsoft accounts can paint, add and wear custom capes too, not just offline ones; a custom cape sits beside the official ones and can be taken off again like any other.", "The small preview beside the texture view is cape-only as well, so what you see there is the texture you are painting rather than a player wearing it.", "A custom cape now shows up in the game itself, on a Microsoft account as well as an offline one, and the account keeps the skin and official cape it already had."], "removed": []},
-  "1.9.2": {"added": ["The panels on the right fold away with one button, so the model and the texture can have the whole window.", "Compare, part names, the grid and the tips moved into the View panel, and clearing a part or everything moved into a Clear panel, so the header is back to undo, redo, save and the panel switch."], "changed": ["Searching with Ctrl+K is refused while the skin or cape editor has unsaved edits, and every other way out of the editor asks before it leaves, so artwork can no longer disappear because a shortcut took a different route than the dock.", "Painting on the model no longer runs across a seam: a stroke continues only while every hit stays on the same face of the same part, so dragging over a corner paints the pixel under the pointer instead of the texture between two unrelated surfaces.", "A save from the editor always lands in the wardrobe the edit was opened in, even if the account picker was used while painting, and the notification names that account when it is not the one on screen.", "Shift means the same thing on the model as in the texture view: with Shade it lightens, with the eyedropper it takes the opposite layer.", "A long path or error wraps inside its notification card instead of running past the edge of the window, and the colour picker no longer hangs out of a narrow rail.", "A slow save that finishes after the editor was reopened drops only its own navigation hold, so the newer artwork stays protected.", "When saving to another account's wardrobe fails, the sync retry belongs to that account instead of uploading the one on screen.", "The editor now shows the outer layer as well as the body: a hat, a jacket and sleeves stay on the model while you paint, and only the brush is told to reach past them when the body layer is selected.", "The model turns when you drag with the right button, the way the rest of the world does it, and the left button always paints. The Turn tool and its shortcut are gone.", "The editor sits on the launcher background like every other screen; only the drawing surface keeps a background of its own. Buttons, tools and the panel tabs use the accent colour, and the panels and the tool rail have the same rounded surfaces as the rest of the launcher.", "Removing the Repair button: it filled transparent pixels with guessed colours and nobody could predict what it would do.", "Changing the texture size no longer scrambles the player. The resize finishes after the new size is committed, so the model is rebuilt from the resized texture instead of the old one."], "removed": []},
-  "1.9.1": {"added": ["A settings kit: every settings screen is now built from the same card, group label and row, so profile settings and the launcher settings finally share one rhythm instead of each inventing its own padding.", "Profile settings is grouped into Artwork, General, Performance and Danger zone, with the artwork picker and the memory slider reading as part of the page rather than bolted on.", "The launcher now knows its own version when it looks for updates, so it can no longer be told it is older than it is."], "changed": ["Roomier rows, a single hairline between rows instead of a border on every box, and 8/12/16/20/24 spacing everywhere.", "Motion is slower to look at and faster to feel: cards fade and rise 6px on entry, tab panels do the same at 240ms, and every pressable control answers with a 3% press.", "Publishing checks that Cargo.toml, Cargo.lock, package.json and the desktop config all name the same version, so a release cannot go out with one of them left behind again.", "The banner picker and the skin and cape file pickers are real buttons now, so they can be reached with the keyboard instead of only with a mouse."], "removed": ["The doubled line at the top of profile settings, where two cards sat against each other with no gap.", "The loop where a freshly updated launcher kept offering the very release it had just installed."]},
-  "1.8.9": {"added": ["The skin and cape editor opens as a full screen of its own instead of a dialog floating over the wardrobe, with a back arrow, the asset name, its size and model, and a Save button in the header.", "Paint straight onto the player: the big model in the editor is the skin, and every click lands on the pixel under the cursor. A Model/Texture switch swaps between the two.", "A Turn-the-model tool (O) orbits the player like the wardrobe does, so the back of a cape is as easy to reach as the face.", "A colour wheel inside the colour picker, with a hue ring, saturation and brightness square and a hex box, next to the palette swatches it already had.", "A front-view part diagram in the Parts panel: click the head, an arm, a leg or the body to hide it on the model, then reset when you are done."], "changed": ["The two skin layers now use the game's own names: Body and Outer layer, with a line explaining that the outer layer floats just above the skin and is the one that takes transparency.", "Notifications are cards: an icon, a bold title, a muted second line and a progress bar when there is something to wait for.", "Going back with unsaved edits asks first: keep editing, discard, or save and go back. Escape backs out the same way.", "Clicking another section in the dock while the editor has unsaved work is held back until the same prompt has had its say, so a stray click cannot throw a painting away."], "removed": []},
-  "1.8.8": {"added": ["A full paint studio in the wardrobe: pencil, eraser, fill, eyedropper, line, box, circle, rectangle and free-hand select, move, shade, noise, fade, stamp and a mirror tool, all on shared undo and redo.", "Symmetry left-to-right and top-to-bottom, with a scope for the base layer, the sleeves or both, plus copy arm to arm, copy leg to leg and flip any part upside down.", "Base and overlay layers you can hide, isolate and lock, so a hat or a jacket can be painted without guessing which pixels you are touching.", "HD textures: 64, 128 and 256 for skins and 64×32 up to 512×256 for capes.", "Saved palettes, shades of the current colour, a palette read from the texture or from a picture, and .hex or .gpl import and export.", "Drafts, a full history list you can jump back through, part and grid overlays, a 3D check view, a character builder and a repair pass for stray transparent pixels."], "changed": ["Import a skin or cape straight from a player name, with the names you looked up kept for next time.", "Clearing a part, flipping it or copying a limb now works on the layer you are painting instead of the whole texture.", "The editor's 3D view turns the model so seams can be checked; painting stays in 2D.", "Capes stay PNG: Minecraft draws a cape from one still texture, so a GIF is not accepted anywhere in the wardrobe."], "removed": []},
-  "1.8.7": {"added": ["Paint your own skins and capes in the wardrobe: pencil, eraser, fill and eyedropper, a brush from 1 to 6 pixels, undo, zoom and part guides, with the head updating as you paint."], "changed": ["Create skin and Create cape start a new texture, and every skin and cape card has an Edit button.", "Saving asks whether to replace the texture you opened or keep it as a new copy. A cape edit keeps the original unless you choose otherwise.", "An edited skin keeps its own name and arm model, and stays put for other accounts still wearing it.", "A legacy 64 × 32 skin gains its mirrored left arm and leg when you open it, so it still looks whole after saving.", "Statistics waits for your play history instead of showing an empty week first, and a long dropdown no longer opens as tall as the window."], "removed": []},
-  "1.8.6": {"added": ["Dropdowns answer the arrow keys, Home and End, type-ahead and Tab, and a long list opens scrolled to the choice already set."], "changed": ["Light mode dims the seasonal sky and greys the snow, so a bright theme no longer washes the art out.", "Wardrobe and account heads keep hats, hoods and hair instead of losing the overlay.", "Buttons and switches press in and settle back, so a click feels like a click.", "Choosing a custom background opens the file dialog straight away and saves nothing until you apply it.", "Screens load with one quiet line of text instead of placeholder blocks. Modrinth keeps its own skeleton.", "Picking the value a filter already has no longer empties the results."], "removed": ["Placeholder skeletons are gone from every screen except the Modrinth browser."]},
-  "1.8.5": {"added": ["Choose Light, Dark, OLED, Seasonal or a custom background. Preview images and muted looping videos before applying them.", "Search worlds, profiles, settings and recent commands with Ctrl+K.", "See download rates and estimated time remaining for modpack archives. Notifications stack in the bottom-right corner."], "changed": ["Windows setup installations can stage signed releases in the background and install on exit or restart. Unsigned releases require a manual download.", "Profiles opens Modrinth in modpack mode. The sidebar still shows every category.", "New Profile keeps its actions in view on small screens. Profile settings show memory guidance and save status.", "Offline account creation checks names and duplicates before changing the active account."], "removed": ["The launcher no longer waits for the update check to finish before showing your library."]},
-  "1.8.4": {"added": ["Choose a Modrinth modpack release next to the profile name before installing.", "Follow archive download progress and verified file counts in the install dialog or Notifications."], "changed": ["Cancel stops a modpack download. Closing the dialog with X keeps it running in the background."], "removed": []},
-  "1.8.3": {"added": ["Reconnect unlisted folders in Profiles to use existing worlds and mods without moving files."], "changed": ["Twilight keeps its library separate from older builds and stops instead of replacing an unreadable index."], "removed": []},
-  "1.8.2": {"added": [], "changed": [], "removed": ["Removed Crash Doctor’s automatic diagnoses and suggested fixes. You can still view the error, download the log or open the profile’s logs folder."]},
-  "1.8.1": {"added": [], "changed": ["The Profile settings icon now stays still when you hover over it."], "removed": []},
-  "1.8.0": {"added": ["Open a profile’s folder directly from the folder icon beside Profile settings."], "changed": [], "removed": []},
-  "1.7.9": {"added": ["Open terrain maps for Horizon Rust Edition worlds. In Profiles → Worlds, right-click a world or press Shift+F10 and choose Open map."], "changed": [], "removed": []},
-  "1.7.8": {"added": ["Import a world folder or ZIP into Saves for later, or open a profile’s Worlds tab to import a playable copy. Existing worlds keep their names and files."], "changed": [], "removed": []},
-  "1.7.7": {"added": [], "changed": ["Fixed the Windows Worlds tab incorrectly reporting ordinary saves folders as linked. World listing, backups, restores and profile transfers now recognize Windows paths correctly."], "removed": []},
-  "1.7.6": {"added": [], "changed": ["Opening a profile on Windows now reads system memory directly without starting PowerShell.", "Java and Rust Edition helper processes run without extra console windows. Game windows and live logs remain available."], "removed": []},
-  "1.7.5": {"added": ["TwilightUpdater.exe is available on GitHub for manual Windows updates."], "changed": ["Starting with this version, portable and NSIS copies download the native updater automatically. Twilight restarts after replacement and restores the previous executable if the new launcher fails to start.", "When automatic updating fails, Twilight offers a manual updater download instead of opening Setup. MSI installations still use Windows Installer."], "removed": ["The PowerShell update script and automatic Windows Setup fallback."]},
-  "1.7.4": {"added": [], "changed": ["Instance folders now use profile names. Twilight moves existing folders automatically and renames them when you rename a profile.", "Duplicate names get numbered folders. Update external shortcuts or backup scripts that use the previous paths."], "removed": []},
-  "1.7.3": {"added": [], "changed": ["Profiles now uses the outlined cube and Statistics uses the bar chart in both the sidebar and Ctrl+K search."], "removed": []},
-  "1.7.2": {"added": [], "changed": ["Fixed a sign-in issue that prevented Minecraft Java Edition from loading Realms and player account settings after Microsoft sign-in."], "removed": []},
-  "1.7.1": {"added": ["Right-click a Java world in Profiles → Worlds and choose Open map. You can also focus the world and press Shift+F10.", "Pan, zoom from 25% to 800%, jump to coordinates and inspect the terrain under the pointer. Twilight remembers your view for each world and dimension.", "Adjust water blending and terrain shading, or export the visible map as a PNG to Pictures."], "changed": [], "removed": []},
-  "1.7.0": {"added": [], "changed": ["Updating an installed Windows build replaces the launcher in place when it closes, instead of running a setup that removes the old installation first. You can keep working until you close it.", "An update that cannot be staged now says so before downloading anything, and an MSI keeps its own installer because Windows Installer would repair a swapped file back to the old version."], "removed": []},
-  "1.6.9": {"added": ["The command palette announces what is highlighted: a screen reader follows the arrow keys instead of reading a pile of buttons."], "changed": ["Closing the command palette puts the keyboard back where it was, instead of dropping focus at the top of the window.", "The palette locks the page behind it and wraps around at the end of the list; typing with an input method no longer fires commands.", "Ctrl+K stands down while a confirmation dialog is open, where a palette would have been invisible but still eaten Escape and the arrow keys.", "Extracting an archive refuses an entry that would run through a link inside the destination, instead of writing to wherever the link points.", "The boot screen fills the viewport on a phone browser rather than the taller of the two viewport heights.", "Extraction no longer truncates a hard link from inside the profile, and a refused archive takes back the entries it had already written.", "A confirmation dialog opening on top of an open command palette keeps the Escape key, the arrows and Tab."], "removed": []},
-  "1.6.8": {"added": [], "changed": ["A link inside an instance folder can no longer point the file explorer outside it: the launcher now decides containment on the real path, not on the text of the path.", "Looking something up in an instance folder no longer creates eight folders on the way; only the code that writes creates what it writes into.", "Deleting or renaming a link inside an instance folder acts on the link, not on what it points at, so the folder it names stays where it is."], "removed": []},
-  "1.6.7": {"added": [], "changed": ["Playtime survives the failure that used to take it with it: a panic while the session was locked no longer costs the session's minutes or the game's exit code, and the recovery says so once in the log.", "A panic inside playtime tracking is now skipped instead of ending the launch, so the launcher still learns when the game closed."], "removed": []},
-  "1.6.6": {"added": [], "changed": ["A launcher state file that cannot be read now says so, names the copy it kept and stays in the notification history instead of looking like all your profiles are gone.", "A library layout that cannot be read keeps the unreadable text aside and tells you, instead of quietly starting empty.", "The AppImage, .deb and .rpm builds exercise both of those paths.", "A state file that exists but cannot be read as text no longer stops the launcher from starting: it recovers like any other unreadable state.", "The recovery notice is written down beside the state file, so closing the launcher straight after a recovery no longer loses the only explanation of what happened."], "removed": []},
-  "1.6.5": {"added": [], "changed": ["The Worlds and Saves smoke tests now fail if a world name becomes a button again, instead of passing on the heading that would remain.", "Five Rust functions with no callers are gone, and the token-only Horizon helper that carried a deprecation notice is gone with them."], "removed": ["An unused launch wrapper, an unused file-import helper, an unused recursive copy helper and an unused PNG-path wardrobe import.", "The IslandActivity type and the ISLAND_SPRING motion token: nothing read either of them."]},
-  "1.6.4": {"added": [], "changed": ["World and backup rows open nothing: the name is a heading again, the row is a row, and the launcher has one less screen to load.", "Saves lists what it can restore and what it can delete, and nothing else."], "removed": ["The World Museum: its map, dimension tabs, statistics groups, advancement grid, markers and the two 'Open a world to see it in the World Museum' hints.", "The four commands behind it, the five bridge methods, the world_museum module and the cache folders it wrote under the launcher's app-data."]},
-  "1.6.3": {"added": ["The museum's map is a real map: wheel to zoom, drag to pan, arrow keys when it is focused, and one tab per dimension.", "Markers you place yourself — click the map, give the point a name, and it stays with that world.", "Advancements are drawn as an icon grid; hover or focus a tile to read its name.", "Statistics are grouped the way Settings groups its rows, with mining and combat breakdowns folded out on demand."], "changed": ["The map now samples chunk data across both axes of a region, so a full region no longer collapses to a single vertical line.", "Surfaces larger than the old size cap are drawn, not refused.", "Structure markers are gone: the museum draws the world's spawn, the last player position and your own markers, and classifies nothing.", "A world whose statistics and advancements come from different players says so and names both files, instead of implying one player."], "removed": ["Structure markers recorded in chunk data.", "The width limit that refused wide surfaces."]},
-  "1.6.2": {"added": ["A red stop control on every running instance — a circle with a square in the middle — in the instance list, the profile header and the launcher's idle screen.", "Settings → LINUX now says what each toggle can actually reach on this machine."], "changed": ["A toggle that cannot work says so instead of looking switched on: MangoHud needs the mangohud wrapper, Native Wayland GLFW needs a Wayland session, 1.13 or newer and a Wayland build of GLFW, and GameMode needs GameMode installed.", "With both GPU switches on, Twilight applies the one your loaded driver supports and says which it used."], "removed": []},
-  "1.6.1": {"added": ["The World Museum's rows are asserted end to end on ten fixture worlds, from a rich legacy save to a backup of itself."], "changed": ["Counts read as English: `1 chunk · 1 region`, not `1 chunks · 1 regions`."], "removed": []},
-  "1.6.0": {"added": ["The World Museum line lands as one minor release: surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, with the markers, tiles and cache that came before them."], "changed": ["The museum says less: provenance is a fact row, the chunk map is a totals line, and absence is one short sentence instead of a paragraph.", "Dimension grids are labelled Overworld, Nether or The End for the modern folder layout too."], "removed": []},
-  "1.5.9": {"added": ["Surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, which newer worlds do."], "changed": ["The museum says less: provenance is a fact row, the chunk map is a totals line, and absence is one short sentence instead of a paragraph.", "Dimension grids are labelled Overworld, Nether or The End for the modern folder layout too."], "removed": []},
-  "1.5.8": {"added": ["Markers on the surface window: the spawn point, where the player was standing, and the structures the world recorded in the sampled chunks."], "changed": ["Markers are listed with their coordinates, and drawn on the map only when their chunk is inside the coloured window."], "removed": []},
-  "1.5.7": {"added": ["The coloured surface appears for backups as well as instance worlds, read from the same region files inside the ZIP.", "Reopening a world reuses the recorded surface window when none of its region files changed, so the museum opens without inflating chunks again."], "changed": ["The chunk map and the surface window come from one read of the region headers, so the two views can no longer disagree about a world being played.", "When a world or a backup has no readable region files, or its chunks cannot be coloured, the museum says so instead of showing nothing."], "removed": []},
-  "1.5.6": {"added": ["The chunk map shows the real surface: a window of chunks coloured from the top block of every column, read from the world's own block data."], "changed": ["The surface window says how many of the available chunks it coloured, and counts any it could not read in a warning instead of leaving a silent gap."], "removed": []},
-  "1.5.5": {"added": ["The World Museum shows how many of a world's recorded advancements are completed, and names the file those flags came from.", "A chunk map: one square per region of 32 × 32 chunks, darker where more chunks were written, with the generated-chunk and region totals for the world."], "changed": ["Backups get the same advancements and chunk map, read from the entries inside the ZIP."], "removed": []},
-  "1.5.4": {"added": ["The World Museum now breaks down the two totals it has entries for: the five blocks the world mined most and the five mobs it killed most."], "changed": [], "removed": []},
-  "1.5.3": {"added": [], "changed": ["The World Museum now opens from anywhere on a world's row, not only from its name, and it opens while the game is running instead of waiting for the profile to be idle."], "removed": []},
-  "1.5.2": {"added": ["The World Museum shows the statistics a world records: play time, deaths, distance walked, blocks mined, mobs killed and jumps.", "The museum names the statistics file those totals came from."], "changed": ["A world or backup that records statistics for more than one player shows none of them, because choosing one player would be a guess."], "removed": []},
-  "1.5.1": {"added": ["The World Museum reads each world's own level data and shows the Minecraft version, level name, game mode, spawn point and the icon the save carries — for instance worlds and for backups alike."], "changed": ["If a world's level.dat cannot be read, the museum falls back to the older level.dat_old copy and says which file it used instead of guessing.", "Backups now show the world's own icon and level facts from inside the ZIP."], "removed": []},
-  "1.5.0": {"added": ["World Museum opens from a Java world's row in an instance's Worlds tab, or from a backup row in Saves, and shows the world's own name, its icon when the save has one, the instance or backup it came from, the recorded date, and the edition for instance worlds.", "Back or Escape returns to the list you came from, with your place in it kept."], "changed": ["The two World Museum “Coming soon” rows are gone; the museum now opens from the worlds and backups themselves."], "removed": []},
-  "1.4.9": {"added": [], "changed": ["Settings now rechecks which Java runtimes are installed after a failed or cancelled download, instead of keeping the list from before the attempt.", "Rust Edition no longer replaces its progress text or re-enables its buttons while an install, update or status check is still running."], "removed": []},
-  "1.4.8": {"added": ["View Rust Edition mod types and status, switch mods on or off, and uninstall them from Content."], "changed": [], "removed": []},
-  "1.4.7": {"added": [], "changed": ["Desktop builds now check that the Linux launcher retains the GLib fix for a potential crash when reading lists of strings."], "removed": []},
-  "1.4.6": {"added": ["Rust Edition shows mod icons in Content and Add Content, with a details panel, sorting and category filters for search results."], "changed": ["Installed mods appear while Horizon checks their status. Switching between the two tabs reuses recent results."], "removed": []},
-  "1.4.5": {"added": [], "changed": ["Snow now settles into uneven drifts that grow at different rates and change shape each day."], "removed": []},
-  "1.4.4": {"added": [], "changed": ["Rust Edition now checks which native mods are enabled before asking for build permission. Disabled mods no longer trigger a build.", "If Horizon returns a regular release after a native mod build, Twilight stops and explains the problem."], "removed": []},
-  "1.4.3": {"added": [], "changed": ["Rust Edition settings show the release saved for each profile, even after refreshing the catalogue.", "Play reuses the installed release and restores a missing installation by its exact tag."], "removed": []},
-  "1.4.2": {"added": ["World Museum now appears in Worlds and Saves with a “Coming soon” label."], "changed": [], "removed": []},
-  "1.4.1": {"added": ["Meet four seasonal sweepers — a bunny with a broom, a frog with a squeegee, a squirrel with a rake and a polar bear with a snowplough."], "changed": ["Hover over a sweeper to lift its tool instead of waving. Move the pointer away to lower it."], "removed": []},
-  "1.4.0": {"added": ["The cleaning robot now pushes cherry blossoms and autumn leaves into low, rolling piles.", "Rainwater gathers into a shallow wave with small splashes ahead of the squeegee."], "changed": ["The buildup spreads forward as the robot sweeps and pauses with it during a collision.", "Settled leaves and petals use less processing time, and repeated skin previews share the same image work.", "Removing a custom background restores your previous theme.", "Account switches keep working when you close the picker, and chat messages about saving worlds no longer interrupt playtime tracking."], "removed": []},
-  "1.3.9": {"added": ["Rust Edition now shows Install, Installed or Update for catalogue mods, resource packs and shaders in Add Content."], "changed": ["Content opens your installed items directly, and Add Content opens the catalogue."], "removed": ["Removed the duplicate Browse and Installed buttons from both Rust Edition screens."]},
-  "1.3.8": {"added": ["Saves now lets you delete a single backup without affecting your playable world or other backups."], "changed": ["Accent colour, backgrounds and seasonal details now have their own Appearance page in Settings."], "removed": ["Right-clicking in the launcher no longer opens the browser navigation menu."]},
-  "1.3.7": {"added": [], "changed": ["World backups created at the same time in different preview tabs now both appear in Saves.", "The browser preview can save favorites, offline accounts and world backups over plain HTTP.", "The command palette keeps your selection visible even when profiles or accounts change.", "If adding an offline account fails to save, your original account stays active.", "Account changes in one preview tab no longer undo changes in another."], "removed": []},
-  "1.3.6": {"changed": ["Rust Edition sessions now name the world or server you picked inside Horizon, so they reach Jump back in and Statistics instead of showing as an unidentified menu session.", "A world opened from Horizon's menu keeps the whole session, including time recorded before the launcher could tell which world it was.", "\"All Worlds\" data packs also reach worlds created after the pack was installed, in both editions.", "Switching a Rust Edition profile to another version now takes its Horizon worlds with it.", "A world folder that links its data packs outside itself is skipped instead of being written through.", "Library changes made in two windows at once are merged instead of one window's organization being lost.", "A save that was last touched before the session started no longer inherits the session's playtime.", "Animations pause while the launcher window is hidden, so a minimised launcher stays idle.", "Deleting a profile removes it from the library before its folder, so a failed delete no longer comes back after a restart.", "A portable Java download is checked against its published checksum and unpacked atomically, so an interrupted download cannot leave a broken runtime behind.", "A game start applies your window action once, so the launcher no longer minimises itself again after you bring it back.", "Removing an account asks for confirmation first.", "A restored world keeps its name instead of appearing as an unnamed folder.", "Dragging the RAM slider saves once when you let go instead of rewriting every profile at each step.", "The release you pick for a profile stays selected in the version picker.", "A profile banner is shrunk before it is saved, so it no longer bloats the launcher's settings file.", "Removing a custom background returns to your selected theme instead of leaving a blank one.", "Uploads and archive extraction in the profile browser are bounded, so an oversized file or zip is refused instead of exhausting memory.", "Minecraft is never started with an initial heap larger than its maximum, which used to stop the game from starting on small memory allocations.", "The launcher only answers the session lookups the game actually makes, and a Rust Edition menu session keeps the server address it was opened with."], "removed": [], "added": ["Servers you joined from Horizon appear in Jump back in with their address and icon.", "Statistics lists the worlds and servers played in Rust Edition, with the time spent in each."]},
-  "1.3.5": {"changed": ["Updated the launcher version to 1.3.5."], "removed": [], "added": []},
-  "1.3.4": {"changed": [], "removed": [], "added": ["Seasonal backgrounds follow your local season, with a cottage and a tree that changes with the seasons.", "A little robot clears snow, dry leaves, petals and rain. Hover to wave or block its path and watch it rebuild.", "Choose which decorations and interactions appear in Settings."]},
-  "1.3.3": {"added": ["Seasonal weather behind the launcher: snow in winter, cherry-blossom petals in spring, rain in summer and falling leaves in autumn.", "The weather follows your own clock and time zone, so December is summer in the southern hemisphere."], "changed": ["Rain keeps falling to the bottom of the window even when a page is taller than the screen.", "Sign-in and Offline buttons match the height of the Offline button in the start window."], "removed": ["The light theme is gone; the launcher offers Dark, OLED and a custom background image instead."]},
-  "1.3.2": {"added": ["Content reports when Modrinth details could not be loaded, so local files stay usable instead of failing silently."], "changed": ["Mod details are shown only for files that are unchanged since the check, and saved results are rechecked before they are reused.", "Profiles without a mod loader no longer send file hashes to Modrinth.", "Background launcher updates appear in Notifications once the update dialog is closed.", "Restoring a previous version works even when the launcher cannot read the system keychain.", "Undo in the library keeps newer profile changes instead of overwriting them."], "removed": []},
-  "1.3.1": {"added": ["Track active tasks in Notifications and use shortcuts to undo library changes, view logs or open backups.", "Check for launcher updates from Settings and run downloads in the background."], "changed": ["Content automatically loads Modrinth names, icons and versions when you open a profile.", "Twilight checks for launcher updates quietly during startup.", "Launcher updates show download progress, speed, estimated time remaining and installation stages. You can cancel a download or retry after a failure."], "removed": []},
-  "1.3.0": {"added": ["Manage worlds beside Screenshots in each profile. Save individual worlds or all worlds to Saves, and optionally back up a world before deleting it.", "See which mods, resource packs and shaders are installed in each profile and update them from the Modrinth browser or profile picker."], "changed": ["Moved world backups from profile settings to the Worlds tab."], "removed": []},
-  "1.2.9": {"added": ["Change versions, enable or disable files, and delete selected items from Java profile Content.", "Use Update All for the current category or world, with automatic installation of required dependencies.", "Manage individual files in linked modpacks or switch the entire pack from Content."], "changed": ["Disabled world data packs stay disabled when global packs sync."], "removed": []},
-  "1.2.8": {"added": ["Check Java profile content for direct Modrinth updates and install available updates from the row's download button."], "changed": [], "removed": []},
-  "1.2.7": {"added": ["Linked modpack version pickers recommend a newer release on the installed channel."], "changed": ["Modpack recommendations and installations use the same archive selection."], "removed": []},
-  "1.2.6": {"added": [], "changed": ["Downloaded Minecraft capes display as large cape portraits in the Wardrobe, with the equipped cape labeled."], "removed": []},
-  "1.2.5": {"added": ["Settings offers uninstall options to keep launcher data or remove it with saved sign-ins."], "changed": ["Uninstall is blocked while a game, sign-in, account, profile/file, Wardrobe or update operation is active.", "Cape texture URLs are normalized to HTTPS before saving artwork in the local Wardrobe.", "Uninstall safety checks and the uninstall dialog’s keyboard focus handling are improved."], "removed": []},
-  "1.2.4": {"added": ["Microsoft cape artwork is saved to the local Wardrobe so offline accounts can select it later."], "changed": ["Offline cape launches use TwilightLauncher’s embedded Yggdrasil server.", "Saved profile banners render correctly on Home."], "removed": []},
-  "1.2.3": {"added": [], "changed": ["Restore the previous AppImage and browse release notes from Settings; restore is shown only when a backup is available."], "removed": []},
-  "1.2.2": {"added": ["Home profile cards show your saved banner, Minecraft version and loader.", "Minecraft crashes open a dialog with downloadable logs, the profile log folder and an automatic explanation of possible causes."], "changed": ["An existing profile’s loader family is now fixed; choose a loader when you create the profile."], "removed": ["Removed the separate manual Crash Analyzer from profile logs; crash analysis now runs automatically in the background."]},
-  "1.2.0": {"added": ["Choose from a larger set of built-in Minecraft-themed profile icons, or keep using a custom upload.", "Recognizable icons from the SVG collection now appear throughout launcher navigation, profiles, content and pack actions."], "changed": [], "removed": []},
-  "1.1.9": {"added": ["The wardrobe shows a Reconnect account button when your account needs to be signed in again.", "Ctrl+K can switch straight to the Dark, Light or OLED theme, and Toggle Theme now includes OLED."], "changed": ["Microsoft sign-ins for Java-only accounts are kept in your system keychain instead of the launcher’s settings file.", "Opening the wardrobe no longer downloads your current skin again when it hasn’t changed.", "The command palette opens instantly, dialogs open without a bounce, and button presses are subtler.", "Back buttons, search fields, version pickers and editors have screen-reader labels."], "removed": []},
-  "1.1.8": {"added": ["The wardrobe shows “Applying to Minecraft…” while a skin or cape change is in progress."], "changed": ["After the first wardrobe change, the linked account’s Java session is reused, so later skin and cape changes and Java launches skip the multi-second Microsoft renewal.", "Wardrobe errors now say whether Horizon needs a new sign-in, could not renew the session for a moment, or Minecraft rejected the change."], "removed": []},
-  "1.1.7": {"added": ["Choose a built-in icon or upload a custom image when creating a profile, and change it later in profile settings.", "Choose Dark, Light, OLED, or Custom in Backgrounds. The launcher’s top edge follows your accent color."], "changed": ["Click a recent profile card on Home to open the profile. The Play button still launches it directly.", "Official cape thumbnails show the back of the cape at its original aspect ratio."], "removed": []},
-  "1.1.6": {"added": ["A startup reveal brings the title bar, sidebar and main view in from the window edges.", "Home shows recent worlds, servers and profiles with launch shortcuts and cached icons.", "One Horizon-backed Microsoft sign-in works with Java and Rust Edition.", "New wardrobe skins receive numbered names, and saved skins can be renamed.", "Statistics records Rust Edition playtime and recognizes server addresses from both editions."], "changed": ["The full profile library has its own page. The Content tab lists installed packs and mods, and profile settings now includes configuration and backups.", "Java profile settings display detected, suggested and maximum RAM in GB.", "Linux gaming controls appear only on Linux.", "The updater uses the renamed TwilightLauncher repository and verifies release checksums."], "removed": ["Removed the Twilight Shield tab, mod scanner and security toggles."]},
-  "1.1.5": {"added": ["Browse the Added, Changed and Removed notes for every public release from the launcher sidebar.", "Detect system RAM and apply a suggested memory allocation per Java profile.", "Continue opens the most recently saved world in its original profile.", "Rust Edition shows setup progress, retries and the active state of installed content.", "Updates show the download size and changelog, check Slim AppImage dependencies and keep a copy you can restore."], "changed": ["Fixed update downloads after the GitHub repository moved to vivaan6810.", "A Slim AppImage missing a library now shows the library name and the appropriate installation command.", "Horizon sign-in keeps the device code when switching profile tabs and no longer waits for the browser to close."], "removed": []},
-  "1.1.4": {"added": ["Linux packaging now enforces a 30 MB AppImage limit.", "The Slim AppImage checks for missing runtime libraries at startup."], "changed": ["The Linux AppImage uses the system's WebKitGTK 4.1 and GTK 3."], "removed": ["Removed the bundled Linux web and GTK runtime libraries from the standard AppImage."]},
-  "1.1.3": {"added": ["A rotating gear beside Play opens per-profile settings.", "Horizon Microsoft sign-in opens the browser and offers buttons to copy the code and sign-in address."], "changed": ["Profile icon, banner and Java RAM allocation moved into profile settings."], "removed": []},
-  "1.1.2": {"added": ["Horizon Rust Edition profiles with Microsoft sign-in, version selection, setup and a content browser.", "Browse mods, shaders, resource packs and data packs. View installed content per profile or world.", "Switch linked modpack releases, sync game settings across profiles and stop running games per profile.", "Open saved crash and failure logs directly from launch errors."], "changed": ["Twilight downloads the Horizon helper on first use with bounded download times.", "Linux launches skip optional GameMode and MangoHud wrappers if they are unavailable."], "removed": []},
-  "1.1.1": {"added": ["Microsoft sign-in, an account switcher and live launch logs.", "Instance library tools for favorites, groups, hidden profiles and modpack imports.", "A title-bar notification history and animated toasts."], "changed": ["The wardrobe refreshes skins and capes from the active Microsoft account."], "removed": []},
-  "1.1.0": {"added": ["ZIP world snapshots, a Saves page and custom profile icons and banners.", "GitHub update checks and local playtime statistics.", "The wardrobe character waves after equipping a skin."], "changed": ["Faster startup and an animated first paint."], "removed": []},
-  "1.0.1": {"added": ["Updated account setup and Modrinth pagination."], "changed": ["Refreshed the launcher interface, wardrobe and game logs."], "removed": []},
-  "0.1.0": {"added": ["First public Twilight Launcher release for Minecraft Java Edition.", "Windows installers and portable executable, plus Linux AppImage, DEB and RPM builds."], "changed": [], "removed": []}
+  "2.0.5": {
+    "added": [],
+    "changed": [
+      "Fixed cloud account linking: approving on the website and then closing the secure window now completes the link instead of discarding it, and every account screen then reflects the linked state.",
+      "Hardened image imports and uploads: oversized or malformed pictures are refused before decoding, and oversized uploads are rejected before they are read into memory.",
+      "Fixed several reliability issues found in a full-codebase review, including shared-folder saves, damaged profile data handling, and updater cleanup."
+    ],
+    "removed": []
+  },
+  "2.0.4": {
+    "added": [
+      "Offline account security now happens inside the launcher: link your account in a secure window without leaving Twilight for your browser."
+    ],
+    "changed": [
+      "Removed the cloud API endpoint setting from Settings; the production backend is used by default.",
+      "Fixed a terminal window flashing open when the launcher starts on Windows."
+    ],
+    "removed": []
+  },
+  "2.0.3": {
+    "added": [
+      "Announcements: one-time notices about updates, maintenance and events. They open as a dialog when the launcher is idle, or appear as a quiet banner while a game is running, and each shows only once. Turn them off in Settings → Updates & Release Notes."
+    ],
+    "changed": [
+      "Fixed profiles imported from other launchers sometimes failing to launch with “Profile is in use”.",
+      "Fixed an isolated profile being blocked by a running shared game when its shared-folder marker was out of date.",
+      "Removed unused cloud commands and dead internal code."
+    ],
+    "removed": []
+  },
+  "2.0.2": {
+    "added": [
+      "A local browser preview for linking an offline account and saving one skin and one cape to cloud slots. It runs only with the development preview command and is not part of the packaged launcher."
+    ],
+    "changed": [
+      "A slow wardrobe import can no longer undo a newer equip, editor save, cloud restore or account switch.",
+      "A skin shared by two players keeps the arm model it was saved with when the other player equips or edits it.",
+      "Restoring a cloud skin or cape now confirms it is equipped before reporting success."
+    ],
+    "removed": []
+  },
+  "2.0.1": {
+    "added": [
+      "Copy OneClient and Modrinth instances with their recorded playtime.",
+      "Create a desktop shortcut from profile settings on Windows.",
+      "Click the seasonal cottage to greet its resident.",
+      "Open Details on a failed background update to see the cause before retrying."
+    ],
+    "changed": [
+      "Find Statistics inside each profile and Mod Diagnostics in Repair.",
+      "Browse supported versions and dependencies in the Modrinth sidebar.",
+      "Edit the body without the outer layer covering your work.",
+      "Open fullscreen and use the title bar to return to a window.",
+      "Load profile tools, saves and release notes when opened."
+    ],
+    "removed": [
+      "Hide incompatible content categories inside vanilla profiles."
+    ]
+  },
+  "2.0.0": {
+    "added": [
+      "Open a Modrinth project to read its description, browse screenshots, compare versions and inspect dependencies.",
+      "Install required mod dependencies automatically for the selected Minecraft version and loader.",
+      "Copy profiles from other launchers and export Modrinth packs.",
+      "Recover unsaved skin and cape edits after an interruption."
+    ],
+    "changed": [
+      "Official capes and their cached copies share one wardrobe card.",
+      "Installer and Linux package filenames now stay the same between releases."
+    ],
+    "removed": []
+  },
+  "1.9.9": {
+    "added": [],
+    "changed": [
+      "Updates no longer leave a copy of the installer behind after a Debian, RPM or MSI update.",
+      "A package handed to your system installer is kept for an hour, so confirming the install after reopening Twilight still works.",
+      "When a release cannot be verified, the message names the file you actually need instead of a portable launcher you never had.",
+      "The update prompt always shows a stage label, even one the updater reports for the first time."
+    ],
+    "removed": []
+  },
+  "1.9.8": {
+    "added": [],
+    "changed": [
+      "The wardrobe keeps Reconnect account visible after a failed skin upload and clears it when a retry succeeds.",
+      "Skin and cape previews skip duplicate redraws. The wardrobe also checks that an item still exists before equipping it.",
+      "The launcher sorts large mod loader version numbers correctly and skips unfinished Java installations."
+    ],
+    "removed": []
+  },
+  "1.9.7": {
+    "added": [
+      "Twilight now lints its own code on every build, and the account and secret tests that were being skipped now run."
+    ],
+    "changed": [
+      "Minecraft 1.13 to 1.18.2 starts again. The native libraries those versions need were never installed, so the game closed while its window was still opening.",
+      "Closing the window no longer throws away unsaved skin or cape pixels — the editor asks first.",
+      "Opening the Wardrobe no longer asks you to sign in again once a day; the session is renewed and it carries on.",
+      "A skin or cape file of the wrong size is refused with its real dimensions instead of being accepted and then failing in game.",
+      "A profile with an unusual memory setting no longer stops Java from starting.",
+      "Minus zooms out below 1x the same way the button does."
+    ],
+    "removed": [
+      "The parts of the notification card that could never be used: a card could never be updated in place, so that code is gone."
+    ]
+  },
+  "1.9.6": {
+    "added": [],
+    "changed": [
+      "Elytra artwork and painting guides now line up in both poses. The wings open outward and fit in narrow previews.",
+      "Notifications sit where they belong: small cards in the top-right corner under the title bar, newest on top, instead of a full-width strip along the bottom of the window. The class the layout hangs on was never reaching the element."
+    ],
+    "removed": []
+  },
+  "1.9.5": {
+    "added": [
+      "An elytra with no wing artwork of its own now wears the cape, the way the game shows your cape's design on the wings; the first wing pixel you paint takes over.",
+      "HD capes (128×64, 256×128, 512×256) show their own wing artwork instead of whatever sat in the top-left quarter of the sheet."
+    ],
+    "changed": [
+      "Mirror works inside the face you are painting: a stroke on the left of the chest lands on its right, never on the arm, and the top-and-bottom mirror stays on that same surface.",
+      "The elytra hangs from the same shoulder line as the cape, so switching Cape to Elytra no longer drops the model half a unit.",
+      "The checkerboard behind an empty cape or wing is translucent, so painted artwork stays readable instead of sitting under a grey grid."
+    ],
+    "removed": []
+  },
+  "1.9.4": {
+    "added": [
+      "The cape editor shows the sheet you are painting: a checkerboard backing and an outline, so a new cape is something you can see and start on instead of a blank window.",
+      "Elytra mode has Copy cape here, which puts the cape's own artwork on both wings, and the wings now hang from the shoulder and draw as one solid piece.",
+      "Looking a player up in Import says what happened right under the field — looking up, loaded, or the reason it failed — instead of leaving the button looking dead.",
+      "Every tool has its own settings now: size, thickness, opacity, fill tolerance, Fill the shape for rectangles and ellipses, shade strength, noise mix and fade depth, each with a line saying what the tool does."
+    ],
+    "changed": [
+      "Colours in the cape view are the colours in the file: the sheet is read as sRGB under a flat light, so a red cape no longer comes out pale pink.",
+      "The Parts diagram is drawn in the player's own proportions — head 8 × 8, body 8 × 12, arms and legs 4 × 12 — so it reads as a player; the \"All parts shown\" line is gone and Reset appears only when something is hidden.",
+      "Show body, Show outer and Free draw do what they say: they change the model in front of you, and Free draw tells you which pixels will take paint.",
+      "Mirror is two named switches over a Body / Sleeves / Both scope on the launcher accent, and the scope greys out when neither axis is on.",
+      "A cape no longer shows a Body layer it does not have."
+    ],
+    "removed": []
+  },
+  "1.9.3": {
+    "added": [
+      "The cape editor shows the cape on its own, with no player underneath it, so the whole workspace belongs to the texture you are painting.",
+      "Cape and Elytra are a switch in the bottom bar next to the zoom: one 64 × 32 sheet holds both, and the elytra wings are painted from the same workspace instead of a separate entry.",
+      "The elytra can be looked at folded, the way it rests on your back, or spread out as it is while gliding, with a Folded / Gliding button next to the switch."
+    ],
+    "changed": [
+      "Saving a cape never overwrites the one you opened: it lands in the wardrobe as the next Cape — Cape 1, Cape 2 — so trying a change never costs the original.",
+      "Microsoft accounts can paint, add and wear custom capes too, not just offline ones; a custom cape sits beside the official ones and can be taken off again like any other.",
+      "The small preview beside the texture view is cape-only as well, so what you see there is the texture you are painting rather than a player wearing it.",
+      "A custom cape now shows up in the game itself, on a Microsoft account as well as an offline one, and the account keeps the skin and official cape it already had."
+    ],
+    "removed": []
+  },
+  "1.9.2": {
+    "added": [
+      "The panels on the right fold away with one button, so the model and the texture can have the whole window.",
+      "Compare, part names, the grid and the tips moved into the View panel, and clearing a part or everything moved into a Clear panel, so the header is back to undo, redo, save and the panel switch."
+    ],
+    "changed": [
+      "Searching with Ctrl+K is refused while the skin or cape editor has unsaved edits, and every other way out of the editor asks before it leaves, so artwork can no longer disappear because a shortcut took a different route than the dock.",
+      "Painting on the model no longer runs across a seam: a stroke continues only while every hit stays on the same face of the same part, so dragging over a corner paints the pixel under the pointer instead of the texture between two unrelated surfaces.",
+      "A save from the editor always lands in the wardrobe the edit was opened in, even if the account picker was used while painting, and the notification names that account when it is not the one on screen.",
+      "Shift means the same thing on the model as in the texture view: with Shade it lightens, with the eyedropper it takes the opposite layer.",
+      "A long path or error wraps inside its notification card instead of running past the edge of the window, and the colour picker no longer hangs out of a narrow rail.",
+      "A slow save that finishes after the editor was reopened drops only its own navigation hold, so the newer artwork stays protected.",
+      "When saving to another account's wardrobe fails, the sync retry belongs to that account instead of uploading the one on screen.",
+      "The editor now shows the outer layer as well as the body: a hat, a jacket and sleeves stay on the model while you paint, and only the brush is told to reach past them when the body layer is selected.",
+      "The model turns when you drag with the right button, the way the rest of the world does it, and the left button always paints. The Turn tool and its shortcut are gone.",
+      "The editor sits on the launcher background like every other screen; only the drawing surface keeps a background of its own. Buttons, tools and the panel tabs use the accent colour, and the panels and the tool rail have the same rounded surfaces as the rest of the launcher.",
+      "Removing the Repair button: it filled transparent pixels with guessed colours and nobody could predict what it would do.",
+      "Changing the texture size no longer scrambles the player. The resize finishes after the new size is committed, so the model is rebuilt from the resized texture instead of the old one."
+    ],
+    "removed": []
+  },
+  "1.9.1": {
+    "added": [
+      "A settings kit: every settings screen is now built from the same card, group label and row, so profile settings and the launcher settings finally share one rhythm instead of each inventing its own padding.",
+      "Profile settings is grouped into Artwork, General, Performance and Danger zone, with the artwork picker and the memory slider reading as part of the page rather than bolted on.",
+      "The launcher now knows its own version when it looks for updates, so it can no longer be told it is older than it is."
+    ],
+    "changed": [
+      "Roomier rows, a single hairline between rows instead of a border on every box, and 8/12/16/20/24 spacing everywhere.",
+      "Motion is slower to look at and faster to feel: cards fade and rise 6px on entry, tab panels do the same at 240ms, and every pressable control answers with a 3% press.",
+      "Publishing checks that Cargo.toml, Cargo.lock, package.json and the desktop config all name the same version, so a release cannot go out with one of them left behind again.",
+      "The banner picker and the skin and cape file pickers are real buttons now, so they can be reached with the keyboard instead of only with a mouse."
+    ],
+    "removed": [
+      "The doubled line at the top of profile settings, where two cards sat against each other with no gap.",
+      "The loop where a freshly updated launcher kept offering the very release it had just installed."
+    ]
+  },
+  "1.8.9": {
+    "added": [
+      "The skin and cape editor opens as a full screen of its own instead of a dialog floating over the wardrobe, with a back arrow, the asset name, its size and model, and a Save button in the header.",
+      "Paint straight onto the player: the big model in the editor is the skin, and every click lands on the pixel under the cursor. A Model/Texture switch swaps between the two.",
+      "A Turn-the-model tool (O) orbits the player like the wardrobe does, so the back of a cape is as easy to reach as the face.",
+      "A colour wheel inside the colour picker, with a hue ring, saturation and brightness square and a hex box, next to the palette swatches it already had.",
+      "A front-view part diagram in the Parts panel: click the head, an arm, a leg or the body to hide it on the model, then reset when you are done."
+    ],
+    "changed": [
+      "The two skin layers now use the game's own names: Body and Outer layer, with a line explaining that the outer layer floats just above the skin and is the one that takes transparency.",
+      "Notifications are cards: an icon, a bold title, a muted second line and a progress bar when there is something to wait for.",
+      "Going back with unsaved edits asks first: keep editing, discard, or save and go back. Escape backs out the same way.",
+      "Clicking another section in the dock while the editor has unsaved work is held back until the same prompt has had its say, so a stray click cannot throw a painting away."
+    ],
+    "removed": []
+  },
+  "1.8.8": {
+    "added": [
+      "A full paint studio in the wardrobe: pencil, eraser, fill, eyedropper, line, box, circle, rectangle and free-hand select, move, shade, noise, fade, stamp and a mirror tool, all on shared undo and redo.",
+      "Symmetry left-to-right and top-to-bottom, with a scope for the base layer, the sleeves or both, plus copy arm to arm, copy leg to leg and flip any part upside down.",
+      "Base and overlay layers you can hide, isolate and lock, so a hat or a jacket can be painted without guessing which pixels you are touching.",
+      "HD textures: 64, 128 and 256 for skins and 64×32 up to 512×256 for capes.",
+      "Saved palettes, shades of the current colour, a palette read from the texture or from a picture, and .hex or .gpl import and export.",
+      "Drafts, a full history list you can jump back through, part and grid overlays, a 3D check view, a character builder and a repair pass for stray transparent pixels."
+    ],
+    "changed": [
+      "Import a skin or cape straight from a player name, with the names you looked up kept for next time.",
+      "Clearing a part, flipping it or copying a limb now works on the layer you are painting instead of the whole texture.",
+      "The editor's 3D view turns the model so seams can be checked; painting stays in 2D.",
+      "Capes stay PNG: Minecraft draws a cape from one still texture, so a GIF is not accepted anywhere in the wardrobe."
+    ],
+    "removed": []
+  },
+  "1.8.7": {
+    "added": [
+      "Paint your own skins and capes in the wardrobe: pencil, eraser, fill and eyedropper, a brush from 1 to 6 pixels, undo, zoom and part guides, with the head updating as you paint."
+    ],
+    "changed": [
+      "Create skin and Create cape start a new texture, and every skin and cape card has an Edit button.",
+      "Saving asks whether to replace the texture you opened or keep it as a new copy. A cape edit keeps the original unless you choose otherwise.",
+      "An edited skin keeps its own name and arm model, and stays put for other accounts still wearing it.",
+      "A legacy 64 × 32 skin gains its mirrored left arm and leg when you open it, so it still looks whole after saving.",
+      "Statistics waits for your play history instead of showing an empty week first, and a long dropdown no longer opens as tall as the window."
+    ],
+    "removed": []
+  },
+  "1.8.6": {
+    "added": [
+      "Dropdowns answer the arrow keys, Home and End, type-ahead and Tab, and a long list opens scrolled to the choice already set."
+    ],
+    "changed": [
+      "Light mode dims the seasonal sky and greys the snow, so a bright theme no longer washes the art out.",
+      "Wardrobe and account heads keep hats, hoods and hair instead of losing the overlay.",
+      "Buttons and switches press in and settle back, so a click feels like a click.",
+      "Choosing a custom background opens the file dialog straight away and saves nothing until you apply it.",
+      "Screens load with one quiet line of text instead of placeholder blocks. Modrinth keeps its own skeleton.",
+      "Picking the value a filter already has no longer empties the results."
+    ],
+    "removed": [
+      "Placeholder skeletons are gone from every screen except the Modrinth browser."
+    ]
+  },
+  "1.8.5": {
+    "added": [
+      "Choose Light, Dark, OLED, Seasonal or a custom background. Preview images and muted looping videos before applying them.",
+      "Search worlds, profiles, settings and recent commands with Ctrl+K.",
+      "See download rates and estimated time remaining for modpack archives. Notifications stack in the bottom-right corner."
+    ],
+    "changed": [
+      "Windows setup installations can stage signed releases in the background and install on exit or restart. Unsigned releases require a manual download.",
+      "Profiles opens Modrinth in modpack mode. The sidebar still shows every category.",
+      "New Profile keeps its actions in view on small screens. Profile settings show memory guidance and save status.",
+      "Offline account creation checks names and duplicates before changing the active account."
+    ],
+    "removed": [
+      "The launcher no longer waits for the update check to finish before showing your library."
+    ]
+  },
+  "1.8.4": {
+    "added": [
+      "Choose a Modrinth modpack release next to the profile name before installing.",
+      "Follow archive download progress and verified file counts in the install dialog or Notifications."
+    ],
+    "changed": [
+      "Cancel stops a modpack download. Closing the dialog with X keeps it running in the background."
+    ],
+    "removed": []
+  },
+  "1.8.3": {
+    "added": [
+      "Reconnect unlisted folders in Profiles to use existing worlds and mods without moving files."
+    ],
+    "changed": [
+      "Twilight keeps its library separate from older builds and stops instead of replacing an unreadable index."
+    ],
+    "removed": []
+  },
+  "1.8.2": {
+    "added": [],
+    "changed": [],
+    "removed": [
+      "Removed Crash Doctor’s automatic diagnoses and suggested fixes. You can still view the error, download the log or open the profile’s logs folder."
+    ]
+  },
+  "1.8.1": {
+    "added": [],
+    "changed": [
+      "The Profile settings icon now stays still when you hover over it."
+    ],
+    "removed": []
+  },
+  "1.8.0": {
+    "added": [
+      "Open a profile’s folder directly from the folder icon beside Profile settings."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.7.9": {
+    "added": [
+      "Open terrain maps for Horizon Rust Edition worlds. In Profiles → Worlds, right-click a world or press Shift+F10 and choose Open map."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.7.8": {
+    "added": [
+      "Import a world folder or ZIP into Saves for later, or open a profile’s Worlds tab to import a playable copy. Existing worlds keep their names and files."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.7.7": {
+    "added": [],
+    "changed": [
+      "Fixed the Windows Worlds tab incorrectly reporting ordinary saves folders as linked. World listing, backups, restores and profile transfers now recognize Windows paths correctly."
+    ],
+    "removed": []
+  },
+  "1.7.6": {
+    "added": [],
+    "changed": [
+      "Opening a profile on Windows now reads system memory directly without starting PowerShell.",
+      "Java and Rust Edition helper processes run without extra console windows. Game windows and live logs remain available."
+    ],
+    "removed": []
+  },
+  "1.7.5": {
+    "added": [
+      "TwilightUpdater.exe is available on GitHub for manual Windows updates."
+    ],
+    "changed": [
+      "Starting with this version, portable and NSIS copies download the native updater automatically. Twilight restarts after replacement and restores the previous executable if the new launcher fails to start.",
+      "When automatic updating fails, Twilight offers a manual updater download instead of opening Setup. MSI installations still use Windows Installer."
+    ],
+    "removed": [
+      "The PowerShell update script and automatic Windows Setup fallback."
+    ]
+  },
+  "1.7.4": {
+    "added": [],
+    "changed": [
+      "Instance folders now use profile names. Twilight moves existing folders automatically and renames them when you rename a profile.",
+      "Duplicate names get numbered folders. Update external shortcuts or backup scripts that use the previous paths."
+    ],
+    "removed": []
+  },
+  "1.7.3": {
+    "added": [],
+    "changed": [
+      "Profiles now uses the outlined cube and Statistics uses the bar chart in both the sidebar and Ctrl+K search."
+    ],
+    "removed": []
+  },
+  "1.7.2": {
+    "added": [],
+    "changed": [
+      "Fixed a sign-in issue that prevented Minecraft Java Edition from loading Realms and player account settings after Microsoft sign-in."
+    ],
+    "removed": []
+  },
+  "1.7.1": {
+    "added": [
+      "Right-click a Java world in Profiles → Worlds and choose Open map. You can also focus the world and press Shift+F10.",
+      "Pan, zoom from 25% to 800%, jump to coordinates and inspect the terrain under the pointer. Twilight remembers your view for each world and dimension.",
+      "Adjust water blending and terrain shading, or export the visible map as a PNG to Pictures."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.7.0": {
+    "added": [],
+    "changed": [
+      "Updating an installed Windows build replaces the launcher in place when it closes, instead of running a setup that removes the old installation first. You can keep working until you close it.",
+      "An update that cannot be staged now says so before downloading anything, and an MSI keeps its own installer because Windows Installer would repair a swapped file back to the old version."
+    ],
+    "removed": []
+  },
+  "1.6.9": {
+    "added": [
+      "The command palette announces what is highlighted: a screen reader follows the arrow keys instead of reading a pile of buttons."
+    ],
+    "changed": [
+      "Closing the command palette puts the keyboard back where it was, instead of dropping focus at the top of the window.",
+      "The palette locks the page behind it and wraps around at the end of the list; typing with an input method no longer fires commands.",
+      "Ctrl+K stands down while a confirmation dialog is open, where a palette would have been invisible but still eaten Escape and the arrow keys.",
+      "Extracting an archive refuses an entry that would run through a link inside the destination, instead of writing to wherever the link points.",
+      "The boot screen fills the viewport on a phone browser rather than the taller of the two viewport heights.",
+      "Extraction no longer truncates a hard link from inside the profile, and a refused archive takes back the entries it had already written.",
+      "A confirmation dialog opening on top of an open command palette keeps the Escape key, the arrows and Tab."
+    ],
+    "removed": []
+  },
+  "1.6.8": {
+    "added": [],
+    "changed": [
+      "A link inside an instance folder can no longer point the file explorer outside it: the launcher now decides containment on the real path, not on the text of the path.",
+      "Looking something up in an instance folder no longer creates eight folders on the way; only the code that writes creates what it writes into.",
+      "Deleting or renaming a link inside an instance folder acts on the link, not on what it points at, so the folder it names stays where it is."
+    ],
+    "removed": []
+  },
+  "1.6.7": {
+    "added": [],
+    "changed": [
+      "Playtime survives the failure that used to take it with it: a panic while the session was locked no longer costs the session's minutes or the game's exit code, and the recovery says so once in the log.",
+      "A panic inside playtime tracking is now skipped instead of ending the launch, so the launcher still learns when the game closed."
+    ],
+    "removed": []
+  },
+  "1.6.6": {
+    "added": [],
+    "changed": [
+      "A launcher state file that cannot be read now says so, names the copy it kept and stays in the notification history instead of looking like all your profiles are gone.",
+      "A library layout that cannot be read keeps the unreadable text aside and tells you, instead of quietly starting empty.",
+      "The AppImage, .deb and .rpm builds exercise both of those paths.",
+      "A state file that exists but cannot be read as text no longer stops the launcher from starting: it recovers like any other unreadable state.",
+      "The recovery notice is written down beside the state file, so closing the launcher straight after a recovery no longer loses the only explanation of what happened."
+    ],
+    "removed": []
+  },
+  "1.6.5": {
+    "added": [],
+    "changed": [
+      "The Worlds and Saves smoke tests now fail if a world name becomes a button again, instead of passing on the heading that would remain.",
+      "Five Rust functions with no callers are gone, and the token-only Horizon helper that carried a deprecation notice is gone with them."
+    ],
+    "removed": [
+      "An unused launch wrapper, an unused file-import helper, an unused recursive copy helper and an unused PNG-path wardrobe import.",
+      "The IslandActivity type and the ISLAND_SPRING motion token: nothing read either of them."
+    ]
+  },
+  "1.6.4": {
+    "added": [],
+    "changed": [
+      "World and backup rows open nothing: the name is a heading again, the row is a row, and the launcher has one less screen to load.",
+      "Saves lists what it can restore and what it can delete, and nothing else."
+    ],
+    "removed": [
+      "The World Museum: its map, dimension tabs, statistics groups, advancement grid, markers and the two 'Open a world to see it in the World Museum' hints.",
+      "The four commands behind it, the five bridge methods, the world_museum module and the cache folders it wrote under the launcher's app-data."
+    ]
+  },
+  "1.6.3": {
+    "added": [
+      "The museum's map is a real map: wheel to zoom, drag to pan, arrow keys when it is focused, and one tab per dimension.",
+      "Markers you place yourself — click the map, give the point a name, and it stays with that world.",
+      "Advancements are drawn as an icon grid; hover or focus a tile to read its name.",
+      "Statistics are grouped the way Settings groups its rows, with mining and combat breakdowns folded out on demand."
+    ],
+    "changed": [
+      "The map now samples chunk data across both axes of a region, so a full region no longer collapses to a single vertical line.",
+      "Surfaces larger than the old size cap are drawn, not refused.",
+      "Structure markers are gone: the museum draws the world's spawn, the last player position and your own markers, and classifies nothing.",
+      "A world whose statistics and advancements come from different players says so and names both files, instead of implying one player."
+    ],
+    "removed": [
+      "Structure markers recorded in chunk data.",
+      "The width limit that refused wide surfaces."
+    ]
+  },
+  "1.6.2": {
+    "added": [
+      "A red stop control on every running instance — a circle with a square in the middle — in the instance list, the profile header and the launcher's idle screen.",
+      "Settings → LINUX now says what each toggle can actually reach on this machine."
+    ],
+    "changed": [
+      "A toggle that cannot work says so instead of looking switched on: MangoHud needs the mangohud wrapper, Native Wayland GLFW needs a Wayland session, 1.13 or newer and a Wayland build of GLFW, and GameMode needs GameMode installed.",
+      "With both GPU switches on, Twilight applies the one your loaded driver supports and says which it used."
+    ],
+    "removed": []
+  },
+  "1.6.1": {
+    "added": [
+      "The World Museum's rows are asserted end to end on ten fixture worlds, from a rich legacy save to a backup of itself."
+    ],
+    "changed": [
+      "Counts read as English: `1 chunk · 1 region`, not `1 chunks · 1 regions`."
+    ],
+    "removed": []
+  },
+  "1.6.0": {
+    "added": [
+      "The World Museum line lands as one minor release: surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, with the markers, tiles and cache that came before them."
+    ],
+    "changed": [
+      "The museum says less: provenance is a fact row, the chunk map is a totals line, and absence is one short sentence instead of a paragraph.",
+      "Dimension grids are labelled Overworld, Nether or The End for the modern folder layout too."
+    ],
+    "removed": []
+  },
+  "1.5.9": {
+    "added": [
+      "Surface colours for worlds that keep the overworld under `dimensions/minecraft/overworld`, which newer worlds do."
+    ],
+    "changed": [
+      "The museum says less: provenance is a fact row, the chunk map is a totals line, and absence is one short sentence instead of a paragraph.",
+      "Dimension grids are labelled Overworld, Nether or The End for the modern folder layout too."
+    ],
+    "removed": []
+  },
+  "1.5.8": {
+    "added": [
+      "Markers on the surface window: the spawn point, where the player was standing, and the structures the world recorded in the sampled chunks."
+    ],
+    "changed": [
+      "Markers are listed with their coordinates, and drawn on the map only when their chunk is inside the coloured window."
+    ],
+    "removed": []
+  },
+  "1.5.7": {
+    "added": [
+      "The coloured surface appears for backups as well as instance worlds, read from the same region files inside the ZIP.",
+      "Reopening a world reuses the recorded surface window when none of its region files changed, so the museum opens without inflating chunks again."
+    ],
+    "changed": [
+      "The chunk map and the surface window come from one read of the region headers, so the two views can no longer disagree about a world being played.",
+      "When a world or a backup has no readable region files, or its chunks cannot be coloured, the museum says so instead of showing nothing."
+    ],
+    "removed": []
+  },
+  "1.5.6": {
+    "added": [
+      "The chunk map shows the real surface: a window of chunks coloured from the top block of every column, read from the world's own block data."
+    ],
+    "changed": [
+      "The surface window says how many of the available chunks it coloured, and counts any it could not read in a warning instead of leaving a silent gap."
+    ],
+    "removed": []
+  },
+  "1.5.5": {
+    "added": [
+      "The World Museum shows how many of a world's recorded advancements are completed, and names the file those flags came from.",
+      "A chunk map: one square per region of 32 × 32 chunks, darker where more chunks were written, with the generated-chunk and region totals for the world."
+    ],
+    "changed": [
+      "Backups get the same advancements and chunk map, read from the entries inside the ZIP."
+    ],
+    "removed": []
+  },
+  "1.5.4": {
+    "added": [
+      "The World Museum now breaks down the two totals it has entries for: the five blocks the world mined most and the five mobs it killed most."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.5.3": {
+    "added": [],
+    "changed": [
+      "The World Museum now opens from anywhere on a world's row, not only from its name, and it opens while the game is running instead of waiting for the profile to be idle."
+    ],
+    "removed": []
+  },
+  "1.5.2": {
+    "added": [
+      "The World Museum shows the statistics a world records: play time, deaths, distance walked, blocks mined, mobs killed and jumps.",
+      "The museum names the statistics file those totals came from."
+    ],
+    "changed": [
+      "A world or backup that records statistics for more than one player shows none of them, because choosing one player would be a guess."
+    ],
+    "removed": []
+  },
+  "1.5.1": {
+    "added": [
+      "The World Museum reads each world's own level data and shows the Minecraft version, level name, game mode, spawn point and the icon the save carries — for instance worlds and for backups alike."
+    ],
+    "changed": [
+      "If a world's level.dat cannot be read, the museum falls back to the older level.dat_old copy and says which file it used instead of guessing.",
+      "Backups now show the world's own icon and level facts from inside the ZIP."
+    ],
+    "removed": []
+  },
+  "1.5.0": {
+    "added": [
+      "World Museum opens from a Java world's row in an instance's Worlds tab, or from a backup row in Saves, and shows the world's own name, its icon when the save has one, the instance or backup it came from, the recorded date, and the edition for instance worlds.",
+      "Back or Escape returns to the list you came from, with your place in it kept."
+    ],
+    "changed": [
+      "The two World Museum “Coming soon” rows are gone; the museum now opens from the worlds and backups themselves."
+    ],
+    "removed": []
+  },
+  "1.4.9": {
+    "added": [],
+    "changed": [
+      "Settings now rechecks which Java runtimes are installed after a failed or cancelled download, instead of keeping the list from before the attempt.",
+      "Rust Edition no longer replaces its progress text or re-enables its buttons while an install, update or status check is still running."
+    ],
+    "removed": []
+  },
+  "1.4.8": {
+    "added": [
+      "View Rust Edition mod types and status, switch mods on or off, and uninstall them from Content."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.4.7": {
+    "added": [],
+    "changed": [
+      "Desktop builds now check that the Linux launcher retains the GLib fix for a potential crash when reading lists of strings."
+    ],
+    "removed": []
+  },
+  "1.4.6": {
+    "added": [
+      "Rust Edition shows mod icons in Content and Add Content, with a details panel, sorting and category filters for search results."
+    ],
+    "changed": [
+      "Installed mods appear while Horizon checks their status. Switching between the two tabs reuses recent results."
+    ],
+    "removed": []
+  },
+  "1.4.5": {
+    "added": [],
+    "changed": [
+      "Snow now settles into uneven drifts that grow at different rates and change shape each day."
+    ],
+    "removed": []
+  },
+  "1.4.4": {
+    "added": [],
+    "changed": [
+      "Rust Edition now checks which native mods are enabled before asking for build permission. Disabled mods no longer trigger a build.",
+      "If Horizon returns a regular release after a native mod build, Twilight stops and explains the problem."
+    ],
+    "removed": []
+  },
+  "1.4.3": {
+    "added": [],
+    "changed": [
+      "Rust Edition settings show the release saved for each profile, even after refreshing the catalogue.",
+      "Play reuses the installed release and restores a missing installation by its exact tag."
+    ],
+    "removed": []
+  },
+  "1.4.2": {
+    "added": [
+      "World Museum now appears in Worlds and Saves with a “Coming soon” label."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.4.1": {
+    "added": [
+      "Meet four seasonal sweepers — a bunny with a broom, a frog with a squeegee, a squirrel with a rake and a polar bear with a snowplough."
+    ],
+    "changed": [
+      "Hover over a sweeper to lift its tool instead of waving. Move the pointer away to lower it."
+    ],
+    "removed": []
+  },
+  "1.4.0": {
+    "added": [
+      "The cleaning robot now pushes cherry blossoms and autumn leaves into low, rolling piles.",
+      "Rainwater gathers into a shallow wave with small splashes ahead of the squeegee."
+    ],
+    "changed": [
+      "The buildup spreads forward as the robot sweeps and pauses with it during a collision.",
+      "Settled leaves and petals use less processing time, and repeated skin previews share the same image work.",
+      "Removing a custom background restores your previous theme.",
+      "Account switches keep working when you close the picker, and chat messages about saving worlds no longer interrupt playtime tracking."
+    ],
+    "removed": []
+  },
+  "1.3.9": {
+    "added": [
+      "Rust Edition now shows Install, Installed or Update for catalogue mods, resource packs and shaders in Add Content."
+    ],
+    "changed": [
+      "Content opens your installed items directly, and Add Content opens the catalogue."
+    ],
+    "removed": [
+      "Removed the duplicate Browse and Installed buttons from both Rust Edition screens."
+    ]
+  },
+  "1.3.8": {
+    "added": [
+      "Saves now lets you delete a single backup without affecting your playable world or other backups."
+    ],
+    "changed": [
+      "Accent colour, backgrounds and seasonal details now have their own Appearance page in Settings."
+    ],
+    "removed": [
+      "Right-clicking in the launcher no longer opens the browser navigation menu."
+    ]
+  },
+  "1.3.7": {
+    "added": [],
+    "changed": [
+      "World backups created at the same time in different preview tabs now both appear in Saves.",
+      "The browser preview can save favorites, offline accounts and world backups over plain HTTP.",
+      "The command palette keeps your selection visible even when profiles or accounts change.",
+      "If adding an offline account fails to save, your original account stays active.",
+      "Account changes in one preview tab no longer undo changes in another."
+    ],
+    "removed": []
+  },
+  "1.3.6": {
+    "changed": [
+      "Rust Edition sessions now name the world or server you picked inside Horizon, so they reach Jump back in and Statistics instead of showing as an unidentified menu session.",
+      "A world opened from Horizon's menu keeps the whole session, including time recorded before the launcher could tell which world it was.",
+      "\"All Worlds\" data packs also reach worlds created after the pack was installed, in both editions.",
+      "Switching a Rust Edition profile to another version now takes its Horizon worlds with it.",
+      "A world folder that links its data packs outside itself is skipped instead of being written through.",
+      "Library changes made in two windows at once are merged instead of one window's organization being lost.",
+      "A save that was last touched before the session started no longer inherits the session's playtime.",
+      "Animations pause while the launcher window is hidden, so a minimised launcher stays idle.",
+      "Deleting a profile removes it from the library before its folder, so a failed delete no longer comes back after a restart.",
+      "A portable Java download is checked against its published checksum and unpacked atomically, so an interrupted download cannot leave a broken runtime behind.",
+      "A game start applies your window action once, so the launcher no longer minimises itself again after you bring it back.",
+      "Removing an account asks for confirmation first.",
+      "A restored world keeps its name instead of appearing as an unnamed folder.",
+      "Dragging the RAM slider saves once when you let go instead of rewriting every profile at each step.",
+      "The release you pick for a profile stays selected in the version picker.",
+      "A profile banner is shrunk before it is saved, so it no longer bloats the launcher's settings file.",
+      "Removing a custom background returns to your selected theme instead of leaving a blank one.",
+      "Uploads and archive extraction in the profile browser are bounded, so an oversized file or zip is refused instead of exhausting memory.",
+      "Minecraft is never started with an initial heap larger than its maximum, which used to stop the game from starting on small memory allocations.",
+      "The launcher only answers the session lookups the game actually makes, and a Rust Edition menu session keeps the server address it was opened with."
+    ],
+    "removed": [],
+    "added": [
+      "Servers you joined from Horizon appear in Jump back in with their address and icon.",
+      "Statistics lists the worlds and servers played in Rust Edition, with the time spent in each."
+    ]
+  },
+  "1.3.5": {
+    "changed": [
+      "Updated the launcher version to 1.3.5."
+    ],
+    "removed": [],
+    "added": []
+  },
+  "1.3.4": {
+    "changed": [],
+    "removed": [],
+    "added": [
+      "Seasonal backgrounds follow your local season, with a cottage and a tree that changes with the seasons.",
+      "A little robot clears snow, dry leaves, petals and rain. Hover to wave or block its path and watch it rebuild.",
+      "Choose which decorations and interactions appear in Settings."
+    ]
+  },
+  "1.3.3": {
+    "added": [
+      "Seasonal weather behind the launcher: snow in winter, cherry-blossom petals in spring, rain in summer and falling leaves in autumn.",
+      "The weather follows your own clock and time zone, so December is summer in the southern hemisphere."
+    ],
+    "changed": [
+      "Rain keeps falling to the bottom of the window even when a page is taller than the screen.",
+      "Sign-in and Offline buttons match the height of the Offline button in the start window."
+    ],
+    "removed": [
+      "The light theme is gone; the launcher offers Dark, OLED and a custom background image instead."
+    ]
+  },
+  "1.3.2": {
+    "added": [
+      "Content reports when Modrinth details could not be loaded, so local files stay usable instead of failing silently."
+    ],
+    "changed": [
+      "Mod details are shown only for files that are unchanged since the check, and saved results are rechecked before they are reused.",
+      "Profiles without a mod loader no longer send file hashes to Modrinth.",
+      "Background launcher updates appear in Notifications once the update dialog is closed.",
+      "Restoring a previous version works even when the launcher cannot read the system keychain.",
+      "Undo in the library keeps newer profile changes instead of overwriting them."
+    ],
+    "removed": []
+  },
+  "1.3.1": {
+    "added": [
+      "Track active tasks in Notifications and use shortcuts to undo library changes, view logs or open backups.",
+      "Check for launcher updates from Settings and run downloads in the background."
+    ],
+    "changed": [
+      "Content automatically loads Modrinth names, icons and versions when you open a profile.",
+      "Twilight checks for launcher updates quietly during startup.",
+      "Launcher updates show download progress, speed, estimated time remaining and installation stages. You can cancel a download or retry after a failure."
+    ],
+    "removed": []
+  },
+  "1.3.0": {
+    "added": [
+      "Manage worlds beside Screenshots in each profile. Save individual worlds or all worlds to Saves, and optionally back up a world before deleting it.",
+      "See which mods, resource packs and shaders are installed in each profile and update them from the Modrinth browser or profile picker."
+    ],
+    "changed": [
+      "Moved world backups from profile settings to the Worlds tab."
+    ],
+    "removed": []
+  },
+  "1.2.9": {
+    "added": [
+      "Change versions, enable or disable files, and delete selected items from Java profile Content.",
+      "Use Update All for the current category or world, with automatic installation of required dependencies.",
+      "Manage individual files in linked modpacks or switch the entire pack from Content."
+    ],
+    "changed": [
+      "Disabled world data packs stay disabled when global packs sync."
+    ],
+    "removed": []
+  },
+  "1.2.8": {
+    "added": [
+      "Check Java profile content for direct Modrinth updates and install available updates from the row's download button."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.2.7": {
+    "added": [
+      "Linked modpack version pickers recommend a newer release on the installed channel."
+    ],
+    "changed": [
+      "Modpack recommendations and installations use the same archive selection."
+    ],
+    "removed": []
+  },
+  "1.2.6": {
+    "added": [],
+    "changed": [
+      "Downloaded Minecraft capes display as large cape portraits in the Wardrobe, with the equipped cape labeled."
+    ],
+    "removed": []
+  },
+  "1.2.5": {
+    "added": [
+      "Settings offers uninstall options to keep launcher data or remove it with saved sign-ins."
+    ],
+    "changed": [
+      "Uninstall is blocked while a game, sign-in, account, profile/file, Wardrobe or update operation is active.",
+      "Cape texture URLs are normalized to HTTPS before saving artwork in the local Wardrobe.",
+      "Uninstall safety checks and the uninstall dialog’s keyboard focus handling are improved."
+    ],
+    "removed": []
+  },
+  "1.2.4": {
+    "added": [
+      "Microsoft cape artwork is saved to the local Wardrobe so offline accounts can select it later."
+    ],
+    "changed": [
+      "Offline cape launches use TwilightLauncher’s embedded Yggdrasil server.",
+      "Saved profile banners render correctly on Home."
+    ],
+    "removed": []
+  },
+  "1.2.3": {
+    "added": [],
+    "changed": [
+      "Restore the previous AppImage and browse release notes from Settings; restore is shown only when a backup is available."
+    ],
+    "removed": []
+  },
+  "1.2.2": {
+    "added": [
+      "Home profile cards show your saved banner, Minecraft version and loader.",
+      "Minecraft crashes open a dialog with downloadable logs, the profile log folder and an automatic explanation of possible causes."
+    ],
+    "changed": [
+      "An existing profile’s loader family is now fixed; choose a loader when you create the profile."
+    ],
+    "removed": [
+      "Removed the separate manual Crash Analyzer from profile logs; crash analysis now runs automatically in the background."
+    ]
+  },
+  "1.2.0": {
+    "added": [
+      "Choose from a larger set of built-in Minecraft-themed profile icons, or keep using a custom upload.",
+      "Recognizable icons from the SVG collection now appear throughout launcher navigation, profiles, content and pack actions."
+    ],
+    "changed": [],
+    "removed": []
+  },
+  "1.1.9": {
+    "added": [
+      "The wardrobe shows a Reconnect account button when your account needs to be signed in again.",
+      "Ctrl+K can switch straight to the Dark, Light or OLED theme, and Toggle Theme now includes OLED."
+    ],
+    "changed": [
+      "Microsoft sign-ins for Java-only accounts are kept in your system keychain instead of the launcher’s settings file.",
+      "Opening the wardrobe no longer downloads your current skin again when it hasn’t changed.",
+      "The command palette opens instantly, dialogs open without a bounce, and button presses are subtler.",
+      "Back buttons, search fields, version pickers and editors have screen-reader labels."
+    ],
+    "removed": []
+  },
+  "1.1.8": {
+    "added": [
+      "The wardrobe shows “Applying to Minecraft…” while a skin or cape change is in progress."
+    ],
+    "changed": [
+      "After the first wardrobe change, the linked account’s Java session is reused, so later skin and cape changes and Java launches skip the multi-second Microsoft renewal.",
+      "Wardrobe errors now say whether Horizon needs a new sign-in, could not renew the session for a moment, or Minecraft rejected the change."
+    ],
+    "removed": []
+  },
+  "1.1.7": {
+    "added": [
+      "Choose a built-in icon or upload a custom image when creating a profile, and change it later in profile settings.",
+      "Choose Dark, Light, OLED, or Custom in Backgrounds. The launcher’s top edge follows your accent color."
+    ],
+    "changed": [
+      "Click a recent profile card on Home to open the profile. The Play button still launches it directly.",
+      "Official cape thumbnails show the back of the cape at its original aspect ratio."
+    ],
+    "removed": []
+  },
+  "1.1.6": {
+    "added": [
+      "A startup reveal brings the title bar, sidebar and main view in from the window edges.",
+      "Home shows recent worlds, servers and profiles with launch shortcuts and cached icons.",
+      "One Horizon-backed Microsoft sign-in works with Java and Rust Edition.",
+      "New wardrobe skins receive numbered names, and saved skins can be renamed.",
+      "Statistics records Rust Edition playtime and recognizes server addresses from both editions."
+    ],
+    "changed": [
+      "The full profile library has its own page. The Content tab lists installed packs and mods, and profile settings now includes configuration and backups.",
+      "Java profile settings display detected, suggested and maximum RAM in GB.",
+      "Linux gaming controls appear only on Linux.",
+      "The updater uses the renamed TwilightLauncher repository and verifies release checksums."
+    ],
+    "removed": [
+      "Removed the Twilight Shield tab, mod scanner and security toggles."
+    ]
+  },
+  "1.1.5": {
+    "added": [
+      "Browse the Added, Changed and Removed notes for every public release from the launcher sidebar.",
+      "Detect system RAM and apply a suggested memory allocation per Java profile.",
+      "Continue opens the most recently saved world in its original profile.",
+      "Rust Edition shows setup progress, retries and the active state of installed content.",
+      "Updates show the download size and changelog, check Slim AppImage dependencies and keep a copy you can restore."
+    ],
+    "changed": [
+      "Fixed update downloads after the GitHub repository moved to vivaan6810.",
+      "A Slim AppImage missing a library now shows the library name and the appropriate installation command.",
+      "Horizon sign-in keeps the device code when switching profile tabs and no longer waits for the browser to close."
+    ],
+    "removed": []
+  },
+  "1.1.4": {
+    "added": [
+      "Linux packaging now enforces a 30 MB AppImage limit.",
+      "The Slim AppImage checks for missing runtime libraries at startup."
+    ],
+    "changed": [
+      "The Linux AppImage uses the system's WebKitGTK 4.1 and GTK 3."
+    ],
+    "removed": [
+      "Removed the bundled Linux web and GTK runtime libraries from the standard AppImage."
+    ]
+  },
+  "1.1.3": {
+    "added": [
+      "A rotating gear beside Play opens per-profile settings.",
+      "Horizon Microsoft sign-in opens the browser and offers buttons to copy the code and sign-in address."
+    ],
+    "changed": [
+      "Profile icon, banner and Java RAM allocation moved into profile settings."
+    ],
+    "removed": []
+  },
+  "1.1.2": {
+    "added": [
+      "Horizon Rust Edition profiles with Microsoft sign-in, version selection, setup and a content browser.",
+      "Browse mods, shaders, resource packs and data packs. View installed content per profile or world.",
+      "Switch linked modpack releases, sync game settings across profiles and stop running games per profile.",
+      "Open saved crash and failure logs directly from launch errors."
+    ],
+    "changed": [
+      "Twilight downloads the Horizon helper on first use with bounded download times.",
+      "Linux launches skip optional GameMode and MangoHud wrappers if they are unavailable."
+    ],
+    "removed": []
+  },
+  "1.1.1": {
+    "added": [
+      "Microsoft sign-in, an account switcher and live launch logs.",
+      "Instance library tools for favorites, groups, hidden profiles and modpack imports.",
+      "A title-bar notification history and animated toasts."
+    ],
+    "changed": [
+      "The wardrobe refreshes skins and capes from the active Microsoft account."
+    ],
+    "removed": []
+  },
+  "1.1.0": {
+    "added": [
+      "ZIP world snapshots, a Saves page and custom profile icons and banners.",
+      "GitHub update checks and local playtime statistics.",
+      "The wardrobe character waves after equipping a skin."
+    ],
+    "changed": [
+      "Faster startup and an animated first paint."
+    ],
+    "removed": []
+  },
+  "1.0.1": {
+    "added": [
+      "Updated account setup and Modrinth pagination."
+    ],
+    "changed": [
+      "Refreshed the launcher interface, wardrobe and game logs."
+    ],
+    "removed": []
+  },
+  "0.1.0": {
+    "added": [
+      "First public Twilight Launcher release for Minecraft Java Edition.",
+      "Windows installers and portable executable, plus Linux AppImage, DEB and RPM builds."
+    ],
+    "changed": [],
+    "removed": []
+  }
 }

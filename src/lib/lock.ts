@@ -38,12 +38,17 @@ async function withFallbackLock<T>(
   const tokenKey = stampKey + ".token";
   const token = randomId();
   // Wait for the current holder to finish, or take over a record a window that
-  // was closed mid-write left behind.
+  // was closed mid-write left behind. The holder heartbeats its stamp while
+  // it works (below), so a live holder never looks stale: only a record
+  // nobody refreshed is taken over. If the deadline passes with the record
+  // still held, fail rather than claim it underneath the holder.
+  let free = false;
   while (Date.now() < deadline) {
     const held = readStamp(stampKey);
-    if (!held || Date.now() - held > STALE_MS) break;
+    if (!held || Date.now() - held > STALE_MS) { free = true; break; }
     await wait(TICK_MS);
   }
+  if (!free) throw new Error("Another Twilight window is saving right now. Try again in a moment.");
   try {
     localStorage.setItem(stampKey, String(Date.now()));
     localStorage.setItem(tokenKey, token);
@@ -60,9 +65,19 @@ async function withFallbackLock<T>(
     if (Date.now() < deadline) return withFallbackLock(name, task, deadline);
     throw new Error("Another Twilight window is saving right now. Try again in a moment.");
   }
+  // Keep the stamp fresh while the task runs, so the stale-takeover above
+  // only ever collects records from holders that are actually gone.
+  const heartbeat = setInterval(() => {
+    try {
+      if (localStorage.getItem(tokenKey) === token) {
+        localStorage.setItem(stampKey, String(Date.now()));
+      }
+    } catch { /* Storage vanished mid-write; the release below still runs. */ }
+  }, STALE_MS / 4);
   try {
-    return task();
+    return await task();
   } finally {
+    clearInterval(heartbeat);
     if (localStorage.getItem(tokenKey) === token) {
       localStorage.removeItem(stampKey);
       localStorage.removeItem(tokenKey);

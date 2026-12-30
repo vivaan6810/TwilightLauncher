@@ -235,12 +235,19 @@ pub async fn hydrate(ctx: &AppContext, account_id: &str) -> Result<bool, String>
 /// Returns messages to show the user.
 pub async fn startup(ctx: &AppContext) -> Vec<String> {
     let mut notices = Vec::new();
+    LAST_TIMEOUT.store(false, std::sync::atomic::Ordering::SeqCst);
     let pending = pending_cleanup(ctx);
     if !pending.is_empty() {
         let _keychain = ctx.keychain_lock.lock().await;
         let mut left = Vec::new();
-        for id in pending {
-            if forget(ctx.secrets.as_ref(), &id).await.is_err() { left.push(id); }
+        for (index, id) in pending.iter().enumerate() {
+            if forget(ctx.secrets.as_ref(), id).await.is_err() { left.push(id.clone()); }
+            // A keychain that stops answering must not stall startup once per pending
+            // entry: keep the rest for the next start and load accounts on demand.
+            if LAST_TIMEOUT.load(std::sync::atomic::Ordering::SeqCst) {
+                left.extend(pending[index + 1..].iter().cloned());
+                break;
+            }
         }
         write_cleanup(ctx, &left);
     }
@@ -248,7 +255,10 @@ pub async fn startup(ctx: &AppContext) -> Vec<String> {
         Ok(state) => state.accounts.iter().filter(|a| eligible(a)).map(|a| (a.id.clone(), a.secrets_in_keychain)).collect(),
         Err(_) => return notices,
     };
-    LAST_TIMEOUT.store(false, std::sync::atomic::Ordering::SeqCst);
+    if LAST_TIMEOUT.load(std::sync::atomic::Ordering::SeqCst) {
+        eprintln!("[accounts] keychain: not answering; remaining accounts load on demand");
+        return notices;
+    }
     for (id, in_keychain) in ids {
         if in_keychain {
             if let Err(reason) = hydrate(ctx, &id).await {

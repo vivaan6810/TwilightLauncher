@@ -21,6 +21,7 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
   const [selected, setSelected] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const operation = useRef(0);
+  const refreshSeq = useRef(0);
   const request = useRef<string>();
   const id = account.id;
   const kind = wardrobe?.kind;
@@ -38,15 +39,52 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
   }, [id]);
   useEffect(() => cancel, [cancel]);
 
+  // Closing the dialog (Esc) is not cancelling the link: the approval may
+  // already be granted on the website, and the native side finishes the
+  // exchange on its own. Only the Cancel button aborts the attempt.
+  const detach = useCallback(() => {
+    operation.current++;
+    request.current = undefined;
+  }, []);
+
   useEffect(() => {
     if ((!pickerOpen && !compact) || !account.active || account.account_type !== "offline" || account.external_yggdrasil_url) return;
     const current = operation.current;
+    const seq = ++refreshSeq.current;
     let live = true;
     void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
-      if (live && current === operation.current) setLink(next);
+      if (live && current === operation.current && seq === refreshSeq.current) setLink(next);
     }).catch(() => { /* Opening the dialog retries and displays any failure. */ });
     return () => { live = false; };
   }, [id, pickerOpen, compact, account.active, account.account_type, account.external_yggdrasil_url]);
+
+  // Coming back from the browser — where the approval happens — should
+  // refresh the label even when the exchange finished outside this instance
+  // (a dialog closed mid-approval, or another surface completing the link).
+  useEffect(() => {
+    if (!account.active || account.account_type !== "offline" || account.external_yggdrasil_url) return;
+    const refresh = () => {
+      const seq = ++refreshSeq.current;
+      void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
+        if (seq === refreshSeq.current) setLink(next);
+      }).catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [id, account.active, account.account_type, account.external_yggdrasil_url]);
+
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const accountId = (event as CustomEvent<{ accountId?: string }>).detail?.accountId;
+      if (accountId !== id) return;
+      const seq = ++refreshSeq.current;
+      void invokeCommand<Link | null>("linked_account", {accountId: id}).then(next => {
+        if (seq === refreshSeq.current) setLink(next);
+      }).catch(() => {});
+    };
+    window.addEventListener("twilight:cloud-link-changed", onChange);
+    return () => window.removeEventListener("twilight:cloud-link-changed", onChange);
+  }, [id]);
 
   async function run(task: () => Promise<() => void>) {
     const current = ++operation.current;
@@ -82,6 +120,10 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
     void run(async () => {
       const next = await invokeCommand<Link>("link_account", {accountId: id, requestId});
       if (next.username.toLowerCase() !== account.username.toLowerCase()) throw Error("The approved account does not match.");
+      // Broadcast even if this dialog was dismissed meanwhile (Esc): the
+      // native exchange still completed, and other surfaces cache their own
+      // copy of the link state and must not keep showing Secure.
+      window.dispatchEvent(new CustomEvent("twilight:cloud-link-changed", { detail: { accountId: id } }));
       return () => setLink(next);
     });
   }
@@ -96,7 +138,7 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
         className={compact ? "inline-flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg hover:opacity-90" : "flex items-center gap-2 rounded-lg p-2 text-sm hover:bg-elevated"}>
         <ShieldCheck size={compact ? 13 : 16}/>{link ? (compact ? "Manage" : "Manage account") : (compact ? "Secure" : "Secure your account")}
       </button>}
-    <dialog ref={dialog} aria-label="Cloud account" onCancel={cancel}
+    <dialog ref={dialog} aria-label="Cloud account" onCancel={detach}
       className="m-auto w-[min(400px,92%)] rounded-xl border border-border bg-surface p-5 text-fg backdrop:bg-black/60">
       <div className="grid gap-4">
         <div>
@@ -162,6 +204,8 @@ export function CloudControls({ account, pickerOpen, compact, wardrobe }: Props)
             : `Linked as ${link.username}. Open Wardrobe to save one skin and one cape.`}</p>
           <button className={button} disabled={pending} onClick={() => void run(async () => {
             await invokeCommand("unlink_account", {accountId: id});
+            // Broadcast even if the dialog was dismissed meanwhile.
+            window.dispatchEvent(new CustomEvent("twilight:cloud-link-changed", { detail: { accountId: id } }));
             return () => setLink(null);
           })}>Unlink this device</button>
         </>}

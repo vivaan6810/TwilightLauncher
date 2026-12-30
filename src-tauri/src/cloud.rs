@@ -388,6 +388,11 @@ struct PendingLink {
     verifier: String,
     username: String,
     cancelled: std::sync::atomic::AtomicBool,
+    /// The secure window closed. Unlike `cancelled` (an explicit abort),
+    /// this does not discard an approval the server already granted: the
+    /// exchange still completes, because the user did approve — they just
+    /// closed the window afterwards, e.g. after approving in a browser.
+    window_closed: std::sync::atomic::AtomicBool,
     exchanged: std::sync::atomic::AtomicBool,
     code: StdMutex<Option<String>>,
 }
@@ -865,6 +870,7 @@ async fn sleep_or_cancel(pending: &PendingLink, duration: Duration) -> bool {
     let deadline = Instant::now() + duration;
     loop {
         if pending.cancelled.load(std::sync::atomic::Ordering::SeqCst) { return true; }
+        if pending.window_closed.load(std::sync::atomic::Ordering::SeqCst) { return true; }
         let now = Instant::now();
         if now >= deadline { return false; }
         tokio::time::sleep((deadline - now).min(Duration::from_millis(200))).await;
@@ -923,13 +929,15 @@ fn open_secure_window(app: &tauri::AppHandle, url: &reqwest::Url, pending: &Arc<
         })
         .build()
         .map_err(|error| CommandError::new("cloud_error", format!("Could not open the secure window: {error}")))?;
-    // Closing the window is cancelling: flag the attempt immediately so an
-    // approval or exchange response already in flight cannot save credentials
-    // for a window the user has dismissed.
+    // Closing the window before any approval cancels the attempt (the poll
+    // loop notices `window_closed` and stops it server-side too). Closing it
+    // after the user approved — e.g. they approved on the website and shut
+    // the window — must not throw that approval away: the exchange below
+    // still completes. Only an explicit cancel aborts after approval.
     let pending = pending.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+            pending.window_closed.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     });
     Ok(window)
@@ -951,6 +959,7 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
         verifier: verifier.clone(),
         username: account.username.clone(),
         cancelled: std::sync::atomic::AtomicBool::new(false),
+        window_closed: std::sync::atomic::AtomicBool::new(false),
         exchanged: std::sync::atomic::AtomicBool::new(false),
         code: StdMutex::new(None),
     });
@@ -1032,17 +1041,17 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
             .clamp(Duration::from_secs(30), Duration::from_secs(900));
         let deadline = Instant::now() + ttl;
 
+        // Once the secure window is gone, exactly one more status poll runs
+        // before the attempt is cancelled server-side: an approval granted
+        // on the website in the meantime must still be exchanged, not
+        // thrown away because the window closed during a polling wait.
+        let mut final_check = false;
         loop {
             if pending.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(CommandError::new("cancelled", "Approval cancelled."));
             }
-            if secure_window_closed(&app, secure_window.is_some()) {
-                // The secure window was closed: cancel here so the dialog
-                // and the server both stop waiting on this attempt.
-                pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
-                                 Some(&json!({"device_code": pending.device_code()})), &[]).await;
-                return Err(CommandError::new("cancelled", "Approval cancelled."));
+            if !final_check && secure_window_closed(&app, secure_window.is_some()) {
+                final_check = true;
             }
             if Instant::now() >= deadline {
                 return Err(CommandError::new("request_expired", "Approval expired. Try again."));
@@ -1055,34 +1064,50 @@ pub async fn link_account(ctx: State<'_, AppContext>, account_id: String, reques
                         "denied" => return Err(CommandError::new("invalid_credentials", "Approval denied.")),
                         "expired" => return Err(CommandError::new("request_expired", "Approval expired. Try again.")),
                         "consumed" => return Err(CommandError::new("request_not_pending", "This approval was already used. Try again.")),
-                        "pending" => {}
+                        "pending" => {
+                            if final_check {
+                                // Still unapproved after the final poll:
+                                // stop server-side too.
+                                let _ = api.send("POST", "/api/v1/authorization/cancel", None,
+                                                 Some(&json!({"device_code": pending.device_code()})), &[]).await;
+                                return Err(CommandError::new("cancelled", "Approval cancelled."));
+                            }
+                        }
                         _ => return Err(CommandError::new("cloud_error", "Invalid approval status from the server.")),
                     }
                 }
                 Err(error) if error.code == "rate_limited" => {
                     let wait = error.retry_after.unwrap_or(interval * 2).min(Duration::from_secs(60));
-                    if sleep_or_cancel(&pending, wait).await {
-                        return Err(CommandError::new("cancelled", "Approval cancelled."));
+                    if final_check {
+                        tokio::time::sleep(wait).await;
+                    } else if sleep_or_cancel(&pending, wait).await {
+                        if pending.cancelled() {
+                            return Err(CommandError::new("cancelled", "Approval cancelled."));
+                        }
+                        final_check = true;
                     }
                     continue;
                 }
                 Err(error) if error.code == "service_unavailable" => {}
                 Err(error) => return Err(error.into()),
             }
-            if sleep_or_cancel(&pending, interval).await {
-                return Err(CommandError::new("cancelled", "Approval cancelled."));
+            if final_check {
+                tokio::time::sleep(interval).await;
+            } else if sleep_or_cancel(&pending, interval).await {
+                if pending.cancelled() {
+                    return Err(CommandError::new("cancelled", "Approval cancelled."));
+                }
+                final_check = true;
             }
         }
 
-        // The window may have closed while the last status request was in
-        // flight: an "approved" response must not exchange credentials for
-        // an attempt the user has already dismissed.
-        if secure_window_closed(&app, secure_window.is_some()) {
-            pending.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
-            let _ = api.send("POST", "/api/v1/authorization/cancel", None,
-                             Some(&json!({"device_code": pending.device_code()})), &[]).await;
-            return Err(CommandError::new("cancelled", "Approval cancelled."));
-        }
+        // The server has granted this approval, so it is exchanged even if
+        // the secure window closed in the meantime: approving on the
+        // website and then closing the window must not throw the approval
+        // away (that left the launcher with no credentials and the account
+        // still showing as unsecured). An explicit cancel still aborts
+        // here, and the exchange re-checks eligibility and username before
+        // anything is cached.
         if pending.cancelled() {
             return Err(CommandError::new("cancelled", "Approval cancelled."));
         }
@@ -1524,6 +1549,7 @@ mod tests {
         let pending = Arc::new(PendingLink {
             account_id: "a1".to_string(), device_code: StdMutex::new("dev".to_string()), verifier: "v".to_string(),
             username: "Steve".to_string(), cancelled: std::sync::atomic::AtomicBool::new(false),
+            window_closed: std::sync::atomic::AtomicBool::new(false),
             exchanged: std::sync::atomic::AtomicBool::new(false), code: StdMutex::new(None),
         });
         lock_runtime().pending.insert("req-1".to_string(), pending.clone());
@@ -1538,6 +1564,7 @@ mod tests {
         let make = |account: &str| Arc::new(PendingLink {
             account_id: account.to_string(), device_code: StdMutex::new(String::new()), verifier: "v".to_string(),
             username: "Steve".to_string(), cancelled: std::sync::atomic::AtomicBool::new(false),
+            window_closed: std::sync::atomic::AtomicBool::new(false),
             exchanged: std::sync::atomic::AtomicBool::new(false), code: StdMutex::new(None),
         });
         register_pending("flight-req-1", &make("flight-acc")).expect("first registration");

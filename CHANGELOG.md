@@ -2,6 +2,11 @@
 
 User-facing release notes are generated from `src/release-history.json`. This file adds the engineering detail for each release.
 
+## 2.0.5
+
+- Fix cloud linking discarding a website approval when the secure window or dialog closed before the exchange: window-close and explicit cancel are now distinct signals (`window_closed` vs `cancelled` in `cloud.rs`), dialog Esc detaches instead of aborting, and linked state re-checks on window focus and syncs across picker/Settings/wardrobe surfaces. Previously no credentials were saved in that flow, so secured accounts kept showing as unsecured.
+- Review hardening: storage-lock heartbeat and deadline, PNG `IHDR` requirement, editor pre-decode pixel cap and palette import cap, client-side upload pre-cap, banner CSS-interpolation guard, signed-updater cleanup confined to `installer-*` directories, and core fixes (shared-saves export path, corrupt move-journal startup block, case-only folder rename, broken-symlink listing skip, Modrinth project-ID validation, timeout classification, unique download staging, Windows same-path compare, secrets startup timeout parity, dead loader branch removal).
+
 ## 2.0.4
 
 - Link offline accounts in a dedicated in-launcher secure window (`WebviewWindowBuilder` in `link_account`) instead of the system browser: navigation confined to the validated approval origin, `twilight://auth-complete` intercepted in-process, and closing the window cancels the attempt via its Destroyed event plus a post-approval recheck. Settings → Accounts drops the cloud endpoint form and gains a Secure button for the active offline account.

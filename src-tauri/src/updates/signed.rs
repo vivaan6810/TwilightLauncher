@@ -89,7 +89,7 @@ pub(crate) fn sweep_kept(root: &Path) {
         let Ok(text) = std::fs::read_to_string(&record) else { continue };
         let mut remaining = String::new();
         for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            if !discard(Path::new(line)) {
+            if !discard(root, Path::new(line)) {
                 remaining.push_str(line);
                 remaining.push('\n');
             }
@@ -104,15 +104,28 @@ pub(crate) fn sweep_kept(root: &Path) {
 /// A regular file written in the last hour is kept: the package manager may still
 /// be showing its confirmation dialog. Symlinks are unlinked rather than followed,
 /// so a record can never delete the contents of a directory it merely points at.
-fn discard(path: &Path) -> bool {
+fn discard(root: &Path, path: &Path) -> bool {
     let Ok(metadata) = std::fs::symlink_metadata(path) else { return true };
     let installing = !metadata.is_dir()
         && !metadata.file_type().is_symlink()
         && metadata.modified().ok().and_then(|written| written.elapsed().ok())
             .is_some_and(|age| age < RETAIN);
     if installing { return false; }
-    let gone = if metadata.is_dir() { std::fs::remove_dir_all(path).is_ok() }
-        else { std::fs::remove_file(path).is_ok() };
+    let gone = if metadata.is_dir() {
+        // Recursive deletion is reserved for the installer's own recorded
+        // wrappers (`updates/<version>/installer-*`): a record naming any
+        // other directory must never be able to delete its contents, so the
+        // canonical path must sit directly under this launcher's updates dir.
+        let verified = path.file_name().and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("installer-"))
+            && match (std::fs::canonicalize(path), std::fs::canonicalize(root.join("updates"))) {
+                (Ok(canonical), Ok(updates)) => canonical.parent()
+                    .and_then(|version| version.parent())
+                    .is_some_and(|dir| dir == updates.as_path()),
+                _ => false,
+            };
+        verified && std::fs::remove_dir_all(path).is_ok()
+    } else { std::fs::remove_file(path).is_ok() };
     // A kept installer lived in a directory of its own; take the empty wrapper too.
     if gone {
         if let Some(parent) = path.parent() {

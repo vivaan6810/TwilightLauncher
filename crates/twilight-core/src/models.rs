@@ -38,8 +38,8 @@ pub struct LauncherSettings {
     pub microsoft_client_id: Option<String>,
     /// Base URL of the optional cloud account API (e.g. a self-hosted deployment).
     /// Production cloud backend origin; requests append `/api/v1/...` to it.
-    /// Users can override or clear it in Settings. Offline play, Microsoft
-    /// sign-in and the local wardrobe never depend on it.
+    /// The Settings UI no longer edits it, but a saved value is still honoured.
+    /// Offline play, Microsoft sign-in and the local wardrobe never depend on it.
     pub cloud_api_base_url: Option<String>,
     /// Show one-time launcher announcements from the backend. Opted in by
     /// default, including for state files written before this field existed.
